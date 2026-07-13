@@ -1,0 +1,47 @@
+{
+  "schema_version": "derby.work.v1",
+  "deployment_id": "dep_20260712aa01bbcc",
+  "activation_epoch": 7,
+  "updated_at": "2026-07-12T22:04:00Z",
+  "jobs": [
+    {
+      "job_id": "job_20260712aa01bb99",
+      "conversation_id": "conv_20260712aa01bb03",
+      "state": "queued",
+      "created_at": "2026-07-12T22:03:10Z",
+      "updated_at": "2026-07-12T22:03:10Z",
+      "retry_of": null,
+      "resolved_run_config": {
+        "preset_id": "preset_20260712aa01c003",
+        "backend_kind": "opencode-http",
+        "backend_instance_id": "bki_20260712aa01bb01",
+        "agent_profile": null,
+        "model": "openai/gpt-5.4-mini",
+        "workflow_kind": "execute",
+        "reasoning_level": "deep",
+        "timeout_seconds": 3600,
+        "permission_mode": "approval_required",
+        "project_id": "demo-app",
+        "project_root_hash": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
+        "capability_snapshot": {
+          "revision": 12,
+          "checked_at": "2026-07-12T22:00:42Z",
+          "session_resume": true,
+          "attachments": true,
+          "supports_agent_profiles": false,
+          "safe_in_session_model_switch": true,
+          "safe_in_session_reasoning_switch": true,
+          "permission_relay": true,
+          "supported_workflows": [
+            "chat",
+            "explore",
+            "execute"
+          ]
+        },
+        "config_revision": 6,
+        "fallback_policy": "automatic"
+      }
+    }
+  ],
+  "uploads": []
+}

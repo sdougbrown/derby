@@ -1,0 +1,28 @@
+{
+  "fixture_schema_version": "derby.http-fixture.v1",
+  "operation_id": "getProjectSourceFile",
+  "request": {
+    "headers": {
+      "Authorization": "Bearer fixture-only-not-a-credential"
+    },
+    "method": "GET",
+    "path": "/api/v1/projects/demo-app/source/file?path=README.md"
+  },
+  "response": {
+    "body": {
+      "data": {
+        "line_count": 12,
+        "media_type": "text/plain; charset=utf-8",
+        "path": "README.md",
+        "preview_text": "# Demo App\n\nContract freeze notes.",
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "size_bytes": 452,
+        "truncated": false
+      }
+    },
+    "headers": {
+      "X-Request-ID": "req_01hstage1fixture000000000000"
+    },
+    "status": 200
+  }
+}

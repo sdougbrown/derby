@@ -1,0 +1,43 @@
+{
+  "root": {
+    "child": {
+      "child": {
+        "child": {
+          "child": {
+            "child": {
+              "child": {
+                "child": {
+                  "child": {
+                    "child": {
+                      "kind": "text",
+                      "text": "too deep"
+                    },
+                    "kind": "toggle_display",
+                    "label": "deep"
+                  },
+                  "kind": "toggle_display",
+                  "label": "deep"
+                },
+                "kind": "toggle_display",
+                "label": "deep"
+              },
+              "kind": "toggle_display",
+              "label": "deep"
+            },
+            "kind": "toggle_display",
+            "label": "deep"
+          },
+          "kind": "toggle_display",
+          "label": "deep"
+        },
+        "kind": "toggle_display",
+        "label": "deep"
+      },
+      "kind": "toggle_display",
+      "label": "deep"
+    },
+    "kind": "toggle_display",
+    "label": "deep"
+  },
+  "schema_version": "derby.ui-blocks.v1"
+}

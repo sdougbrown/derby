@@ -1,0 +1,3647 @@
+# Derby Stage 1 Test Matrix
+
+Stage 1 freezes Derby's wire semantics, shared state transitions, limits, and security boundaries before bridge and iOS implementation diverge into parallel lanes. Any incompatible contract change requires a synchronization checkpoint, regenerated fixtures and matrix rows, and green Go and Swift contract suites before either lane resumes.
+
+Each object below is one traceability row. `key` is the frozen operation/status/error tuple, fixture case, configured default, idempotency outcome, or threat boundary; `fixture`, `test`, and optional `swift_test` identify its executable evidence.
+
+```json
+[
+  {
+    "id": "api-approveapproval-200-success",
+    "category": "api",
+    "key": "approveApproval|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-approveapproval-401-unauthenticated",
+    "category": "api",
+    "key": "approveApproval|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-approveapproval-404-not-found",
+    "category": "api",
+    "key": "approveApproval|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-approveapproval-409-idempotency-key-conflict",
+    "category": "api",
+    "key": "approveApproval|409|idempotency_key_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-approveapproval-409-state-conflict",
+    "category": "api",
+    "key": "approveApproval|409|state_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-approveapproval-410-approval-expired",
+    "category": "api",
+    "key": "approveApproval|410|approval_expired",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-approveapproval-422-approval-consumed",
+    "category": "api",
+    "key": "approveApproval|422|approval_consumed",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-approveapproval-422-approval-stale",
+    "category": "api",
+    "key": "approveApproval|422|approval_stale",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-canceljob-200-success",
+    "category": "api",
+    "key": "cancelJob|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-canceljob-202-success",
+    "category": "api",
+    "key": "cancelJob|202|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-canceljob-401-unauthenticated",
+    "category": "api",
+    "key": "cancelJob|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-canceljob-404-not-found",
+    "category": "api",
+    "key": "cancelJob|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-canceljob-409-idempotency-key-conflict",
+    "category": "api",
+    "key": "cancelJob|409|idempotency_key_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createapprovalrequest-201-success",
+    "category": "api",
+    "key": "createApprovalRequest|201|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createapprovalrequest-400-invalid-idempotency-key",
+    "category": "api",
+    "key": "createApprovalRequest|400|invalid_idempotency_key",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createapprovalrequest-400-invalid-request",
+    "category": "api",
+    "key": "createApprovalRequest|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createapprovalrequest-401-unauthenticated",
+    "category": "api",
+    "key": "createApprovalRequest|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createapprovalrequest-404-not-found",
+    "category": "api",
+    "key": "createApprovalRequest|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createapprovalrequest-409-idempotency-key-conflict",
+    "category": "api",
+    "key": "createApprovalRequest|409|idempotency_key_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createapprovalrequest-409-stale-content",
+    "category": "api",
+    "key": "createApprovalRequest|409|stale_content",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createapprovalrequest-409-stale-head",
+    "category": "api",
+    "key": "createApprovalRequest|409|stale_head",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createapprovalrequest-422-capability-unavailable",
+    "category": "api",
+    "key": "createApprovalRequest|422|capability_unavailable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createapprovalrequest-422-content-too-large",
+    "category": "api",
+    "key": "createApprovalRequest|422|content_too_large",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createapprovalrequest-422-path-not-allowed",
+    "category": "api",
+    "key": "createApprovalRequest|422|path_not_allowed",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversation-201-success",
+    "category": "api",
+    "key": "createConversation|201|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversation-400-invalid-idempotency-key",
+    "category": "api",
+    "key": "createConversation|400|invalid_idempotency_key",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversation-400-invalid-request",
+    "category": "api",
+    "key": "createConversation|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversation-401-unauthenticated",
+    "category": "api",
+    "key": "createConversation|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversation-409-idempotency-key-conflict",
+    "category": "api",
+    "key": "createConversation|409|idempotency_key_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversation-422-capability-unavailable",
+    "category": "api",
+    "key": "createConversation|422|capability_unavailable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversation-422-incompatible-selection",
+    "category": "api",
+    "key": "createConversation|422|incompatible_selection",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversation-503-backend-unavailable",
+    "category": "api",
+    "key": "createConversation|503|backend_unavailable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversation-503-service-unavailable",
+    "category": "api",
+    "key": "createConversation|503|service_unavailable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversationfork-201-success",
+    "category": "api",
+    "key": "createConversationFork|201|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversationfork-400-invalid-idempotency-key",
+    "category": "api",
+    "key": "createConversationFork|400|invalid_idempotency_key",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversationfork-400-invalid-request",
+    "category": "api",
+    "key": "createConversationFork|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversationfork-401-unauthenticated",
+    "category": "api",
+    "key": "createConversationFork|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversationfork-404-not-found",
+    "category": "api",
+    "key": "createConversationFork|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversationfork-409-idempotency-key-conflict",
+    "category": "api",
+    "key": "createConversationFork|409|idempotency_key_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversationfork-409-state-conflict",
+    "category": "api",
+    "key": "createConversationFork|409|state_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversationfork-422-capability-unavailable",
+    "category": "api",
+    "key": "createConversationFork|422|capability_unavailable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversationfork-422-incompatible-selection",
+    "category": "api",
+    "key": "createConversationFork|422|incompatible_selection",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversationjob-202-success",
+    "category": "api",
+    "key": "createConversationJob|202|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversationjob-400-invalid-idempotency-key",
+    "category": "api",
+    "key": "createConversationJob|400|invalid_idempotency_key",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversationjob-400-invalid-request",
+    "category": "api",
+    "key": "createConversationJob|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversationjob-401-unauthenticated",
+    "category": "api",
+    "key": "createConversationJob|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversationjob-404-not-found",
+    "category": "api",
+    "key": "createConversationJob|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversationjob-409-conversation-locked",
+    "category": "api",
+    "key": "createConversationJob|409|conversation_locked",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversationjob-409-idempotency-key-conflict",
+    "category": "api",
+    "key": "createConversationJob|409|idempotency_key_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversationjob-409-state-conflict",
+    "category": "api",
+    "key": "createConversationJob|409|state_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversationjob-413-request-too-large",
+    "category": "api",
+    "key": "createConversationJob|413|request_too_large",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversationjob-422-capability-unavailable",
+    "category": "api",
+    "key": "createConversationJob|422|capability_unavailable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversationjob-422-incompatible-selection",
+    "category": "api",
+    "key": "createConversationJob|422|incompatible_selection",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversationjob-503-backend-unavailable",
+    "category": "api",
+    "key": "createConversationJob|503|backend_unavailable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversationjob-503-service-unavailable",
+    "category": "api",
+    "key": "createConversationJob|503|service_unavailable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversationpromotion-201-success",
+    "category": "api",
+    "key": "createConversationPromotion|201|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversationpromotion-400-invalid-idempotency-key",
+    "category": "api",
+    "key": "createConversationPromotion|400|invalid_idempotency_key",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversationpromotion-400-invalid-request",
+    "category": "api",
+    "key": "createConversationPromotion|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversationpromotion-401-unauthenticated",
+    "category": "api",
+    "key": "createConversationPromotion|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversationpromotion-404-not-found",
+    "category": "api",
+    "key": "createConversationPromotion|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversationpromotion-409-idempotency-key-conflict",
+    "category": "api",
+    "key": "createConversationPromotion|409|idempotency_key_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversationpromotion-409-state-conflict",
+    "category": "api",
+    "key": "createConversationPromotion|409|state_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversationpromotion-422-capability-unavailable",
+    "category": "api",
+    "key": "createConversationPromotion|422|capability_unavailable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-createconversationpromotion-422-incompatible-selection",
+    "category": "api",
+    "key": "createConversationPromotion|422|incompatible_selection",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-executeapproval-200-success",
+    "category": "api",
+    "key": "executeApproval|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-executeapproval-401-unauthenticated",
+    "category": "api",
+    "key": "executeApproval|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-executeapproval-404-not-found",
+    "category": "api",
+    "key": "executeApproval|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-executeapproval-409-idempotency-key-conflict",
+    "category": "api",
+    "key": "executeApproval|409|idempotency_key_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-executeapproval-409-stale-content",
+    "category": "api",
+    "key": "executeApproval|409|stale_content",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-executeapproval-409-stale-head",
+    "category": "api",
+    "key": "executeApproval|409|stale_head",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-executeapproval-409-state-conflict",
+    "category": "api",
+    "key": "executeApproval|409|state_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-executeapproval-410-approval-expired",
+    "category": "api",
+    "key": "executeApproval|410|approval_expired",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-executeapproval-422-approval-consumed",
+    "category": "api",
+    "key": "executeApproval|422|approval_consumed",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-executeapproval-422-approval-stale",
+    "category": "api",
+    "key": "executeApproval|422|approval_stale",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-executeapproval-422-capability-unavailable",
+    "category": "api",
+    "key": "executeApproval|422|capability_unavailable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-executeapproval-422-content-too-large",
+    "category": "api",
+    "key": "executeApproval|422|content_too_large",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-executeapproval-422-path-not-allowed",
+    "category": "api",
+    "key": "executeApproval|422|path_not_allowed",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-executeapproval-503-service-unavailable",
+    "category": "api",
+    "key": "executeApproval|503|service_unavailable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getapproval-200-success",
+    "category": "api",
+    "key": "getApproval|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getapproval-401-unauthenticated",
+    "category": "api",
+    "key": "getApproval|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getapproval-404-not-found",
+    "category": "api",
+    "key": "getApproval|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getartifact-200-success",
+    "category": "api",
+    "key": "getArtifact|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getartifact-206-success",
+    "category": "api",
+    "key": "getArtifact|206|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getartifact-401-unauthenticated",
+    "category": "api",
+    "key": "getArtifact|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getartifact-404-not-found",
+    "category": "api",
+    "key": "getArtifact|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getartifact-416-range-not-satisfiable",
+    "category": "api",
+    "key": "getArtifact|416|range_not_satisfiable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getbackendinstance-200-success",
+    "category": "api",
+    "key": "getBackendInstance|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getbackendinstance-401-unauthenticated",
+    "category": "api",
+    "key": "getBackendInstance|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getbackendinstance-404-not-found",
+    "category": "api",
+    "key": "getBackendInstance|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getconversation-200-success",
+    "category": "api",
+    "key": "getConversation|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getconversation-401-unauthenticated",
+    "category": "api",
+    "key": "getConversation|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getconversation-404-not-found",
+    "category": "api",
+    "key": "getConversation|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-gethealth-200-success",
+    "category": "api",
+    "key": "getHealth|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-gethealth-503-service-unavailable",
+    "category": "api",
+    "key": "getHealth|503|service_unavailable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getjob-200-success",
+    "category": "api",
+    "key": "getJob|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getjob-401-unauthenticated",
+    "category": "api",
+    "key": "getJob|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getjob-404-not-found",
+    "category": "api",
+    "key": "getJob|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getmedia-200-success",
+    "category": "api",
+    "key": "getMedia|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getmedia-206-success",
+    "category": "api",
+    "key": "getMedia|206|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getmedia-401-unauthenticated",
+    "category": "api",
+    "key": "getMedia|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getmedia-404-not-found",
+    "category": "api",
+    "key": "getMedia|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getmedia-416-range-not-satisfiable",
+    "category": "api",
+    "key": "getMedia|416|range_not_satisfiable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getproject-200-success",
+    "category": "api",
+    "key": "getProject|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getproject-401-unauthenticated",
+    "category": "api",
+    "key": "getProject|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getproject-404-not-found",
+    "category": "api",
+    "key": "getProject|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getprojectgitdiff-200-success",
+    "category": "api",
+    "key": "getProjectGitDiff|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getprojectgitdiff-400-invalid-request",
+    "category": "api",
+    "key": "getProjectGitDiff|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getprojectgitdiff-401-unauthenticated",
+    "category": "api",
+    "key": "getProjectGitDiff|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getprojectgitdiff-404-not-found",
+    "category": "api",
+    "key": "getProjectGitDiff|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getprojectgitdiff-422-capability-unavailable",
+    "category": "api",
+    "key": "getProjectGitDiff|422|capability_unavailable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getprojectgitdiff-422-path-not-allowed",
+    "category": "api",
+    "key": "getProjectGitDiff|422|path_not_allowed",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getprojectgitstatus-200-success",
+    "category": "api",
+    "key": "getProjectGitStatus|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getprojectgitstatus-401-unauthenticated",
+    "category": "api",
+    "key": "getProjectGitStatus|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getprojectgitstatus-404-not-found",
+    "category": "api",
+    "key": "getProjectGitStatus|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getprojectgitstatus-422-capability-unavailable",
+    "category": "api",
+    "key": "getProjectGitStatus|422|capability_unavailable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getprojectledgerentry-200-success",
+    "category": "api",
+    "key": "getProjectLedgerEntry|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getprojectledgerentry-401-unauthenticated",
+    "category": "api",
+    "key": "getProjectLedgerEntry|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getprojectledgerentry-404-not-found",
+    "category": "api",
+    "key": "getProjectLedgerEntry|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getprojectsourcefile-200-success",
+    "category": "api",
+    "key": "getProjectSourceFile|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getprojectsourcefile-400-invalid-request",
+    "category": "api",
+    "key": "getProjectSourceFile|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getprojectsourcefile-401-unauthenticated",
+    "category": "api",
+    "key": "getProjectSourceFile|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getprojectsourcefile-404-not-found",
+    "category": "api",
+    "key": "getProjectSourceFile|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getprojectsourcefile-422-content-too-large",
+    "category": "api",
+    "key": "getProjectSourceFile|422|content_too_large",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getprojectsourcefile-422-path-not-allowed",
+    "category": "api",
+    "key": "getProjectSourceFile|422|path_not_allowed",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getprojectstatus-200-success",
+    "category": "api",
+    "key": "getProjectStatus|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getprojectstatus-401-unauthenticated",
+    "category": "api",
+    "key": "getProjectStatus|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getprojectstatus-404-not-found",
+    "category": "api",
+    "key": "getProjectStatus|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getrunpreset-200-success",
+    "category": "api",
+    "key": "getRunPreset|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getrunpreset-401-unauthenticated",
+    "category": "api",
+    "key": "getRunPreset|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getrunpreset-404-not-found",
+    "category": "api",
+    "key": "getRunPreset|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getsystem-200-success",
+    "category": "api",
+    "key": "getSystem|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getsystem-401-unauthenticated",
+    "category": "api",
+    "key": "getSystem|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getsystem-503-service-unavailable",
+    "category": "api",
+    "key": "getSystem|503|service_unavailable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getupload-200-success",
+    "category": "api",
+    "key": "getUpload|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getupload-401-unauthenticated",
+    "category": "api",
+    "key": "getUpload|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getupload-404-not-found",
+    "category": "api",
+    "key": "getUpload|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-getupload-410-upload-expired",
+    "category": "api",
+    "key": "getUpload|410|upload_expired",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listapprovals-200-success",
+    "category": "api",
+    "key": "listApprovals|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listapprovals-400-invalid-pagination",
+    "category": "api",
+    "key": "listApprovals|400|invalid_pagination",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listapprovals-400-invalid-request",
+    "category": "api",
+    "key": "listApprovals|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listapprovals-401-unauthenticated",
+    "category": "api",
+    "key": "listApprovals|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listbackendinstances-200-success",
+    "category": "api",
+    "key": "listBackendInstances|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listbackendinstances-400-invalid-pagination",
+    "category": "api",
+    "key": "listBackendInstances|400|invalid_pagination",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listbackendinstances-400-invalid-request",
+    "category": "api",
+    "key": "listBackendInstances|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listbackendinstances-401-unauthenticated",
+    "category": "api",
+    "key": "listBackendInstances|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listconversationjobs-200-success",
+    "category": "api",
+    "key": "listConversationJobs|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listconversationjobs-400-invalid-pagination",
+    "category": "api",
+    "key": "listConversationJobs|400|invalid_pagination",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listconversationjobs-400-invalid-request",
+    "category": "api",
+    "key": "listConversationJobs|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listconversationjobs-401-unauthenticated",
+    "category": "api",
+    "key": "listConversationJobs|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listconversationjobs-404-not-found",
+    "category": "api",
+    "key": "listConversationJobs|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listconversationmessages-200-success",
+    "category": "api",
+    "key": "listConversationMessages|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listconversationmessages-400-invalid-pagination",
+    "category": "api",
+    "key": "listConversationMessages|400|invalid_pagination",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listconversationmessages-400-invalid-request",
+    "category": "api",
+    "key": "listConversationMessages|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listconversationmessages-401-unauthenticated",
+    "category": "api",
+    "key": "listConversationMessages|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listconversationmessages-404-not-found",
+    "category": "api",
+    "key": "listConversationMessages|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listconversations-200-success",
+    "category": "api",
+    "key": "listConversations|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listconversations-400-invalid-pagination",
+    "category": "api",
+    "key": "listConversations|400|invalid_pagination",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listconversations-400-invalid-request",
+    "category": "api",
+    "key": "listConversations|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listconversations-401-unauthenticated",
+    "category": "api",
+    "key": "listConversations|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listjobartifacts-200-success",
+    "category": "api",
+    "key": "listJobArtifacts|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listjobartifacts-400-invalid-pagination",
+    "category": "api",
+    "key": "listJobArtifacts|400|invalid_pagination",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listjobartifacts-400-invalid-request",
+    "category": "api",
+    "key": "listJobArtifacts|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listjobartifacts-401-unauthenticated",
+    "category": "api",
+    "key": "listJobArtifacts|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listjobartifacts-404-not-found",
+    "category": "api",
+    "key": "listJobArtifacts|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listjobs-200-success",
+    "category": "api",
+    "key": "listJobs|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listjobs-400-invalid-pagination",
+    "category": "api",
+    "key": "listJobs|400|invalid_pagination",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listjobs-400-invalid-request",
+    "category": "api",
+    "key": "listJobs|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listjobs-401-unauthenticated",
+    "category": "api",
+    "key": "listJobs|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listprojectautomations-200-success",
+    "category": "api",
+    "key": "listProjectAutomations|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listprojectautomations-400-invalid-pagination",
+    "category": "api",
+    "key": "listProjectAutomations|400|invalid_pagination",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listprojectautomations-400-invalid-request",
+    "category": "api",
+    "key": "listProjectAutomations|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listprojectautomations-401-unauthenticated",
+    "category": "api",
+    "key": "listProjectAutomations|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listprojectautomations-404-not-found",
+    "category": "api",
+    "key": "listProjectAutomations|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listprojectgitbranches-200-success",
+    "category": "api",
+    "key": "listProjectGitBranches|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listprojectgitbranches-401-unauthenticated",
+    "category": "api",
+    "key": "listProjectGitBranches|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listprojectgitbranches-404-not-found",
+    "category": "api",
+    "key": "listProjectGitBranches|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listprojectgitlog-200-success",
+    "category": "api",
+    "key": "listProjectGitLog|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listprojectgitlog-400-invalid-pagination",
+    "category": "api",
+    "key": "listProjectGitLog|400|invalid_pagination",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listprojectgitlog-400-invalid-request",
+    "category": "api",
+    "key": "listProjectGitLog|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listprojectgitlog-401-unauthenticated",
+    "category": "api",
+    "key": "listProjectGitLog|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listprojectgitlog-404-not-found",
+    "category": "api",
+    "key": "listProjectGitLog|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listprojectledgerentries-200-success",
+    "category": "api",
+    "key": "listProjectLedgerEntries|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listprojectledgerentries-400-invalid-pagination",
+    "category": "api",
+    "key": "listProjectLedgerEntries|400|invalid_pagination",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listprojectledgerentries-400-invalid-request",
+    "category": "api",
+    "key": "listProjectLedgerEntries|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listprojectledgerentries-401-unauthenticated",
+    "category": "api",
+    "key": "listProjectLedgerEntries|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listprojectledgerentries-404-not-found",
+    "category": "api",
+    "key": "listProjectLedgerEntries|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listprojects-200-success",
+    "category": "api",
+    "key": "listProjects|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listprojects-400-invalid-pagination",
+    "category": "api",
+    "key": "listProjects|400|invalid_pagination",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listprojects-400-invalid-request",
+    "category": "api",
+    "key": "listProjects|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listprojects-401-unauthenticated",
+    "category": "api",
+    "key": "listProjects|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listprojectsourceentries-200-success",
+    "category": "api",
+    "key": "listProjectSourceEntries|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listprojectsourceentries-400-invalid-pagination",
+    "category": "api",
+    "key": "listProjectSourceEntries|400|invalid_pagination",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listprojectsourceentries-400-invalid-request",
+    "category": "api",
+    "key": "listProjectSourceEntries|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listprojectsourceentries-401-unauthenticated",
+    "category": "api",
+    "key": "listProjectSourceEntries|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listprojectsourceentries-404-not-found",
+    "category": "api",
+    "key": "listProjectSourceEntries|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listprojectsourceentries-422-path-not-allowed",
+    "category": "api",
+    "key": "listProjectSourceEntries|422|path_not_allowed",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listprojecttasks-200-success",
+    "category": "api",
+    "key": "listProjectTasks|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listprojecttasks-400-invalid-pagination",
+    "category": "api",
+    "key": "listProjectTasks|400|invalid_pagination",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listprojecttasks-400-invalid-request",
+    "category": "api",
+    "key": "listProjectTasks|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listprojecttasks-401-unauthenticated",
+    "category": "api",
+    "key": "listProjectTasks|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listprojecttasks-404-not-found",
+    "category": "api",
+    "key": "listProjectTasks|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listrunpresets-200-success",
+    "category": "api",
+    "key": "listRunPresets|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listrunpresets-400-invalid-pagination",
+    "category": "api",
+    "key": "listRunPresets|400|invalid_pagination",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listrunpresets-400-invalid-request",
+    "category": "api",
+    "key": "listRunPresets|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listrunpresets-401-unauthenticated",
+    "category": "api",
+    "key": "listRunPresets|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listruntimecapabilities-200-success",
+    "category": "api",
+    "key": "listRuntimeCapabilities|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listruntimecapabilities-401-unauthenticated",
+    "category": "api",
+    "key": "listRuntimeCapabilities|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-listruntimecapabilities-503-service-unavailable",
+    "category": "api",
+    "key": "listRuntimeCapabilities|503|service_unavailable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-patchprojectsourcefile-200-success",
+    "category": "api",
+    "key": "patchProjectSourceFile|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-patchprojectsourcefile-400-invalid-idempotency-key",
+    "category": "api",
+    "key": "patchProjectSourceFile|400|invalid_idempotency_key",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-patchprojectsourcefile-400-invalid-request",
+    "category": "api",
+    "key": "patchProjectSourceFile|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-patchprojectsourcefile-401-unauthenticated",
+    "category": "api",
+    "key": "patchProjectSourceFile|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-patchprojectsourcefile-404-not-found",
+    "category": "api",
+    "key": "patchProjectSourceFile|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-patchprojectsourcefile-409-idempotency-key-conflict",
+    "category": "api",
+    "key": "patchProjectSourceFile|409|idempotency_key_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-patchprojectsourcefile-409-stale-content",
+    "category": "api",
+    "key": "patchProjectSourceFile|409|stale_content",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-patchprojectsourcefile-413-request-too-large",
+    "category": "api",
+    "key": "patchProjectSourceFile|413|request_too_large",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-patchprojectsourcefile-422-content-too-large",
+    "category": "api",
+    "key": "patchProjectSourceFile|422|content_too_large",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-patchprojectsourcefile-422-path-not-allowed",
+    "category": "api",
+    "key": "patchProjectSourceFile|422|path_not_allowed",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-previewconversationpromotion-200-success",
+    "category": "api",
+    "key": "previewConversationPromotion|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-previewconversationpromotion-400-invalid-request",
+    "category": "api",
+    "key": "previewConversationPromotion|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-previewconversationpromotion-401-unauthenticated",
+    "category": "api",
+    "key": "previewConversationPromotion|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-previewconversationpromotion-404-not-found",
+    "category": "api",
+    "key": "previewConversationPromotion|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-previewconversationpromotion-409-state-conflict",
+    "category": "api",
+    "key": "previewConversationPromotion|409|state_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-previewconversationpromotion-422-capability-unavailable",
+    "category": "api",
+    "key": "previewConversationPromotion|422|capability_unavailable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-previewconversationpromotion-422-incompatible-selection",
+    "category": "api",
+    "key": "previewConversationPromotion|422|incompatible_selection",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-putuploadcontent-201-success",
+    "category": "api",
+    "key": "putUploadContent|201|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-putuploadcontent-401-unauthenticated",
+    "category": "api",
+    "key": "putUploadContent|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-putuploadcontent-404-not-found",
+    "category": "api",
+    "key": "putUploadContent|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-putuploadcontent-409-state-conflict",
+    "category": "api",
+    "key": "putUploadContent|409|state_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-putuploadcontent-410-upload-expired",
+    "category": "api",
+    "key": "putUploadContent|410|upload_expired",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-putuploadcontent-413-request-too-large",
+    "category": "api",
+    "key": "putUploadContent|413|request_too_large",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-putuploadcontent-415-unsupported-media-type",
+    "category": "api",
+    "key": "putUploadContent|415|unsupported_media_type",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-putuploadcontent-422-upload-length-mismatch",
+    "category": "api",
+    "key": "putUploadContent|422|upload_length_mismatch",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-rejectapproval-200-success",
+    "category": "api",
+    "key": "rejectApproval|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-rejectapproval-401-unauthenticated",
+    "category": "api",
+    "key": "rejectApproval|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-rejectapproval-404-not-found",
+    "category": "api",
+    "key": "rejectApproval|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-rejectapproval-409-idempotency-key-conflict",
+    "category": "api",
+    "key": "rejectApproval|409|idempotency_key_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-rejectapproval-409-state-conflict",
+    "category": "api",
+    "key": "rejectApproval|409|state_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-rejectapproval-410-approval-expired",
+    "category": "api",
+    "key": "rejectApproval|410|approval_expired",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-rejectapproval-422-approval-consumed",
+    "category": "api",
+    "key": "rejectApproval|422|approval_consumed",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-rejectapproval-422-approval-stale",
+    "category": "api",
+    "key": "rejectApproval|422|approval_stale",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-reserveupload-201-success",
+    "category": "api",
+    "key": "reserveUpload|201|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-reserveupload-400-invalid-idempotency-key",
+    "category": "api",
+    "key": "reserveUpload|400|invalid_idempotency_key",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-reserveupload-400-invalid-request",
+    "category": "api",
+    "key": "reserveUpload|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-reserveupload-401-unauthenticated",
+    "category": "api",
+    "key": "reserveUpload|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-reserveupload-409-idempotency-key-conflict",
+    "category": "api",
+    "key": "reserveUpload|409|idempotency_key_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-reserveupload-413-request-too-large",
+    "category": "api",
+    "key": "reserveUpload|413|request_too_large",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-reserveupload-415-unsupported-media-type",
+    "category": "api",
+    "key": "reserveUpload|415|unsupported_media_type",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-retryjob-202-success",
+    "category": "api",
+    "key": "retryJob|202|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-retryjob-401-unauthenticated",
+    "category": "api",
+    "key": "retryJob|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-retryjob-404-not-found",
+    "category": "api",
+    "key": "retryJob|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-retryjob-409-idempotency-key-conflict",
+    "category": "api",
+    "key": "retryJob|409|idempotency_key_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-retryjob-409-state-conflict",
+    "category": "api",
+    "key": "retryJob|409|state_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-retryjob-422-capability-unavailable",
+    "category": "api",
+    "key": "retryJob|422|capability_unavailable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-searchprojectsource-200-success",
+    "category": "api",
+    "key": "searchProjectSource|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-searchprojectsource-400-invalid-request",
+    "category": "api",
+    "key": "searchProjectSource|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-searchprojectsource-401-unauthenticated",
+    "category": "api",
+    "key": "searchProjectSource|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-searchprojectsource-404-not-found",
+    "category": "api",
+    "key": "searchProjectSource|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-searchprojectsource-422-invalid-search-pattern",
+    "category": "api",
+    "key": "searchProjectSource|422|invalid_search_pattern",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-searchprojectsource-422-path-not-allowed",
+    "category": "api",
+    "key": "searchProjectSource|422|path_not_allowed",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-streamjobevents-200-success",
+    "category": "api",
+    "key": "streamJobEvents|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-streamjobevents-401-unauthenticated",
+    "category": "api",
+    "key": "streamJobEvents|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-streamjobevents-404-not-found",
+    "category": "api",
+    "key": "streamJobEvents|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-streamjobevents-503-service-unavailable",
+    "category": "api",
+    "key": "streamJobEvents|503|service_unavailable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "config-fixture-config-invalid-bad-limits-json",
+    "category": "config_fixture",
+    "key": "config/invalid/bad-limits.json",
+    "fixture": "contracts/fixtures/config/invalid/bad-limits.json",
+    "test": "bridge/internal/contracts/contracts_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "config-fixture-config-valid-defaults-json",
+    "category": "config_fixture",
+    "key": "config/valid/defaults.json",
+    "fixture": "contracts/fixtures/config/valid/defaults.json",
+    "test": "bridge/internal/contracts/contracts_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "config-limits-artifacts-max-total-bytes-per-job",
+    "category": "config",
+    "key": "limits.artifacts.max_total_bytes_per_job=52428800",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "config-limits-events-max-journal-bytes",
+    "category": "config",
+    "key": "limits.events.max_journal_bytes=20971520",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "config-limits-events-max-stderr-bytes",
+    "category": "config",
+    "key": "limits.events.max_stderr_bytes=5242880",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "config-limits-events-max-stdout-bytes",
+    "category": "config",
+    "key": "limits.events.max_stdout_bytes=5242880",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "config-limits-http-idle-timeout-seconds",
+    "category": "config",
+    "key": "limits.http.idle_timeout_seconds=30",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "config-limits-http-max-concurrent-requests",
+    "category": "config",
+    "key": "limits.http.max_concurrent_requests=64",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "config-limits-http-max-json-body-bytes",
+    "category": "config",
+    "key": "limits.http.max_json_body_bytes=1048576",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "config-limits-http-max-request-header-bytes",
+    "category": "config",
+    "key": "limits.http.max_request_header_bytes=32768",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "config-limits-http-read-timeout-seconds",
+    "category": "config",
+    "key": "limits.http.read_timeout_seconds=30",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "config-limits-http-sse-keepalive-seconds",
+    "category": "config",
+    "key": "limits.http.sse_keepalive_seconds=15",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "config-limits-http-write-timeout-seconds",
+    "category": "config",
+    "key": "limits.http.write_timeout_seconds=30",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "config-limits-jobs-max-attachments-per-job",
+    "category": "config",
+    "key": "limits.jobs.max_attachments_per_job=10",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "config-limits-jobs-max-concurrent-jobs",
+    "category": "config",
+    "key": "limits.jobs.max_concurrent_jobs=2",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "config-limits-source-max-search-matches",
+    "category": "config",
+    "key": "limits.source.max_search_matches=200",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "config-limits-source-max-text-file-bytes",
+    "category": "config",
+    "key": "limits.source.max_text_file_bytes=1048576",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "config-limits-uploads-max-single-upload-bytes",
+    "category": "config",
+    "key": "limits.uploads.max_single_upload_bytes=26214400",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "config-limits-uploads-unclaimed-retention-seconds",
+    "category": "config",
+    "key": "limits.uploads.unclaimed_retention_seconds=86400",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "config-pagination-default-page-size",
+    "category": "config",
+    "key": "pagination.default_page_size=50",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "config-pagination-max-page-size",
+    "category": "config",
+    "key": "pagination.max_page_size=100",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "config-validation-auth-minimum-token-bits",
+    "category": "config",
+    "key": "validation.auth.minimum_token_bits=256",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "config-validation-generated-ui-max-depth",
+    "category": "config",
+    "key": "validation.generated_ui.max_depth=8",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "config-validation-generated-ui-max-nodes",
+    "category": "config",
+    "key": "validation.generated_ui.max_nodes=100",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "config-validation-generated-ui-max-text-bytes-per-field",
+    "category": "config",
+    "key": "validation.generated_ui.max_text_bytes_per_field=8192",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "config-validation-generated-ui-max-total-json-bytes",
+    "category": "config",
+    "key": "validation.generated_ui.max_total_json_bytes=65536",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "config-validation-git-commit-message-max-bytes",
+    "category": "config",
+    "key": "validation.git.commit_message_max_bytes=4096",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "config-validation-git-commit-message-min-bytes",
+    "category": "config",
+    "key": "validation.git.commit_message_min_bytes=1",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "config-validation-project-forbidden-path-prefixes",
+    "category": "config",
+    "key": "validation.project.forbidden_path_prefixes=[\".env.\"]",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "config-validation-project-forbidden-path-segments",
+    "category": "config",
+    "key": "validation.project.forbidden_path_segments=[\".git\",\"..\",\".\",\"node_modules\",\"dist\",\"build\",\"vendor\",\"Pods\",\"DerivedData\",\".build\",\".gradle\",\".ssh\",\".aws\",\".env\",\".npmrc\",\".pypirc\",\".netrc\"]",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "config-validation-project-slug-pattern",
+    "category": "config",
+    "key": "validation.project.slug_pattern=\"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$\"",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "config-validation-source-allow-utf8-edits-only",
+    "category": "config",
+    "key": "validation.source.allow_utf8_edits_only=true",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "config-validation-source-require-original-sha256",
+    "category": "config",
+    "key": "validation.source.require_original_sha256=true",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "event-events-invalid-hidden-reasoning-json",
+    "category": "event",
+    "key": "events/invalid/hidden-reasoning.json",
+    "fixture": "contracts/fixtures/events/invalid/hidden-reasoning.json",
+    "test": "bridge/internal/contracts/contracts_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "event-events-invalid-private-encrypted-content-json",
+    "category": "event",
+    "key": "events/invalid/private-encrypted-content.json",
+    "fixture": "contracts/fixtures/events/invalid/private-encrypted-content.json",
+    "test": "bridge/internal/contracts/contracts_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "event-events-invalid-private-reasoning-json",
+    "category": "event",
+    "key": "events/invalid/private-reasoning.json",
+    "fixture": "contracts/fixtures/events/invalid/private-reasoning.json",
+    "test": "bridge/internal/contracts/contracts_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "event-events-invalid-private-thinking-json",
+    "category": "event",
+    "key": "events/invalid/private-thinking.json",
+    "fixture": "contracts/fixtures/events/invalid/private-thinking.json",
+    "test": "bridge/internal/contracts/contracts_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "event-events-invalid-unknown-type-json",
+    "category": "event",
+    "key": "events/invalid/unknown-type.json",
+    "fixture": "contracts/fixtures/events/invalid/unknown-type.json",
+    "test": "bridge/internal/contracts/contracts_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "event-events-valid-answer-delta-json",
+    "category": "event",
+    "key": "events/valid/answer_delta.json",
+    "fixture": "contracts/fixtures/events/valid/answer_delta.json",
+    "test": "bridge/internal/contracts/contracts_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "event-events-valid-answer-end-json",
+    "category": "event",
+    "key": "events/valid/answer_end.json",
+    "fixture": "contracts/fixtures/events/valid/answer_end.json",
+    "test": "bridge/internal/contracts/contracts_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "event-events-valid-answer-start-json",
+    "category": "event",
+    "key": "events/valid/answer_start.json",
+    "fixture": "contracts/fixtures/events/valid/answer_start.json",
+    "test": "bridge/internal/contracts/contracts_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "event-events-valid-approval-requested-json",
+    "category": "event",
+    "key": "events/valid/approval_requested.json",
+    "fixture": "contracts/fixtures/events/valid/approval_requested.json",
+    "test": "bridge/internal/contracts/contracts_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "event-events-valid-approval-resolved-json",
+    "category": "event",
+    "key": "events/valid/approval_resolved.json",
+    "fixture": "contracts/fixtures/events/valid/approval_resolved.json",
+    "test": "bridge/internal/contracts/contracts_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "event-events-valid-artifact-created-json",
+    "category": "event",
+    "key": "events/valid/artifact_created.json",
+    "fixture": "contracts/fixtures/events/valid/artifact_created.json",
+    "test": "bridge/internal/contracts/contracts_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "event-events-valid-job-snapshot-json",
+    "category": "event",
+    "key": "events/valid/job_snapshot.json",
+    "fixture": "contracts/fixtures/events/valid/job_snapshot.json",
+    "test": "bridge/internal/contracts/contracts_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "event-events-valid-job-state-json",
+    "category": "event",
+    "key": "events/valid/job_state.json",
+    "fixture": "contracts/fixtures/events/valid/job_state.json",
+    "test": "bridge/internal/contracts/contracts_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "event-events-valid-reasoning-summary-delta-json",
+    "category": "event",
+    "key": "events/valid/reasoning_summary_delta.json",
+    "fixture": "contracts/fixtures/events/valid/reasoning_summary_delta.json",
+    "test": "bridge/internal/contracts/contracts_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "event-events-valid-reasoning-summary-end-json",
+    "category": "event",
+    "key": "events/valid/reasoning_summary_end.json",
+    "fixture": "contracts/fixtures/events/valid/reasoning_summary_end.json",
+    "test": "bridge/internal/contracts/contracts_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "event-events-valid-reasoning-summary-start-json",
+    "category": "event",
+    "key": "events/valid/reasoning_summary_start.json",
+    "fixture": "contracts/fixtures/events/valid/reasoning_summary_start.json",
+    "test": "bridge/internal/contracts/contracts_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "event-events-valid-tool-end-json",
+    "category": "event",
+    "key": "events/valid/tool_end.json",
+    "fixture": "contracts/fixtures/events/valid/tool_end.json",
+    "test": "bridge/internal/contracts/contracts_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "event-events-valid-tool-start-json",
+    "category": "event",
+    "key": "events/valid/tool_start.json",
+    "fixture": "contracts/fixtures/events/valid/tool_start.json",
+    "test": "bridge/internal/contracts/contracts_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "event-events-valid-tool-update-json",
+    "category": "event",
+    "key": "events/valid/tool_update.json",
+    "fixture": "contracts/fixtures/events/valid/tool_update.json",
+    "test": "bridge/internal/contracts/contracts_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "event-events-valid-ui-block-created-json",
+    "category": "event",
+    "key": "events/valid/ui_block_created.json",
+    "fixture": "contracts/fixtures/events/valid/ui_block_created.json",
+    "test": "bridge/internal/contracts/contracts_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "idem-approveapproval-first-execution",
+    "category": "idempotency",
+    "key": "approveApproval|first_execution|200|success|replayed=false",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-approveapproval-same-key-different-payload-conflict",
+    "category": "idempotency",
+    "key": "approveApproval|same_key_different_payload_conflict|409|idempotency_key_conflict|replayed=false",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-approveapproval-same-key-same-payload-replay",
+    "category": "idempotency",
+    "key": "approveApproval|same_key_same_payload_replay|200|success|replayed=true",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-canceljob-first-execution",
+    "category": "idempotency",
+    "key": "cancelJob|first_execution|202|success|replayed=false",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-canceljob-same-key-different-payload-conflict",
+    "category": "idempotency",
+    "key": "cancelJob|same_key_different_payload_conflict|409|idempotency_key_conflict|replayed=false",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-canceljob-same-key-same-payload-replay",
+    "category": "idempotency",
+    "key": "cancelJob|same_key_same_payload_replay|202|success|replayed=true",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-createapprovalrequest-first-execution",
+    "category": "idempotency",
+    "key": "createApprovalRequest|first_execution|201|success|replayed=false",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-createapprovalrequest-same-key-different-payload-conflict",
+    "category": "idempotency",
+    "key": "createApprovalRequest|same_key_different_payload_conflict|409|idempotency_key_conflict|replayed=false",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-createapprovalrequest-same-key-same-payload-replay",
+    "category": "idempotency",
+    "key": "createApprovalRequest|same_key_same_payload_replay|201|success|replayed=true",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-createconversation-first-execution",
+    "category": "idempotency",
+    "key": "createConversation|first_execution|201|success|replayed=false",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-createconversation-same-key-different-payload-conflict",
+    "category": "idempotency",
+    "key": "createConversation|same_key_different_payload_conflict|409|idempotency_key_conflict|replayed=false",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-createconversation-same-key-same-payload-replay",
+    "category": "idempotency",
+    "key": "createConversation|same_key_same_payload_replay|201|success|replayed=true",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-createconversationfork-first-execution",
+    "category": "idempotency",
+    "key": "createConversationFork|first_execution|201|success|replayed=false",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-createconversationfork-same-key-different-payload-conflict",
+    "category": "idempotency",
+    "key": "createConversationFork|same_key_different_payload_conflict|409|idempotency_key_conflict|replayed=false",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-createconversationfork-same-key-same-payload-replay",
+    "category": "idempotency",
+    "key": "createConversationFork|same_key_same_payload_replay|201|success|replayed=true",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-createconversationjob-first-execution",
+    "category": "idempotency",
+    "key": "createConversationJob|first_execution|202|success|replayed=false",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-createconversationjob-same-key-different-payload-conflict",
+    "category": "idempotency",
+    "key": "createConversationJob|same_key_different_payload_conflict|409|idempotency_key_conflict|replayed=false",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-createconversationjob-same-key-same-payload-replay",
+    "category": "idempotency",
+    "key": "createConversationJob|same_key_same_payload_replay|202|success|replayed=true",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-createconversationpromotion-first-execution",
+    "category": "idempotency",
+    "key": "createConversationPromotion|first_execution|201|success|replayed=false",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-createconversationpromotion-same-key-different-payload-conflict",
+    "category": "idempotency",
+    "key": "createConversationPromotion|same_key_different_payload_conflict|409|idempotency_key_conflict|replayed=false",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-createconversationpromotion-same-key-same-payload-replay",
+    "category": "idempotency",
+    "key": "createConversationPromotion|same_key_same_payload_replay|201|success|replayed=true",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-executeapproval-first-execution",
+    "category": "idempotency",
+    "key": "executeApproval|first_execution|200|success|replayed=false",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-executeapproval-same-key-different-payload-conflict",
+    "category": "idempotency",
+    "key": "executeApproval|same_key_different_payload_conflict|409|idempotency_key_conflict|replayed=false",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-executeapproval-same-key-same-payload-replay",
+    "category": "idempotency",
+    "key": "executeApproval|same_key_same_payload_replay|200|success|replayed=true",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-patchprojectsourcefile-first-execution",
+    "category": "idempotency",
+    "key": "patchProjectSourceFile|first_execution|200|success|replayed=false",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-patchprojectsourcefile-same-key-different-payload-conflict",
+    "category": "idempotency",
+    "key": "patchProjectSourceFile|same_key_different_payload_conflict|409|idempotency_key_conflict|replayed=false",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-patchprojectsourcefile-same-key-same-payload-replay",
+    "category": "idempotency",
+    "key": "patchProjectSourceFile|same_key_same_payload_replay|200|success|replayed=true",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-rejectapproval-first-execution",
+    "category": "idempotency",
+    "key": "rejectApproval|first_execution|200|success|replayed=false",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-rejectapproval-same-key-different-payload-conflict",
+    "category": "idempotency",
+    "key": "rejectApproval|same_key_different_payload_conflict|409|idempotency_key_conflict|replayed=false",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-rejectapproval-same-key-same-payload-replay",
+    "category": "idempotency",
+    "key": "rejectApproval|same_key_same_payload_replay|200|success|replayed=true",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-reserveupload-first-execution",
+    "category": "idempotency",
+    "key": "reserveUpload|first_execution|201|success|replayed=false",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-reserveupload-same-key-different-payload-conflict",
+    "category": "idempotency",
+    "key": "reserveUpload|same_key_different_payload_conflict|409|idempotency_key_conflict|replayed=false",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-reserveupload-same-key-same-payload-replay",
+    "category": "idempotency",
+    "key": "reserveUpload|same_key_same_payload_replay|201|success|replayed=true",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-retryjob-first-execution",
+    "category": "idempotency",
+    "key": "retryJob|first_execution|202|success|replayed=false",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-retryjob-same-key-different-payload-conflict",
+    "category": "idempotency",
+    "key": "retryJob|same_key_different_payload_conflict|409|idempotency_key_conflict|replayed=false",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "idem-retryjob-same-key-same-payload-replay",
+    "category": "idempotency",
+    "key": "retryJob|same_key_same_payload_replay|202|success|replayed=true",
+    "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "state-approval-transition-rows-activation-epoch-change-invalidates-approved-approval",
+    "category": "state",
+    "key": "approval|transition_rows|activation_epoch_change_invalidates_approved_approval",
+    "fixture": "contracts/fixtures/state-machines/v1/approval.json",
+    "test": "bridge/internal/approvals/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-approval-transition-rows-approve-does-not-execute",
+    "category": "state",
+    "key": "approval|transition_rows|approve_does_not_execute",
+    "fixture": "contracts/fixtures/state-machines/v1/approval.json",
+    "test": "bridge/internal/approvals/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-approval-transition-rows-approve-is-idempotent-after-approval",
+    "category": "state",
+    "key": "approval|transition_rows|approve_is_idempotent_after_approval",
+    "fixture": "contracts/fixtures/state-machines/v1/approval.json",
+    "test": "bridge/internal/approvals/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-approval-transition-rows-approved-approval-can-expire",
+    "category": "state",
+    "key": "approval|transition_rows|approved_approval_can_expire",
+    "fixture": "contracts/fixtures/state-machines/v1/approval.json",
+    "test": "bridge/internal/approvals/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-approval-transition-rows-approved-decision-is-immutable-except-execute-expire-or-invalidate",
+    "category": "state",
+    "key": "approval|transition_rows|approved_decision_is_immutable_except_execute_expire_or_invalidate",
+    "fixture": "contracts/fixtures/state-machines/v1/approval.json",
+    "test": "bridge/internal/approvals/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-approval-transition-rows-approved-request-can-execute",
+    "category": "state",
+    "key": "approval|transition_rows|approved_request_can_execute",
+    "fixture": "contracts/fixtures/state-machines/v1/approval.json",
+    "test": "bridge/internal/approvals/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-approval-transition-rows-credential-generation-change-invalidates-requested-approval",
+    "category": "state",
+    "key": "approval|transition_rows|credential_generation_change_invalidates_requested_approval",
+    "fixture": "contracts/fixtures/state-machines/v1/approval.json",
+    "test": "bridge/internal/approvals/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-approval-transition-rows-execute-is-idempotent-after-consumption",
+    "category": "state",
+    "key": "approval|transition_rows|execute_is_idempotent_after_consumption",
+    "fixture": "contracts/fixtures/state-machines/v1/approval.json",
+    "test": "bridge/internal/approvals/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-approval-transition-rows-expired-approval-stays-terminal",
+    "category": "state",
+    "key": "approval|transition_rows|expired_approval_stays_terminal",
+    "fixture": "contracts/fixtures/state-machines/v1/approval.json",
+    "test": "bridge/internal/approvals/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-approval-transition-rows-invalidated-approval-stays-terminal",
+    "category": "state",
+    "key": "approval|transition_rows|invalidated_approval_stays_terminal",
+    "fixture": "contracts/fixtures/state-machines/v1/approval.json",
+    "test": "bridge/internal/approvals/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-approval-transition-rows-reject-is-idempotent-after-rejection",
+    "category": "state",
+    "key": "approval|transition_rows|reject_is_idempotent_after_rejection",
+    "fixture": "contracts/fixtures/state-machines/v1/approval.json",
+    "test": "bridge/internal/approvals/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-approval-transition-rows-request-can-be-approved",
+    "category": "state",
+    "key": "approval|transition_rows|request_can_be_approved",
+    "fixture": "contracts/fixtures/state-machines/v1/approval.json",
+    "test": "bridge/internal/approvals/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-approval-transition-rows-request-can-be-rejected",
+    "category": "state",
+    "key": "approval|transition_rows|request_can_be_rejected",
+    "fixture": "contracts/fixtures/state-machines/v1/approval.json",
+    "test": "bridge/internal/approvals/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-approval-transition-rows-requested-approval-can-expire",
+    "category": "state",
+    "key": "approval|transition_rows|requested_approval_can_expire",
+    "fixture": "contracts/fixtures/state-machines/v1/approval.json",
+    "test": "bridge/internal/approvals/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-conversation-change-rows-first-submission-locks-backend-project-and-profile",
+    "category": "state",
+    "key": "conversation|change_rows|first_submission_locks_backend_project_and_profile",
+    "fixture": "contracts/fixtures/state-machines/v1/conversation.json",
+    "test": "bridge/internal/conversations/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-conversation-change-rows-locked-backend-change-requires-fork",
+    "category": "state",
+    "key": "conversation|change_rows|locked_backend_change_requires_fork",
+    "fixture": "contracts/fixtures/state-machines/v1/conversation.json",
+    "test": "bridge/internal/conversations/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-conversation-change-rows-locked-model-change-requires-safe-switch-capability",
+    "category": "state",
+    "key": "conversation|change_rows|locked_model_change_requires_safe_switch_capability",
+    "fixture": "contracts/fixtures/state-machines/v1/conversation.json",
+    "test": "bridge/internal/conversations/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-conversation-change-rows-locked-model-change-without-capability-requires-fork",
+    "category": "state",
+    "key": "conversation|change_rows|locked_model_change_without_capability_requires_fork",
+    "fixture": "contracts/fixtures/state-machines/v1/conversation.json",
+    "test": "bridge/internal/conversations/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-conversation-change-rows-locked-profile-change-requires-fork",
+    "category": "state",
+    "key": "conversation|change_rows|locked_profile_change_requires_fork",
+    "fixture": "contracts/fixtures/state-machines/v1/conversation.json",
+    "test": "bridge/internal/conversations/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-conversation-change-rows-locked-project-change-requires-fork",
+    "category": "state",
+    "key": "conversation|change_rows|locked_project_change_requires_fork",
+    "fixture": "contracts/fixtures/state-machines/v1/conversation.json",
+    "test": "bridge/internal/conversations/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-conversation-change-rows-locked-reasoning-change-requires-safe-switch-capability",
+    "category": "state",
+    "key": "conversation|change_rows|locked_reasoning_change_requires_safe_switch_capability",
+    "fixture": "contracts/fixtures/state-machines/v1/conversation.json",
+    "test": "bridge/internal/conversations/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-conversation-change-rows-locked-reasoning-change-without-capability-requires-fork",
+    "category": "state",
+    "key": "conversation|change_rows|locked_reasoning_change_without_capability_requires_fork",
+    "fixture": "contracts/fixtures/state-machines/v1/conversation.json",
+    "test": "bridge/internal/conversations/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-conversation-change-rows-settings-are-mutable-before-first-submission",
+    "category": "state",
+    "key": "conversation|change_rows|settings_are_mutable_before_first_submission",
+    "fixture": "contracts/fixtures/state-machines/v1/conversation.json",
+    "test": "bridge/internal/conversations/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-conversation-fork-rows-fork-creates-linked-configurable-child",
+    "category": "state",
+    "key": "conversation|fork_rows|fork_creates_linked_configurable_child",
+    "fixture": "contracts/fixtures/state-machines/v1/conversation.json",
+    "test": "bridge/internal/conversations/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-conversation-fork-rows-fork-is-not-required-before-first-submission",
+    "category": "state",
+    "key": "conversation|fork_rows|fork_is_not_required_before_first_submission",
+    "fixture": "contracts/fixtures/state-machines/v1/conversation.json",
+    "test": "bridge/internal/conversations/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-conversation-promotion-rows-pi-chat-can-promote-to-work",
+    "category": "state",
+    "key": "conversation|promotion_rows|pi_chat_can_promote_to_work",
+    "fixture": "contracts/fixtures/state-machines/v1/conversation.json",
+    "test": "bridge/internal/conversations/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-conversation-promotion-rows-pi-explore-can-promote-to-work",
+    "category": "state",
+    "key": "conversation|promotion_rows|pi_explore_can_promote_to_work",
+    "fixture": "contracts/fixtures/state-machines/v1/conversation.json",
+    "test": "bridge/internal/conversations/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-conversation-promotion-rows-promotion-requires-chat-or-explore-source",
+    "category": "state",
+    "key": "conversation|promotion_rows|promotion_requires_chat_or_explore_source",
+    "fixture": "contracts/fixtures/state-machines/v1/conversation.json",
+    "test": "bridge/internal/conversations/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-conversation-promotion-rows-promotion-requires-locked-source",
+    "category": "state",
+    "key": "conversation|promotion_rows|promotion_requires_locked_source",
+    "fixture": "contracts/fixtures/state-machines/v1/conversation.json",
+    "test": "bridge/internal/conversations/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-conversation-promotion-rows-promotion-requires-pi-source",
+    "category": "state",
+    "key": "conversation|promotion_rows|promotion_requires_pi_source",
+    "fixture": "contracts/fixtures/state-machines/v1/conversation.json",
+    "test": "bridge/internal/conversations/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-conversation-promotion-rows-promotion-target-must-be-execute",
+    "category": "state",
+    "key": "conversation|promotion_rows|promotion_target_must_be_execute",
+    "fixture": "contracts/fixtures/state-machines/v1/conversation.json",
+    "test": "bridge/internal/conversations/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-job-retry-link-rows-retry-link-cannot-self-reference",
+    "category": "state",
+    "key": "job|retry_link_rows|retry_link_cannot_self_reference",
+    "fixture": "contracts/fixtures/state-machines/v1/job.json",
+    "test": "bridge/internal/jobs/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-job-retry-link-rows-retry-link-from-failed-job",
+    "category": "state",
+    "key": "job|retry_link_rows|retry_link_from_failed_job",
+    "fixture": "contracts/fixtures/state-machines/v1/job.json",
+    "test": "bridge/internal/jobs/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-job-retry-link-rows-retry-link-from-recovered-job",
+    "category": "state",
+    "key": "job|retry_link_rows|retry_link_from_recovered_job",
+    "fixture": "contracts/fixtures/state-machines/v1/job.json",
+    "test": "bridge/internal/jobs/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-job-retry-link-rows-retry-source-must-be-terminal",
+    "category": "state",
+    "key": "job|retry_link_rows|retry_source_must_be_terminal",
+    "fixture": "contracts/fixtures/state-machines/v1/job.json",
+    "test": "bridge/internal/jobs/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-job-retry-link-rows-retry-target-must-start-queued",
+    "category": "state",
+    "key": "job|retry_link_rows|retry_target_must_start_queued",
+    "fixture": "contracts/fixtures/state-machines/v1/job.json",
+    "test": "bridge/internal/jobs/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-job-transition-rows-cancel-request-from-queue",
+    "category": "state",
+    "key": "job|transition_rows|cancel_request_from_queue",
+    "fixture": "contracts/fixtures/state-machines/v1/job.json",
+    "test": "bridge/internal/jobs/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-job-transition-rows-cancel-request-from-working",
+    "category": "state",
+    "key": "job|transition_rows|cancel_request_from_working",
+    "fixture": "contracts/fixtures/state-machines/v1/job.json",
+    "test": "bridge/internal/jobs/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-job-transition-rows-cancel-request-is-idempotent-while-cancelling",
+    "category": "state",
+    "key": "job|transition_rows|cancel_request_is_idempotent_while_cancelling",
+    "fixture": "contracts/fixtures/state-machines/v1/job.json",
+    "test": "bridge/internal/jobs/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-job-transition-rows-cancel-request-on-terminal-job-returns-snapshot",
+    "category": "state",
+    "key": "job|transition_rows|cancel_request_on_terminal_job_returns_snapshot",
+    "fixture": "contracts/fixtures/state-machines/v1/job.json",
+    "test": "bridge/internal/jobs/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-job-transition-rows-cannot-complete-before-start",
+    "category": "state",
+    "key": "job|transition_rows|cannot_complete_before_start",
+    "fixture": "contracts/fixtures/state-machines/v1/job.json",
+    "test": "bridge/internal/jobs/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-job-transition-rows-cannot-finalize-cancel-after-completion",
+    "category": "state",
+    "key": "job|transition_rows|cannot_finalize_cancel_after_completion",
+    "fixture": "contracts/fixtures/state-machines/v1/job.json",
+    "test": "bridge/internal/jobs/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-job-transition-rows-cannot-start-terminal-job",
+    "category": "state",
+    "key": "job|transition_rows|cannot_start_terminal_job",
+    "fixture": "contracts/fixtures/state-machines/v1/job.json",
+    "test": "bridge/internal/jobs/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-job-transition-rows-complete-from-working",
+    "category": "state",
+    "key": "job|transition_rows|complete_from_working",
+    "fixture": "contracts/fixtures/state-machines/v1/job.json",
+    "test": "bridge/internal/jobs/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-job-transition-rows-fail-from-working",
+    "category": "state",
+    "key": "job|transition_rows|fail_from_working",
+    "fixture": "contracts/fixtures/state-machines/v1/job.json",
+    "test": "bridge/internal/jobs/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-job-transition-rows-finalize-cancel-from-cancelling",
+    "category": "state",
+    "key": "job|transition_rows|finalize_cancel_from_cancelling",
+    "fixture": "contracts/fixtures/state-machines/v1/job.json",
+    "test": "bridge/internal/jobs/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-job-transition-rows-reconcile-cancelling-job-to-recovered",
+    "category": "state",
+    "key": "job|transition_rows|reconcile_cancelling_job_to_recovered",
+    "fixture": "contracts/fixtures/state-machines/v1/job.json",
+    "test": "bridge/internal/jobs/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-job-transition-rows-reconcile-working-job-to-recovered",
+    "category": "state",
+    "key": "job|transition_rows|reconcile_working_job_to_recovered",
+    "fixture": "contracts/fixtures/state-machines/v1/job.json",
+    "test": "bridge/internal/jobs/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-job-transition-rows-start-from-queue",
+    "category": "state",
+    "key": "job|transition_rows|start_from_queue",
+    "fixture": "contracts/fixtures/state-machines/v1/job.json",
+    "test": "bridge/internal/jobs/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-upload-claim-rows-claimable-upload-can-be-claimed",
+    "category": "state",
+    "key": "upload|claim_rows|claimable_upload_can_be_claimed",
+    "fixture": "contracts/fixtures/state-machines/v1/upload.json",
+    "test": "bridge/internal/uploads/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-upload-claim-rows-completed-claim-is-immutable",
+    "category": "state",
+    "key": "upload|claim_rows|completed_claim_is_immutable",
+    "fixture": "contracts/fixtures/state-machines/v1/upload.json",
+    "test": "bridge/internal/uploads/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-upload-claim-rows-completed-submission-consumes-claim",
+    "category": "state",
+    "key": "upload|claim_rows|completed_submission_consumes_claim",
+    "fixture": "contracts/fixtures/state-machines/v1/upload.json",
+    "test": "bridge/internal/uploads/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-upload-claim-rows-consume-claim-is-idempotent-after-success",
+    "category": "state",
+    "key": "upload|claim_rows|consume_claim_is_idempotent_after_success",
+    "fixture": "contracts/fixtures/state-machines/v1/upload.json",
+    "test": "bridge/internal/uploads/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-upload-claim-rows-different-job-cannot-steal-claim",
+    "category": "state",
+    "key": "upload|claim_rows|different_job_cannot_steal_claim",
+    "fixture": "contracts/fixtures/state-machines/v1/upload.json",
+    "test": "bridge/internal/uploads/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-upload-claim-rows-expired-upload-cannot-be-claimed",
+    "category": "state",
+    "key": "upload|claim_rows|expired_upload_cannot_be_claimed",
+    "fixture": "contracts/fixtures/state-machines/v1/upload.json",
+    "test": "bridge/internal/uploads/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-upload-claim-rows-failed-submission-releases-claim-retry-safely",
+    "category": "state",
+    "key": "upload|claim_rows|failed_submission_releases_claim_retry_safely",
+    "fixture": "contracts/fixtures/state-machines/v1/upload.json",
+    "test": "bridge/internal/uploads/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-upload-claim-rows-same-job-claim-is-idempotent",
+    "category": "state",
+    "key": "upload|claim_rows|same_job_claim_is_idempotent",
+    "fixture": "contracts/fixtures/state-machines/v1/upload.json",
+    "test": "bridge/internal/uploads/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-upload-reservation-rows-active-put-cannot-expire-under-sweeper",
+    "category": "state",
+    "key": "upload|reservation_rows|active_put_cannot_expire_under_sweeper",
+    "fixture": "contracts/fixtures/state-machines/v1/upload.json",
+    "test": "bridge/internal/uploads/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-upload-reservation-rows-begin-put-from-reserved",
+    "category": "state",
+    "key": "upload|reservation_rows|begin_put_from_reserved",
+    "fixture": "contracts/fixtures/state-machines/v1/upload.json",
+    "test": "bridge/internal/uploads/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-upload-reservation-rows-cannot-publish-without-active-put",
+    "category": "state",
+    "key": "upload|reservation_rows|cannot_publish_without_active_put",
+    "fixture": "contracts/fixtures/state-machines/v1/upload.json",
+    "test": "bridge/internal/uploads/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-upload-reservation-rows-claimable-upload-can-expire",
+    "category": "state",
+    "key": "upload|reservation_rows|claimable_upload_can_expire",
+    "fixture": "contracts/fixtures/state-machines/v1/upload.json",
+    "test": "bridge/internal/uploads/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-upload-reservation-rows-claimed-upload-cannot-expire",
+    "category": "state",
+    "key": "upload|reservation_rows|claimed_upload_cannot_expire",
+    "fixture": "contracts/fixtures/state-machines/v1/upload.json",
+    "test": "bridge/internal/uploads/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-upload-reservation-rows-duplicate-put-is-rejected",
+    "category": "state",
+    "key": "upload|reservation_rows|duplicate_put_is_rejected",
+    "fixture": "contracts/fixtures/state-machines/v1/upload.json",
+    "test": "bridge/internal/uploads/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-upload-reservation-rows-expired-upload-can-be-swept",
+    "category": "state",
+    "key": "upload|reservation_rows|expired_upload_can_be_swept",
+    "fixture": "contracts/fixtures/state-machines/v1/upload.json",
+    "test": "bridge/internal/uploads/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-upload-reservation-rows-long-write-fails-reservation",
+    "category": "state",
+    "key": "upload|reservation_rows|long_write_fails_reservation",
+    "fixture": "contracts/fixtures/state-machines/v1/upload.json",
+    "test": "bridge/internal/uploads/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-upload-reservation-rows-publish-success-after-exact-write",
+    "category": "state",
+    "key": "upload|reservation_rows|publish_success_after_exact_write",
+    "fixture": "contracts/fixtures/state-machines/v1/upload.json",
+    "test": "bridge/internal/uploads/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-upload-reservation-rows-reserved-upload-can-expire",
+    "category": "state",
+    "key": "upload|reservation_rows|reserved_upload_can_expire",
+    "fixture": "contracts/fixtures/state-machines/v1/upload.json",
+    "test": "bridge/internal/uploads/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "state-upload-reservation-rows-short-write-fails-reservation",
+    "category": "state",
+    "key": "upload|reservation_rows|short_write_fails_reservation",
+    "fixture": "contracts/fixtures/state-machines/v1/upload.json",
+    "test": "bridge/internal/uploads/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StateMachineFixtureTests.swift"
+  },
+  {
+    "id": "store-stores-v1-approvals-valid-json",
+    "category": "store",
+    "key": "stores/v1/approvals.valid.json",
+    "fixture": "contracts/fixtures/stores/v1/approvals.valid.json",
+    "test": "bridge/internal/store/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "store-stores-v1-automations-refuse-invalid-mode-json",
+    "category": "store",
+    "key": "stores/v1/automations.refuse-invalid-mode.json",
+    "fixture": "contracts/fixtures/stores/v1/automations.refuse-invalid-mode.json",
+    "test": "bridge/internal/store/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "store-stores-v1-automations-valid-json",
+    "category": "store",
+    "key": "stores/v1/automations.valid.json",
+    "fixture": "contracts/fixtures/stores/v1/automations.valid.json",
+    "test": "bridge/internal/store/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "store-stores-v1-backends-valid-json",
+    "category": "store",
+    "key": "stores/v1/backends.valid.json",
+    "fixture": "contracts/fixtures/stores/v1/backends.valid.json",
+    "test": "bridge/internal/store/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "store-stores-v1-compatibility-cases-json",
+    "category": "store",
+    "key": "stores/v1/compatibility-cases.json",
+    "fixture": "contracts/fixtures/stores/v1/compatibility-cases.json",
+    "test": "bridge/internal/store/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "store-stores-v1-conversations-refuse-lock-selection-mismatch-json",
+    "category": "store",
+    "key": "stores/v1/conversations.refuse-lock-selection-mismatch.json",
+    "fixture": "contracts/fixtures/stores/v1/conversations.refuse-lock-selection-mismatch.json",
+    "test": "bridge/internal/store/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "store-stores-v1-conversations-refuse-unknown-lock-state-json",
+    "category": "store",
+    "key": "stores/v1/conversations.refuse-unknown-lock-state.json",
+    "fixture": "contracts/fixtures/stores/v1/conversations.refuse-unknown-lock-state.json",
+    "test": "bridge/internal/store/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "store-stores-v1-conversations-valid-json",
+    "category": "store",
+    "key": "stores/v1/conversations.valid.json",
+    "fixture": "contracts/fixtures/stores/v1/conversations.valid.json",
+    "test": "bridge/internal/store/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "store-stores-v1-projects-refuse-noncanonical-root-json",
+    "category": "store",
+    "key": "stores/v1/projects.refuse-noncanonical-root.json",
+    "fixture": "contracts/fixtures/stores/v1/projects.refuse-noncanonical-root.json",
+    "test": "bridge/internal/store/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "store-stores-v1-projects-refuse-relative-root-json",
+    "category": "store",
+    "key": "stores/v1/projects.refuse-relative-root.json",
+    "fixture": "contracts/fixtures/stores/v1/projects.refuse-relative-root.json",
+    "test": "bridge/internal/store/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "store-stores-v1-projects-valid-json",
+    "category": "store",
+    "key": "stores/v1/projects.valid.json",
+    "fixture": "contracts/fixtures/stores/v1/projects.valid.json",
+    "test": "bridge/internal/store/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "store-stores-v1-run-presets-valid-json",
+    "category": "store",
+    "key": "stores/v1/run-presets.valid.json",
+    "fixture": "contracts/fixtures/stores/v1/run-presets.valid.json",
+    "test": "bridge/internal/store/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "store-stores-v1-tasks-refuse-invalid-state-json",
+    "category": "store",
+    "key": "stores/v1/tasks.refuse-invalid-state.json",
+    "fixture": "contracts/fixtures/stores/v1/tasks.refuse-invalid-state.json",
+    "test": "bridge/internal/store/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "store-stores-v1-tasks-valid-json",
+    "category": "store",
+    "key": "stores/v1/tasks.valid.json",
+    "fixture": "contracts/fixtures/stores/v1/tasks.valid.json",
+    "test": "bridge/internal/store/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "store-stores-v1-version-refuse-unsupported-schema-json",
+    "category": "store",
+    "key": "stores/v1/version.refuse-unsupported-schema.json",
+    "fixture": "contracts/fixtures/stores/v1/version.refuse-unsupported-schema.json",
+    "test": "bridge/internal/store/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "store-stores-v1-version-valid-json",
+    "category": "store",
+    "key": "stores/v1/version.valid.json",
+    "fixture": "contracts/fixtures/stores/v1/version.valid.json",
+    "test": "bridge/internal/store/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "store-stores-v1-work-refuse-invalid-fallback-policy-json",
+    "category": "store",
+    "key": "stores/v1/work.refuse-invalid-fallback-policy.json",
+    "fixture": "contracts/fixtures/stores/v1/work.refuse-invalid-fallback-policy.json",
+    "test": "bridge/internal/store/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "store-stores-v1-work-refuse-ownerless-claim-json",
+    "category": "store",
+    "key": "stores/v1/work.refuse-ownerless-claim.json",
+    "fixture": "contracts/fixtures/stores/v1/work.refuse-ownerless-claim.json",
+    "test": "bridge/internal/store/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "store-stores-v1-work-valid-json",
+    "category": "store",
+    "key": "stores/v1/work.valid.json",
+    "fixture": "contracts/fixtures/stores/v1/work.valid.json",
+    "test": "bridge/internal/store/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "threat-approval-separate-execute",
+    "category": "threat",
+    "key": "approval.separate_approve_and_execute",
+    "fixture": "contracts/fixtures/state-machines/v1/approval.json",
+    "test": "bridge/internal/approvals/types_test.go"
+  },
+  {
+    "id": "threat-auth-bearer-required",
+    "category": "threat",
+    "key": "auth.bearer_required_on_api",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go"
+  },
+  {
+    "id": "threat-filesystem-blocked-sensitive-paths",
+    "category": "threat",
+    "key": "filesystem.block_dotgit_credentials_and_build_dirs",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/contracts/matrix_test.go"
+  },
+  {
+    "id": "threat-filesystem-no-symlink-escape",
+    "category": "threat",
+    "key": "filesystem.no_symlink_escape",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/contracts/matrix_test.go"
+  },
+  {
+    "id": "threat-filesystem-registered-roots",
+    "category": "threat",
+    "key": "filesystem.registered_project_roots_only",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go"
+  },
+  {
+    "id": "threat-git-sanitized-runner",
+    "category": "threat",
+    "key": "git.no_shell_alias_hooks_or_helpers",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go"
+  },
+  {
+    "id": "threat-network-loopback-only",
+    "category": "threat",
+    "key": "network.loopback_only_bind",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/contracts/matrix_test.go"
+  },
+  {
+    "id": "threat-network-tailnet-boundary",
+    "category": "threat",
+    "key": "network.tailnet_https_proxy_boundary",
+    "fixture": "docs/decisions/0001-deployment-baseline.md",
+    "test": "bridge/internal/contracts/matrix_test.go"
+  },
+  {
+    "id": "threat-reasoning-hidden-forbidden",
+    "category": "threat",
+    "key": "reasoning.hidden_chain_of_thought_forbidden",
+    "fixture": "contracts/events.schema.json",
+    "test": "bridge/internal/contracts/contracts_test.go"
+  },
+  {
+    "id": "threat-ui-inert-only",
+    "category": "threat",
+    "key": "generated_ui.inert_action_requests_only",
+    "fixture": "contracts/ui-blocks.schema.json",
+    "test": "bridge/internal/contracts/contracts_test.go"
+  },
+  {
+    "id": "threat-uploads-exact-private-bounded",
+    "category": "threat",
+    "key": "uploads.exact_length_private_and_single_claim",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go"
+  },
+  {
+    "id": "ui-ui-blocks-invalid-credential-path-action-request-json",
+    "category": "ui",
+    "key": "ui-blocks/invalid/credential-path-action-request.json",
+    "fixture": "contracts/fixtures/ui-blocks/invalid/credential-path-action-request.json",
+    "test": "bridge/internal/contracts/contracts_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "ui-ui-blocks-invalid-depth-nine-json",
+    "category": "ui",
+    "key": "ui-blocks/invalid/depth-nine.json",
+    "fixture": "contracts/fixtures/ui-blocks/invalid/depth-nine.json",
+    "test": "bridge/internal/contracts/contracts_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "ui-ui-blocks-invalid-oversized-action-request-json",
+    "category": "ui",
+    "key": "ui-blocks/invalid/oversized-action-request.json",
+    "fixture": "contracts/fixtures/ui-blocks/invalid/oversized-action-request.json",
+    "test": "bridge/internal/contracts/contracts_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "ui-ui-blocks-invalid-url-media-json",
+    "category": "ui",
+    "key": "ui-blocks/invalid/url-media.json",
+    "fixture": "contracts/fixtures/ui-blocks/invalid/url-media.json",
+    "test": "bridge/internal/contracts/contracts_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
+    "id": "ui-ui-blocks-valid-complete-tree-json",
+    "category": "ui",
+    "key": "ui-blocks/valid/complete-tree.json",
+    "fixture": "contracts/fixtures/ui-blocks/valid/complete-tree.json",
+    "test": "bridge/internal/contracts/contracts_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  }
+]
+```

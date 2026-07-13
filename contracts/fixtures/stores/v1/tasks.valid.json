@@ -1,0 +1,26 @@
+{
+  "schema_version": "derby.tasks.v1",
+  "deployment_id": "dep_20260712aa01bbcc",
+  "activation_epoch": 7,
+  "updated_at": "2026-07-12T22:06:00Z",
+  "tasks": [
+    {
+      "task_id": "task_20260712aa01bb01",
+      "project_id": "demo-app",
+      "title": "Freeze Stage 1 contract matrix",
+      "state": "in_progress",
+      "priority": "high",
+      "created_at": "2026-07-12T21:45:00Z",
+      "updated_at": "2026-07-12T22:06:00Z"
+    },
+    {
+      "task_id": "task_20260712aa01bb02",
+      "project_id": "demo-app",
+      "title": "Validate store catalog fixtures",
+      "state": "open",
+      "priority": "medium",
+      "created_at": "2026-07-12T21:50:00Z",
+      "updated_at": "2026-07-12T22:01:00Z"
+    }
+  ]
+}

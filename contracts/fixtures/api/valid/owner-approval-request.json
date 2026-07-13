@@ -1,0 +1,46 @@
+{
+  "fixture_schema_version": "derby.http-fixture.v1",
+  "operation_id": "createApprovalRequest",
+  "request": {
+    "headers": {
+      "Idempotency-Key": "idem_owner_approval_0001",
+      "Authorization": "Bearer fixture-only-not-a-credential"
+    },
+    "method": "POST",
+    "path": "/api/v1/approvals/requests"
+  },
+  "request_body": {
+    "context": {
+      "request_source": "owner"
+    },
+    "expected_head_sha": "0123456789abcdef0123456789abcdef01234567",
+    "message": "🧪 Freeze Stage 1 Derby contracts",
+    "operation_kind": "git_commit",
+    "project_id": "demo-app"
+  },
+  "response": {
+    "body": {
+      "data": {
+        "activation_epoch": 3,
+        "context": {
+          "request_source": "owner"
+        },
+        "created_at": "2026-07-12T18:40:00Z",
+        "execute_nonce": "nonce_demo_owner_approval_0001",
+        "expected_head_sha": "0123456789abcdef0123456789abcdef01234567",
+        "expires_at": "2026-07-12T18:55:00Z",
+        "id": "apr_01hstage1demo0099",
+        "operation_kind": "git_commit",
+        "owner_credential_generation": 7,
+        "project_id": "demo-app",
+        "state": "requested",
+        "summary": "Create a local commit for staged README changes."
+      }
+    },
+    "headers": {
+      "Idempotency-Replayed": false,
+      "X-Request-ID": "req_01hstage1fixture000000000000"
+    },
+    "status": 201
+  }
+}

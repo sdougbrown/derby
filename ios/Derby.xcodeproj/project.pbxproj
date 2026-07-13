@@ -14,6 +14,17 @@
 		000000000000000000000025 /* DerbyCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000000000017 /* DerbyCore.framework */; };
 		000000000000000000000026 /* DerbyCore.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000000000017 /* DerbyCore.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		000000000000000000000027 /* DerbyCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000000000017 /* DerbyCore.framework */; };
+		000000000000000000000201 /* Validation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000101 /* Validation.swift */; };
+		000000000000000000000202 /* RunConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000102 /* RunConfiguration.swift */; };
+		000000000000000000000203 /* JobStateMachine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000103 /* JobStateMachine.swift */; };
+		000000000000000000000204 /* ConversationStateMachine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000104 /* ConversationStateMachine.swift */; };
+		000000000000000000000205 /* UploadStateMachine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000105 /* UploadStateMachine.swift */; };
+		000000000000000000000206 /* ApprovalStateMachine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000106 /* ApprovalStateMachine.swift */; };
+		000000000000000000000207 /* StoreCatalogs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000107 /* StoreCatalogs.swift */; };
+		000000000000000000000208 /* FixtureLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000108 /* FixtureLoader.swift */; };
+		000000000000000000000209 /* StateMachineFixtureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000109 /* StateMachineFixtureTests.swift */; };
+		000000000000000000000210 /* StoreFixtureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000110 /* StoreFixtureTests.swift */; };
+		000000000000000000000211 /* fixtures in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000111 /* fixtures */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -63,6 +74,17 @@
 		000000000000000000000016 /* DerbyApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DerbyApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000017 /* DerbyCore.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = DerbyCore.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000018 /* DerbyCoreTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DerbyCoreTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		000000000000000000000101 /* Validation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Validation.swift; sourceTree = "<group>"; };
+		000000000000000000000102 /* RunConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunConfiguration.swift; sourceTree = "<group>"; };
+		000000000000000000000103 /* JobStateMachine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JobStateMachine.swift; sourceTree = "<group>"; };
+		000000000000000000000104 /* ConversationStateMachine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationStateMachine.swift; sourceTree = "<group>"; };
+		000000000000000000000105 /* UploadStateMachine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UploadStateMachine.swift; sourceTree = "<group>"; };
+		000000000000000000000106 /* ApprovalStateMachine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApprovalStateMachine.swift; sourceTree = "<group>"; };
+		000000000000000000000107 /* StoreCatalogs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreCatalogs.swift; sourceTree = "<group>"; };
+		000000000000000000000108 /* FixtureLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FixtureLoader.swift; sourceTree = "<group>"; };
+		000000000000000000000109 /* StateMachineFixtureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StateMachineFixtureTests.swift; sourceTree = "<group>"; };
+		000000000000000000000110 /* StoreFixtureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreFixtureTests.swift; sourceTree = "<group>"; };
+		000000000000000000000111 /* fixtures */ = {isa = PBXFileReference; lastKnownFileType = folder; name = fixtures; path = ../contracts/fixtures; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -126,6 +148,13 @@
 			isa = PBXGroup;
 			children = (
 				000000000000000000000013 /* DerbyCore.swift */,
+				000000000000000000000101 /* Validation.swift */,
+				000000000000000000000102 /* RunConfiguration.swift */,
+				000000000000000000000103 /* JobStateMachine.swift */,
+				000000000000000000000104 /* ConversationStateMachine.swift */,
+				000000000000000000000105 /* UploadStateMachine.swift */,
+				000000000000000000000106 /* ApprovalStateMachine.swift */,
+				000000000000000000000107 /* StoreCatalogs.swift */,
 			);
 			path = DerbyCore;
 			sourceTree = "<group>";
@@ -134,6 +163,10 @@
 			isa = PBXGroup;
 			children = (
 				000000000000000000000014 /* DerbyCoreTests.swift */,
+				000000000000000000000108 /* FixtureLoader.swift */,
+				000000000000000000000109 /* StateMachineFixtureTests.swift */,
+				000000000000000000000110 /* StoreFixtureTests.swift */,
+				000000000000000000000111 /* fixtures */,
 			);
 			path = DerbyCoreTests;
 			sourceTree = "<group>";
@@ -265,6 +298,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				000000000000000000000211 /* fixtures in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -285,6 +319,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				000000000000000000000023 /* DerbyCore.swift in Sources */,
+				000000000000000000000201 /* Validation.swift in Sources */,
+				000000000000000000000202 /* RunConfiguration.swift in Sources */,
+				000000000000000000000203 /* JobStateMachine.swift in Sources */,
+				000000000000000000000204 /* ConversationStateMachine.swift in Sources */,
+				000000000000000000000205 /* UploadStateMachine.swift in Sources */,
+				000000000000000000000206 /* ApprovalStateMachine.swift in Sources */,
+				000000000000000000000207 /* StoreCatalogs.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -293,6 +334,9 @@
 			buildActionMask = 2147483647;
 			files = (
 				000000000000000000000024 /* DerbyCoreTests.swift in Sources */,
+				000000000000000000000208 /* FixtureLoader.swift in Sources */,
+				000000000000000000000209 /* StateMachineFixtureTests.swift in Sources */,
+				000000000000000000000210 /* StoreFixtureTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

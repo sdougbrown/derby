@@ -1,0 +1,45 @@
+{
+  "fixture_schema_version": "derby.http-fixture.v1",
+  "operation_id": "previewConversationPromotion",
+  "request": {
+    "headers": {
+      "Authorization": "Bearer fixture-only-not-a-credential"
+    },
+    "method": "POST",
+    "path": "/api/v1/conversations/conv_01hstage1demo0001/promotions/preview"
+  },
+  "request_body": {
+    "objective": "Implement the reviewed contract files.",
+    "selection": {
+      "preset_id": "preset_20260712aa01c003",
+      "project_id": "demo-app"
+    }
+  },
+  "response": {
+    "body": {
+      "data": {
+        "context_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "excerpt_markdown": "### Reviewed context\n- Stable API paths\n- Upload limits",
+        "objective": "Implement the reviewed contract files.",
+        "project_snapshot": {
+          "git_head_sha": "0123456789abcdef0123456789abcdef01234567",
+          "project_id": "demo-app",
+          "project_root_hash": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "task_count": 4
+        },
+        "selection": {
+          "preset_id": "preset_20260712aa01c003",
+          "project_id": "demo-app"
+        },
+        "source_conversation_id": "conv_01hstage1demo0001",
+        "source_job_ids": [
+          "job_01hstage1demo0001"
+        ]
+      }
+    },
+    "headers": {
+      "X-Request-ID": "req_01hstage1fixture000000000000"
+    },
+    "status": 200
+  }
+}

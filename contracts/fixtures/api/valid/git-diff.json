@@ -1,0 +1,26 @@
+{
+  "fixture_schema_version": "derby.http-fixture.v1",
+  "operation_id": "getProjectGitDiff",
+  "request": {
+    "headers": {
+      "Authorization": "Bearer fixture-only-not-a-credential"
+    },
+    "method": "GET",
+    "path": "/api/v1/projects/demo-app/git/diff?scope=staged&path=README.md"
+  },
+  "response": {
+    "body": {
+      "data": {
+        "head_sha": "0123456789abcdef0123456789abcdef01234567",
+        "path": "README.md",
+        "scope": "staged",
+        "text": "@@ -1,2 +1,3 @@\n-Old\n+New\n",
+        "truncated": false
+      }
+    },
+    "headers": {
+      "X-Request-ID": "req_01hstage1fixture000000000000"
+    },
+    "status": 200
+  }
+}

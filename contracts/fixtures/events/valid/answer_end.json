@@ -1,0 +1,13 @@
+{
+  "event_id": 5,
+  "job_id": "job_01hstage1demo0001",
+  "occurred_at": "2026-07-12T18:31:05Z",
+  "payload": {
+    "finish_reason": "end_turn",
+    "message_id": "msg_01hstage1demo0002",
+    "text_sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "schema_version": "derby.event.v1",
+  "stream_id": "str_01hstage1demo0001",
+  "type": "answer.end"
+}

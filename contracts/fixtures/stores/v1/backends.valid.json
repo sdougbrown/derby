@@ -1,0 +1,94 @@
+{
+  "schema_version": "derby.backends.v1",
+  "deployment_id": "dep_20260712aa01bbcc",
+  "activation_epoch": 7,
+  "updated_at": "2026-07-12T22:01:00Z",
+  "capability_revision": 12,
+  "backends": [
+    {
+      "backend_kind": "pi",
+      "availability": "available",
+      "refresh_state": "fresh",
+      "checked_at": "2026-07-12T22:00:40Z",
+      "capabilities": {
+        "session_resume": true,
+        "attachments": true,
+        "supports_agent_profiles": true,
+        "safe_in_session_model_switch": false,
+        "safe_in_session_reasoning_switch": false,
+        "permission_relay": false,
+        "supported_workflows": [
+          "chat",
+          "explore"
+        ],
+        "available_agent_profiles": [
+          {
+            "profile_id": "profile_20260712aa01b001",
+            "label": "Chat Safe",
+            "status": "available"
+          },
+          {
+            "profile_id": "profile_20260712aa01b002",
+            "label": "Explore Safe",
+            "status": "available"
+          }
+        ],
+        "model_choices": [
+          {
+            "model_id": "runtime-default",
+            "label": "Runtime default",
+            "validation_state": "implicit-default"
+          },
+          {
+            "model_id": "anthropic/claude-sonnet-4",
+            "label": "Claude Sonnet 4",
+            "validation_state": "validated"
+          }
+        ]
+      }
+    },
+    {
+      "backend_kind": "opencode-http",
+      "availability": "available",
+      "refresh_state": "fresh",
+      "checked_at": "2026-07-12T22:00:42Z",
+      "capabilities": {
+        "session_resume": true,
+        "attachments": true,
+        "supports_agent_profiles": false,
+        "safe_in_session_model_switch": true,
+        "safe_in_session_reasoning_switch": true,
+        "permission_relay": true,
+        "supported_workflows": [
+          "chat",
+          "explore",
+          "execute"
+        ],
+        "available_agent_profiles": [],
+        "model_choices": [
+          {
+            "model_id": "runtime-default",
+            "label": "Runtime default",
+            "validation_state": "implicit-default"
+          },
+          {
+            "model_id": "openai/gpt-5.4-mini",
+            "label": "GPT 5.4 mini",
+            "validation_state": "validated"
+          }
+        ]
+      }
+    }
+  ],
+  "instances": [
+    {
+      "backend_instance_id": "bki_20260712aa01bb01",
+      "backend_kind": "opencode-http",
+      "project_id": "demo-app",
+      "project_root_hash": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
+      "server_url": "http://127.0.0.1:43877",
+      "last_verified_at": "2026-07-12T22:00:45Z",
+      "availability": "available"
+    }
+  ]
+}

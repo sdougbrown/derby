@@ -1,0 +1,26 @@
+{
+  "fixture_schema_version": "derby.http-fixture.v1",
+  "operation_id": "getSystem",
+  "request": {
+    "headers": {},
+    "method": "GET",
+    "path": "/api/v1/system"
+  },
+  "response": {
+    "body": {
+      "data": {
+        "activation_epoch": 3,
+        "api_version": "v1",
+        "capability_revision": "cap_01hstage1",
+        "config_revision": "cfg_01hstage1",
+        "deployment_id": "dep_01hstage1demo0001",
+        "service": "derby"
+      },
+      "extra": true
+    },
+    "headers": {
+      "X-Request-ID": "req_01hstage1fixture000000000000"
+    },
+    "status": 200
+  }
+}

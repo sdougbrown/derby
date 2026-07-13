@@ -1,0 +1,36 @@
+{
+  "fixture_schema_version": "derby.http-fixture.v1",
+  "operation_id": "listProjectSourceEntries",
+  "request": {
+    "headers": {
+      "Authorization": "Bearer fixture-only-not-a-credential"
+    },
+    "method": "GET",
+    "path": "/api/v1/projects/demo-app/source/entries?path=bridge"
+  },
+  "response": {
+    "body": {
+      "data": {
+        "items": [
+          {
+            "kind": "directory",
+            "name": "cmd",
+            "path": "bridge/cmd"
+          },
+          {
+            "kind": "directory",
+            "name": "internal",
+            "path": "bridge/internal"
+          }
+        ],
+        "page": {
+          "page_size": 50
+        }
+      }
+    },
+    "headers": {
+      "X-Request-ID": "req_01hstage1fixture000000000000"
+    },
+    "status": 200
+  }
+}

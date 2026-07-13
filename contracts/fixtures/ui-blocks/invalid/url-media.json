@@ -1,0 +1,9 @@
+{
+  "root": {
+    "alt_text": "diagram",
+    "kind": "image_ref",
+    "media_id": "med_01hstage1demo0001",
+    "url": "https://example.com/secret.png"
+  },
+  "schema_version": "derby.ui-blocks.v1"
+}

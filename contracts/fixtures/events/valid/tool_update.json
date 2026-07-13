@@ -1,0 +1,13 @@
+{
+  "event_id": 10,
+  "job_id": "job_01hstage1demo0001",
+  "occurred_at": "2026-07-12T18:31:05Z",
+  "payload": {
+    "status": "streaming_output",
+    "summary": "Scanning focus and blockers",
+    "tool_call_id": "tool_demo_status"
+  },
+  "schema_version": "derby.event.v1",
+  "stream_id": "str_01hstage1demo0001",
+  "type": "tool.update"
+}

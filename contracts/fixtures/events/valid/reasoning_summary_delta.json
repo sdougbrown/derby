@@ -1,0 +1,12 @@
+{
+  "event_id": 7,
+  "job_id": "job_01hstage1demo0001",
+  "occurred_at": "2026-07-12T18:31:05Z",
+  "payload": {
+    "delta": "Looking at project status",
+    "message_id": "msg_01hstage1demo0002"
+  },
+  "schema_version": "derby.event.v1",
+  "stream_id": "str_01hstage1demo0001",
+  "type": "reasoning_summary.delta"
+}

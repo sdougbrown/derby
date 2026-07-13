@@ -1,0 +1,623 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://derby.invalid/contracts/ui-blocks.schema.json",
+  "title": "Derby UI Blocks v1",
+  "description": "Validated inert generated-UI tree for Derby Stage 1. Runtime-only checks still enforce: maximum depth 8, maximum total node count 100, maximum UTF-8 text bytes 8192 per text-bearing field, maximum serialized JSON size 65536 bytes, and rejection of any executable or hidden side-effect fields.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "root"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "derby.ui-blocks.v1"
+    },
+    "root": {
+      "$ref": "#/$defs/node"
+    }
+  },
+  "$defs": {
+    "nonEmptyText": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 8192
+    },
+    "labelText": {
+      "type": "string",
+      "maxLength": 8192
+    },
+    "projectSlug": {
+      "type": "string",
+      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "relativePath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "pattern": "^(?!/)(?!.*//)(?!.*(?:^|/)(?:\\.|\\.\\.|\\.git|node_modules|dist|build|vendor|Pods|DerivedData|\\.build|\\.gradle|\\.ssh|\\.aws)(?:/|$))(?!.*(?:^|/)(?:\\.env(?:\\.[^/]*)?|\\.npmrc|\\.pypirc|\\.netrc)(?:/|$)).+$"
+    },
+    "uploadId": {
+      "type": "string",
+      "pattern": "^upl_[a-z0-9]{16,32}$"
+    },
+    "approvalRequestContext": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["request_source", "job_id"],
+          "properties": {
+            "request_source": { "const": "job" },
+            "job_id": {
+              "type": "string",
+              "pattern": "^job_[a-z0-9]{16,32}$"
+            },
+            "message_id": {
+              "type": "string",
+              "pattern": "^msg_[a-z0-9]{16,32}$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["request_source", "job_id", "message_id"],
+          "properties": {
+            "request_source": { "const": "generated_ui" },
+            "job_id": {
+              "type": "string",
+              "pattern": "^job_[a-z0-9]{16,32}$"
+            },
+            "message_id": {
+              "type": "string",
+              "pattern": "^msg_[a-z0-9]{16,32}$"
+            }
+          }
+        }
+      ]
+    },
+    "approvalRequestPreview": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "operation_kind",
+            "project_id",
+            "path",
+            "original_sha256",
+            "new_text",
+            "context"
+          ],
+          "properties": {
+            "operation_kind": {
+              "const": "source_edit"
+            },
+            "project_id": {
+              "$ref": "#/$defs/projectSlug"
+            },
+            "path": {
+              "$ref": "#/$defs/relativePath"
+            },
+            "original_sha256": {
+              "$ref": "#/$defs/sha256"
+            },
+            "new_text": {
+              "type": "string",
+              "maxLength": 8192
+            },
+            "context": {
+              "$ref": "#/$defs/approvalRequestContext"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "operation_kind",
+            "project_id",
+            "paths",
+            "expected_head_sha",
+            "context"
+          ],
+          "properties": {
+            "operation_kind": {
+              "type": "string",
+              "enum": [
+                "git_stage",
+                "git_unstage"
+              ]
+            },
+            "project_id": {
+              "$ref": "#/$defs/projectSlug"
+            },
+            "paths": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 100,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/relativePath"
+              }
+            },
+            "expected_head_sha": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{40}$"
+            },
+            "context": {
+              "$ref": "#/$defs/approvalRequestContext"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "operation_kind",
+            "project_id",
+            "expected_head_sha",
+            "message",
+            "context"
+          ],
+          "properties": {
+            "operation_kind": {
+              "const": "git_commit"
+            },
+            "project_id": {
+              "$ref": "#/$defs/projectSlug"
+            },
+            "expected_head_sha": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{40}$"
+            },
+            "message": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096,
+              "pattern": "^[^\\u0000]+$"
+            },
+            "context": {
+              "$ref": "#/$defs/approvalRequestContext"
+            }
+          }
+        }
+      ]
+    },
+    "choiceOption": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "label"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        },
+        "label": {
+          "$ref": "#/$defs/nonEmptyText"
+        },
+        "description": {
+          "$ref": "#/$defs/labelText"
+        },
+        "selected": {
+          "type": "boolean"
+        }
+      }
+    },
+    "keyValueEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "value"
+      ],
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/nonEmptyText"
+        },
+        "value": {
+          "$ref": "#/$defs/labelText"
+        },
+        "emphasis": {
+          "type": "string",
+          "enum": [
+            "normal",
+            "strong",
+            "muted"
+          ]
+        }
+      }
+    },
+    "mediaBase": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "media_id",
+        "alt_text"
+      ],
+      "properties": {
+        "media_id": {
+          "type": "string",
+          "pattern": "^(?:med|art)_[a-z0-9]{16,32}$"
+        },
+        "alt_text": {
+          "$ref": "#/$defs/nonEmptyText"
+        },
+        "caption": {
+          "$ref": "#/$defs/labelText"
+        }
+      }
+    },
+    "node": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "text"
+          ],
+          "properties": {
+            "kind": {
+              "const": "text"
+            },
+            "text": {
+              "$ref": "#/$defs/nonEmptyText"
+            },
+            "tone": {
+              "type": "string",
+              "enum": [
+                "default",
+                "success",
+                "warning",
+                "danger",
+                "muted"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "level",
+            "text"
+          ],
+          "properties": {
+            "kind": {
+              "const": "heading"
+            },
+            "level": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 6
+            },
+            "text": {
+              "$ref": "#/$defs/nonEmptyText"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "entries"
+          ],
+          "properties": {
+            "kind": {
+              "const": "key_value"
+            },
+            "entries": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 50,
+              "items": {
+                "$ref": "#/$defs/keyValueEntry"
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "value"
+          ],
+          "properties": {
+            "kind": {
+              "const": "progress"
+            },
+            "label": {
+              "$ref": "#/$defs/labelText"
+            },
+            "value": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "detail": {
+              "$ref": "#/$defs/labelText"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "options"
+          ],
+          "properties": {
+            "kind": {
+              "const": "choices"
+            },
+            "label": {
+              "$ref": "#/$defs/labelText"
+            },
+            "options": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 20,
+              "items": {
+                "$ref": "#/$defs/choiceOption"
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "title",
+            "request"
+          ],
+          "properties": {
+            "kind": {
+              "const": "action_request"
+            },
+            "title": {
+              "$ref": "#/$defs/nonEmptyText"
+            },
+            "description": {
+              "$ref": "#/$defs/labelText"
+            },
+            "confirm_label": {
+              "$ref": "#/$defs/labelText"
+            },
+            "request": {
+              "$ref": "#/$defs/approvalRequestPreview"
+            }
+          }
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/mediaBase"
+            },
+            {
+              "type": "object",
+              "required": [
+                "kind"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "image_ref"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/mediaBase"
+            },
+            {
+              "type": "object",
+              "required": [
+                "kind"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "audio_ref"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/mediaBase"
+            },
+            {
+              "type": "object",
+              "required": [
+                "kind"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "video_ref"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "children"
+          ],
+          "properties": {
+            "kind": {
+              "const": "vertical_stack"
+            },
+            "gap": {
+              "type": "string",
+              "enum": [
+                "none",
+                "xs",
+                "sm",
+                "md",
+                "lg"
+              ]
+            },
+            "children": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 50,
+              "items": {
+                "$ref": "#/$defs/node"
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "children"
+          ],
+          "properties": {
+            "kind": {
+              "const": "horizontal_stack"
+            },
+            "gap": {
+              "type": "string",
+              "enum": [
+                "none",
+                "xs",
+                "sm",
+                "md",
+                "lg"
+              ]
+            },
+            "children": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 10,
+              "items": {
+                "$ref": "#/$defs/node"
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "label",
+            "child"
+          ],
+          "properties": {
+            "kind": {
+              "const": "toggle_display"
+            },
+            "label": {
+              "$ref": "#/$defs/nonEmptyText"
+            },
+            "default_open": {
+              "type": "boolean"
+            },
+            "child": {
+              "$ref": "#/$defs/node"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "value",
+            "min",
+            "max"
+          ],
+          "properties": {
+            "kind": {
+              "const": "gauge"
+            },
+            "label": {
+              "$ref": "#/$defs/labelText"
+            },
+            "value": {
+              "type": "number"
+            },
+            "min": {
+              "type": "number"
+            },
+            "max": {
+              "type": "number"
+            },
+            "format": {
+              "type": "string",
+              "enum": [
+                "number",
+                "percent"
+              ]
+            }
+          },
+          "allOf": [
+            {
+              "properties": {
+                "max": true,
+                "min": true
+              }
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "divider"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "spacer"
+            },
+            "size": {
+              "type": "string",
+              "enum": [
+                "xs",
+                "sm",
+                "md",
+                "lg"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

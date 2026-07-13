@@ -1,0 +1,63 @@
+{
+  "schema_version": "derby.approvals.v1",
+  "deployment_id": "dep_20260712aa01bbcc",
+  "activation_epoch": 7,
+  "updated_at": "2026-07-12T22:05:00Z",
+  "owner_credential_generation": 4,
+  "approvals": [
+    {
+      "approval_id": "apr_20260712aa01bb01",
+      "state": "approved",
+      "requested_at": "2026-07-12T22:03:20Z",
+      "updated_at": "2026-07-12T22:03:40Z",
+      "expires_at": "2026-07-12T22:18:20Z",
+      "activation_epoch": 7,
+      "credential_generation": 4,
+      "project_id": "demo-app",
+      "operation_kind": "git_commit",
+      "request_source": "job",
+      "request_job_id": "job_20260712aa01bb02",
+      "request_message_id": "msg_20260712aa01bb02",
+      "nonce": "nonce_20260712aa01bb1a",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "content_sha256": null,
+      "invalidation_reason": null
+    },
+    {
+      "approval_id": "apr_20260712aa01bb02",
+      "state": "executed",
+      "requested_at": "2026-07-12T22:01:10Z",
+      "updated_at": "2026-07-12T22:01:55Z",
+      "expires_at": "2026-07-12T22:16:10Z",
+      "activation_epoch": 7,
+      "credential_generation": 4,
+      "project_id": "demo-app",
+      "operation_kind": "source_edit",
+      "request_source": "generated_ui",
+      "request_job_id": "job_20260712aa01bb01",
+      "request_message_id": "msg_20260712aa01bb01",
+      "nonce": "nonce_20260712aa01bb1b",
+      "head_sha": null,
+      "content_sha256": "abababababababababababababababababababababababababababababababab",
+      "invalidation_reason": null
+    },
+    {
+      "approval_id": "apr_20260712aa01bb03",
+      "state": "invalidated",
+      "requested_at": "2026-07-12T21:50:00Z",
+      "updated_at": "2026-07-12T22:00:00Z",
+      "expires_at": "2026-07-12T22:05:00Z",
+      "activation_epoch": 6,
+      "credential_generation": 3,
+      "project_id": "demo-app",
+      "operation_kind": "git_stage",
+      "request_source": "owner",
+      "request_job_id": null,
+      "request_message_id": null,
+      "nonce": "nonce_20260712aa01bb1c",
+      "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "content_sha256": null,
+      "invalidation_reason": "activation_epoch_mismatch"
+    }
+  ]
+}

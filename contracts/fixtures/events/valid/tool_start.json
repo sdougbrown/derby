@@ -1,0 +1,13 @@
+{
+  "event_id": 9,
+  "job_id": "job_01hstage1demo0001",
+  "occurred_at": "2026-07-12T18:31:05Z",
+  "payload": {
+    "summary": "Reading STATUS.md",
+    "tool_call_id": "tool_demo_status",
+    "tool_name": "project_status"
+  },
+  "schema_version": "derby.event.v1",
+  "stream_id": "str_01hstage1demo0001",
+  "type": "tool.start"
+}

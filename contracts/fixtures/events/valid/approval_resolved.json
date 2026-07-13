@@ -1,0 +1,18 @@
+{
+  "event_id": 13,
+  "job_id": "job_01hstage1demo0001",
+  "occurred_at": "2026-07-12T18:31:05Z",
+  "payload": {
+    "approval_id": "apr_01hstage1demo0001",
+    "expires_at": "2026-07-12T18:55:00Z",
+    "operation_kind": "git_commit",
+    "project_id": "demo-app",
+    "resolved_at": "2026-07-12T18:41:00Z",
+    "result_message": "Owner approved.",
+    "state": "approved",
+    "summary": "Commit staged README changes."
+  },
+  "schema_version": "derby.event.v1",
+  "stream_id": "str_01hstage1demo0001",
+  "type": "approval.resolved"
+}

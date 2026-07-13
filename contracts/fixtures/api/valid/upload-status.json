@@ -1,0 +1,30 @@
+{
+  "fixture_schema_version": "derby.http-fixture.v1",
+  "operation_id": "getUpload",
+  "request": {
+    "headers": {
+      "Authorization": "Bearer fixture-only-not-a-credential"
+    },
+    "method": "GET",
+    "path": "/api/v1/uploads/upl_01hstage1demo0001"
+  },
+  "response": {
+    "body": {
+      "data": {
+        "created_at": "2026-07-12T18:32:00Z",
+        "expires_at": "2026-07-13T18:32:00Z",
+        "filename": "design.png",
+        "id": "upl_01hstage1demo0001",
+        "media_id": "med_01hstage1demo0001",
+        "media_type": "image/png",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "size_bytes": 24576,
+        "state": "claimable"
+      }
+    },
+    "headers": {
+      "X-Request-ID": "req_01hstage1fixture000000000000"
+    },
+    "status": 200
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "fixture_schema_version": "derby.http-fixture.v1",
+  "operation_id": "getProjectGitStatus",
+  "request": {
+    "headers": {
+      "Authorization": "Bearer fixture-only-not-a-credential"
+    },
+    "method": "GET",
+    "path": "/api/v1/projects/demo-app/git/status"
+  },
+  "response": {
+    "body": {
+      "data": {
+        "head": {
+          "branch": "stage/contracts",
+          "commit_sha": "0123456789abcdef0123456789abcdef01234567",
+          "dirty": true
+        },
+        "staged": [
+          {
+            "path": "README.md",
+            "status": "M"
+          }
+        ],
+        "unstaged": [],
+        "untracked": [
+          "contracts/fixtures/api/valid/new-fixture.json"
+        ]
+      }
+    },
+    "headers": {
+      "X-Request-ID": "req_01hstage1fixture000000000000"
+    },
+    "status": 200
+  }
+}

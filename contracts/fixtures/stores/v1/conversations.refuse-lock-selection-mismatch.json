@@ -1,0 +1,37 @@
+{
+  "schema_version": "derby.conversations.v1",
+  "deployment_id": "dep_20260712aa01bbcc",
+  "activation_epoch": 7,
+  "updated_at": "2026-07-12T22:03:00Z",
+  "conversations": [
+    {
+      "conversation_id": "conv_20260712aa01bb02",
+      "created_at": "2026-07-12T21:59:00Z",
+      "updated_at": "2026-07-12T22:01:20Z",
+      "workflow_kind": "explore",
+      "title": "Locked Pi exploration",
+      "preset_id": "preset_20260712aa01c002",
+      "project_id": null,
+      "selected_backend_kind": "opencode-http",
+      "selected_agent_profile": "profile_20260712aa01b002",
+      "selected_model": "anthropic/claude-sonnet-4",
+      "selected_reasoning_level": "deep",
+      "lock": {
+        "state": "locked",
+        "locked_at": "2026-07-12T22:00:10Z",
+        "backend_kind": "pi",
+        "project_id": null,
+        "agent_profile": "profile_20260712aa01b002",
+        "model_switch_policy": "requires-fork",
+        "reasoning_switch_policy": "requires-fork"
+      },
+      "forked_from": {
+        "conversation_id": "conv_20260712aa01bb01",
+        "job_id": "job_20260712aa01bb01",
+        "reason": "model-switch",
+        "context_hash": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b"
+      },
+      "promotion": null
+    }
+  ]
+}

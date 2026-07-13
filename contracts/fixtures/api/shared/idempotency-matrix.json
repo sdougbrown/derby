@@ -1,0 +1,257 @@
+{
+  "schema_version": "derby.idempotency-matrix.v1",
+  "rows": [
+    {
+      "operation_id": "approveApproval",
+      "case": "first_execution",
+      "status": 200,
+      "outcome": "success",
+      "idempotency_replayed": false
+    },
+    {
+      "operation_id": "approveApproval",
+      "case": "same_key_different_payload_conflict",
+      "status": 409,
+      "outcome": "idempotency_key_conflict",
+      "idempotency_replayed": false
+    },
+    {
+      "operation_id": "approveApproval",
+      "case": "same_key_same_payload_replay",
+      "status": 200,
+      "outcome": "success",
+      "idempotency_replayed": true
+    },
+    {
+      "operation_id": "cancelJob",
+      "case": "first_execution",
+      "status": 202,
+      "outcome": "success",
+      "idempotency_replayed": false
+    },
+    {
+      "operation_id": "cancelJob",
+      "case": "same_key_different_payload_conflict",
+      "status": 409,
+      "outcome": "idempotency_key_conflict",
+      "idempotency_replayed": false
+    },
+    {
+      "operation_id": "cancelJob",
+      "case": "same_key_same_payload_replay",
+      "status": 202,
+      "outcome": "success",
+      "idempotency_replayed": true
+    },
+    {
+      "operation_id": "createApprovalRequest",
+      "case": "first_execution",
+      "status": 201,
+      "outcome": "success",
+      "idempotency_replayed": false
+    },
+    {
+      "operation_id": "createApprovalRequest",
+      "case": "same_key_different_payload_conflict",
+      "status": 409,
+      "outcome": "idempotency_key_conflict",
+      "idempotency_replayed": false
+    },
+    {
+      "operation_id": "createApprovalRequest",
+      "case": "same_key_same_payload_replay",
+      "status": 201,
+      "outcome": "success",
+      "idempotency_replayed": true
+    },
+    {
+      "operation_id": "createConversation",
+      "case": "first_execution",
+      "status": 201,
+      "outcome": "success",
+      "idempotency_replayed": false
+    },
+    {
+      "operation_id": "createConversation",
+      "case": "same_key_different_payload_conflict",
+      "status": 409,
+      "outcome": "idempotency_key_conflict",
+      "idempotency_replayed": false
+    },
+    {
+      "operation_id": "createConversation",
+      "case": "same_key_same_payload_replay",
+      "status": 201,
+      "outcome": "success",
+      "idempotency_replayed": true
+    },
+    {
+      "operation_id": "createConversationFork",
+      "case": "first_execution",
+      "status": 201,
+      "outcome": "success",
+      "idempotency_replayed": false
+    },
+    {
+      "operation_id": "createConversationFork",
+      "case": "same_key_different_payload_conflict",
+      "status": 409,
+      "outcome": "idempotency_key_conflict",
+      "idempotency_replayed": false
+    },
+    {
+      "operation_id": "createConversationFork",
+      "case": "same_key_same_payload_replay",
+      "status": 201,
+      "outcome": "success",
+      "idempotency_replayed": true
+    },
+    {
+      "operation_id": "createConversationJob",
+      "case": "first_execution",
+      "status": 202,
+      "outcome": "success",
+      "idempotency_replayed": false
+    },
+    {
+      "operation_id": "createConversationJob",
+      "case": "same_key_different_payload_conflict",
+      "status": 409,
+      "outcome": "idempotency_key_conflict",
+      "idempotency_replayed": false
+    },
+    {
+      "operation_id": "createConversationJob",
+      "case": "same_key_same_payload_replay",
+      "status": 202,
+      "outcome": "success",
+      "idempotency_replayed": true
+    },
+    {
+      "operation_id": "createConversationPromotion",
+      "case": "first_execution",
+      "status": 201,
+      "outcome": "success",
+      "idempotency_replayed": false
+    },
+    {
+      "operation_id": "createConversationPromotion",
+      "case": "same_key_different_payload_conflict",
+      "status": 409,
+      "outcome": "idempotency_key_conflict",
+      "idempotency_replayed": false
+    },
+    {
+      "operation_id": "createConversationPromotion",
+      "case": "same_key_same_payload_replay",
+      "status": 201,
+      "outcome": "success",
+      "idempotency_replayed": true
+    },
+    {
+      "operation_id": "executeApproval",
+      "case": "first_execution",
+      "status": 200,
+      "outcome": "success",
+      "idempotency_replayed": false
+    },
+    {
+      "operation_id": "executeApproval",
+      "case": "same_key_different_payload_conflict",
+      "status": 409,
+      "outcome": "idempotency_key_conflict",
+      "idempotency_replayed": false
+    },
+    {
+      "operation_id": "executeApproval",
+      "case": "same_key_same_payload_replay",
+      "status": 200,
+      "outcome": "success",
+      "idempotency_replayed": true
+    },
+    {
+      "operation_id": "patchProjectSourceFile",
+      "case": "first_execution",
+      "status": 200,
+      "outcome": "success",
+      "idempotency_replayed": false
+    },
+    {
+      "operation_id": "patchProjectSourceFile",
+      "case": "same_key_different_payload_conflict",
+      "status": 409,
+      "outcome": "idempotency_key_conflict",
+      "idempotency_replayed": false
+    },
+    {
+      "operation_id": "patchProjectSourceFile",
+      "case": "same_key_same_payload_replay",
+      "status": 200,
+      "outcome": "success",
+      "idempotency_replayed": true
+    },
+    {
+      "operation_id": "rejectApproval",
+      "case": "first_execution",
+      "status": 200,
+      "outcome": "success",
+      "idempotency_replayed": false
+    },
+    {
+      "operation_id": "rejectApproval",
+      "case": "same_key_different_payload_conflict",
+      "status": 409,
+      "outcome": "idempotency_key_conflict",
+      "idempotency_replayed": false
+    },
+    {
+      "operation_id": "rejectApproval",
+      "case": "same_key_same_payload_replay",
+      "status": 200,
+      "outcome": "success",
+      "idempotency_replayed": true
+    },
+    {
+      "operation_id": "reserveUpload",
+      "case": "first_execution",
+      "status": 201,
+      "outcome": "success",
+      "idempotency_replayed": false
+    },
+    {
+      "operation_id": "reserveUpload",
+      "case": "same_key_different_payload_conflict",
+      "status": 409,
+      "outcome": "idempotency_key_conflict",
+      "idempotency_replayed": false
+    },
+    {
+      "operation_id": "reserveUpload",
+      "case": "same_key_same_payload_replay",
+      "status": 201,
+      "outcome": "success",
+      "idempotency_replayed": true
+    },
+    {
+      "operation_id": "retryJob",
+      "case": "first_execution",
+      "status": 202,
+      "outcome": "success",
+      "idempotency_replayed": false
+    },
+    {
+      "operation_id": "retryJob",
+      "case": "same_key_different_payload_conflict",
+      "status": 409,
+      "outcome": "idempotency_key_conflict",
+      "idempotency_replayed": false
+    },
+    {
+      "operation_id": "retryJob",
+      "case": "same_key_same_payload_replay",
+      "status": 202,
+      "outcome": "success",
+      "idempotency_replayed": true
+    }
+  ]
+}

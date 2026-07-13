@@ -1,0 +1,60 @@
+{
+  "fixture_schema_version": "derby.http-fixture.v1",
+  "operation_id": "createConversationJob",
+  "request": {
+    "headers": {
+      "Idempotency-Key": "idem_create_job_0001",
+      "Authorization": "Bearer fixture-only-not-a-credential"
+    },
+    "method": "POST",
+    "path": "/api/v1/conversations/conv_01hstage1demo0001/jobs"
+  },
+  "request_body": {
+    "attachments": [],
+    "prompt": "Summarize the current branch status."
+  },
+  "response": {
+    "body": {
+      "data": {
+        "attachments": [],
+        "conversation_id": "conv_01hstage1demo0001",
+        "created_at": "2026-07-12T18:31:00Z",
+        "id": "job_01hstage1demo0001",
+        "prompt": "Summarize the current branch status.",
+        "resolved_run_config": {
+          "agent_profile": "profile_20260712aa01b001",
+          "backend_kind": "pi",
+          "capability_snapshot": {
+            "attachments": true,
+            "checked_at": "2026-07-12T18:30:55Z",
+            "permission_relay": false,
+            "revision": 12,
+            "safe_in_session_model_switch": false,
+            "safe_in_session_reasoning_switch": false,
+            "session_resume": true,
+            "supported_workflows": [
+              "chat",
+              "explore"
+            ],
+            "supports_agent_profiles": true
+          },
+          "config_revision": 3,
+          "fallback_policy": "forbidden",
+          "model": "runtime-default",
+          "permission_mode": "read_only",
+          "preset_id": "preset_20260712aa01c001",
+          "reasoning_level": "standard",
+          "timeout_seconds": 1800,
+          "workflow_kind": "chat"
+        },
+        "state": "queued",
+        "updated_at": "2026-07-12T18:31:00Z"
+      }
+    },
+    "headers": {
+      "Idempotency-Replayed": false,
+      "X-Request-ID": "req_01hstage1fixture000000000000"
+    },
+    "status": 202
+  }
+}

@@ -1,0 +1,137 @@
+{
+  "schema_version": "derby.work.v1",
+  "deployment_id": "dep_20260712aa01bbcc",
+  "activation_epoch": 7,
+  "updated_at": "2026-07-12T22:04:00Z",
+  "jobs": [
+    {
+      "job_id": "job_20260712aa01bb01",
+      "conversation_id": "conv_20260712aa01bb02",
+      "state": "failed",
+      "created_at": "2026-07-12T22:00:10Z",
+      "updated_at": "2026-07-12T22:01:20Z",
+      "retry_of": null,
+      "resolved_run_config": {
+        "preset_id": "preset_20260712aa01c002",
+        "backend_kind": "pi",
+        "backend_instance_id": null,
+        "agent_profile": "profile_20260712aa01b002",
+        "model": "anthropic/claude-sonnet-4",
+        "workflow_kind": "explore",
+        "reasoning_level": "deep",
+        "timeout_seconds": 3600,
+        "permission_mode": "read_only",
+        "project_id": null,
+        "project_root_hash": null,
+        "capability_snapshot": {
+          "revision": 12,
+          "checked_at": "2026-07-12T22:00:40Z",
+          "session_resume": true,
+          "attachments": true,
+          "supports_agent_profiles": true,
+          "safe_in_session_model_switch": false,
+          "safe_in_session_reasoning_switch": false,
+          "permission_relay": false,
+          "supported_workflows": [
+            "chat",
+            "explore"
+          ]
+        },
+        "config_revision": 4,
+        "fallback_policy": "forbidden"
+      }
+    },
+    {
+      "job_id": "job_20260712aa01bb02",
+      "conversation_id": "conv_20260712aa01bb03",
+      "state": "queued",
+      "created_at": "2026-07-12T22:03:10Z",
+      "updated_at": "2026-07-12T22:03:10Z",
+      "retry_of": "job_20260712aa01bb01",
+      "resolved_run_config": {
+        "preset_id": "preset_20260712aa01c003",
+        "backend_kind": "opencode-http",
+        "backend_instance_id": "bki_20260712aa01bb01",
+        "agent_profile": null,
+        "model": "openai/gpt-5.4-mini",
+        "workflow_kind": "execute",
+        "reasoning_level": "deep",
+        "timeout_seconds": 3600,
+        "permission_mode": "approval_required",
+        "project_id": "demo-app",
+        "project_root_hash": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
+        "capability_snapshot": {
+          "revision": 12,
+          "checked_at": "2026-07-12T22:00:42Z",
+          "session_resume": true,
+          "attachments": true,
+          "supports_agent_profiles": false,
+          "safe_in_session_model_switch": true,
+          "safe_in_session_reasoning_switch": true,
+          "permission_relay": true,
+          "supported_workflows": [
+            "chat",
+            "explore",
+            "execute"
+          ]
+        },
+        "config_revision": 6,
+        "fallback_policy": "forbidden"
+      }
+    }
+  ],
+  "uploads": [
+    {
+      "upload_id": "upl_20260712aa01bb01",
+      "state": "claimable",
+      "created_at": "2026-07-12T22:02:00Z",
+      "expires_at": "2026-07-12T22:17:00Z",
+      "media_type": "image/png",
+      "filename": "diagram.png",
+      "byte_length": 48192,
+      "sha256": "7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a",
+      "claimed_job_id": null,
+      "claimed_at": null,
+      "consumed_at": null
+    },
+    {
+      "upload_id": "upl_20260712aa01bb02",
+      "state": "consumed",
+      "created_at": "2026-07-12T22:01:30Z",
+      "expires_at": "2026-07-12T22:16:30Z",
+      "media_type": "text/plain",
+      "filename": "plan.txt",
+      "byte_length": 2048,
+      "sha256": "8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b",
+      "claimed_job_id": "job_20260712aa01bb02",
+      "claimed_at": "2026-07-12T22:03:00Z",
+      "consumed_at": "2026-07-12T22:03:10Z"
+    },
+    {
+      "upload_id": "upl_20260712aa01bb03",
+      "state": "expired",
+      "created_at": "2026-07-12T21:40:00Z",
+      "expires_at": "2026-07-12T21:55:00Z",
+      "media_type": "image/jpeg",
+      "filename": "old.jpg",
+      "byte_length": 1024,
+      "sha256": "9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c",
+      "claimed_job_id": null,
+      "claimed_at": null,
+      "consumed_at": null
+    },
+    {
+      "upload_id": "upl_20260712aa01bb04",
+      "state": "claimed",
+      "created_at": "2026-07-12T22:01:30Z",
+      "expires_at": "2026-07-12T22:16:30Z",
+      "media_type": "text/plain",
+      "filename": "claimed-plan.txt",
+      "byte_length": 2048,
+      "sha256": "8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b",
+      "claimed_job_id": "job_20260712aa01bb02",
+      "claimed_at": "2026-07-12T22:04:00Z",
+      "consumed_at": null
+    }
+  ]
+}

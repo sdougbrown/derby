@@ -1,0 +1,38 @@
+{
+  "fixture_schema_version": "derby.http-fixture.v1",
+  "operation_id": "listProjectGitLog",
+  "request": {
+    "headers": {
+      "Authorization": "Bearer fixture-only-not-a-credential"
+    },
+    "method": "GET",
+    "path": "/api/v1/projects/demo-app/git/log?page_size=2"
+  },
+  "response": {
+    "body": {
+      "data": {
+        "items": [
+          {
+            "author_name": "Example User",
+            "commit_sha": "0123456789abcdef0123456789abcdef01234567",
+            "committed_at": "2026-07-12T17:45:00Z",
+            "subject": "🧊 Freeze Stage 1 contracts"
+          },
+          {
+            "author_name": "Example User",
+            "commit_sha": "89abcdef0123456789abcdef0123456789abcdef",
+            "committed_at": "2026-07-12T17:00:00Z",
+            "subject": "🐴 Initial scaffold"
+          }
+        ],
+        "page": {
+          "page_size": 2
+        }
+      }
+    },
+    "headers": {
+      "X-Request-ID": "req_01hstage1fixture000000000000"
+    },
+    "status": 200
+  }
+}
