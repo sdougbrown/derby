@@ -1,6 +1,6 @@
 # Derby
 
-Derby is a private AI engineering system with a Go bridge, frozen wire contracts, and a native SwiftUI client. The repository currently implements the Stage 2 bridge foundation: authenticated catalog APIs, strict configuration, atomic file stores with a roll-forward catalog WAL, permission repair, and verified quiesced snapshots. Agent launch, durable runtime jobs, SSE, uploads, project/Git operations, and the product iOS UI belong to later stages.
+Derby is a private AI engineering system with a Go bridge, frozen wire contracts, and a native SwiftUI client. The repository currently implements the Stage 2 bridge foundation: authenticated catalog APIs, strict configuration, atomic file stores with a roll-forward catalog WAL, permission repair, and verified quiesced snapshots. It also implements the Stage 3 durable runtime: agent launch through a structured Avenor adapter, FIFO global scheduler, managed project-bound OpenCode servers, session-aware runtime resume, process ownership records, and cancellation/reconciliation. SSE, uploads, project/Git operations, and the product iOS UI belong to later stages.
 
 ## Repository layout
 
@@ -40,6 +40,78 @@ go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json repair-permiss
 go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json repair-permissions --apply
 ```
 
+## Durable runtime (Stage 3)
+
+Derby manages a live Avenor parent process and its backend child runtimes through a structured adapter layer. Derby talks only to Avenor's --on-event NDJSON event streams and its control-socket JSON-RPC 2.0 interface. No terminal scraping, no parsing of human-oriented CLI text.
+
+### Persist-before-launch durable jobs
+
+Jobs are persisted to the work catalog before they enter the scheduler. `StartRuntime` loads the persisted snapshot, reconciles `working`, `cancelling`, and `queued-with-ownership` jobs to `recovered`, then re-queues remaining `queued` jobs. The scheduler's FIFO lanes survive server restarts because the catalog is the single source of truth.
+
+### FIFO/global scheduler
+
+The scheduler maintains one FIFO lane per conversation and dispatches across lanes using fair round-robin under a global concurrency limit (`MaxConcurrentJobs`). Exactly one job from a conversation may be active at a time. The scheduler supports `Cancel` (queued removal or active context cancellation), `Stop` (refuse new work, discard queue, cancel active handlers), and `WaitIdle`.
+
+### Structured Avenor interface
+
+Derby consumes two Avenor surfaces:
+
+- **NDJSON event streams** via `--on-event` — the adapter tails a private FIFO pipe and translates structured events (`session.start`, `agent.status`, `agent.message_chunk`, `avenor.message.update`, `session.end`, `avenor.extension.error`) into Derby's internal event channel.
+- **Control-socket JSON-RPC 2.0** — Derby connects a JSON-RPC client to Derby-owned UNIX sockets for `status`, `spawn`, `cancel`, `list`, and `shutdown`. Control socket roots fall back to a state-root hash when needed, and nonce-bound filenames keep paths under the 100-byte portable UNIX socket limit.
+
+### Private FIFO raw-event boundary and sanitized Derby journals
+
+Each launch creates a private `mkfifo` event pipe at `<cache-root>/events/<job-id>.avenor.pipe`. Avenor writes NDJSON to this pipe; Derby tails it in a bounded drain (default 20 MB limit). The raw pipe is removed on run completion. Derby append-fsyncs its own sanitized NDJSON journal at `<state-root>/events/<job-id>.ndjson` without rewriting retained history. Journals reserve terminal capacity for answer/state boundaries and contain only bounded state transitions, answer start/end markers, and delta text — never raw Avenor payloads or hidden reasoning fields.
+
+### Process ownership
+
+Every Avenor launch persists a `ProcessOwnership` record to `<state-root>/events/<job-id>.ownership.json` before spawning the backend and before the authoritative job advances from `queued` to `working`. The record includes schema version, job ID, conversation ID, backend kind, run nonce, PID/PGID, executable path, executable SHA-256, command SHA-256, start time, control socket path, supervisor run ID, and handshake timestamp. Ownership is removed only after process-exit evidence; otherwise it is retained for recovery. On restart, `Reconcile` verifies executable identity and supervisor run ID against a live control-socket connection. If evidence is missing or mismatched, Derby marks the job `recovered` and requires an explicit retry/fork.
+
+### Cancellation and reconciliation
+
+The scheduler propagates a cancellation request through three levels: it transitions the job to `cancelling`, sends a context cancellation to the handler goroutine, and emits a JSON-RPC `cancel` call to the Avenor control socket. On restart, `StartRuntime` calls `Reconcile` for any job that was `working`, `cancelling`, or `queued` with ownership evidence. Reconcile checks executable identity, process liveness, live executable verification, and supervisor run ID match. If reconciliation fails, the job is marked `recovered`.
+
+### Runtime session resume
+
+The `SegmentStore` tracks runtime-issued backend sessions per conversation, backend kind, backend instance, and managed-server generation. On launch, the job supervisor checks for a matching active segment and sends the `session_id` in Avenor's structured spawn request. A restarted OpenCode server never inherits an unverified session segment. Segments are persisted atomically and survive bridge restarts.
+
+### Managed project-bound OpenCode servers
+
+For `opencode-http` backends, Derby manages `opencode serve --pure` instances through `InstanceManager`. Each instance is bound to a project (project ID, root path, and root SHA-256 hash). The manager verifies the project root is not a symlink, rechecks its filesystem identity before reuse, allocates a loopback port, starts the server, and waits for health (`/global/health`) before admitting the instance. Idle instances (no leases and past `IdleTimeout`, default 30 minutes) are pruned periodically. Records found after a bridge restart are marked `recovered`; a still-live unverified process blocks a duplicate launch, while a gone process permits a newly launched, project-bound instance.
+
+### Fork and promotion context
+
+Fork creation recomputes selected or trailing context from authoritative messages and rejects a client hash or count that does not match. Promotion preview returns the exact bounded transcript/project package and hash; promotion creation recomputes that package and refuses stale hashes. Linked child conversations persist only the reviewed context and objective, which are included in the first runtime prompt. Server-authored summaries and selected-message promotions remain unavailable rather than transferring unreproducible context.
+
+### Required executables and overrides
+
+Launching requires both `avenor` and `opencode` executables on the system. Their SHA-256 digests are verified at adapter and instance manager construction time. The `DERBY_AVENOR_BINARY` and `DERBY_OPENCODE_BINARY` environment variables override the default executable lookups.
+
+### Fail-closed adapter constraints
+
+The adapter rejects the following configurations until they are verified against the installed Avenor binary:
+
+- **`approval_required` permission mode** — permission relay through `answer-permission` has not been proven on any host.
+- **Explicit reasoning levels** — the installed Avenor does not expose a verified reasoning-level control.
+- **Agent profiles** — Avenor agent-profile mapping is unavailable.
+- **Non-default model overrides** — model overrides on the installed Avenor are not verified.
+- **Runtime attachments** — attachment relay is not enabled.
+
+These rejections use typed `LaunchError` codes such as `backend_unavailable`, `capability_stale`, `profile_unavailable`, and `model_unsupported`, so callers can distinguish verification gaps from other failures. Derby performs this check before accepting a runtime-enabled job and never silently substitutes another backend or setting.
+
+A macOS opt-in smoke now verifies Derby's managed OpenCode health check, Avenor stable spawn over JSON-RPC, FIFO event translation, expected answer, `end_turn`, and clean shutdown; see `docs/evidence/avenor/2026-07-12-derby-stage3-runtime-smoke.txt`. Deterministic adapter tests also prove terminate/grace/kill/reap against a process that ignores `SIGTERM`; this does not replace the preserved real-runtime cancellation blocker below.
+
+### Preserved blockers
+
+The following items remain unverified and block full runtime acceptance:
+
+- **Real cancellation** — control-socket `cancel` and owner gating exist, but a complete cancel-of-running-runtime trace was not captured on any host.
+- **Service-manager restart** — Derby uses process groups for child termination, but `launchd`/systemd install, reboot, and restart lifecycle smokes are unverified.
+- **Permission relay** — no safe `permission.request` → `answer-permission` round trip was captured.
+- **Pi lifecycle** — Pi produces an answer and `avenor.agent_settled`, then times out or exits 1; model and profile overrides are failing or ambiguous.
+- **Linux service lifecycle** — Bitey proves backend launch/resume for `opencode-http`, but crash/restart reconciliation and process-group cancellation remain unverified.
+- **iOS evidence** — physical-device launch and iOS runtime integration are not claimed by the Stage 3 implementation.
+
 ## Verification
 
 ```sh
@@ -54,4 +126,4 @@ python3 scripts/validate_contract_schemas.py
 ./scripts/durability-smoke.py .
 ```
 
-The Xcode build defaults to an unsigned generic iOS device build. iOS tests require an installed compatible simulator runtime; the currently frozen destination is iOS 18.2 and remains unavailable on this development host. Physical-device launch, Linux service-manager lifecycle, Tailscale reachability, and the unresolved Pi lifecycle behavior are not claimed by the Stage 2 implementation.
+The Xcode build defaults to an unsigned generic iOS device build. iOS tests require an installed compatible simulator runtime; the currently frozen destination is iOS 18.2 and remains unavailable on this development host. Physical-device launch, Linux service-manager lifecycle, Tailscale reachability, and the unresolved Pi lifecycle behavior are not claimed by the current implementation.

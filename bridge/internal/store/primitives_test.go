@@ -89,6 +89,34 @@ func TestAppendNDJSONRecoversPartialFinalLineAndRepairsFile(t *testing.T) {
 	}
 }
 
+func TestAppendValidatedNDJSONPreservesInodeAndRefusesPartialTail(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "journal.ndjson")
+	if err := WriteNDJSONAtomic(path, []ndjsonRecord{{Value: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := AppendValidatedNDJSON(path, ndjsonRecord{Value: 2}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(before, after) {
+		t.Fatal("validated append rewrote retained history")
+	}
+	if err := os.WriteFile(path, []byte("{\"value\":1}\n{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := AppendValidatedNDJSON(path, ndjsonRecord{Value: 3}); !errors.Is(err, ErrNDJSONCorrupt) {
+		t.Fatalf("expected partial-tail refusal, got %v", err)
+	}
+}
+
 func TestReadNDJSONFailsClosedOnCorruption(t *testing.T) {
 	t.Parallel()
 

@@ -109,6 +109,25 @@ var stage2BehaviorRows = []row{
 	{ID: "stage2-presets-owner-cli", Category: "stage2_behavior", Key: "presets.local-owner-exclusive-cli", Fixture: "contracts/fixtures/stores/v1/run-presets.valid.json", Test: "bridge/cmd/derbyd/main_test.go"},
 }
 
+var stage3BehaviorRows = []row{
+	{ID: "stage3-scheduler-fifo-global-fairness", Category: "stage3_behavior", Key: "scheduler.per-conversation-fifo-global-limit-and-round-robin", Fixture: "contracts/fixtures/stores/v1/work.valid.json", Test: "bridge/internal/scheduler/scheduler_test.go"},
+	{ID: "stage3-runtime-persist-before-launch", Category: "stage3_behavior", Key: "runtime.submission-and-process-ownership-persist-before-launch", Fixture: "contracts/fixtures/stores/v1/work.valid.json", Test: "bridge/internal/api/runtime_jobs_test.go"},
+	{ID: "stage3-runtime-structured-boundary", Category: "stage3_behavior", Key: "runtime.structured-ndjson-jsonrpc-and-hidden-reasoning-refusal", Fixture: "docs/evidence/avenor/2026-07-12-control-and-backend-probes.txt", Test: "bridge/internal/avenor/adapter_test.go"},
+	{ID: "stage3-runtime-bounded-drains", Category: "stage3_behavior", Key: "runtime.noisy-stdout-stderr-and-event-drains-remain-bounded", Fixture: "contracts/config.schema.json", Test: "bridge/internal/lifecycle/lifecycle_test.go"},
+	{ID: "stage3-runtime-cancellation", Category: "stage3_behavior", Key: "runtime.terminate-grace-kill-and-reap-sigterm-ignoring-process", Fixture: "contracts/fixtures/state-machines/v1/job.json", Test: "bridge/internal/avenor/adapter_test.go"},
+	{ID: "stage3-runtime-cancellation-api", Category: "stage3_behavior", Key: "runtime.idempotent-queued-and-active-cancel", Fixture: "contracts/fixtures/state-machines/v1/job.json", Test: "bridge/internal/api/runtime_jobs_test.go"},
+	{ID: "stage3-runtime-reconciliation", Category: "stage3_behavior", Key: "runtime.restart-reconciles-without-prompt-replay", Fixture: "contracts/fixtures/stores/v1/work.valid.json", Test: "bridge/internal/api/runtime_jobs_test.go"},
+	{ID: "stage3-runtime-pi-segments", Category: "stage3_behavior", Key: "runtime.actual-session-id-segments-and-resume", Fixture: "docs/evidence/avenor/2026-07-12-pi-resume.ndjson", Test: "bridge/internal/lifecycle/lifecycle_test.go"},
+	{ID: "stage3-runtime-opencode-binding", Category: "stage3_behavior", Key: "runtime.project-bound-opencode-instance-health-reuse-and-idle-stop", Fixture: "docs/evidence/avenor/2026-07-12-opencode-http-smokes.txt", Test: "bridge/internal/lifecycle/lifecycle_test.go"},
+	{ID: "stage3-runtime-real-opencode-smoke", Category: "stage3_behavior", Key: "runtime.real-macos-opencode-adapter-health-answer-and-shutdown", Fixture: "docs/evidence/avenor/2026-07-12-derby-stage3-runtime-smoke.txt", Test: "bridge/internal/avenor/real_runtime_test.go"},
+	{ID: "stage3-runtime-cross-project-refusal", Category: "stage3_behavior", Key: "runtime.opencode-cross-project-instance-reuse-refused", Fixture: "contracts/fixtures/stores/v1/backends.valid.json", Test: "bridge/internal/lifecycle/lifecycle_test.go"},
+	{ID: "stage3-runtime-journal-projection", Category: "stage3_behavior", Key: "runtime.bounded-journal-answer-projection-and-authoritative-polling", Fixture: "contracts/events.schema.json", Test: "bridge/internal/api/runtime_jobs_test.go"},
+	{ID: "stage3-runtime-journal-append", Category: "stage3_behavior", Key: "runtime.append-only-journal-terminal-reserve-and-partial-tail-refusal", Fixture: "contracts/events.schema.json", Test: "bridge/internal/events/types_test.go"},
+	{ID: "stage3-runtime-fork-context", Category: "stage3_behavior", Key: "runtime.linked-fork-transfers-only-hash-matched-context", Fixture: "contracts/fixtures/api/valid/fork.json", Test: "bridge/internal/api/linked_conversations_test.go"},
+	{ID: "stage3-runtime-promotion-context", Category: "stage3_behavior", Key: "runtime.promotion-preview-and-create-recompute-exact-context", Fixture: "contracts/fixtures/api/valid/promotion-preview.json", Test: "bridge/internal/api/linked_conversations_test.go"},
+	{ID: "stage3-runtime-no-fallback", Category: "stage3_behavior", Key: "runtime.unverified-controls-and-runtime-fallback-fail-closed", Fixture: "docs/decisions/0002-avenor-runtime-boundary.md", Test: "bridge/internal/avenor/adapter_test.go"},
+}
+
 var threatRows = []row{
 	{ID: "threat-auth-bearer-required", Category: "threat", Key: "auth.bearer_required_on_api", Fixture: contractmatrix.APITupleFixturePath, Test: "bridge/internal/contracts/matrix_test.go"},
 	{ID: "threat-network-loopback-only", Category: "threat", Key: "network.loopback_only_bind", Fixture: "contracts/config.schema.json", Test: "bridge/internal/contracts/matrix_test.go"},
@@ -143,6 +162,7 @@ func main() {
 	rows = append(rows, apiRows(spec)...)
 	rows = append(rows, stage2APIRows(spec)...)
 	rows = append(rows, stage2BehaviorRows...)
+	rows = append(rows, stage3BehaviorRows...)
 	rows = append(rows, stateRows()...)
 	rows = append(rows, configRows()...)
 	rows = append(rows, idempotencyRows(idempotencyFixture)...)

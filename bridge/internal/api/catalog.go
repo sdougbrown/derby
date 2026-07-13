@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -24,6 +25,8 @@ import (
 	"github.com/sdougbrown/derby/bridge/internal/domain"
 	"github.com/sdougbrown/derby/bridge/internal/jobs"
 	"github.com/sdougbrown/derby/bridge/internal/runconfig"
+	derbyruntime "github.com/sdougbrown/derby/bridge/internal/runtime"
+	"github.com/sdougbrown/derby/bridge/internal/scheduler"
 	"github.com/sdougbrown/derby/bridge/internal/store"
 	"github.com/sdougbrown/derby/bridge/internal/uploads"
 )
@@ -43,11 +46,12 @@ type CatalogOptions struct {
 }
 
 type CatalogService struct {
-	config  config.Config
-	version string
-	now     func() time.Time
-	paths   statePaths
-	mu      sync.RWMutex
+	config     config.Config
+	version    string
+	now        func() time.Time
+	paths      statePaths
+	mu         sync.RWMutex
+	supervisor *jobSupervisor
 }
 
 type statePaths struct {
@@ -274,6 +278,8 @@ type jobView struct {
 	Prompt            string                `json:"prompt,omitempty"`
 	Attachments       []attachmentSnapshot  `json:"attachments,omitempty"`
 	ResolvedRunConfig resolvedRunConfigView `json:"resolved_run_config"`
+	AnswerText        string                `json:"answer_text,omitempty"`
+	FailureCode       string                `json:"failure_code,omitempty"`
 }
 
 type capabilitySnapshotView struct {
@@ -381,6 +387,9 @@ func (s *CatalogService) BindRoutes(_ *http.ServeMux, authenticated *http.ServeM
 	authenticated.HandleFunc("GET /api/v1/conversations/{conversationId}/messages", s.handleListConversationMessages)
 	authenticated.HandleFunc("GET /api/v1/conversations/{conversationId}/jobs", s.handleListConversationJobs)
 	authenticated.HandleFunc("POST /api/v1/conversations/{conversationId}/jobs", s.handleCreateConversationJob)
+	authenticated.HandleFunc("POST /api/v1/conversations/{conversationId}/forks", s.handleCreateConversationFork)
+	authenticated.HandleFunc("POST /api/v1/conversations/{conversationId}/promotions/preview", s.handlePreviewConversationPromotion)
+	authenticated.HandleFunc("POST /api/v1/conversations/{conversationId}/promotions", s.handleCreateConversationPromotion)
 	authenticated.HandleFunc("GET /api/v1/jobs", s.handleListJobs)
 	authenticated.HandleFunc("GET /api/v1/jobs/{jobId}", s.handleGetJob)
 	authenticated.HandleFunc("POST /api/v1/jobs/{jobId}/cancel", s.handleCancelJob)
@@ -687,7 +696,7 @@ func (s *CatalogService) handleListConversationJobs(w http.ResponseWriter, r *ht
 	items, next := slicePage(filtered, start, pageSize)
 	views := make([]jobView, 0, len(items))
 	for _, item := range items {
-		views = append(views, mapJob(item, jobPrompt(snapshot.Messages.Messages, item.JobID)))
+		views = append(views, mapJobRecord(item, snapshot.Messages.Messages))
 	}
 	WriteData(w, r, http.StatusOK, listView[jobView]{Items: views, Page: pageMetaView{PageSize: pageSize, NextPageToken: next}})
 }
@@ -739,8 +748,8 @@ func (s *CatalogService) handleCreateConversationJob(w http.ResponseWriter, r *h
 		WriteError(w, r, notFoundError("conversation not found"))
 		return
 	}
-	if activeJobID, ok := activeJobID(snapshot.Work.Jobs, conversationID); ok && activeJobID != jobID {
-		if !jobState(snapshot.Work.Jobs, activeJobID).Terminal() {
+	if s.supervisor == nil {
+		if activeJobID, ok := activeJobID(snapshot.Work.Jobs, conversationID); ok && activeJobID != jobID && !jobState(snapshot.Work.Jobs, activeJobID).Terminal() {
 			WriteError(w, r, &APIError{Status: http.StatusConflict, Code: "state_conflict", Message: "conversation already has an active job"})
 			return
 		}
@@ -798,6 +807,10 @@ func (s *CatalogService) handleCreateConversationJob(w http.ResponseWriter, r *h
 		WriteError(w, r, &APIError{Status: http.StatusUnprocessableEntity, Code: "incompatible_selection", Message: "selected backend does not support attachments"})
 		return
 	}
+	if len(req.Attachments) > 0 && s.supervisor != nil {
+		WriteError(w, r, &APIError{Status: http.StatusUnprocessableEntity, Code: "capability_unavailable", Message: "runtime attachment relay is not enabled"})
+		return
+	}
 	messageID := deterministicID("msg", "createConversationJob", jobID)
 	promptMessage, uploadsChanged, apiErr := buildPromptMessage(snapshot.Work.Uploads, jobID, messageID, conversationID, s.nowRFC3339(), req)
 	if apiErr != nil {
@@ -805,6 +818,12 @@ func (s *CatalogService) handleCreateConversationJob(w http.ResponseWriter, r *h
 		return
 	}
 	resolvedRunConfig := buildResolvedRunConfig(snapshot.Backends.CapabilityRevision, preset, backend, instance, conversation.ProjectID, conversation.SelectedAgentProfile, selectedModel, selectedReasoning)
+	if s.supervisor != nil {
+		if err := s.supervisor.runtime.ValidateConfig(resolvedRunConfig); err != nil {
+			WriteError(w, r, runtimeConfigError(err))
+			return
+		}
+	}
 	job := jobs.Record{JobID: jobID, ConversationID: conversationID, State: jobs.StateQueued, CreatedAt: s.nowRFC3339(), UpdatedAt: s.nowRFC3339(), ResolvedRunConfig: resolvedRunConfig}
 	recovered := false
 	if existingJob, ok := findJob(snapshot.Work.Jobs, jobID); ok {
@@ -836,7 +855,7 @@ func (s *CatalogService) handleCreateConversationJob(w http.ResponseWriter, r *h
 		conversation.Lock = lockedConversationState(s.nowRFC3339(), preset.BackendKind, conversation.ProjectID, conversation.SelectedAgentProfile, backend.Capabilities)
 	}
 	snapshot.Conversations.Conversations[conversationIndex] = conversation
-	responseBody, err := marshalSuccessEnvelope(mapJob(job, jobPrompt(snapshot.Messages.Messages, job.JobID)))
+	responseBody, err := marshalSuccessEnvelope(mapJobRecord(job, snapshot.Messages.Messages))
 	if err != nil {
 		WriteError(w, r, serviceUnavailableError(err))
 		return
@@ -845,6 +864,9 @@ func (s *CatalogService) handleCreateConversationJob(w http.ResponseWriter, r *h
 	if err := s.writeConversationState(snapshot); err != nil {
 		WriteError(w, r, serviceUnavailableError(err))
 		return
+	}
+	if !recovered && s.supervisor != nil {
+		_ = s.supervisor.scheduler.Submit(job)
 	}
 	writeStoredJSON(w, r, http.StatusAccepted, responseBody, recovered)
 }
@@ -873,7 +895,7 @@ func (s *CatalogService) handleListJobs(w http.ResponseWriter, r *http.Request) 
 	items, next := slicePage(filtered, start, pageSize)
 	views := make([]jobView, 0, len(items))
 	for _, item := range items {
-		views = append(views, mapJob(item, jobPrompt(snapshot.Messages.Messages, item.JobID)))
+		views = append(views, mapJobRecord(item, snapshot.Messages.Messages))
 	}
 	WriteData(w, r, http.StatusOK, listView[jobView]{Items: views, Page: pageMetaView{PageSize: pageSize, NextPageToken: next}})
 }
@@ -894,7 +916,7 @@ func (s *CatalogService) handleGetJob(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, r, notFoundError("job not found"))
 		return
 	}
-	WriteData(w, r, http.StatusOK, mapJob(job, jobPrompt(snapshot.Messages.Messages, jobID)))
+	WriteData(w, r, http.StatusOK, mapJobRecord(job, snapshot.Messages.Messages))
 }
 
 func (s *CatalogService) handleCancelJob(w http.ResponseWriter, r *http.Request) {
@@ -943,18 +965,24 @@ func (s *CatalogService) handleCancelJob(w http.ResponseWriter, r *http.Request)
 		}
 		if outcome.ToState == jobs.StateCancelling {
 			job.State = jobs.StateCancelling
-			finalized, err := jobs.ApplyTransition(job.State, jobs.ActionFinalizeCancel)
-			if err != nil {
-				WriteError(w, r, &APIError{Status: http.StatusConflict, Code: "state_conflict", Message: "job cannot be cancelled", Err: err})
-				return
+			finalizeNow := s.supervisor == nil
+			if s.supervisor != nil {
+				finalizeNow = s.supervisor.scheduler.Cancel(jobID) != scheduler.CancelActive
 			}
-			job.State = finalized.ToState
+			if finalizeNow {
+				finalized, err := jobs.ApplyTransition(job.State, jobs.ActionFinalizeCancel)
+				if err != nil {
+					WriteError(w, r, &APIError{Status: http.StatusConflict, Code: "state_conflict", Message: "job cannot be cancelled", Err: err})
+					return
+				}
+				job.State = finalized.ToState
+			}
 		}
 		job.UpdatedAt = s.nowRFC3339()
 		snapshot.Work.Jobs[index] = job
 		status = http.StatusAccepted
 	}
-	responseBody, err := marshalSuccessEnvelope(mapJob(job, jobPrompt(snapshot.Messages.Messages, job.JobID)))
+	responseBody, err := marshalSuccessEnvelope(mapJobRecord(job, snapshot.Messages.Messages))
 	if err != nil {
 		WriteError(w, r, serviceUnavailableError(err))
 		return
@@ -1009,11 +1037,16 @@ func (s *CatalogService) handleRetryJob(w http.ResponseWriter, r *http.Request) 
 		WriteError(w, r, &APIError{Status: http.StatusConflict, Code: "state_conflict", Message: "retry source must be terminal"})
 		return
 	}
-	if activeID, ok := activeJobID(snapshot.Work.Jobs, sourceJob.ConversationID); ok && activeID != sourceJob.JobID && activeID != newJobID {
-		if !jobState(snapshot.Work.Jobs, activeID).Terminal() {
+	if s.supervisor == nil {
+		if activeID, ok := activeJobID(snapshot.Work.Jobs, sourceJob.ConversationID); ok && activeID != sourceJob.JobID && activeID != newJobID && !jobState(snapshot.Work.Jobs, activeID).Terminal() {
 			WriteError(w, r, &APIError{Status: http.StatusConflict, Code: "state_conflict", Message: "conversation already has an active job"})
 			return
 		}
+	}
+	sourcePreset, ok := findPreset(snapshot.RunPresets.Presets, sourceJob.ResolvedRunConfig.PresetID)
+	if !ok || sourcePreset.ConfigRevision != sourceJob.ResolvedRunConfig.ConfigRevision {
+		WriteError(w, r, &APIError{Status: http.StatusUnprocessableEntity, Code: "capability_unavailable", Message: "source preset revision is unavailable"})
+		return
 	}
 	backend, ok := findBackend(snapshot.Backends.Backends, sourceJob.ResolvedRunConfig.BackendKind)
 	if !ok {
@@ -1053,12 +1086,22 @@ func (s *CatalogService) handleRetryJob(w http.ResponseWriter, r *http.Request) 
 		WriteError(w, r, selectionError(err, true))
 		return
 	}
+	if s.supervisor != nil {
+		if err := s.supervisor.runtime.ValidateConfig(sourceJob.ResolvedRunConfig); err != nil {
+			WriteError(w, r, runtimeConfigError(err))
+			return
+		}
+	}
 	newMessageID := deterministicID("msg", "retryJob", newJobID)
 	if err := jobs.ValidateRetryLink(sourceJob.State, jobs.StateQueued, sourceJob.JobID, newJobID); err != nil {
 		WriteError(w, r, &APIError{Status: http.StatusConflict, Code: "state_conflict", Message: "retry request is invalid", Err: err})
 		return
 	}
 	promptSource := jobPrompt(snapshot.Messages.Messages, sourceJob.JobID)
+	if len(promptSource.Attachments) > 0 && s.supervisor != nil {
+		WriteError(w, r, &APIError{Status: http.StatusUnprocessableEntity, Code: "capability_unavailable", Message: "runtime attachment relay is not enabled"})
+		return
+	}
 	newJob := jobs.Record{JobID: newJobID, ConversationID: sourceJob.ConversationID, State: jobs.StateQueued, CreatedAt: s.nowRFC3339(), UpdatedAt: s.nowRFC3339(), RetryOf: &sourceJob.JobID, ResolvedRunConfig: sourceJob.ResolvedRunConfig}
 	recovered := false
 	if existing, ok := findJob(snapshot.Work.Jobs, newJobID); ok {
@@ -1087,7 +1130,7 @@ func (s *CatalogService) handleRetryJob(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	snapshot.Work.Uploads = updatedUploads
-	responseBody, err := marshalSuccessEnvelope(mapJob(newJob, jobPrompt(snapshot.Messages.Messages, newJobID)))
+	responseBody, err := marshalSuccessEnvelope(mapJobRecord(newJob, snapshot.Messages.Messages))
 	if err != nil {
 		WriteError(w, r, serviceUnavailableError(err))
 		return
@@ -1096,6 +1139,9 @@ func (s *CatalogService) handleRetryJob(w http.ResponseWriter, r *http.Request) 
 	if err := s.writeWorkMessagesAndIdempotency(snapshot); err != nil {
 		WriteError(w, r, serviceUnavailableError(err))
 		return
+	}
+	if !recovered && s.supervisor != nil {
+		_ = s.supervisor.scheduler.Submit(newJob)
 	}
 	writeStoredJSON(w, r, http.StatusAccepted, responseBody, recovered)
 }
@@ -1394,6 +1440,22 @@ func mapConversationLock(lock conversations.Lock) conversationLockView {
 	return view
 }
 
+func mapJobRecord(record jobs.Record, messages []messageRecord) jobView {
+	view := mapJob(record, jobPrompt(messages, record.JobID))
+	for _, message := range messages {
+		if message.JobID == nil || *message.JobID != record.JobID {
+			continue
+		}
+		if message.Role == messageRoleAssistant && message.Text != nil {
+			view.AnswerText = *message.Text
+		}
+		if message.Role == messageRoleStatus && message.StatusCode != nil {
+			view.FailureCode = *message.StatusCode
+		}
+	}
+	return view
+}
+
 func mapJob(record jobs.Record, prompt promptRecord) jobView {
 	return jobView{
 		ID:                record.JobID,
@@ -1662,6 +1724,18 @@ func writeStoredJSON(w http.ResponseWriter, r *http.Request, status int, body js
 	w.Header().Set("Idempotency-Replayed", strconv.FormatBool(replayed))
 	w.WriteHeader(status)
 	_, _ = w.Write(append(append([]byte{}, body...), '\n'))
+}
+
+func runtimeConfigError(err error) *APIError {
+	var launchError derbyruntime.LaunchError
+	if errors.As(err, &launchError) {
+		code := "incompatible_selection"
+		if launchError.Code == derbyruntime.LaunchCodeBackendUnavailable || launchError.Code == derbyruntime.LaunchCodeCapabilityStale {
+			code = "capability_unavailable"
+		}
+		return &APIError{Status: http.StatusUnprocessableEntity, Code: code, Message: "selected runtime configuration is unavailable", Err: err}
+	}
+	return &APIError{Status: http.StatusUnprocessableEntity, Code: "incompatible_selection", Message: "selected runtime configuration is invalid", Err: err}
 }
 
 func selectionError(err error, retryOnly bool) *APIError {

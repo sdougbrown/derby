@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"os"
@@ -9,15 +10,18 @@ import (
 
 	"github.com/sdougbrown/derby/bridge/internal/auth"
 	"github.com/sdougbrown/derby/bridge/internal/config"
+	"github.com/sdougbrown/derby/bridge/internal/lifecycle"
 	"github.com/sdougbrown/derby/bridge/internal/store"
 )
 
 type CatalogServerOptions struct {
-	Config  config.Config
-	Version string
-	Token   string
-	Logger  *slog.Logger
-	Now     func() time.Time
+	Config         config.Config
+	Version        string
+	Token          string
+	Logger         *slog.Logger
+	Now            func() time.Time
+	Runtime        RuntimeOptions
+	OpenCodeBinary string
 }
 
 func NewCatalogServer(opts CatalogServerOptions) (*Server, *CatalogService, error) {
@@ -73,8 +77,45 @@ func NewCatalogServer(opts CatalogServerOptions) (*Server, *CatalogService, erro
 		_ = lock.Close()
 		return nil, nil, fmt.Errorf("validate startup catalogs: %w", err)
 	}
-	server, err := NewServer(ServerOptions{Config: opts.Config, Version: opts.Version, Bearer: bearer, Logger: opts.Logger, Health: service.Health, BindRoutes: service.BindRoutes, StateLock: lock})
+	if opts.Runtime.Agent != nil && opts.Runtime.Instances == nil && opts.OpenCodeBinary != "" {
+		instances, instanceErr := lifecycle.NewInstanceManager(lifecycle.InstanceManagerOptions{
+			StateRoot: stateRoot, OpenCodeBinary: opts.OpenCodeBinary,
+			MaxInstances:   opts.Config.Limits.Jobs.MaxConcurrentJobs,
+			MaxStdoutBytes: opts.Config.Limits.Events.MaxStdoutBytes,
+			MaxStderrBytes: opts.Config.Limits.Events.MaxStderrBytes,
+			Now:            opts.Now,
+		})
+		if instanceErr != nil {
+			_ = lock.Close()
+			return nil, nil, fmt.Errorf("open managed OpenCode instances: %w", instanceErr)
+		}
+		opts.Runtime.Instances = instances
+	}
+	if opts.Runtime.Agent != nil && opts.Runtime.Segments == nil {
+		segments, segmentErr := lifecycle.NewSegmentStore(stateRoot, opts.Now)
+		if segmentErr != nil {
+			_ = lock.Close()
+			return nil, nil, fmt.Errorf("open Pi segment store: %w", segmentErr)
+		}
+		opts.Runtime.Segments = segments
+	}
+	if err := service.StartRuntime(opts.Runtime); err != nil {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if opts.Runtime.Agent != nil {
+			_ = opts.Runtime.Agent.Shutdown(shutdownCtx)
+		}
+		if opts.Runtime.Instances != nil {
+			_ = opts.Runtime.Instances.ShutdownAll(shutdownCtx)
+		}
+		_ = lock.Close()
+		return nil, nil, fmt.Errorf("start durable runtime: %w", err)
+	}
+	server, err := NewServer(ServerOptions{Config: opts.Config, Version: opts.Version, Bearer: bearer, Logger: opts.Logger, Health: service.Health, BindRoutes: service.BindRoutes, StateLock: lock, BeforeShutdown: service.StopRuntime})
 	if err != nil {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = service.StopRuntime(shutdownCtx)
 		_ = lock.Close()
 		return nil, nil, err
 	}

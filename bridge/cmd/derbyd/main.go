@@ -10,12 +10,14 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"os/exec"
 	"os/signal"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/sdougbrown/derby/bridge/internal/api"
+	"github.com/sdougbrown/derby/bridge/internal/avenor"
 	"github.com/sdougbrown/derby/bridge/internal/config"
 	"github.com/sdougbrown/derby/bridge/internal/store"
 )
@@ -73,7 +75,23 @@ func runServe(ctx context.Context, cfg config.Config, version string, args []str
 		fmt.Fprintln(stderr, "serve requires DERBY_OWNER_TOKEN")
 		return 2
 	}
-	server, _, err := api.NewCatalogServer(api.CatalogServerOptions{Config: cfg, Version: version, Token: token, Logger: slog.New(slog.NewJSONHandler(stderr, nil))})
+	logger := slog.New(slog.NewJSONHandler(stderr, nil))
+	avenorBinary, err := requiredExecutable(lookupEnv, "DERBY_AVENOR_BINARY", "avenor")
+	if err != nil {
+		fmt.Fprintf(stderr, "runtime: %v\n", err)
+		return 1
+	}
+	opencodeBinary, err := requiredExecutable(lookupEnv, "DERBY_OPENCODE_BINARY", "opencode")
+	if err != nil {
+		fmt.Fprintf(stderr, "runtime: %v\n", err)
+		return 1
+	}
+	runtimeAdapter, err := avenor.NewAdapter(avenor.AdapterOptions{AvenorBinary: avenorBinary, Logger: logger, MaxStdoutBytes: cfg.Limits.Events.MaxStdoutBytes, MaxStderrBytes: cfg.Limits.Events.MaxStderrBytes, MaxRawEventBytes: cfg.Limits.Events.MaxJournalBytes})
+	if err != nil {
+		fmt.Fprintf(stderr, "runtime: %v\n", err)
+		return 1
+	}
+	server, _, err := api.NewCatalogServer(api.CatalogServerOptions{Config: cfg, Version: version, Token: token, Logger: logger, Runtime: api.RuntimeOptions{Agent: runtimeAdapter}, OpenCodeBinary: opencodeBinary})
 	if err != nil {
 		fmt.Fprintf(stderr, "bootstrap server: %v\n", err)
 		return 1
@@ -264,6 +282,17 @@ func defaultHome(lookupEnv func(string) (string, bool)) string {
 		return home
 	}
 	return ""
+}
+
+func requiredExecutable(lookupEnv func(string) (string, bool), environmentKey, name string) (string, error) {
+	if configured := strings.TrimSpace(envOr(lookupEnv, environmentKey)); configured != "" {
+		return exec.LookPath(configured)
+	}
+	path, err := exec.LookPath(name)
+	if err != nil {
+		return "", fmt.Errorf("required executable %q was not found", name)
+	}
+	return path, nil
 }
 
 func envOr(lookupEnv func(string) (string, bool), key string) string {

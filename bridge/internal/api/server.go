@@ -67,6 +67,7 @@ type ServerOptions struct {
 	BindRoutes      RouteBinder
 	ShutdownTimeout time.Duration
 	StateLock       *store.StateRootLock
+	BeforeShutdown  func(context.Context) error
 }
 
 const maxRequestIDLength = 128
@@ -81,6 +82,7 @@ type Server struct {
 	draining        atomic.Bool
 	stateLock       *store.StateRootLock
 	stateLockOnce   sync.Once
+	beforeShutdown  func(context.Context) error
 }
 
 type statusRecorder struct {
@@ -114,6 +116,7 @@ func NewServer(opts ServerOptions) (*Server, error) {
 		health:          opts.Health,
 		shutdownTimeout: opts.ShutdownTimeout,
 		stateLock:       opts.StateLock,
+		beforeShutdown:  opts.BeforeShutdown,
 	}
 
 	publicMux := http.NewServeMux()
@@ -206,6 +209,11 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	s.draining.Store(true)
 	if err := s.httpServer.Shutdown(ctx); err != nil {
 		return err
+	}
+	if s.beforeShutdown != nil {
+		if err := s.beforeShutdown(ctx); err != nil {
+			return err
+		}
 	}
 	return s.releaseStateLock()
 }

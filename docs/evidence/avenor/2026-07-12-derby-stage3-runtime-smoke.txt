@@ -1,0 +1,19 @@
+Collection date: 2026-07-12
+Host: macOS 14.6.1 arm64 (Spacy)
+Scope: opt-in Derby Stage 3 adapter smoke against installed Avenor and OpenCode
+
+Command
+- DERBY_REAL_RUNTIME_SMOKE=1 go test ./bridge/internal/avenor -run TestRealOpenCodeRuntimeSmoke -count=1 -v
+
+Result
+- PASS in 16.03 seconds (package completed in 16.253 seconds).
+- The test used temporary state and project roots only.
+- Derby's managed-instance path started `opencode serve --pure` on loopback and required `/global/health` to report healthy.
+- Derby started an Avenor stable supervisor without putting the prompt in process arguments.
+- The prompt was sent through control-socket JSON-RPC `spawn`.
+- Avenor wrote structured events through Derby's private FIFO boundary; no raw event file was retained.
+- The installed event surface emitted the assistant chunk in the current `delta` shape, which Derby translated to the sanitized answer projection.
+- The answer contained the requested `DERBY_RUNTIME_OK` marker and the run ended with `end_turn`.
+- The test required successful adapter shutdown and managed OpenCode server shutdown before passing.
+
+This is macOS OpenCode runtime evidence only. It does not prove active-run cancellation, crash/restart reconciliation, permission relay, Pi terminal behavior, launchd behavior, Linux behavior, or physical-device behavior.

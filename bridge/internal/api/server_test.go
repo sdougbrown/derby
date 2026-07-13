@@ -317,6 +317,37 @@ func TestShutdownTimeoutRetainsStateRootLock(t *testing.T) {
 	}
 }
 
+func TestShutdownHookFailureRetainsLockAndCanRetry(t *testing.T) {
+	root := t.TempDir()
+	lock, err := store.AcquireStateRootLock(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	server, _ := newTestServer(t, &serverTestOptions{stateLock: lock, beforeShutdown: func(context.Context) error {
+		calls++
+		if calls == 1 {
+			return context.DeadlineExceeded
+		}
+		return nil
+	}})
+	if err := server.Shutdown(context.Background()); err == nil {
+		t.Fatal("expected shutdown hook error")
+	}
+	if second, err := store.AcquireStateRootLock(root); err == nil {
+		_ = second.Close()
+		t.Fatal("state lock released after runtime shutdown failure")
+	}
+	if err := server.Shutdown(context.Background()); err != nil {
+		t.Fatalf("retry shutdown: %v", err)
+	}
+	second, err := store.AcquireStateRootLock(root)
+	if err != nil {
+		t.Fatalf("state lock retained after successful retry: %v", err)
+	}
+	_ = second.Close()
+}
+
 func TestServerLimitsExposeTimeoutsAndBoundConcurrency(t *testing.T) {
 	t.Parallel()
 
@@ -402,10 +433,11 @@ func TestServerLimitsExposeTimeoutsAndBoundConcurrency(t *testing.T) {
 }
 
 type serverTestOptions struct {
-	logger        *slog.Logger
-	bindRoutes    RouteBinder
-	configMutator func(*config.Config)
-	stateLock     *store.StateRootLock
+	logger         *slog.Logger
+	bindRoutes     RouteBinder
+	configMutator  func(*config.Config)
+	stateLock      *store.StateRootLock
+	beforeShutdown func(context.Context) error
 }
 
 func newTestServer(t *testing.T, opts *serverTestOptions) (*Server, config.Config) {
@@ -447,7 +479,11 @@ func newTestServer(t *testing.T, opts *serverTestOptions) (*Server, config.Confi
 	if opts != nil {
 		stateLock = opts.stateLock
 	}
-	server, err := NewServer(ServerOptions{Config: cfg, Version: "test", Bearer: bearer, Logger: logger, BindRoutes: bindRoutes, StateLock: stateLock})
+	var beforeShutdown func(context.Context) error
+	if opts != nil {
+		beforeShutdown = opts.beforeShutdown
+	}
+	server, err := NewServer(ServerOptions{Config: cfg, Version: "test", Bearer: bearer, Logger: logger, BindRoutes: bindRoutes, StateLock: stateLock, BeforeShutdown: beforeShutdown})
 	if err != nil {
 		t.Fatalf("NewServer returned error: %v", err)
 	}

@@ -173,6 +173,93 @@ func AppendNDJSON[T any](path string, records ...T) error {
 	})
 }
 
+// AppendValidatedNDJSON appends and fsyncs records without rewriting retained
+// history. The caller must first validate/recover the complete existing stream;
+// this function still refuses symlinks and partial tails.
+func AppendValidatedNDJSON[T any](path string, records ...T) error {
+	return withPathLock(path, func() error {
+		var encoded bytes.Buffer
+		for _, record := range records {
+			line, err := json.Marshal(record)
+			if err != nil {
+				return err
+			}
+			encoded.Write(line)
+			encoded.WriteByte('\n')
+		}
+		if encoded.Len() == 0 {
+			return nil
+		}
+		dir := filepath.Dir(path)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+		dirInfo, err := os.Lstat(dir)
+		if err != nil {
+			return err
+		}
+		if !dirInfo.IsDir() || dirInfo.Mode()&os.ModeSymlink != 0 || !platform.OwnedByCurrentUser(dirInfo) {
+			return fmt.Errorf("validated NDJSON directory is unsafe (mode=%s owner=%t)", dirInfo.Mode(), platform.OwnedByCurrentUser(dirInfo))
+		}
+		if dirInfo.Mode().Perm() != 0o700 {
+			if err := os.Chmod(dir, 0o700); err != nil {
+				return err
+			}
+		}
+		if info, err := os.Lstat(path); err == nil {
+			if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0o600 {
+				return fmt.Errorf("validated NDJSON path is unsafe")
+			}
+			if info.Size() > 0 {
+				file, err := os.Open(path)
+				if err != nil {
+					return err
+				}
+				last := []byte{0}
+				_, readErr := file.ReadAt(last, info.Size()-1)
+				closeErr := file.Close()
+				if readErr != nil {
+					return readErr
+				}
+				if closeErr != nil {
+					return closeErr
+				}
+				if last[0] != '\n' {
+					return fmt.Errorf("%w: validated stream has a partial tail", ErrNDJSONCorrupt)
+				}
+			}
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+		file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY|syscall.O_NOFOLLOW, 0o600)
+		if err != nil {
+			return err
+		}
+		openedInfo, err := file.Stat()
+		if err != nil || !openedInfo.Mode().IsRegular() || openedInfo.Mode().Perm() != 0o600 {
+			_ = file.Close()
+			return fmt.Errorf("validated NDJSON path changed during append")
+		}
+		cleanup := func(result error) error {
+			closeErr := file.Close()
+			if result != nil {
+				return result
+			}
+			return closeErr
+		}
+		if _, err := file.Write(encoded.Bytes()); err != nil {
+			return cleanup(err)
+		}
+		if err := file.Sync(); err != nil {
+			return cleanup(err)
+		}
+		if err := cleanup(nil); err != nil {
+			return err
+		}
+		return platform.SyncDir(dir)
+	})
+}
+
 func WriteNDJSONAtomic[T any](path string, records []T) error {
 	return withPathLock(path, func() error {
 		return writeNDJSONAtomicUnlocked(path, records)

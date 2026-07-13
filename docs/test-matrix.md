@@ -3489,6 +3489,118 @@ Each object below is one traceability row. `key` is the frozen operation/status/
     "test": "bridge/internal/api/catalog_handlers_test.go"
   },
   {
+    "id": "stage3-runtime-bounded-drains",
+    "category": "stage3_behavior",
+    "key": "runtime.noisy-stdout-stderr-and-event-drains-remain-bounded",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/lifecycle/lifecycle_test.go"
+  },
+  {
+    "id": "stage3-runtime-cancellation",
+    "category": "stage3_behavior",
+    "key": "runtime.terminate-grace-kill-and-reap-sigterm-ignoring-process",
+    "fixture": "contracts/fixtures/state-machines/v1/job.json",
+    "test": "bridge/internal/avenor/adapter_test.go"
+  },
+  {
+    "id": "stage3-runtime-cancellation-api",
+    "category": "stage3_behavior",
+    "key": "runtime.idempotent-queued-and-active-cancel",
+    "fixture": "contracts/fixtures/state-machines/v1/job.json",
+    "test": "bridge/internal/api/runtime_jobs_test.go"
+  },
+  {
+    "id": "stage3-runtime-cross-project-refusal",
+    "category": "stage3_behavior",
+    "key": "runtime.opencode-cross-project-instance-reuse-refused",
+    "fixture": "contracts/fixtures/stores/v1/backends.valid.json",
+    "test": "bridge/internal/lifecycle/lifecycle_test.go"
+  },
+  {
+    "id": "stage3-runtime-fork-context",
+    "category": "stage3_behavior",
+    "key": "runtime.linked-fork-transfers-only-hash-matched-context",
+    "fixture": "contracts/fixtures/api/valid/fork.json",
+    "test": "bridge/internal/api/linked_conversations_test.go"
+  },
+  {
+    "id": "stage3-runtime-journal-append",
+    "category": "stage3_behavior",
+    "key": "runtime.append-only-journal-terminal-reserve-and-partial-tail-refusal",
+    "fixture": "contracts/events.schema.json",
+    "test": "bridge/internal/events/types_test.go"
+  },
+  {
+    "id": "stage3-runtime-journal-projection",
+    "category": "stage3_behavior",
+    "key": "runtime.bounded-journal-answer-projection-and-authoritative-polling",
+    "fixture": "contracts/events.schema.json",
+    "test": "bridge/internal/api/runtime_jobs_test.go"
+  },
+  {
+    "id": "stage3-runtime-no-fallback",
+    "category": "stage3_behavior",
+    "key": "runtime.unverified-controls-and-runtime-fallback-fail-closed",
+    "fixture": "docs/decisions/0002-avenor-runtime-boundary.md",
+    "test": "bridge/internal/avenor/adapter_test.go"
+  },
+  {
+    "id": "stage3-runtime-opencode-binding",
+    "category": "stage3_behavior",
+    "key": "runtime.project-bound-opencode-instance-health-reuse-and-idle-stop",
+    "fixture": "docs/evidence/avenor/2026-07-12-opencode-http-smokes.txt",
+    "test": "bridge/internal/lifecycle/lifecycle_test.go"
+  },
+  {
+    "id": "stage3-runtime-persist-before-launch",
+    "category": "stage3_behavior",
+    "key": "runtime.submission-and-process-ownership-persist-before-launch",
+    "fixture": "contracts/fixtures/stores/v1/work.valid.json",
+    "test": "bridge/internal/api/runtime_jobs_test.go"
+  },
+  {
+    "id": "stage3-runtime-pi-segments",
+    "category": "stage3_behavior",
+    "key": "runtime.actual-session-id-segments-and-resume",
+    "fixture": "docs/evidence/avenor/2026-07-12-pi-resume.ndjson",
+    "test": "bridge/internal/lifecycle/lifecycle_test.go"
+  },
+  {
+    "id": "stage3-runtime-promotion-context",
+    "category": "stage3_behavior",
+    "key": "runtime.promotion-preview-and-create-recompute-exact-context",
+    "fixture": "contracts/fixtures/api/valid/promotion-preview.json",
+    "test": "bridge/internal/api/linked_conversations_test.go"
+  },
+  {
+    "id": "stage3-runtime-real-opencode-smoke",
+    "category": "stage3_behavior",
+    "key": "runtime.real-macos-opencode-adapter-health-answer-and-shutdown",
+    "fixture": "docs/evidence/avenor/2026-07-12-derby-stage3-runtime-smoke.txt",
+    "test": "bridge/internal/avenor/real_runtime_test.go"
+  },
+  {
+    "id": "stage3-runtime-reconciliation",
+    "category": "stage3_behavior",
+    "key": "runtime.restart-reconciles-without-prompt-replay",
+    "fixture": "contracts/fixtures/stores/v1/work.valid.json",
+    "test": "bridge/internal/api/runtime_jobs_test.go"
+  },
+  {
+    "id": "stage3-runtime-structured-boundary",
+    "category": "stage3_behavior",
+    "key": "runtime.structured-ndjson-jsonrpc-and-hidden-reasoning-refusal",
+    "fixture": "docs/evidence/avenor/2026-07-12-control-and-backend-probes.txt",
+    "test": "bridge/internal/avenor/adapter_test.go"
+  },
+  {
+    "id": "stage3-scheduler-fifo-global-fairness",
+    "category": "stage3_behavior",
+    "key": "scheduler.per-conversation-fifo-global-limit-and-round-robin",
+    "fixture": "contracts/fixtures/stores/v1/work.valid.json",
+    "test": "bridge/internal/scheduler/scheduler_test.go"
+  },
+  {
     "id": "state-approval-transition-rows-activation-epoch-change-invalidates-approved-approval",
     "category": "state",
     "key": "approval|transition_rows|activation_epoch_change_invalidates_approved_approval",
