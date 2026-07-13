@@ -1,0 +1,182 @@
+package config
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/sdougbrown/derby/bridge/internal/domain"
+)
+
+func TestLoadDefaultsAndEnvOverrides(t *testing.T) {
+	t.Parallel()
+
+	home := filepath.Join(t.TempDir(), "home")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatalf("mkdir home: %v", err)
+	}
+	cfg, err := Load("", home, lookupFromMap(map[string]string{
+		"DERBY_BIND_ADDR":                                "127.0.0.1:49000",
+		"DERBY_STATE_ROOT":                               filepath.Join(home, "state-override"),
+		"DERBY_LIMIT_JSON_BODY_BYTES":                    "2048",
+		"DERBY_AUTH_MINIMUM_TOKEN_BITS":                  "512",
+		"DERBY_GIT_COMMIT_MESSAGE_MAX_BYTES":             "1024",
+		"DERBY_PAGINATION_DEFAULT_PAGE_SIZE":             "25",
+		"DERBY_PAGINATION_MAX_PAGE_SIZE":                 "75",
+		"DERBY_UI_MAX_TOTAL_JSON_BYTES":                  "131072",
+		"DERBY_LIMIT_CONCURRENT_HTTP_REQUESTS":           "12",
+		"DERBY_LIMIT_UNCLAIMED_UPLOAD_RETENTION_SECONDS": "600",
+	}))
+	if err != nil {
+		t.Fatalf("Load returned error: %v", err)
+	}
+	if cfg.Network.BindAddr != "127.0.0.1:49000" {
+		t.Fatalf("bind addr = %q", cfg.Network.BindAddr)
+	}
+	if cfg.Roots.StateRoot != filepath.Join(home, "state-override") {
+		t.Fatalf("state root = %q", cfg.Roots.StateRoot)
+	}
+	if cfg.Limits.HTTP.MaxJSONBodyBytes != 2048 || cfg.Validation.Auth.MinimumTokenBits != 512 {
+		t.Fatalf("env overrides not applied: %#v", cfg)
+	}
+	if cfg.Pagination.DefaultPageSize != 25 || cfg.Pagination.MaxPageSize != 75 {
+		t.Fatalf("pagination overrides not applied: %#v", cfg.Pagination)
+	}
+}
+
+func TestLoadRejectsUnknownFields(t *testing.T) {
+	t.Parallel()
+
+	home := filepath.Join(t.TempDir(), "home")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatalf("mkdir home: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "config.json")
+	writeJSON(t, path, map[string]any{
+		"schema_version": SchemaVersion,
+		"limits":         DefaultMust(t, home).Limits,
+		"pagination":     DefaultMust(t, home).Pagination,
+		"validation":     DefaultMust(t, home).Validation,
+		"unexpected":     true,
+	})
+	if _, err := Load(path, home, lookupFromMap(nil)); err == nil {
+		t.Fatal("expected unknown field error")
+	}
+}
+
+func TestLoadRejectsTrailingJSONAndExplicitEmptyOverrides(t *testing.T) {
+	t.Parallel()
+
+	home := filepath.Join(t.TempDir(), "home")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatalf("mkdir home: %v", err)
+	}
+	cfg := DefaultMust(t, home)
+	encoded, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	trailingPath := filepath.Join(t.TempDir(), "trailing.json")
+	if err := os.WriteFile(trailingPath, append(encoded, []byte("\n{}")...), 0o600); err != nil {
+		t.Fatalf("write trailing config: %v", err)
+	}
+	if _, err := Load(trailingPath, home, lookupFromMap(nil)); err == nil {
+		t.Fatal("expected trailing JSON to be rejected")
+	}
+
+	var raw map[string]any
+	if err := json.Unmarshal(encoded, &raw); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	raw["network"].(map[string]any)["bind_addr"] = ""
+	emptyPath := filepath.Join(t.TempDir(), "empty-bind.json")
+	writeJSON(t, emptyPath, raw)
+	if _, err := Load(emptyPath, home, lookupFromMap(nil)); validationCode(err) != "invalid_value" {
+		t.Fatalf("explicit empty bind code = %q, err = %v", validationCode(err), err)
+	}
+}
+
+func TestLoadRejectsInvalidLoopbackBind(t *testing.T) {
+	t.Parallel()
+
+	home := filepath.Join(t.TempDir(), "home")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatalf("mkdir home: %v", err)
+	}
+	cfg := DefaultMust(t, home)
+	cfg.Network.BindAddr = "0.0.0.0:47821"
+	path := filepath.Join(t.TempDir(), "config.json")
+	writeJSON(t, path, cfg)
+	_, err := Load(path, home, lookupFromMap(nil))
+	if validationCode(err) != "invalid_value" {
+		t.Fatalf("code = %q, err = %v", validationCode(err), err)
+	}
+}
+
+func TestLoadRejectsInvalidEnvInteger(t *testing.T) {
+	t.Parallel()
+
+	home := filepath.Join(t.TempDir(), "home")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatalf("mkdir home: %v", err)
+	}
+	if _, err := Load("", home, lookupFromMap(map[string]string{"DERBY_LIMIT_JSON_BODY_BYTES": "nope"})); err == nil {
+		t.Fatal("expected integer parse error")
+	}
+}
+
+func TestLoadRejectsInvalidConfigRanges(t *testing.T) {
+	t.Parallel()
+
+	home := filepath.Join(t.TempDir(), "home")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatalf("mkdir home: %v", err)
+	}
+	cfg := DefaultMust(t, home)
+	cfg.Pagination.DefaultPageSize = 200
+	path := filepath.Join(t.TempDir(), "config.json")
+	writeJSON(t, path, cfg)
+	_, err := Load(path, home, lookupFromMap(nil))
+	if validationCode(err) != "invalid_value" {
+		t.Fatalf("code = %q, err = %v", validationCode(err), err)
+	}
+}
+
+func DefaultMust(t *testing.T, home string) Config {
+	t.Helper()
+	cfg, err := Default(home)
+	if err != nil {
+		t.Fatalf("Default returned error: %v", err)
+	}
+	return cfg
+}
+
+func writeJSON(t *testing.T, path string, value any) {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+}
+
+func lookupFromMap(values map[string]string) func(string) (string, bool) {
+	return func(key string) (string, bool) {
+		value, ok := values[key]
+		return value, ok
+	}
+}
+
+func validationCode(err error) string {
+	if err == nil {
+		return ""
+	}
+	validationErr, ok := err.(domain.ValidationError)
+	if !ok {
+		return ""
+	}
+	return validationErr.Code
+}

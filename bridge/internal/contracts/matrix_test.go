@@ -23,6 +23,33 @@ type matrixRow struct {
 	SwiftTest string `json:"swift_test"`
 }
 
+var stage2OperationIDs = map[string]bool{
+	"getHealth": true, "getSystem": true, "listRuntimeCapabilities": true,
+	"listBackendInstances": true, "getBackendInstance": true,
+	"listRunPresets": true, "getRunPreset": true,
+	"listConversations": true, "createConversation": true, "getConversation": true,
+	"listConversationMessages": true, "listConversationJobs": true, "createConversationJob": true,
+	"listJobs": true, "getJob": true, "cancelJob": true, "retryJob": true,
+}
+
+var requiredStage2BehaviorKeys = []string{
+	"config.strict-json-and-loopback-only",
+	"auth.constant-time-bearer-and-minimum-strength",
+	"http.request-id-and-stable-envelopes",
+	"http.structured-logs-redact-authorization",
+	"http.body-framing-timeouts-and-concurrency",
+	"http.graceful-shutdown-retains-lock-until-drained",
+	"store.exclusive-state-root-lock",
+	"store.atomic-json-rmw-and-private-modes",
+	"store.catalog-wal-roll-forward-and-idempotency-replay",
+	"store.ndjson-partial-tail-recovery-midfile-refusal",
+	"store.startup-schema-validation-before-serving",
+	"store.permission-dry-run-snapshot-and-idempotent-apply",
+	"store.drain-lock-order-manifest-and-hash-verification",
+	"store.quiesced-verified-nondestructive-restore",
+	"presets.local-owner-exclusive-cli",
+}
+
 var requiredThreatKeys = []string{
 	"auth.bearer_required_on_api",
 	"network.loopback_only_bind",
@@ -75,6 +102,9 @@ func TestTestMatrixCompleteness(t *testing.T) {
 
 	assertCategoryKeys(t, rows, "api", expectedAPIKeys(t))
 	assertCategoryFixture(t, rows, "api", contractmatrix.APITupleFixturePath)
+	assertCategoryKeys(t, rows, "stage2_api", expectedStage2APIKeys(t))
+	assertCategoryFixture(t, rows, "stage2_api", contractmatrix.APITupleFixturePath)
+	assertCategoryKeys(t, rows, "stage2_behavior", requiredStage2BehaviorKeys)
 	assertCategoryKeys(t, rows, "state", expectedStateKeys(t))
 	assertCategoryKeys(t, rows, "config", expectedConfigKeys(t))
 	assertCategoryKeys(t, rows, "idempotency", expectedIdempotencyKeys(t))
@@ -189,6 +219,18 @@ func expectedAPIKeys(t *testing.T) []string {
 	keys := make([]string, 0, len(fixture.Rows))
 	for _, tuple := range fixture.Rows {
 		keys = append(keys, fmt.Sprintf("%s|%d|%s", tuple.OperationID, tuple.Status, tuple.Outcome))
+	}
+	return keys
+}
+
+func expectedStage2APIKeys(t *testing.T) []string {
+	t.Helper()
+	fixture := loadAPITupleFixture(t)
+	keys := make([]string, 0)
+	for _, tuple := range fixture.Rows {
+		if stage2OperationIDs[tuple.OperationID] {
+			keys = append(keys, fmt.Sprintf("%s|%d|%s", tuple.OperationID, tuple.Status, tuple.Outcome))
+		}
 	}
 	return keys
 }

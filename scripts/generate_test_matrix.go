@@ -39,6 +39,76 @@ var stateTests = map[string]string{
 	"upload":       "bridge/internal/uploads/types_test.go",
 }
 
+var stage2ReadOperations = map[string]bool{
+	"getHealth":                true,
+	"getSystem":                true,
+	"listRuntimeCapabilities":  true,
+	"listBackendInstances":     true,
+	"getBackendInstance":       true,
+	"listRunPresets":           true,
+	"getRunPreset":             true,
+	"listConversations":        true,
+	"getConversation":          true,
+	"listConversationMessages": true,
+	"listConversationJobs":     true,
+	"listJobs":                 true,
+	"getJob":                   true,
+}
+
+var stage2MutationTests = map[string]string{
+	"createConversation|201|success":                     "bridge/internal/api/catalog_matrix_test.go",
+	"createConversation|400|invalid_idempotency_key":     "bridge/internal/api/catalog_matrix_test.go",
+	"createConversation|400|invalid_request":             "bridge/internal/api/catalog_matrix_test.go",
+	"createConversation|401|unauthenticated":             "bridge/internal/api/catalog_matrix_test.go",
+	"createConversation|409|idempotency_key_conflict":    "bridge/internal/api/catalog_matrix_test.go",
+	"createConversation|422|capability_unavailable":      "bridge/internal/api/catalog_handlers_test.go",
+	"createConversation|422|incompatible_selection":      "bridge/internal/api/catalog_handlers_test.go",
+	"createConversation|503|backend_unavailable":         "bridge/internal/api/catalog_handlers_test.go",
+	"createConversation|503|service_unavailable":         "bridge/internal/api/catalog_matrix_test.go",
+	"createConversationJob|202|success":                  "bridge/internal/api/catalog_matrix_test.go",
+	"createConversationJob|400|invalid_idempotency_key":  "bridge/internal/api/catalog_matrix_test.go",
+	"createConversationJob|400|invalid_request":          "bridge/internal/api/catalog_matrix_test.go",
+	"createConversationJob|401|unauthenticated":          "bridge/internal/api/catalog_matrix_test.go",
+	"createConversationJob|404|not_found":                "bridge/internal/api/catalog_matrix_test.go",
+	"createConversationJob|409|conversation_locked":      "bridge/internal/api/catalog_matrix_test.go",
+	"createConversationJob|409|idempotency_key_conflict": "bridge/internal/api/catalog_matrix_test.go",
+	"createConversationJob|409|state_conflict":           "bridge/internal/api/catalog_matrix_test.go",
+	"createConversationJob|413|request_too_large":        "bridge/internal/api/catalog_handlers_test.go",
+	"createConversationJob|422|capability_unavailable":   "bridge/internal/api/catalog_matrix_test.go",
+	"createConversationJob|422|incompatible_selection":   "bridge/internal/api/catalog_matrix_test.go",
+	"createConversationJob|503|backend_unavailable":      "bridge/internal/api/catalog_matrix_test.go",
+	"createConversationJob|503|service_unavailable":      "bridge/internal/api/catalog_matrix_test.go",
+	"cancelJob|200|success":                              "bridge/internal/api/catalog_matrix_test.go",
+	"cancelJob|202|success":                              "bridge/internal/api/catalog_matrix_test.go",
+	"cancelJob|401|unauthenticated":                      "bridge/internal/api/catalog_matrix_test.go",
+	"cancelJob|404|not_found":                            "bridge/internal/api/catalog_matrix_test.go",
+	"cancelJob|409|idempotency_key_conflict":             "bridge/internal/api/catalog_matrix_test.go",
+	"retryJob|202|success":                               "bridge/internal/api/catalog_handlers_test.go",
+	"retryJob|401|unauthenticated":                       "bridge/internal/api/catalog_matrix_test.go",
+	"retryJob|404|not_found":                             "bridge/internal/api/catalog_matrix_test.go",
+	"retryJob|409|idempotency_key_conflict":              "bridge/internal/api/catalog_matrix_test.go",
+	"retryJob|409|state_conflict":                        "bridge/internal/api/catalog_matrix_test.go",
+	"retryJob|422|capability_unavailable":                "bridge/internal/api/catalog_matrix_test.go",
+}
+
+var stage2BehaviorRows = []row{
+	{ID: "stage2-config-strict-load", Category: "stage2_behavior", Key: "config.strict-json-and-loopback-only", Fixture: "contracts/fixtures/config/valid/defaults.json", Test: "bridge/internal/config/config_test.go"},
+	{ID: "stage2-auth-bearer", Category: "stage2_behavior", Key: "auth.constant-time-bearer-and-minimum-strength", Fixture: "contracts/config.schema.json", Test: "bridge/internal/auth/bearer_test.go"},
+	{ID: "stage2-http-request-id", Category: "stage2_behavior", Key: "http.request-id-and-stable-envelopes", Fixture: contractmatrix.APITupleFixturePath, Test: "bridge/internal/api/server_test.go"},
+	{ID: "stage2-http-redaction", Category: "stage2_behavior", Key: "http.structured-logs-redact-authorization", Fixture: contractmatrix.APITupleFixturePath, Test: "bridge/internal/api/server_test.go"},
+	{ID: "stage2-http-limits", Category: "stage2_behavior", Key: "http.body-framing-timeouts-and-concurrency", Fixture: "contracts/config.schema.json", Test: "bridge/internal/api/server_test.go"},
+	{ID: "stage2-http-shutdown", Category: "stage2_behavior", Key: "http.graceful-shutdown-retains-lock-until-drained", Fixture: "contracts/fixtures/stores/v1/version.valid.json", Test: "bridge/internal/api/server_test.go"},
+	{ID: "stage2-store-exclusive-lock", Category: "stage2_behavior", Key: "store.exclusive-state-root-lock", Fixture: "contracts/fixtures/stores/v1/version.valid.json", Test: "bridge/internal/store/primitives_test.go"},
+	{ID: "stage2-store-atomic-json", Category: "stage2_behavior", Key: "store.atomic-json-rmw-and-private-modes", Fixture: "contracts/fixtures/stores/v1/version.valid.json", Test: "bridge/internal/store/primitives_test.go"},
+	{ID: "stage2-store-catalog-transaction", Category: "stage2_behavior", Key: "store.catalog-wal-roll-forward-and-idempotency-replay", Fixture: "contracts/fixtures/stores/v1/work.valid.json", Test: "bridge/internal/api/catalog_handlers_test.go"},
+	{ID: "stage2-store-ndjson", Category: "stage2_behavior", Key: "store.ndjson-partial-tail-recovery-midfile-refusal", Fixture: "contracts/fixtures/stores/v1/version.valid.json", Test: "bridge/internal/store/primitives_test.go"},
+	{ID: "stage2-store-startup-validation", Category: "stage2_behavior", Key: "store.startup-schema-validation-before-serving", Fixture: "contracts/fixtures/stores/v1/version.refuse-unsupported-schema.json", Test: "bridge/internal/api/catalog_handlers_test.go"},
+	{ID: "stage2-store-permissions", Category: "stage2_behavior", Key: "store.permission-dry-run-snapshot-and-idempotent-apply", Fixture: "contracts/fixtures/stores/v1/version.valid.json", Test: "bridge/internal/store/safety_test.go"},
+	{ID: "stage2-store-snapshot", Category: "stage2_behavior", Key: "store.drain-lock-order-manifest-and-hash-verification", Fixture: "contracts/fixtures/stores/v1/version.valid.json", Test: "bridge/internal/store/safety_test.go"},
+	{ID: "stage2-store-restore", Category: "stage2_behavior", Key: "store.quiesced-verified-nondestructive-restore", Fixture: "contracts/fixtures/stores/v1/version.valid.json", Test: "bridge/internal/store/safety_test.go"},
+	{ID: "stage2-presets-owner-cli", Category: "stage2_behavior", Key: "presets.local-owner-exclusive-cli", Fixture: "contracts/fixtures/stores/v1/run-presets.valid.json", Test: "bridge/cmd/derbyd/main_test.go"},
+}
+
 var threatRows = []row{
 	{ID: "threat-auth-bearer-required", Category: "threat", Key: "auth.bearer_required_on_api", Fixture: contractmatrix.APITupleFixturePath, Test: "bridge/internal/contracts/matrix_test.go"},
 	{ID: "threat-network-loopback-only", Category: "threat", Key: "network.loopback_only_bind", Fixture: "contracts/config.schema.json", Test: "bridge/internal/contracts/matrix_test.go"},
@@ -71,6 +141,8 @@ func main() {
 
 	rows := make([]row, 0)
 	rows = append(rows, apiRows(spec)...)
+	rows = append(rows, stage2APIRows(spec)...)
+	rows = append(rows, stage2BehaviorRows...)
 	rows = append(rows, stateRows()...)
 	rows = append(rows, configRows()...)
 	rows = append(rows, idempotencyRows(idempotencyFixture)...)
@@ -85,9 +157,9 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	fmt.Println("# Derby Stage 1 Test Matrix")
+	fmt.Println("# Derby Contract and Implementation Test Matrix")
 	fmt.Println()
-	fmt.Println("Stage 1 freezes Derby's wire semantics, shared state transitions, limits, and security boundaries before bridge and iOS implementation diverge into parallel lanes. Any incompatible contract change requires a synchronization checkpoint, regenerated fixtures and matrix rows, and green Go and Swift contract suites before either lane resumes.")
+	fmt.Println("Stage 1 freezes Derby's wire semantics, shared state transitions, limits, and security boundaries before bridge and iOS implementation diverge into parallel lanes. Later stages add implementation evidence without weakening those frozen contracts. Any incompatible contract change requires a synchronization checkpoint, regenerated fixtures and matrix rows, and green Go and Swift contract suites before either lane resumes.")
 	fmt.Println()
 	fmt.Println("Each object below is one traceability row. `key` is the frozen operation/status/error tuple, fixture case, configured default, idempotency outcome, or threat boundary; `fixture`, `test`, and optional `swift_test` identify its executable evidence.")
 	fmt.Println()
@@ -119,6 +191,30 @@ func apiRows(spec *contractmatrix.Spec) []row {
 			Fixture:   contractmatrix.APITupleFixturePath,
 			Test:      "bridge/internal/contracts/matrix_test.go",
 			SwiftTest: swiftStoreTests,
+		})
+	}
+	return rows
+}
+
+func stage2APIRows(spec *contractmatrix.Spec) []row {
+	fixture := contractmatrix.BuildAPITupleFixture(spec)
+	rows := make([]row, 0)
+	for _, tuple := range fixture.Rows {
+		test := ""
+		if stage2ReadOperations[tuple.OperationID] {
+			test = "bridge/internal/api/catalog_handlers_test.go"
+		} else {
+			test = stage2MutationTests[fmt.Sprintf("%s|%d|%s", tuple.OperationID, tuple.Status, tuple.Outcome)]
+		}
+		if test == "" {
+			continue
+		}
+		rows = append(rows, row{
+			ID:       fmt.Sprintf("stage2-api-%s-%d-%s", slug(tuple.OperationID), tuple.Status, slug(tuple.Outcome)),
+			Category: "stage2_api",
+			Key:      fmt.Sprintf("%s|%d|%s", tuple.OperationID, tuple.Status, tuple.Outcome),
+			Fixture:  contractmatrix.APITupleFixturePath,
+			Test:     test,
 		})
 	}
 	return rows

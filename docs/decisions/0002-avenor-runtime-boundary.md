@@ -2,7 +2,7 @@
 
 - Status: Accepted for the Stage 0 macOS/Linux runtime boundary and data-ownership defaults below; full Stage 0 acceptance remains blocked by the explicit unverified and failing items below.
 - Date: 2026-07-12
-- Historical source context: the upstream Stage 0 plan used Cockpit/cockpit names. This ADR applies Derby/derby names only.
+- Historical source context: the upstream Stage 0 plan used alternate terminology. This ADR applies Derby/derby names only.
 
 ## Context
 

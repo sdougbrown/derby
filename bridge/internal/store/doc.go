@@ -1,2 +1,2 @@
-// Package store reserves the Stage 0 store package boundary.
+// Package store provides Derby catalog types and durable file primitives.
 package store

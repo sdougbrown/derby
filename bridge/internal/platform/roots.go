@@ -18,20 +18,27 @@ type Roots struct {
 	Log       string
 }
 
-func ResolveRoots(home string, lookup LookupEnv) (Roots, error) {
+func ResolveDefaultRoots(home string) (Roots, error) {
 	cleanedHome := filepath.Clean(strings.TrimSpace(home))
 	if cleanedHome == "." || cleanedHome == "" {
 		return Roots{}, fmt.Errorf("home is required")
 	}
-	if lookup == nil {
-		lookup = os.LookupEnv
-	}
-
 	if !filepath.IsAbs(cleanedHome) {
 		return Roots{}, fmt.Errorf("home must be absolute")
 	}
+	return defaultRoots(cleanedHome, nil), nil
+}
 
+func ResolveRoots(home string, lookup LookupEnv) (Roots, error) {
+	cleanedHome := filepath.Clean(strings.TrimSpace(home))
+	if _, err := ResolveDefaultRoots(cleanedHome); err != nil {
+		return Roots{}, err
+	}
+	if lookup == nil {
+		lookup = os.LookupEnv
+	}
 	roots := defaultRoots(cleanedHome, lookup)
+
 	applyOverride := func(current *string, key string) {
 		if value, ok := lookup(key); ok && strings.TrimSpace(value) != "" {
 			*current = filepath.Clean(value)

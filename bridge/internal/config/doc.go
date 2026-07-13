@@ -1,2 +1,2 @@
-// Package config reserves the Stage 0 config package boundary.
+// Package config loads and validates Derby bridge configuration.
 package config

@@ -16,10 +16,15 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
       - name: Install contract validators
         run: python -m pip install "jsonschema>=4.23,<5" "openapi-spec-validator>=0.7,<0.8" "PyYAML>=6,<7" "referencing>=0.35,<1"
       - name: Validate JSON Schemas, OpenAPI, and fixtures
         run: ./scripts/validate_contract_schemas.py
+      - name: Verify generated test matrix
+        run: ./scripts/test-matrix-check.sh
 
   go:
     name: Go (${{ matrix.name }})

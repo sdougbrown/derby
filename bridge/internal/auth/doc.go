@@ -1,2 +1,2 @@
-// Package auth reserves the Stage 0 auth package boundary.
+// Package auth provides Derby bearer-token authentication helpers.
 package auth

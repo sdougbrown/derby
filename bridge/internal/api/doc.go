@@ -1,2 +1,2 @@
-// Package api reserves the Stage 0 API package boundary.
+// Package api provides Derby HTTP server foundations and envelopes.
 package api

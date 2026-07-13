@@ -1,6 +1,6 @@
-# Derby Stage 1 Test Matrix
+# Derby Contract and Implementation Test Matrix
 
-Stage 1 freezes Derby's wire semantics, shared state transitions, limits, and security boundaries before bridge and iOS implementation diverge into parallel lanes. Any incompatible contract change requires a synchronization checkpoint, regenerated fixtures and matrix rows, and green Go and Swift contract suites before either lane resumes.
+Stage 1 freezes Derby's wire semantics, shared state transitions, limits, and security boundaries before bridge and iOS implementation diverge into parallel lanes. Later stages add implementation evidence without weakening those frozen contracts. Any incompatible contract change requires a synchronization checkpoint, regenerated fixtures and matrix rows, and green Go and Swift contract suites before either lane resumes.
 
 Each object below is one traceability row. `key` is the frozen operation/status/error tuple, fixture case, configured default, idempotency outcome, or threat boundary; `fixture`, `test`, and optional `swift_test` identify its executable evidence.
 
@@ -2829,6 +2829,664 @@ Each object below is one traceability row. `key` is the frozen operation/status/
     "fixture": "contracts/fixtures/api/shared/idempotency-matrix.json",
     "test": "bridge/internal/contracts/matrix_test.go",
     "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "stage2-api-canceljob-200-success",
+    "category": "stage2_api",
+    "key": "cancelJob|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_matrix_test.go"
+  },
+  {
+    "id": "stage2-api-canceljob-202-success",
+    "category": "stage2_api",
+    "key": "cancelJob|202|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_matrix_test.go"
+  },
+  {
+    "id": "stage2-api-canceljob-401-unauthenticated",
+    "category": "stage2_api",
+    "key": "cancelJob|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_matrix_test.go"
+  },
+  {
+    "id": "stage2-api-canceljob-404-not-found",
+    "category": "stage2_api",
+    "key": "cancelJob|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_matrix_test.go"
+  },
+  {
+    "id": "stage2-api-canceljob-409-idempotency-key-conflict",
+    "category": "stage2_api",
+    "key": "cancelJob|409|idempotency_key_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_matrix_test.go"
+  },
+  {
+    "id": "stage2-api-createconversation-201-success",
+    "category": "stage2_api",
+    "key": "createConversation|201|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_matrix_test.go"
+  },
+  {
+    "id": "stage2-api-createconversation-400-invalid-idempotency-key",
+    "category": "stage2_api",
+    "key": "createConversation|400|invalid_idempotency_key",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_matrix_test.go"
+  },
+  {
+    "id": "stage2-api-createconversation-400-invalid-request",
+    "category": "stage2_api",
+    "key": "createConversation|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_matrix_test.go"
+  },
+  {
+    "id": "stage2-api-createconversation-401-unauthenticated",
+    "category": "stage2_api",
+    "key": "createConversation|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_matrix_test.go"
+  },
+  {
+    "id": "stage2-api-createconversation-409-idempotency-key-conflict",
+    "category": "stage2_api",
+    "key": "createConversation|409|idempotency_key_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_matrix_test.go"
+  },
+  {
+    "id": "stage2-api-createconversation-422-capability-unavailable",
+    "category": "stage2_api",
+    "key": "createConversation|422|capability_unavailable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-createconversation-422-incompatible-selection",
+    "category": "stage2_api",
+    "key": "createConversation|422|incompatible_selection",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-createconversation-503-backend-unavailable",
+    "category": "stage2_api",
+    "key": "createConversation|503|backend_unavailable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-createconversation-503-service-unavailable",
+    "category": "stage2_api",
+    "key": "createConversation|503|service_unavailable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_matrix_test.go"
+  },
+  {
+    "id": "stage2-api-createconversationjob-202-success",
+    "category": "stage2_api",
+    "key": "createConversationJob|202|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_matrix_test.go"
+  },
+  {
+    "id": "stage2-api-createconversationjob-400-invalid-idempotency-key",
+    "category": "stage2_api",
+    "key": "createConversationJob|400|invalid_idempotency_key",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_matrix_test.go"
+  },
+  {
+    "id": "stage2-api-createconversationjob-400-invalid-request",
+    "category": "stage2_api",
+    "key": "createConversationJob|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_matrix_test.go"
+  },
+  {
+    "id": "stage2-api-createconversationjob-401-unauthenticated",
+    "category": "stage2_api",
+    "key": "createConversationJob|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_matrix_test.go"
+  },
+  {
+    "id": "stage2-api-createconversationjob-404-not-found",
+    "category": "stage2_api",
+    "key": "createConversationJob|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_matrix_test.go"
+  },
+  {
+    "id": "stage2-api-createconversationjob-409-conversation-locked",
+    "category": "stage2_api",
+    "key": "createConversationJob|409|conversation_locked",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_matrix_test.go"
+  },
+  {
+    "id": "stage2-api-createconversationjob-409-idempotency-key-conflict",
+    "category": "stage2_api",
+    "key": "createConversationJob|409|idempotency_key_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_matrix_test.go"
+  },
+  {
+    "id": "stage2-api-createconversationjob-409-state-conflict",
+    "category": "stage2_api",
+    "key": "createConversationJob|409|state_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_matrix_test.go"
+  },
+  {
+    "id": "stage2-api-createconversationjob-413-request-too-large",
+    "category": "stage2_api",
+    "key": "createConversationJob|413|request_too_large",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-createconversationjob-422-capability-unavailable",
+    "category": "stage2_api",
+    "key": "createConversationJob|422|capability_unavailable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_matrix_test.go"
+  },
+  {
+    "id": "stage2-api-createconversationjob-422-incompatible-selection",
+    "category": "stage2_api",
+    "key": "createConversationJob|422|incompatible_selection",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_matrix_test.go"
+  },
+  {
+    "id": "stage2-api-createconversationjob-503-backend-unavailable",
+    "category": "stage2_api",
+    "key": "createConversationJob|503|backend_unavailable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_matrix_test.go"
+  },
+  {
+    "id": "stage2-api-createconversationjob-503-service-unavailable",
+    "category": "stage2_api",
+    "key": "createConversationJob|503|service_unavailable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_matrix_test.go"
+  },
+  {
+    "id": "stage2-api-getbackendinstance-200-success",
+    "category": "stage2_api",
+    "key": "getBackendInstance|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-getbackendinstance-401-unauthenticated",
+    "category": "stage2_api",
+    "key": "getBackendInstance|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-getbackendinstance-404-not-found",
+    "category": "stage2_api",
+    "key": "getBackendInstance|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-getconversation-200-success",
+    "category": "stage2_api",
+    "key": "getConversation|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-getconversation-401-unauthenticated",
+    "category": "stage2_api",
+    "key": "getConversation|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-getconversation-404-not-found",
+    "category": "stage2_api",
+    "key": "getConversation|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-gethealth-200-success",
+    "category": "stage2_api",
+    "key": "getHealth|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-gethealth-503-service-unavailable",
+    "category": "stage2_api",
+    "key": "getHealth|503|service_unavailable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-getjob-200-success",
+    "category": "stage2_api",
+    "key": "getJob|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-getjob-401-unauthenticated",
+    "category": "stage2_api",
+    "key": "getJob|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-getjob-404-not-found",
+    "category": "stage2_api",
+    "key": "getJob|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-getrunpreset-200-success",
+    "category": "stage2_api",
+    "key": "getRunPreset|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-getrunpreset-401-unauthenticated",
+    "category": "stage2_api",
+    "key": "getRunPreset|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-getrunpreset-404-not-found",
+    "category": "stage2_api",
+    "key": "getRunPreset|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-getsystem-200-success",
+    "category": "stage2_api",
+    "key": "getSystem|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-getsystem-401-unauthenticated",
+    "category": "stage2_api",
+    "key": "getSystem|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-getsystem-503-service-unavailable",
+    "category": "stage2_api",
+    "key": "getSystem|503|service_unavailable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-listbackendinstances-200-success",
+    "category": "stage2_api",
+    "key": "listBackendInstances|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-listbackendinstances-400-invalid-pagination",
+    "category": "stage2_api",
+    "key": "listBackendInstances|400|invalid_pagination",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-listbackendinstances-400-invalid-request",
+    "category": "stage2_api",
+    "key": "listBackendInstances|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-listbackendinstances-401-unauthenticated",
+    "category": "stage2_api",
+    "key": "listBackendInstances|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-listconversationjobs-200-success",
+    "category": "stage2_api",
+    "key": "listConversationJobs|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-listconversationjobs-400-invalid-pagination",
+    "category": "stage2_api",
+    "key": "listConversationJobs|400|invalid_pagination",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-listconversationjobs-400-invalid-request",
+    "category": "stage2_api",
+    "key": "listConversationJobs|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-listconversationjobs-401-unauthenticated",
+    "category": "stage2_api",
+    "key": "listConversationJobs|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-listconversationjobs-404-not-found",
+    "category": "stage2_api",
+    "key": "listConversationJobs|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-listconversationmessages-200-success",
+    "category": "stage2_api",
+    "key": "listConversationMessages|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-listconversationmessages-400-invalid-pagination",
+    "category": "stage2_api",
+    "key": "listConversationMessages|400|invalid_pagination",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-listconversationmessages-400-invalid-request",
+    "category": "stage2_api",
+    "key": "listConversationMessages|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-listconversationmessages-401-unauthenticated",
+    "category": "stage2_api",
+    "key": "listConversationMessages|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-listconversationmessages-404-not-found",
+    "category": "stage2_api",
+    "key": "listConversationMessages|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-listconversations-200-success",
+    "category": "stage2_api",
+    "key": "listConversations|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-listconversations-400-invalid-pagination",
+    "category": "stage2_api",
+    "key": "listConversations|400|invalid_pagination",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-listconversations-400-invalid-request",
+    "category": "stage2_api",
+    "key": "listConversations|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-listconversations-401-unauthenticated",
+    "category": "stage2_api",
+    "key": "listConversations|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-listjobs-200-success",
+    "category": "stage2_api",
+    "key": "listJobs|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-listjobs-400-invalid-pagination",
+    "category": "stage2_api",
+    "key": "listJobs|400|invalid_pagination",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-listjobs-400-invalid-request",
+    "category": "stage2_api",
+    "key": "listJobs|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-listjobs-401-unauthenticated",
+    "category": "stage2_api",
+    "key": "listJobs|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-listrunpresets-200-success",
+    "category": "stage2_api",
+    "key": "listRunPresets|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-listrunpresets-400-invalid-pagination",
+    "category": "stage2_api",
+    "key": "listRunPresets|400|invalid_pagination",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-listrunpresets-400-invalid-request",
+    "category": "stage2_api",
+    "key": "listRunPresets|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-listrunpresets-401-unauthenticated",
+    "category": "stage2_api",
+    "key": "listRunPresets|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-listruntimecapabilities-200-success",
+    "category": "stage2_api",
+    "key": "listRuntimeCapabilities|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-listruntimecapabilities-401-unauthenticated",
+    "category": "stage2_api",
+    "key": "listRuntimeCapabilities|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-listruntimecapabilities-503-service-unavailable",
+    "category": "stage2_api",
+    "key": "listRuntimeCapabilities|503|service_unavailable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-retryjob-202-success",
+    "category": "stage2_api",
+    "key": "retryJob|202|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-api-retryjob-401-unauthenticated",
+    "category": "stage2_api",
+    "key": "retryJob|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_matrix_test.go"
+  },
+  {
+    "id": "stage2-api-retryjob-404-not-found",
+    "category": "stage2_api",
+    "key": "retryJob|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_matrix_test.go"
+  },
+  {
+    "id": "stage2-api-retryjob-409-idempotency-key-conflict",
+    "category": "stage2_api",
+    "key": "retryJob|409|idempotency_key_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_matrix_test.go"
+  },
+  {
+    "id": "stage2-api-retryjob-409-state-conflict",
+    "category": "stage2_api",
+    "key": "retryJob|409|state_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_matrix_test.go"
+  },
+  {
+    "id": "stage2-api-retryjob-422-capability-unavailable",
+    "category": "stage2_api",
+    "key": "retryJob|422|capability_unavailable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/catalog_matrix_test.go"
+  },
+  {
+    "id": "stage2-auth-bearer",
+    "category": "stage2_behavior",
+    "key": "auth.constant-time-bearer-and-minimum-strength",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/auth/bearer_test.go"
+  },
+  {
+    "id": "stage2-config-strict-load",
+    "category": "stage2_behavior",
+    "key": "config.strict-json-and-loopback-only",
+    "fixture": "contracts/fixtures/config/valid/defaults.json",
+    "test": "bridge/internal/config/config_test.go"
+  },
+  {
+    "id": "stage2-http-limits",
+    "category": "stage2_behavior",
+    "key": "http.body-framing-timeouts-and-concurrency",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/api/server_test.go"
+  },
+  {
+    "id": "stage2-http-redaction",
+    "category": "stage2_behavior",
+    "key": "http.structured-logs-redact-authorization",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/server_test.go"
+  },
+  {
+    "id": "stage2-http-request-id",
+    "category": "stage2_behavior",
+    "key": "http.request-id-and-stable-envelopes",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/server_test.go"
+  },
+  {
+    "id": "stage2-http-shutdown",
+    "category": "stage2_behavior",
+    "key": "http.graceful-shutdown-retains-lock-until-drained",
+    "fixture": "contracts/fixtures/stores/v1/version.valid.json",
+    "test": "bridge/internal/api/server_test.go"
+  },
+  {
+    "id": "stage2-presets-owner-cli",
+    "category": "stage2_behavior",
+    "key": "presets.local-owner-exclusive-cli",
+    "fixture": "contracts/fixtures/stores/v1/run-presets.valid.json",
+    "test": "bridge/cmd/derbyd/main_test.go"
+  },
+  {
+    "id": "stage2-store-atomic-json",
+    "category": "stage2_behavior",
+    "key": "store.atomic-json-rmw-and-private-modes",
+    "fixture": "contracts/fixtures/stores/v1/version.valid.json",
+    "test": "bridge/internal/store/primitives_test.go"
+  },
+  {
+    "id": "stage2-store-catalog-transaction",
+    "category": "stage2_behavior",
+    "key": "store.catalog-wal-roll-forward-and-idempotency-replay",
+    "fixture": "contracts/fixtures/stores/v1/work.valid.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
+  },
+  {
+    "id": "stage2-store-exclusive-lock",
+    "category": "stage2_behavior",
+    "key": "store.exclusive-state-root-lock",
+    "fixture": "contracts/fixtures/stores/v1/version.valid.json",
+    "test": "bridge/internal/store/primitives_test.go"
+  },
+  {
+    "id": "stage2-store-ndjson",
+    "category": "stage2_behavior",
+    "key": "store.ndjson-partial-tail-recovery-midfile-refusal",
+    "fixture": "contracts/fixtures/stores/v1/version.valid.json",
+    "test": "bridge/internal/store/primitives_test.go"
+  },
+  {
+    "id": "stage2-store-permissions",
+    "category": "stage2_behavior",
+    "key": "store.permission-dry-run-snapshot-and-idempotent-apply",
+    "fixture": "contracts/fixtures/stores/v1/version.valid.json",
+    "test": "bridge/internal/store/safety_test.go"
+  },
+  {
+    "id": "stage2-store-restore",
+    "category": "stage2_behavior",
+    "key": "store.quiesced-verified-nondestructive-restore",
+    "fixture": "contracts/fixtures/stores/v1/version.valid.json",
+    "test": "bridge/internal/store/safety_test.go"
+  },
+  {
+    "id": "stage2-store-snapshot",
+    "category": "stage2_behavior",
+    "key": "store.drain-lock-order-manifest-and-hash-verification",
+    "fixture": "contracts/fixtures/stores/v1/version.valid.json",
+    "test": "bridge/internal/store/safety_test.go"
+  },
+  {
+    "id": "stage2-store-startup-validation",
+    "category": "stage2_behavior",
+    "key": "store.startup-schema-validation-before-serving",
+    "fixture": "contracts/fixtures/stores/v1/version.refuse-unsupported-schema.json",
+    "test": "bridge/internal/api/catalog_handlers_test.go"
   },
   {
     "id": "state-approval-transition-rows-activation-epoch-change-invalidates-approved-approval",
