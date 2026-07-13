@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.sdougbrown.derby.bridge</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/derbyd</string>
+    <string>serve</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>WorkingDirectory</key>
+  <string>/tmp/derby-fixture/repo</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>DERBY_LOG_ROOT</key>
+    <string>/tmp/derby-fixture/log</string>
+    <key>DERBY_STATE_ROOT</key>
+    <string>/tmp/derby-fixture/state</string>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>/tmp/derby-fixture/log/derby.stdout.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/derby-fixture/log/derby.stderr.log</string>
+</dict>
+</plist>

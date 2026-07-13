@@ -1,0 +1,24 @@
+Collection date: 2026-07-12
+Host: Bitey, Ubuntu 24.04.4 LTS arm64, reached over Tailscale SSH
+Installed tools: Avenor 0.19.4, Pi 0.80.2, OpenCode 1.17.15
+All prompts, answer text, run IDs, session IDs, ports, and temporary paths are sanitized.
+
+opencode-acp
+- Ran Avenor from an empty temporary project root with a bounded deterministic prompt and structured NDJSON output.
+- Exit: 0
+- Sentinel: DONE; STOP_REASON=end_turn
+- Structured lifecycle: `agent.status phase=thinking`, `agent.status phase=done`, `session.end stop_reason=end_turn`.
+
+Pi
+- Ran Avenor from an empty temporary project root with a bounded deterministic prompt and structured NDJSON output.
+- Pi produced an assistant answer using provider `openai-codex`, model `gpt-5.5`, and emitted `agent.status phase=done` plus `session.end`.
+- Avenor then exited 1; sentinel: FAILED; STOP_REASON=exit_1.
+- A second diagnostic run reproduced the same result. The event stream contained no structured extension error or terminal `stop_reason` explaining the nonzero exit.
+- This differs from the macOS Pi failure shape, where Pi answered and Avenor later timed out after `avenor.agent_settled`.
+
+opencode-http
+- Initial and resumed runs both succeeded; see `2026-07-12-opencode-http-smokes.txt`.
+
+Interpretation
+- Structured Avenor execution is live-proven on Linux arm64 for `opencode-acp` and `opencode-http`.
+- Pi produces structured answers on Linux but its Avenor terminal lifecycle is failing and remains blocked for Derby.

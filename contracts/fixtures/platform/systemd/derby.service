@@ -1,0 +1,16 @@
+[Unit]
+Description=Derby bridge
+
+[Service]
+Type=simple
+WorkingDirectory=/tmp/derby-fixture/repo
+ExecStart=/usr/local/bin/derbyd serve
+Environment="DERBY_LOG_ROOT=/tmp/derby-fixture/log"
+Environment="DERBY_STATE_ROOT=/tmp/derby-fixture/state"
+Restart=on-failure
+RestartSec=5s
+KillMode=mixed
+TimeoutStopSec=20s
+
+[Install]
+WantedBy=default.target

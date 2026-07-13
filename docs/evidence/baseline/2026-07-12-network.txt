@@ -1,0 +1,32 @@
+Collection date: 2026-07-12
+
+Command: tailscale serve status
+Output:
+No serve config
+
+Command: tailscale status
+Output (selected):
+laptop       macOS
+host-b       linux  active
+host-c       linux  active
+host-d      linux  active
+tablet     iOS
+phone  iOS
+
+Command: tailscale status --json
+Sanitized output:
+Version: 1.98.8-t1241b225b-g0520dfda5
+BackendState: Running
+Self.HostName: Spacy
+Self.DNSName: laptop.example.ts.net.
+Self.OS: macOS
+Self.Online: true
+MagicDNSSuffix: example.ts.net
+CurrentTailnet.Name: example-tailnet
+CurrentTailnet.MagicDNSSuffix: example.ts.net
+CurrentTailnet.MagicDNSEnabled: true
+CertDomains: laptop.example.ts.net
+Capabilities include: funnel, https, is-admin, is-owner, ssh
+Observed iOS peers online in status map: tablet.example.ts.net., phone.example.ts.net.
+
+Observation: tailnet identity and Serve capability are present, but no Derby Serve mapping or end-to-end Derby HTTPS reachability test exists yet.

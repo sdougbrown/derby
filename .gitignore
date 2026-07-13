@@ -1,0 +1,11 @@
+.DS_Store
+.env
+.gocache/
+.gomodcache/
+__pycache__/
+*.pyc
+ios/Config/LocalSigning.xcconfig
+ios/DerivedData/
+ios/*.xcworkspace/xcuserdata/
+ios/*.xcodeproj/project.xcworkspace/xcuserdata/
+ios/*.xcodeproj/xcuserdata/

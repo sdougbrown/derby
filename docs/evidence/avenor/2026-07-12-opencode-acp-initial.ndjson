@@ -1,0 +1,4 @@
+{"event":"agent.status","phase":"thinking","run_id":"fe6c161146873f1c","session_id":"ses_0a797cdd9ffe7LeT02EWpuX9mn","source":"avenor","ts":1783894653083}
+{"event":"agent.message_chunk","session_id":"ses_0a797cdd9ffe7LeT02EWpuX9mn","content":{"type":"text","text":"<REDACTED_ASSISTANT_TEXT>"}}
+{"event":"agent.status","phase":"done","run_id":"fe6c161146873f1c","session_id":"ses_0a797cdd9ffe7LeT02EWpuX9mn","source":"avenor","ts":1783894653538}
+{"event":"session.end","session_id":"ses_0a797cdd9ffe7LeT02EWpuX9mn","stop_reason":"end_turn","usage":{"input_tokens":12127,"output_tokens":6,"total_tokens":12146}}

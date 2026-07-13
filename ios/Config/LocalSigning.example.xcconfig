@@ -1,0 +1,5 @@
+// Copy to LocalSigning.xcconfig and fill in only local signing values.
+// Keep team IDs, provisioning identifiers, and device-specific settings untracked.
+CODE_SIGN_STYLE = Automatic
+DEVELOPMENT_TEAM =
+PRODUCT_BUNDLE_IDENTIFIER = com.sdougbrown.derby

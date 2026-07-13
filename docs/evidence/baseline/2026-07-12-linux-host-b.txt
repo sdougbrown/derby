@@ -1,0 +1,48 @@
+Collection date: 2026-07-12
+Host: Bitey (reached over Tailscale SSH from Spacy)
+
+Command group: hostname; uname -a; /etc/os-release; systemctl --version; loginctl; id
+Output:
+Bitey
+Linux Bitey 6.17.0-1021-nvidia #21-Ubuntu SMP PREEMPT_DYNAMIC Wed May 27 19:14:05 UTC 2026 aarch64 GNU/Linux
+Ubuntu 24.04.4 LTS (Noble Numbat)
+systemd 255 (255.4-1ubuntu8.16)
+Linger=no
+uid=1000(alex) gid=1000(alex) groups include adm, sudo, docker
+
+Canonical environment:
+HOME=/home/alex
+XDG_CONFIG_HOME unset (fallback: /home/alex/.config)
+XDG_STATE_HOME unset (fallback: /home/alex/.local/state)
+XDG_CACHE_HOME unset (fallback: /home/alex/.cache)
+
+Filesystem and capacity:
+/dev/nvme0n1p2 ext4 mounted locally at / with rw,relatime,errors=remount-ro
+916G total, 529G used, 341G available at collection time
+
+Ownership and permissions:
+/home/alex owner=alex group=alex mode=0750
+/home/alex/Code owner=alex group=alex mode=0775
+/home/alex/.config owner=alex group=alex mode=0700
+/home/alex/.local/state owner=alex group=alex mode=0700
+/home/alex/.cache owner=alex group=alex mode=0700
+
+Installed runtime tools:
+avenor v0.19.4
+pi 0.80.2
+opencode 1.17.15
+
+Durability probe:
+Command: tailscale ssh host-b 'python3 - "$HOME/.local/state"' < scripts/durability-smoke.py
+Output:
+PASS base=/home/alex/.local/state sequence=write,flush,file-fsync,replace,directory-fsync mode=0600
+
+Linux Go verification attempt:
+- Bitey's installed Go is `go1.22.2 linux/arm64` with `GOTOOLCHAIN=auto`.
+- Derby's `go 1.26` module requested an automatic Go 1.26 toolchain, but that toolchain was unavailable from Bitey's configured distribution path.
+- The temporary source copy was removed automatically. No toolchain was installed or host configuration changed.
+- Linux arm64 Go format/vet/test/race therefore remains assigned to the GitHub Actions `ubuntu-24.04-arm` job.
+
+Interpretation:
+- Bitey supplies live Linux arm64, systemd, local ext4, path, ownership, capacity, and durability evidence.
+- systemd user lingering is currently disabled. Enabling and exercising lingering remains a Stage 0 service-manager acceptance blocker; this probe did not change host configuration.

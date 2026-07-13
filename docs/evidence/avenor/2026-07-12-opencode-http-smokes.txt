@@ -1,0 +1,26 @@
+Collection date: 2026-07-12
+All project paths, ports, run IDs, session IDs, and temporary paths are sanitized.
+
+macOS 14.6.1 arm64 (Spacy)
+- Started `opencode serve --pure --hostname 127.0.0.1 --port <PORT>` from an empty temporary project root.
+- `GET /global/health` returned HTTP 200 with `healthy: true` and OpenCode 1.17.13.
+- Started Avenor 0.19.4 with `--backend opencode-http --server-url http://127.0.0.1:<PORT>` and no session-level `--dir`.
+- Initial run exited 0 with `DONE`, `STOP_REASON=end_turn`, structured `agent.status phase=done`, and structured terminal `session.end stop_reason=end_turn`.
+- Resumed with `--resume <SESSION_ID>` against the same server.
+- Resume exited 0 with `DONE`, `STOP_REASON=end_turn`, structured `agent.status phase=done`, and structured terminal `session.end stop_reason=end_turn`.
+- Initial and resumed runs used the same backend session ID and distinct Avenor run IDs.
+- The temporary server was terminated and reaped and its temporary project was removed.
+
+Linux Ubuntu 24.04.4 arm64 (Bitey, reached over Tailscale SSH)
+- Started `opencode serve --pure --hostname 127.0.0.1 --port <PORT>` from an empty temporary project root.
+- `GET /global/health` returned HTTP 200 with `healthy: true` and OpenCode 1.17.15.
+- Started Avenor 0.19.4 with `--backend opencode-http --server-url http://127.0.0.1:<PORT>` and no session-level `--dir`.
+- Initial run exited 0 with `DONE`, `STOP_REASON=end_turn`, structured `agent.status phase=done`, and structured terminal `session.end stop_reason=end_turn`.
+- Resumed with `--resume <SESSION_ID>` against the same server.
+- Resume exited 0 with `DONE`, `STOP_REASON=end_turn`, structured `agent.status phase=done`, and structured terminal `session.end stop_reason=end_turn`.
+- Initial and resumed runs used the same backend session ID and distinct Avenor run IDs.
+- The first cleanup was interrupted after successful evidence collection; a follow-up explicitly terminated and reaped both temporary shell/server PIDs and removed the temporary project directory. A final process/path check found no probe leftovers.
+
+Project-directory binding result
+- Both successful smokes relied on the server process working directory.
+- Avenor's installed `opencode-http` adapter rejects session-level `--dir`, as separately captured in `2026-07-12-control-and-backend-probes.txt`.

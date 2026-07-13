@@ -1,0 +1,79 @@
+Collection date: 2026-07-12
+All path redactions use <PROJECT_ROOT>, <USER_HOME>, <TMPDIR>, or <PORT>.
+
+1) Control socket protocol smoke (live JSON-RPC over UNIX socket)
+
+Raw status request/response
+- request: {"jsonrpc":"2.0","id":1,"method":"status"}
+- response: {"jsonrpc":"2.0","id":1,"result":{"run_id":"775b666ee1cd83d0","pending_permission":false,"started_at":1783894547327,"updated_at":1783894547327}}
+
+Stable supervisor status/list/shutdown (`avenor stable --control-socket docs/evidence/avenor/test-stable.sock --idle-timeout 5s` plus `avenor control`)
+- status =>
+  {
+    "pending_permission": false,
+    "run_id": "523bf6b28538f8b1",
+    "started_at": 1783894334301,
+    "updated_at": 1783894334301
+  }
+- list => []
+- shutdown graceful => shutting down
+- tombstone => STOPPED reason=shutdown pid=68570 at=2026-07-12T18:12:14-04:00
+
+Stable spawn/list/shutdown over raw JSON-RPC
+- spawn request params (prompt redacted):
+  {"backend":"opencode-acp","dir":".","prompt":"<PROMPT>","on_event":"docs/evidence/avenor/spawn.ndjson"}
+- spawn response:
+  {"jsonrpc":"2.0","id":1,"result":{"runtime_id":"rt_1","session_id":"ses_0a798f409ffe36XdCShGH2YtVi","on_event":"docs/evidence/avenor/spawn.ndjson","sentinel_file":"<TMPDIR>/avenor-stable/c816c6d28bc98e1e/rt_1/sentinel.env","broker_url":"http://127.0.0.1:<PORT>"}}
+- list while running:
+  {"jsonrpc":"2.0","id":2,"result":[{"children":null,"dir":".","exit_code":0,"label":"","on_event":"docs/evidence/avenor/spawn.ndjson","parent_id":"","pending_permission":false,"phase":"","phase_label":"","runtime_id":"rt_1","sentinel_file":"<TMPDIR>/avenor-stable/c816c6d28bc98e1e/rt_1/sentinel.env","session_id":"ses_0a798f409ffe36XdCShGH2YtVi","status":"running"}]}
+- shutdown response:
+  {"jsonrpc":"2.0","id":3,"result":{"shutting_down":true}}
+
+Owner gating smoke
+- owner held one raw control-socket connection open after a mutating `spawn`
+- second client command: `avenor control --socket docs/evidence/avenor/own.sock cancel rt_1`
+- result:
+  avenor control: cancel: rpc error [-32010]: permission_denied
+  EXIT:1
+
+2) Avenor backend recognition and backend-specific errors
+
+opencode-http backend recognition
+- command: `avenor --backend opencode-http --dir . --prompt '<PROMPT>' --timeout 5s`
+- result: `avenor: --server-url is required for backend opencode-http`
+
+OpenCode project-directory binding rejection (live CLI error path)
+- command: `avenor --backend opencode-http --server-url http://127.0.0.1:47831 --dir subdir --prompt '<PROMPT>' --timeout 5s`
+- result: `avenor: start session: opencode-http backend does not support --dir; start opencode serve in the target directory instead`
+
+OpenCode live server smoke attempt from this harness
+- command: `opencode serve --pure --hostname 127.0.0.1 --port 47831` followed by HTTP health/session probes
+- result: `Denied by horse bash permissions`
+- interpretation: installed CLI surface is present, but this Stage 0 chunk did not get a live macOS opencode-http launch/create-session/replay/cancel trace from this harness.
+
+3) Pi backend probes
+
+Default Pi smoke
+- command: `avenor --backend pi --dir . --prompt '<PROMPT>' --timeout 45s --on-event docs/evidence/avenor/test-pi.ndjson`
+- result: assistant replied `done`, then Avenor emitted `avenor.agent_settled`, then a second terminal `session.end` with `stop_reason:"timeout"`; process exited 124 under the harness timeout.
+
+Pi resume smoke
+- command: `avenor --backend pi --resume 019f5861-1ab5-74d9-acc0-16e4096e4b26 --dir . --prompt '<PROMPT>' --timeout 20s --on-event docs/evidence/avenor/test-pi-resume.ndjson`
+- result: resumed the same Pi session id, produced another answer, emitted `avenor.agent_settled`, then again ended with terminal `stop_reason:"timeout"`; process exited 124 under the harness timeout.
+
+Pi model override smoke
+- command: `avenor --backend pi --model openai-codex/gpt-5.4-mini --dir . --prompt '<PROMPT>' --timeout 20s --on-event docs/evidence/avenor/test-pi-model.ndjson`
+- observed model in emitted message metadata: `provider:"openai-codex", model:"gpt-5.4"`
+- requested model id was not reflected in the emitted result metadata.
+
+Pi agent/profile override smoke
+- command: `avenor --backend pi --agent reviewer --dir . --prompt '<PROMPT>' --timeout 20s --on-event docs/evidence/avenor/test-pi-agent.ndjson`
+- first emitted event (sanitized):
+  {"event":"avenor.extension.error","error":"Agent system prompt file not found: <NON_CANONICAL_HOME>/.pi/agent/prompts/agents/reviewer.md","extensionPath":"<USER_HOME>/.pi/agent/npm/node_modules/@dougbots/pi-agents/extensions/agents/index.ts"}
+- the run continued on a fallback provider/model path and then hit the same terminal timeout pattern.
+
+4) Surfaces not safely completed in this chunk
+- No live permission.request / answer-permission round trip was captured.
+- No live crash/restart reconciliation proof was captured for Avenor stable.
+- No live opencode-http session create/replay/cancel trace was captured because server launch from this harness was blocked.
+- No Linux probe was run from this macOS host.

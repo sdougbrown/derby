@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+jobs:
+  go:
+    name: Go (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux amd64
+            os: ubuntu-latest
+          - name: Linux arm64
+            os: ubuntu-24.04-arm
+          - name: macOS hosted
+            os: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: gofmt check
+        run: ./scripts/gofmt-check.sh
+      - name: go vet
+        run: ./scripts/go-vet.sh
+      - name: go test
+        run: ./scripts/go-test.sh
+      - name: go test -race
+        run: ./scripts/go-test-race.sh
+
+  swift:
+    name: Swift (macOS)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: "16.2"
+      - name: Xcode version
+        run: xcodebuild -version
+      - name: Build DerbyApp
+        run: ./scripts/xcode-build.sh
+      - name: Test DerbyApp
+        env:
+          DERBY_XCODE_DESTINATION: platform=iOS Simulator,name=iPhone 16 Pro,OS=18.2
+        run: ./scripts/xcode-test.sh
