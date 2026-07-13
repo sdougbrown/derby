@@ -15,13 +15,16 @@ import (
 )
 
 type CatalogServerOptions struct {
-	Config         config.Config
-	Version        string
-	Token          string
-	Logger         *slog.Logger
-	Now            func() time.Time
-	Runtime        RuntimeOptions
-	OpenCodeBinary string
+	Config                 config.Config
+	Version                string
+	Token                  string
+	Logger                 *slog.Logger
+	Now                    func() time.Time
+	Runtime                RuntimeOptions
+	OpenCodeBinary         string
+	SSEKeepalive           time.Duration
+	EventHubMaxSubscribers int
+	EventSubscriberQueue   int
 }
 
 func NewCatalogServer(opts CatalogServerOptions) (*Server, *CatalogService, error) {
@@ -59,7 +62,7 @@ func NewCatalogServer(opts CatalogServerOptions) (*Server, *CatalogService, erro
 		_ = lock.Close()
 		return nil, nil, fmt.Errorf("state root permissions are insecure; run `derbyd repair-permissions --dry-run` then `derbyd repair-permissions --apply` before restarting the catalog server")
 	}
-	service, err := NewCatalogService(CatalogOptions{Config: opts.Config, Version: opts.Version, Now: opts.Now})
+	service, err := NewCatalogService(CatalogOptions{Config: opts.Config, Version: opts.Version, Now: opts.Now, SSEKeepalive: opts.SSEKeepalive, EventHubMaxSubscribers: opts.EventHubMaxSubscribers, EventSubscriberQueue: opts.EventSubscriberQueue})
 	if err != nil {
 		_ = lock.Close()
 		return nil, nil, err
@@ -111,7 +114,7 @@ func NewCatalogServer(opts CatalogServerOptions) (*Server, *CatalogService, erro
 		_ = lock.Close()
 		return nil, nil, fmt.Errorf("start durable runtime: %w", err)
 	}
-	server, err := NewServer(ServerOptions{Config: opts.Config, Version: opts.Version, Bearer: bearer, Logger: opts.Logger, Health: service.Health, BindRoutes: service.BindRoutes, StateLock: lock, BeforeShutdown: service.StopRuntime})
+	server, err := NewServer(ServerOptions{Config: opts.Config, Version: opts.Version, Bearer: bearer, Logger: opts.Logger, Health: service.Health, BindRoutes: service.BindRoutes, StateLock: lock, BeforeDrain: service.closeEventStreams, BeforeShutdown: service.StopRuntime})
 	if err != nil {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()

@@ -670,6 +670,10 @@ func validateConfig(v any) error {
 	if !ok || getNumber(http, "max_concurrent_requests") < 1 || getNumber(http, "max_request_header_bytes") != 32768 {
 		return fmt.Errorf("http limits invalid")
 	}
+	events, ok := getMap(limits, "events")
+	if !ok || getNumber(events, "max_journal_bytes") < 5*1024*1024 || getNumber(events, "max_journal_bytes") > 256*1024*1024 {
+		return fmt.Errorf("event journal limit invalid")
+	}
 	jobs, ok := getMap(limits, "jobs")
 	if !ok || getNumber(jobs, "max_attachments_per_job") > 10 {
 		return fmt.Errorf("jobs limits invalid")

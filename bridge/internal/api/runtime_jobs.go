@@ -120,18 +120,29 @@ func (s *CatalogService) StartRuntime(options RuntimeOptions) error {
 		}
 		if job.State == jobs.StateWorking || job.State == jobs.StateCancelling || (job.State == jobs.StateQueued && hadOwnership) {
 			previous := job.State
-			if _, err := journal.AppendState(jobs.StateRecovered, &previous, "runtime_recovered", "runtime interrupted during bridge restart; explicit retry is required"); err != nil {
-				s.supervisor = nil
-				s.mu.Unlock()
-				return fmt.Errorf("append recovered runtime journal for %s: %w", job.JobID, err)
-			}
 			job.State = jobs.StateRecovered
 			job.UpdatedAt = s.nowRFC3339()
-			snapshot.Work.Jobs[i] = job
 			code := "runtime_recovered"
 			text := "runtime interrupted during bridge restart; explicit retry is required"
 			statusID := deterministicID("msg", "runtimeStatus", job.JobID+":"+string(job.State))
 			snapshot.Messages.Messages = upsertMessage(snapshot.Messages.Messages, messageRecord{MessageID: statusID, ConversationID: job.ConversationID, JobID: &job.JobID, Role: messageRoleStatus, CreatedAt: s.nowRFC3339(), Text: &text, StatusCode: &code})
+			recoveredSnapshot := buildJobSnapshotPayload(job, snapshot.Messages.Messages, nil)
+			currentSnapshot := func() (events.JobSnapshotPayload, error) { return recoveredSnapshot, nil }
+			if _, _, err := s.appendJournalEvent(job.JobID, journal, func() (events.Envelope, error) {
+				return journal.AppendState(jobs.StateRecovered, &previous, code, text)
+			}, currentSnapshot); err != nil {
+				s.supervisor = nil
+				s.mu.Unlock()
+				return fmt.Errorf("append recovered runtime journal for %s: %w", job.JobID, err)
+			}
+			if _, _, err := s.appendJournalEvent(job.JobID, journal, func() (events.Envelope, error) {
+				return journal.AppendSnapshot(recoveredSnapshot)
+			}, currentSnapshot); err != nil {
+				s.supervisor = nil
+				s.mu.Unlock()
+				return fmt.Errorf("append recovered runtime snapshot for %s: %w", job.JobID, err)
+			}
+			snapshot.Work.Jobs[i] = job
 			changed = true
 		}
 	}
@@ -239,42 +250,61 @@ func (s *jobSupervisor) execute(ctx context.Context, scheduled jobs.Record) erro
 	if err != nil {
 		return errors.Join(err, s.service.failQueuedJob(job.JobID, "journal_unavailable"))
 	}
+	messageID := deterministicID("msg", "assistantAnswer", job.JobID)
+	answer := events.NewBoundedText(1 << 20)
+	answerStarted := false
+	answerOverride := func() *string {
+		if !answerStarted {
+			return nil
+		}
+		text := answer.String()
+		return &text
+	}
+	currentSnapshot := func() (events.JobSnapshotPayload, error) {
+		return s.service.currentJobSnapshot(job.JobID, answerOverride())
+	}
 	request, lease, err := s.launchRequest(ctx, job, prompt)
 	if err != nil {
-		return errors.Join(err, s.finishFailure(job, journal, "backend_unavailable"))
+		return errors.Join(err, s.finishFailure(job, journal, messageID, "backend_unavailable", nil))
 	}
 	if lease != nil {
 		defer lease.Release()
 	}
 	if ctx.Err() != nil {
-		return errors.Join(ctx.Err(), s.finishCancellation(job, journal))
+		return errors.Join(ctx.Err(), s.finishCancellation(job, journal, messageID, nil))
 	}
 	run, err := s.runtime.Launch(ctx, request, func(ownership derbyruntime.ProcessOwnership) error { return s.service.persistOwnership(ownership) })
 	if err != nil {
 		s.reconcileLaunchOwnership(job.JobID)
-		return errors.Join(err, s.finishFailure(job, journal, "launch_failed"))
+		return errors.Join(err, s.finishFailure(job, journal, messageID, "launch_failed", nil))
 	}
 	if ctx.Err() != nil {
 		result := s.stopRun(run)
 		cleanupErr := s.service.removeOwnershipIfExited(job.JobID, result)
-		return errors.Join(ctx.Err(), result.Err, cleanupErr, s.finishCancellation(job, journal))
+		return errors.Join(ctx.Err(), result.Err, cleanupErr, s.finishCancellation(job, journal, messageID, nil))
 	}
 	// The queued job is durable launch intent. Avenor ownership is persisted by
 	// Launch before Derby advances the authoritative job to working.
 	if err := s.service.transitionRuntimeJob(job.JobID, jobs.ActionStart, "", ""); err != nil {
 		result := s.stopRun(run)
 		cleanupErr := s.service.removeOwnershipIfExited(job.JobID, result)
-		return errors.Join(err, result.Err, cleanupErr, s.finishFailure(job, journal, "state_transition_failed"))
+		return errors.Join(err, result.Err, cleanupErr, s.finishFailure(job, journal, messageID, "state_transition_failed", nil))
 	}
 	previous := jobs.StateQueued
-	if _, err := journal.AppendState(jobs.StateWorking, &previous, "", ""); err != nil {
+	if _, _, err := s.service.appendJournalEvent(job.JobID, journal, func() (events.Envelope, error) {
+		return journal.AppendState(jobs.StateWorking, &previous, "", "")
+	}, currentSnapshot); err != nil {
 		result := s.stopRun(run)
 		cleanupErr := s.service.removeOwnershipIfExited(job.JobID, result)
-		return errors.Join(err, result.Err, cleanupErr, s.finishFailure(job, journal, "journal_unavailable"))
+		return errors.Join(err, result.Err, cleanupErr, s.finishFailure(job, journal, messageID, "journal_unavailable", nil))
 	}
-	answer := events.NewBoundedText(1 << 20)
-	messageID := deterministicID("msg", "assistantAnswer", job.JobID)
-	answerStarted := false
+	lastProjectionFlush := time.Time{}
+	lastSnapshotFlush := time.Time{}
+	if err := s.service.maybeCheckpointJobSnapshot(job.JobID, nil, journal, &lastSnapshotFlush, true); err != nil {
+		result := s.stopRun(run)
+		cleanupErr := s.service.removeOwnershipIfExited(job.JobID, result)
+		return errors.Join(err, result.Err, cleanupErr, s.finishFailure(job, journal, messageID, "journal_unavailable", nil))
+	}
 	for {
 		select {
 		case event, ok := <-run.Events():
@@ -290,41 +320,59 @@ func (s *jobSupervisor) execute(ctx context.Context, scheduled jobs.Record) erro
 				if _, err := s.segments.Record(job.ConversationID, job.JobID, job.ResolvedRunConfig.BackendKind, job.ResolvedRunConfig.BackendInstanceID, generation, event.SessionID); err != nil {
 					result := s.stopRun(run)
 					cleanupErr := s.service.removeOwnershipIfExited(job.JobID, result)
-					return errors.Join(err, result.Err, cleanupErr, s.finishFailure(job, journal, "session_persist_failed"))
+					return errors.Join(err, result.Err, cleanupErr, s.finishFailure(job, journal, messageID, "session_persist_failed", answerOverride()))
 				}
 			case derbyruntime.EventAnswerDelta:
 				accepted := answer.Append(event.Text)
 				if accepted == "" {
 					continue
 				}
+				skipCurrentJournal := false
 				if !answerStarted {
-					if _, err := journal.AppendAnswerStart(messageID); err != nil {
+					if _, absorbed, err := s.service.appendJournalEvent(job.JobID, journal, func() (events.Envelope, error) {
+						return journal.AppendAnswerStart(messageID)
+					}, currentSnapshot); err != nil {
 						result := s.stopRun(run)
 						cleanupErr := s.service.removeOwnershipIfExited(job.JobID, result)
-						return errors.Join(err, result.Err, cleanupErr, s.finishFailure(job, journal, "journal_limit"))
+						return errors.Join(err, result.Err, cleanupErr, s.finishFailure(job, journal, messageID, "journal_limit", answerOverride()))
+					} else {
+						skipCurrentJournal = absorbed
 					}
 					answerStarted = true
 				}
-				for _, delta := range splitEventDelta(accepted) {
-					if _, err := journal.AppendAnswerDelta(messageID, delta); err != nil {
-						result := s.stopRun(run)
-						cleanupErr := s.service.removeOwnershipIfExited(job.JobID, result)
-						return errors.Join(err, result.Err, cleanupErr, s.finishFailure(job, journal, "journal_limit"))
+				if !skipCurrentJournal {
+					for _, delta := range splitEventDelta(accepted) {
+						if _, absorbed, err := s.service.appendJournalEvent(job.JobID, journal, func() (events.Envelope, error) {
+							return journal.AppendAnswerDelta(messageID, delta)
+						}, currentSnapshot); err != nil {
+							result := s.stopRun(run)
+							cleanupErr := s.service.removeOwnershipIfExited(job.JobID, result)
+							return errors.Join(err, result.Err, cleanupErr, s.finishFailure(job, journal, messageID, "journal_limit", answerOverride()))
+						} else if absorbed {
+							break
+						}
 					}
 				}
-				if err := s.service.persistAnswer(job, messageID, answer.String()); err != nil {
+				if err := s.service.maybePersistAnswer(job, messageID, answer.String(), &lastProjectionFlush, false); err != nil {
 					result := s.stopRun(run)
 					cleanupErr := s.service.removeOwnershipIfExited(job.JobID, result)
-					return errors.Join(err, result.Err, cleanupErr, s.finishFailure(job, journal, "projection_write_failed"))
+					return errors.Join(err, result.Err, cleanupErr, s.finishFailure(job, journal, messageID, "projection_write_failed", answerOverride()))
+				}
+				if err := s.service.maybeCheckpointJobSnapshot(job.JobID, answerOverride(), journal, &lastSnapshotFlush, false); err != nil {
+					result := s.stopRun(run)
+					cleanupErr := s.service.removeOwnershipIfExited(job.JobID, result)
+					return errors.Join(err, result.Err, cleanupErr, s.finishFailure(job, journal, messageID, "journal_unavailable", answerOverride()))
 				}
 			}
 		case <-ctx.Done():
 			requestErr := s.service.requestRuntimeCancel(job.JobID)
 			previous := jobs.StateWorking
-			_, journalErr := journal.AppendState(jobs.StateCancelling, &previous, "cancel_requested", "")
+			_, _, journalErr := s.service.appendJournalEvent(job.JobID, journal, func() (events.Envelope, error) {
+				return journal.AppendState(jobs.StateCancelling, &previous, "cancel_requested", "")
+			}, currentSnapshot)
 			result := s.stopRun(run)
 			cleanupErr := s.service.removeOwnershipIfExited(job.JobID, result)
-			return errors.Join(ctx.Err(), requestErr, journalErr, result.Err, cleanupErr, s.finishCancellation(job, journal))
+			return errors.Join(ctx.Err(), requestErr, journalErr, result.Err, cleanupErr, s.finishCancellation(job, journal, messageID, answerOverride()))
 		}
 	}
 finished:
@@ -333,12 +381,17 @@ finished:
 	cancel()
 	cleanupErr := s.service.removeOwnershipIfExited(job.JobID, result)
 	if answerStarted {
-		if _, err := journal.AppendAnswerEnd(messageID, answer.String(), finishReason(result.Reason)); err != nil {
-			return errors.Join(err, result.Err, cleanupErr, s.finishFailure(job, journal, "journal_limit"))
+		if _, _, err := s.service.appendJournalEvent(job.JobID, journal, func() (events.Envelope, error) {
+			return journal.AppendAnswerEnd(messageID, answer.String(), finishReason(result.Reason))
+		}, currentSnapshot); err != nil {
+			return errors.Join(err, result.Err, cleanupErr, s.finishFailure(job, journal, messageID, "journal_limit", answerOverride()))
+		}
+		if err := s.service.maybePersistAnswer(job, messageID, answer.String(), &lastProjectionFlush, true); err != nil {
+			return errors.Join(err, result.Err, cleanupErr, s.finishFailure(job, journal, messageID, "projection_write_failed", answerOverride()))
 		}
 	}
 	if result.Reason == derbyruntime.FinishCancelled {
-		return errors.Join(result.Err, cleanupErr, s.finishCancellation(job, journal))
+		return errors.Join(result.Err, cleanupErr, s.finishCancellation(job, journal, messageID, answerOverride()))
 	}
 	if result.Reason == derbyruntime.FinishEndTurn {
 		state, previous, err := s.service.finalizeRuntimeSuccess(job.JobID)
@@ -352,8 +405,12 @@ finished:
 		if state == jobs.StateCancelled {
 			reasonCode, message = "cancelled", "runtime cancelled"
 		}
-		_, journalErr := journal.AppendState(state, &previous, reasonCode, message)
-		return errors.Join(cleanupErr, journalErr)
+		if _, _, err := s.service.appendJournalEvent(job.JobID, journal, func() (events.Envelope, error) {
+			return journal.AppendState(state, &previous, reasonCode, message)
+		}, currentSnapshot); err != nil {
+			return errors.Join(cleanupErr, err)
+		}
+		return errors.Join(cleanupErr, s.service.maybeCheckpointJobSnapshot(job.JobID, answerOverride(), journal, &lastSnapshotFlush, true))
 	}
 	err = result.Err
 	if err == nil {
@@ -363,7 +420,7 @@ finished:
 	if code == "" {
 		code = "runtime_failed"
 	}
-	return errors.Join(err, cleanupErr, s.finishFailure(job, journal, code))
+	return errors.Join(err, cleanupErr, s.finishFailure(job, journal, messageID, code, answerOverride()))
 }
 
 func (s *jobSupervisor) launchRequest(ctx context.Context, job jobs.Record, prompt promptRecord) (derbyruntime.LaunchRequest, *lifecycle.Lease, error) {
@@ -435,15 +492,20 @@ func (s *jobSupervisor) reconcileLaunchOwnership(jobID string) {
 	}
 }
 
-func (s *jobSupervisor) finishFailure(job jobs.Record, journal *events.Journal, code string) error {
+func (s *jobSupervisor) finishFailure(job jobs.Record, journal *events.Journal, messageID, code string, answerOverride *string) error {
 	message := "runtime stopped: " + code
 	state, previous, err := s.service.finalizeRuntimeFailure(job.JobID, code, message)
 	if err != nil || previous.Terminal() {
 		return err
 	}
+	currentSnapshot := func() (events.JobSnapshotPayload, error) {
+		return s.service.currentJobSnapshot(job.JobID, answerOverride)
+	}
 	if previous == jobs.StateQueued && state == jobs.StateFailed {
 		queued := jobs.StateQueued
-		if _, err := journal.AppendState(jobs.StateWorking, &queued, "", ""); err != nil {
+		if _, _, err := s.service.appendJournalEvent(job.JobID, journal, func() (events.Envelope, error) {
+			return journal.AppendState(jobs.StateWorking, &queued, "", "")
+		}, currentSnapshot); err != nil {
 			return err
 		}
 		previous = jobs.StateWorking
@@ -452,19 +514,38 @@ func (s *jobSupervisor) finishFailure(job jobs.Record, journal *events.Journal, 
 		code = "cancelled"
 		message = "runtime cancelled"
 	}
-	_, err = journal.AppendState(state, &previous, code, message)
-	return err
+	if _, _, err := s.service.appendJournalEvent(job.JobID, journal, func() (events.Envelope, error) {
+		return journal.AppendState(state, &previous, code, message)
+	}, currentSnapshot); err != nil {
+		return err
+	}
+	if answerOverride != nil {
+		if err := s.service.persistAnswer(job, messageID, *answerOverride); err != nil {
+			return err
+		}
+	}
+	return s.service.maybeCheckpointJobSnapshot(job.JobID, answerOverride, journal, nil, true)
 }
-func (s *jobSupervisor) finishCancellation(job jobs.Record, journal *events.Journal) error {
+func (s *jobSupervisor) finishCancellation(job jobs.Record, journal *events.Journal, messageID string, answerOverride *string) error {
 	requestErr := s.service.requestRuntimeCancel(job.JobID)
 	transitionErr := s.service.transitionRuntimeJob(job.JobID, jobs.ActionFinalizeCancel, "cancelled", "runtime cancelled")
 	current, ok := s.service.runtimeJob(job.JobID)
 	if !ok || current.State != jobs.StateCancelled {
 		return errors.Join(requestErr, transitionErr)
 	}
+	currentSnapshot := func() (events.JobSnapshotPayload, error) {
+		return s.service.currentJobSnapshot(job.JobID, answerOverride)
+	}
 	previous := jobs.StateCancelling
-	_, journalErr := journal.AppendState(jobs.StateCancelled, &previous, "cancelled", "runtime cancelled")
-	return errors.Join(requestErr, transitionErr, journalErr)
+	_, _, journalErr := s.service.appendJournalEvent(job.JobID, journal, func() (events.Envelope, error) {
+		return journal.AppendState(jobs.StateCancelled, &previous, "cancelled", "runtime cancelled")
+	}, currentSnapshot)
+	answerErr := error(nil)
+	if answerOverride != nil {
+		answerErr = s.service.persistAnswer(job, messageID, *answerOverride)
+	}
+	snapshotErr := s.service.maybeCheckpointJobSnapshot(job.JobID, answerOverride, journal, nil, true)
+	return errors.Join(requestErr, transitionErr, journalErr, answerErr, snapshotErr)
 }
 
 func (s *CatalogService) prepareRuntimeJob(jobID string) (jobs.Record, promptRecord, error) {

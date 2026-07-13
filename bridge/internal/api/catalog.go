@@ -23,6 +23,7 @@ import (
 	"github.com/sdougbrown/derby/bridge/internal/config"
 	"github.com/sdougbrown/derby/bridge/internal/conversations"
 	"github.com/sdougbrown/derby/bridge/internal/domain"
+	"github.com/sdougbrown/derby/bridge/internal/events"
 	"github.com/sdougbrown/derby/bridge/internal/jobs"
 	"github.com/sdougbrown/derby/bridge/internal/runconfig"
 	derbyruntime "github.com/sdougbrown/derby/bridge/internal/runtime"
@@ -40,18 +41,24 @@ const (
 var idempotencyKeyPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$`)
 
 type CatalogOptions struct {
-	Config  config.Config
-	Version string
-	Now     func() time.Time
+	Config                 config.Config
+	Version                string
+	Now                    func() time.Time
+	SSEKeepalive           time.Duration
+	EventHubMaxSubscribers int
+	EventSubscriberQueue   int
 }
 
 type CatalogService struct {
-	config     config.Config
-	version    string
-	now        func() time.Time
-	paths      statePaths
-	mu         sync.RWMutex
-	supervisor *jobSupervisor
+	config        config.Config
+	version       string
+	now           func() time.Time
+	paths         statePaths
+	sseKeepalive  time.Duration
+	sseWriteLimit time.Duration
+	eventHub      *events.Hub
+	mu            sync.RWMutex
+	supervisor    *jobSupervisor
 }
 
 type statePaths struct {
@@ -353,10 +360,31 @@ func NewCatalogService(opts CatalogOptions) (*CatalogService, error) {
 	if root == "" {
 		return nil, fmt.Errorf("config roots.state_root is required")
 	}
+	keepalive := opts.SSEKeepalive
+	if keepalive <= 0 {
+		keepalive = time.Duration(opts.Config.Limits.HTTP.SSEKeepaliveSeconds) * time.Second
+	}
+	hubMax := opts.EventHubMaxSubscribers
+	maxRequests := opts.Config.Limits.HTTP.MaxConcurrentRequests
+	if hubMax <= 0 {
+		hubMax = maxRequests / 2
+		if hubMax < 1 {
+			hubMax = 1
+		}
+		if hubMax > 8 {
+			hubMax = 8
+		}
+	}
+	if maxRequests > 1 && hubMax >= maxRequests {
+		hubMax = maxRequests - 1
+	}
 	return &CatalogService{
-		config:  opts.Config,
-		version: version,
-		now:     now,
+		config:        opts.Config,
+		version:       version,
+		now:           now,
+		sseKeepalive:  keepalive,
+		sseWriteLimit: max(time.Duration(opts.Config.Limits.HTTP.WriteTimeoutSeconds)*time.Second, 2*keepalive),
+		eventHub:      events.NewHub(hubMax, opts.EventSubscriberQueue),
 		paths: statePaths{
 			Version:       filepath.Join(root, "version.json"),
 			Backends:      filepath.Join(root, "backends.json"),
@@ -392,6 +420,7 @@ func (s *CatalogService) BindRoutes(_ *http.ServeMux, authenticated *http.ServeM
 	authenticated.HandleFunc("POST /api/v1/conversations/{conversationId}/promotions", s.handleCreateConversationPromotion)
 	authenticated.HandleFunc("GET /api/v1/jobs", s.handleListJobs)
 	authenticated.HandleFunc("GET /api/v1/jobs/{jobId}", s.handleGetJob)
+	authenticated.HandleFunc("GET /api/v1/jobs/{jobId}/events", s.handleStreamJobEvents)
 	authenticated.HandleFunc("POST /api/v1/jobs/{jobId}/cancel", s.handleCancelJob)
 	authenticated.HandleFunc("POST /api/v1/jobs/{jobId}/retry", s.handleRetryJob)
 }
@@ -935,15 +964,29 @@ func (s *CatalogService) handleCancelJob(w http.ResponseWriter, r *http.Request)
 		WriteError(w, r, serviceUnavailableError(err))
 		return
 	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	snapshot, err := s.loadSnapshot()
+	if _, err := s.currentJobSnapshot(jobID, nil); err != nil {
+		WriteError(w, r, notFoundError("job not found"))
+		return
+	}
+	journal, err := s.openJobJournal(jobID)
 	if err != nil {
 		WriteError(w, r, serviceUnavailableError(err))
 		return
 	}
+	if err := s.ensureJournalBaseline(jobID, journal); err != nil {
+		WriteError(w, r, serviceUnavailableError(err))
+		return
+	}
+
+	s.mu.Lock()
+	snapshot, err := s.loadSnapshot()
+	if err != nil {
+		s.mu.Unlock()
+		WriteError(w, r, serviceUnavailableError(err))
+		return
+	}
 	if replayed, ok := findIdempotency(snapshot.Idempotency.Records, key); ok {
+		s.mu.Unlock()
 		if replayed.CanonicalHash != canonicalHash {
 			WriteError(w, r, idempotencyConflictError())
 			return
@@ -953,25 +996,30 @@ func (s *CatalogService) handleCancelJob(w http.ResponseWriter, r *http.Request)
 	}
 	job, index := findJobIndex(snapshot.Work.Jobs, jobID)
 	if index < 0 {
+		s.mu.Unlock()
 		WriteError(w, r, notFoundError("job not found"))
 		return
 	}
 	status := http.StatusOK
+	directFinalize := false
+	previousState := job.State
 	if !job.State.Terminal() && job.State != jobs.StateCancelling {
 		outcome, err := jobs.ApplyTransition(job.State, jobs.ActionRequestCancel)
 		if err != nil {
+			s.mu.Unlock()
 			WriteError(w, r, &APIError{Status: http.StatusConflict, Code: "state_conflict", Message: "job cannot be cancelled", Err: err})
 			return
 		}
 		if outcome.ToState == jobs.StateCancelling {
 			job.State = jobs.StateCancelling
-			finalizeNow := s.supervisor == nil
+			directFinalize = s.supervisor == nil
 			if s.supervisor != nil {
-				finalizeNow = s.supervisor.scheduler.Cancel(jobID) != scheduler.CancelActive
+				directFinalize = s.supervisor.scheduler.Cancel(jobID) != scheduler.CancelActive
 			}
-			if finalizeNow {
+			if directFinalize {
 				finalized, err := jobs.ApplyTransition(job.State, jobs.ActionFinalizeCancel)
 				if err != nil {
+					s.mu.Unlock()
 					WriteError(w, r, &APIError{Status: http.StatusConflict, Code: "state_conflict", Message: "job cannot be cancelled", Err: err})
 					return
 				}
@@ -984,13 +1032,39 @@ func (s *CatalogService) handleCancelJob(w http.ResponseWriter, r *http.Request)
 	}
 	responseBody, err := marshalSuccessEnvelope(mapJobRecord(job, snapshot.Messages.Messages))
 	if err != nil {
+		s.mu.Unlock()
 		WriteError(w, r, serviceUnavailableError(err))
 		return
 	}
 	snapshot.Idempotency.Records = append(snapshot.Idempotency.Records, idempotencyRecord{Key: key, CanonicalHash: canonicalHash, Status: status, Response: responseBody, StoredAt: s.nowRFC3339()})
 	if err := s.writeWorkAndIdempotency(snapshot); err != nil {
+		s.mu.Unlock()
 		WriteError(w, r, serviceUnavailableError(err))
 		return
+	}
+	s.mu.Unlock()
+
+	if directFinalize {
+		currentSnapshot := func() (events.JobSnapshotPayload, error) {
+			return s.currentJobSnapshot(jobID, nil)
+		}
+		if _, _, err := s.appendJournalEvent(jobID, journal, func() (events.Envelope, error) {
+			return journal.AppendState(jobs.StateCancelling, &previousState, "cancel_requested", "")
+		}, currentSnapshot); err != nil {
+			WriteError(w, r, serviceUnavailableError(err))
+			return
+		}
+		cancelling := jobs.StateCancelling
+		if _, _, err := s.appendJournalEvent(jobID, journal, func() (events.Envelope, error) {
+			return journal.AppendState(jobs.StateCancelled, &cancelling, "cancelled", "runtime cancelled")
+		}, currentSnapshot); err != nil {
+			WriteError(w, r, serviceUnavailableError(err))
+			return
+		}
+		if err := s.maybeCheckpointJobSnapshot(jobID, nil, journal, nil, true); err != nil {
+			WriteError(w, r, serviceUnavailableError(err))
+			return
+		}
 	}
 	writeStoredJSON(w, r, status, responseBody, false)
 }

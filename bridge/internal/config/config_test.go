@@ -143,6 +143,24 @@ func TestLoadRejectsInvalidConfigRanges(t *testing.T) {
 	}
 }
 
+func TestJournalLimitRequiresAuthoritativeSnapshotCapacity(t *testing.T) {
+	t.Parallel()
+
+	home := filepath.Join(t.TempDir(), "home")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatalf("mkdir home: %v", err)
+	}
+	cfg := DefaultMust(t, home)
+	cfg.Limits.Events.MaxJournalBytes = 5 * 1024 * 1024
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("5 MiB journal limit rejected: %v", err)
+	}
+	cfg.Limits.Events.MaxJournalBytes--
+	if code := validationCode(cfg.Validate()); code != "invalid_value" {
+		t.Fatalf("below-minimum code = %q, want invalid_value", code)
+	}
+}
+
 func DefaultMust(t *testing.T, home string) Config {
 	t.Helper()
 	cfg, err := Default(home)

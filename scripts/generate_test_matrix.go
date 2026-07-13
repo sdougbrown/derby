@@ -128,6 +128,19 @@ var stage3BehaviorRows = []row{
 	{ID: "stage3-runtime-no-fallback", Category: "stage3_behavior", Key: "runtime.unverified-controls-and-runtime-fallback-fail-closed", Fixture: "docs/decisions/0002-avenor-runtime-boundary.md", Test: "bridge/internal/avenor/adapter_test.go"},
 }
 
+var stage4BehaviorRows = []row{
+	{ID: "stage4-sse-auth-snapshot-live-terminal", Category: "stage4_behavior", Key: "sse.authenticated-initial-snapshot-live-update-and-terminal-close", Fixture: "contracts/openapi.yaml", Test: "bridge/internal/api/job_events_test.go"},
+	{ID: "stage4-sse-replay-reset-rotation", Category: "stage4_behavior", Key: "sse.retained-cursor-replay-stale-reset-and-stream-rotation", Fixture: "contracts/events.schema.json", Test: "bridge/internal/events/types_test.go"},
+	{ID: "stage4-sse-keepalive-write-bound", Category: "stage4_behavior", Key: "sse.keepalive-refreshes-bounded-per-write-deadline", Fixture: "contracts/config.schema.json", Test: "bridge/internal/api/job_events_test.go"},
+	{ID: "stage4-sse-slow-client-bounds", Category: "stage4_behavior", Key: "sse.global-subscriber-cap-bounded-queues-and-overflow-disconnect", Fixture: "contracts/config.schema.json", Test: "bridge/internal/events/hub_test.go"},
+	{ID: "stage4-sse-cancel-convergence", Category: "stage4_behavior", Key: "sse.queued-and-active-cancel-terminal-snapshots", Fixture: "contracts/fixtures/state-machines/v1/job.json", Test: "bridge/internal/api/job_events_test.go"},
+	{ID: "stage4-sse-recovery-convergence", Category: "stage4_behavior", Key: "sse.restart-recovery-persists-terminal-snapshot", Fixture: "contracts/fixtures/state-machines/v1/job.json", Test: "bridge/internal/api/runtime_jobs_test.go"},
+	{ID: "stage4-projection-throttle-terminal-flush", Category: "stage4_behavior", Key: "projection.at-most-four-hz-and-terminal-flush", Fixture: "contracts/events.schema.json", Test: "bridge/internal/api/runtime_jobs_test.go"},
+	{ID: "stage4-journal-compaction-concurrency", Category: "stage4_behavior", Key: "journal.atomic-compaction-partial-tail-recovery-and-multi-instance-serialization", Fixture: "contracts/events.schema.json", Test: "bridge/internal/events/types_test.go"},
+	{ID: "stage4-events-frozen-sanitized-payloads", Category: "stage4_behavior", Key: "events.frozen-answer-summary-tool-approval-artifact-and-inert-ui-payloads", Fixture: "contracts/events.schema.json", Test: "bridge/internal/events/types_test.go"},
+	{ID: "stage4-transport-oracle-drop-reconnect-poll", Category: "stage4_behavior", Key: "transport.intentional-drop-reconnect-and-authoritative-poll-fallback", Fixture: "contracts/openapi.yaml", Test: "bridge/cmd/derby-oracle/main_test.go"},
+}
+
 var threatRows = []row{
 	{ID: "threat-auth-bearer-required", Category: "threat", Key: "auth.bearer_required_on_api", Fixture: contractmatrix.APITupleFixturePath, Test: "bridge/internal/contracts/matrix_test.go"},
 	{ID: "threat-network-loopback-only", Category: "threat", Key: "network.loopback_only_bind", Fixture: "contracts/config.schema.json", Test: "bridge/internal/contracts/matrix_test.go"},
@@ -163,6 +176,7 @@ func main() {
 	rows = append(rows, stage2APIRows(spec)...)
 	rows = append(rows, stage2BehaviorRows...)
 	rows = append(rows, stage3BehaviorRows...)
+	rows = append(rows, stage4BehaviorRows...)
 	rows = append(rows, stateRows()...)
 	rows = append(rows, configRows()...)
 	rows = append(rows, idempotencyRows(idempotencyFixture)...)

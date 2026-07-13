@@ -1,6 +1,6 @@
 # Derby
 
-Derby is a private AI engineering system with a Go bridge, frozen wire contracts, and a native SwiftUI client. The repository currently implements the Stage 2 bridge foundation: authenticated catalog APIs, strict configuration, atomic file stores with a roll-forward catalog WAL, permission repair, and verified quiesced snapshots. It also implements the Stage 3 durable runtime: agent launch through a structured Avenor adapter, FIFO global scheduler, managed project-bound OpenCode servers, session-aware runtime resume, process ownership records, and cancellation/reconciliation. SSE, uploads, project/Git operations, and the product iOS UI belong to later stages.
+Derby is a private AI engineering system with a Go bridge, frozen wire contracts, and a native SwiftUI client. The repository implements the Stage 2 bridge foundation, Stage 3 durable Avenor runtime, and Stage 4 reconnectable event transport: authenticated catalog APIs, atomic file stores, durable scheduled jobs, process ownership and cancellation/reconciliation, bounded sanitized journals, and replayable SSE. Uploads, project/Git operations, and the product iOS UI belong to later stages.
 
 ## Repository layout
 
@@ -8,6 +8,7 @@ Derby is a private AI engineering system with a Go bridge, frozen wire contracts
 - `contracts/`: frozen OpenAPI, JSON Schemas, and shared Go/Swift fixtures.
 - `ios/`: checked-in native Xcode app, core, and test targets.
 - `docs/decisions/`: deployment and Avenor runtime boundaries.
+- `docs/operations/`: operator guidance for implemented bridge features.
 - `docs/test-matrix.md`: generated contract and implementation traceability.
 
 ## Bridge commands
@@ -61,7 +62,7 @@ Derby consumes two Avenor surfaces:
 
 ### Private FIFO raw-event boundary and sanitized Derby journals
 
-Each launch creates a private `mkfifo` event pipe at `<cache-root>/events/<job-id>.avenor.pipe`. Avenor writes NDJSON to this pipe; Derby tails it in a bounded drain (default 20 MB limit). The raw pipe is removed on run completion. Derby append-fsyncs its own sanitized NDJSON journal at `<state-root>/events/<job-id>.ndjson` without rewriting retained history. Journals reserve terminal capacity for answer/state boundaries and contain only bounded state transitions, answer start/end markers, and delta text — never raw Avenor payloads or hidden reasoning fields.
+Each launch creates a private `mkfifo` event pipe at `<cache-root>/events/<job-id>.avenor.pipe`. Avenor writes NDJSON to this pipe; Derby tails it in a bounded drain (default 20 MB limit). The raw pipe is removed on run completion. Derby append-fsyncs its own sanitized NDJSON journal at `<state-root>/events/<job-id>.ndjson`. Journals reserve terminal capacity and contain only frozen, validated projections — never raw Avenor payloads or hidden reasoning fields. Stage 4 compaction may atomically replace retained history with a new-stream authoritative snapshot and the newest complete tail.
 
 ### Process ownership
 
@@ -111,6 +112,24 @@ The following items remain unverified and block full runtime acceptance:
 - **Pi lifecycle** — Pi produces an answer and `avenor.agent_settled`, then times out or exits 1; model and profile overrides are failing or ambiguous.
 - **Linux service lifecycle** — Bitey proves backend launch/resume for `opencode-http`, but crash/restart reconciliation and process-group cancellation remain unverified.
 - **iOS evidence** — physical-device launch and iOS runtime integration are not claimed by the Stage 3 implementation.
+
+## Reconnectable event transport (Stage 4)
+
+`GET /api/v1/jobs/{jobId}/events` is an authenticated SSE endpoint. A new connection receives an authoritative `job.snapshot`; a client may send the last `stream_id:event_id` in `Last-Event-ID` to replay retained events. Malformed, stale, foreign, future, pre-snapshot, or rotated-stream cursors receive a reset snapshot instead. Keepalives preserve idle connections, terminal snapshots close streams, and each write has a refreshed deadline.
+
+Subscribers and per-subscriber queues are bounded. Publication never waits for a client: queue overflow disconnects that subscriber, which must reconnect or poll `GET /api/v1/jobs/{jobId}`. Growing answer projections are checkpointed at most four times per second and flushed at terminal boundaries. Journal compaction rotates the stream ID so an obsolete cursor cannot collide with the new generation.
+
+The reference transport oracle intentionally drops its first stream, reconnects with `Last-Event-ID`, and uses authoritative polling between attempts. Like `derbyd serve`, it reads the bearer credential only from `DERBY_OWNER_TOKEN`:
+
+```sh
+export DERBY_OWNER_TOKEN='<private owner token>'
+go run ./bridge/cmd/derby-oracle \
+  --base-url http://127.0.0.1:47821 \
+  --job-id job_aaaaaaaaaaaaaaaa \
+  --drop-after 1
+```
+
+`limits.events.max_journal_bytes` accepts 5 MiB through 256 MiB and defaults to 20 MiB. Authoritative snapshot payloads are capped at 4 MiB, so the 5 MiB journal floor leaves room for one complete envelope when compaction cannot retain a tail. See `docs/operations/stage4-sse.md` for cursor, backpressure, compaction, and recovery guidance.
 
 ## Verification
 

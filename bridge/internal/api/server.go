@@ -67,6 +67,7 @@ type ServerOptions struct {
 	BindRoutes      RouteBinder
 	ShutdownTimeout time.Duration
 	StateLock       *store.StateRootLock
+	BeforeDrain     func()
 	BeforeShutdown  func(context.Context) error
 }
 
@@ -82,6 +83,8 @@ type Server struct {
 	draining        atomic.Bool
 	stateLock       *store.StateRootLock
 	stateLockOnce   sync.Once
+	beforeDrain     func()
+	beforeDrainOnce sync.Once
 	beforeShutdown  func(context.Context) error
 }
 
@@ -116,6 +119,7 @@ func NewServer(opts ServerOptions) (*Server, error) {
 		health:          opts.Health,
 		shutdownTimeout: opts.ShutdownTimeout,
 		stateLock:       opts.StateLock,
+		beforeDrain:     opts.BeforeDrain,
 		beforeShutdown:  opts.BeforeShutdown,
 	}
 
@@ -207,6 +211,11 @@ func (s *Server) ServeContext(ctx context.Context, listener net.Listener) error 
 
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.draining.Store(true)
+	s.beforeDrainOnce.Do(func() {
+		if s.beforeDrain != nil {
+			s.beforeDrain()
+		}
+	})
 	if err := s.httpServer.Shutdown(ctx); err != nil {
 		return err
 	}
@@ -392,6 +401,19 @@ func (w *statusRecorder) Write(data []byte) (int, error) {
 	written, err := w.ResponseWriter.Write(data)
 	w.bytes += written
 	return written, err
+}
+
+func (w *statusRecorder) Flush() {
+	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+func (w *statusRecorder) Unwrap() http.ResponseWriter {
+	if w == nil {
+		return nil
+	}
+	return w.ResponseWriter
 }
 
 func writeJSON(w http.ResponseWriter, r *http.Request, status int, value any) {

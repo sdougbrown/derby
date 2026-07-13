@@ -199,7 +199,7 @@
           "properties": {
             "max_journal_bytes": {
               "type": "integer",
-              "minimum": 1048576,
+              "minimum": 5242880,
               "maximum": 268435456,
               "default": 20971520
             },

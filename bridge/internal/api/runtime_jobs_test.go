@@ -203,8 +203,12 @@ func TestStartupDoesNotReplayQueuedJobAfterOwnershipWasPersisted(t *testing.T) {
 		t.Fatalf("gone recovered ownership was not removed: %v", err)
 	}
 	journal, err := store.ReadNDJSON[events.Envelope](filepath.Join(root, "events", job.JobID+".ndjson"))
-	if err != nil || len(journal.Records) != 1 || journal.Records[0].Type != events.EventTypeJobState {
+	if err != nil || len(journal.Records) != 2 || journal.Records[0].Type != events.EventTypeJobState || journal.Records[1].Type != events.EventTypeJobSnapshot {
 		t.Fatalf("recovered journal=%#v err=%v", journal, err)
+	}
+	var recovered events.JobSnapshotPayload
+	if err := json.Unmarshal(journal.Records[1].Payload, &recovered); err != nil || recovered.Job.State != jobs.StateRecovered {
+		t.Fatalf("recovered snapshot=%#v err=%v", recovered, err)
 	}
 }
 
@@ -338,6 +342,112 @@ func TestRuntimeLaunchFailureBecomesDurableFailedState(t *testing.T) {
 	waitJobState(t, server, jobID, jobs.StateFailed)
 }
 
+func TestRuntimeAnswerProjectionThrottlesAndFlushesTerminal(t *testing.T) {
+	root := seedCatalogState(t, seedOptions{})
+	fake := derbyruntime.NewFakeRuntime()
+	server, _ := newRuntimeCatalogServer(t, root, fake, 1)
+	conversation := createConversationForTest(t, server, "preset_20260712aa01c001", nil, "idem-throttle-conversation-0001")
+	jobID := createJobForTest(t, server, conversation, "idem-throttle-job-00000001")
+	run := waitFakeRun(t, fake, jobID)
+	if err := run.Emit(derbyruntime.Event{Kind: derbyruntime.EventAnswerDelta, Text: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if answer := getJobAnswerText(t, server, jobID); answer == "a" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if answer := getJobAnswerText(t, server, jobID); answer != "a" {
+		t.Fatalf("first persisted answer = %q", answer)
+	}
+	if err := run.Emit(derbyruntime.Event{Kind: derbyruntime.EventAnswerDelta, Text: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := run.Emit(derbyruntime.Event{Kind: derbyruntime.EventAnswerDelta, Text: "c"}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if answer := getJobAnswerText(t, server, jobID); answer != "a" {
+		t.Fatalf("projection should be throttled, got %q", answer)
+	}
+	run.Finish(derbyruntime.Result{Reason: derbyruntime.FinishEndTurn})
+	waitJobState(t, server, jobID, jobs.StateCompleted)
+	if answer := getJobAnswerText(t, server, jobID); answer != "abc" {
+		t.Fatalf("terminal answer = %q", answer)
+	}
+	deadline = time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		journal, err := store.ReadNDJSON[events.Envelope](filepath.Join(root, "events", jobID+".ndjson"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshots := 0
+		for _, event := range journal.Records {
+			if event.Type == events.EventTypeJobSnapshot {
+				snapshots++
+			}
+		}
+		if snapshots == 2 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("terminal snapshot checkpoint was not flushed")
+}
+
+func TestRuntimeJournalCompactsAndRotatesInsteadOfFailingJob(t *testing.T) {
+	root := seedCatalogState(t, seedOptions{})
+	fake := derbyruntime.NewFakeRuntime()
+	server, service := newRuntimeCatalogServer(t, root, fake, 1)
+	// Use a deliberately tiny internal limit to force the compaction branch;
+	// validated production configuration requires enough room for a snapshot.
+	service.config.Limits.Events.MaxJournalBytes = 128 << 10
+	conversation := createConversationForTest(t, server, "preset_20260712aa01c001", nil, "idem-compact-conversation-0001")
+	jobID := createJobForTest(t, server, conversation, "idem-compact-job-00000001")
+	run := waitFakeRun(t, fake, jobID)
+	chunk := strings.Repeat("x", 32768)
+	for i := 0; i < 6; i++ {
+		if err := run.Emit(derbyruntime.Event{Kind: derbyruntime.EventAnswerDelta, Text: chunk}); err != nil {
+			t.Fatalf("emit %d: %v", i, err)
+		}
+	}
+	run.Finish(derbyruntime.Result{Reason: derbyruntime.FinishEndTurn})
+	waitJobState(t, server, jobID, jobs.StateCompleted)
+	journalPath := filepath.Join(root, "events", jobID+".ndjson")
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		journal, err := store.ReadNDJSON[events.Envelope](journalPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(journal.Records) == 0 {
+			time.Sleep(10 * time.Millisecond)
+			continue
+		}
+		rotated := journal.Records[0].StreamID
+		if rotated == streamID(jobID) {
+			time.Sleep(10 * time.Millisecond)
+			continue
+		}
+		for _, event := range journal.Records {
+			if event.StreamID != rotated {
+				t.Fatalf("mixed stream ids after compaction")
+			}
+		}
+		info, err := os.Stat(journalPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Size() > 6<<20 {
+			t.Fatalf("compacted journal size = %d", info.Size())
+		}
+		return
+	}
+	t.Fatal("journal never compacted")
+}
+
 type fakeManagedInstances struct {
 	mu     sync.Mutex
 	record lifecycle.InstanceRecord
@@ -354,10 +464,20 @@ func (f *fakeManagedInstances) Ensure(_ context.Context, _ string, binding lifec
 func (f *fakeManagedInstances) PruneIdle(context.Context) (int, error) { return 0, nil }
 func (f *fakeManagedInstances) ShutdownAll(context.Context) error      { return nil }
 
+type runtimeServerOptions struct {
+	keepalive    time.Duration
+	hubMax       int
+	hubQueue     int
+	mutateConfig func(*config.Config)
+}
+
 func newRuntimeCatalogServer(t *testing.T, stateRoot string, fake *derbyruntime.FakeRuntime, max int) (*Server, *CatalogService) {
-	return newRuntimeCatalogServerWithInstances(t, stateRoot, fake, nil, max)
+	return newRuntimeCatalogServerWithOptions(t, stateRoot, fake, nil, max, runtimeServerOptions{})
 }
 func newRuntimeCatalogServerWithInstances(t *testing.T, stateRoot string, fake *derbyruntime.FakeRuntime, instances ManagedInstances, max int) (*Server, *CatalogService) {
+	return newRuntimeCatalogServerWithOptions(t, stateRoot, fake, instances, max, runtimeServerOptions{})
+}
+func newRuntimeCatalogServerWithOptions(t *testing.T, stateRoot string, fake *derbyruntime.FakeRuntime, instances ManagedInstances, max int, opts runtimeServerOptions) (*Server, *CatalogService) {
 	t.Helper()
 	home := filepath.Join(t.TempDir(), "home")
 	cfg, err := config.Default(home)
@@ -366,10 +486,13 @@ func newRuntimeCatalogServerWithInstances(t *testing.T, stateRoot string, fake *
 	}
 	cfg.Roots.StateRoot = stateRoot
 	cfg.Limits.Jobs.MaxConcurrentJobs = max
+	if opts.mutateConfig != nil {
+		opts.mutateConfig(&cfg)
+	}
 	if err := os.Chmod(stateRoot, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	server, service, err := NewCatalogServer(CatalogServerOptions{Config: cfg, Version: "test", Token: testToken, Runtime: RuntimeOptions{Agent: fake, Instances: instances, CancelGrace: 10 * time.Millisecond}})
+	server, service, err := NewCatalogServer(CatalogServerOptions{Config: cfg, Version: "test", Token: testToken, Runtime: RuntimeOptions{Agent: fake, Instances: instances, CancelGrace: 10 * time.Millisecond}, SSEKeepalive: opts.keepalive, EventHubMaxSubscribers: opts.hubMax, EventSubscriberQueue: opts.hubQueue})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,7 +520,7 @@ func waitFakeRun(t *testing.T, fake *derbyruntime.FakeRuntime, jobID string) *de
 }
 func waitJobState(t *testing.T, server *Server, jobID string, want jobs.State) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		response := authedJSONRequest(t, server, http.MethodGet, "/api/v1/jobs/"+jobID, nil, nil)
 		if response.Code == http.StatusOK {
@@ -410,8 +533,24 @@ func waitJobState(t *testing.T, server *Server, jobID string, want jobs.State) {
 				return
 			}
 		}
-		time.Sleep(time.Millisecond)
+		time.Sleep(10 * time.Millisecond)
 	}
 	response := authedJSONRequest(t, server, http.MethodGet, "/api/v1/jobs/"+jobID, nil, nil)
 	t.Fatalf("job %s did not reach %s: %s", jobID, want, response.Body.String())
+}
+func getJobAnswerText(t *testing.T, server *Server, jobID string) string {
+	t.Helper()
+	response := authedJSONRequest(t, server, http.MethodGet, "/api/v1/jobs/"+jobID, nil, nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("get job status = %d body=%s", response.Code, response.Body.String())
+	}
+	var envelope struct {
+		Data struct {
+			AnswerText string `json:"answer_text"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	return envelope.Data.AnswerText
 }

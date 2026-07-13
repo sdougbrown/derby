@@ -21,7 +21,15 @@ var (
 	ErrNDJSONCorrupt = errors.New("ndjson file is corrupt")
 )
 
-var pathMutexes sync.Map
+type pathMutexEntry struct {
+	mu   sync.Mutex
+	refs int
+}
+
+var pathMutexes = struct {
+	sync.Mutex
+	entries map[string]*pathMutexEntry
+}{entries: make(map[string]*pathMutexEntry)}
 
 type StateRootLock struct {
 	path string
@@ -207,7 +215,7 @@ func AppendValidatedNDJSON[T any](path string, records ...T) error {
 			}
 		}
 		if info, err := os.Lstat(path); err == nil {
-			if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0o600 {
+			if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0o600 || !platform.OwnedByCurrentUser(info) {
 				return fmt.Errorf("validated NDJSON path is unsafe")
 			}
 			if info.Size() > 0 {
@@ -236,7 +244,7 @@ func AppendValidatedNDJSON[T any](path string, records ...T) error {
 			return err
 		}
 		openedInfo, err := file.Stat()
-		if err != nil || !openedInfo.Mode().IsRegular() || openedInfo.Mode().Perm() != 0o600 {
+		if err != nil || !openedInfo.Mode().IsRegular() || openedInfo.Mode().Perm() != 0o600 || !platform.OwnedByCurrentUser(openedInfo) {
 			_ = file.Close()
 			return fmt.Errorf("validated NDJSON path changed during append")
 		}
@@ -434,10 +442,25 @@ func validateApprovalsCatalogFile(path string) error {
 }
 
 func withPathLock(path string, fn func() error) error {
-	muValue, _ := pathMutexes.LoadOrStore(path, &sync.Mutex{})
-	mu := muValue.(*sync.Mutex)
-	mu.Lock()
-	defer mu.Unlock()
+	pathMutexes.Lock()
+	entry := pathMutexes.entries[path]
+	if entry == nil {
+		entry = &pathMutexEntry{}
+		pathMutexes.entries[path] = entry
+	}
+	entry.refs++
+	pathMutexes.Unlock()
+
+	entry.mu.Lock()
+	defer func() {
+		entry.mu.Unlock()
+		pathMutexes.Lock()
+		entry.refs--
+		if entry.refs == 0 {
+			delete(pathMutexes.entries, path)
+		}
+		pathMutexes.Unlock()
+	}()
 	return fn()
 }
 

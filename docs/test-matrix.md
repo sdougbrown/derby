@@ -2127,6 +2127,14 @@ Each object below is one traceability row. `key` is the frozen operation/status/
     "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
   },
   {
+    "id": "config-fixture-config-invalid-journal-too-small-json",
+    "category": "config_fixture",
+    "key": "config/invalid/journal-too-small.json",
+    "fixture": "contracts/fixtures/config/invalid/journal-too-small.json",
+    "test": "bridge/internal/contracts/contracts_test.go",
+    "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
+  },
+  {
     "id": "config-fixture-config-valid-defaults-json",
     "category": "config_fixture",
     "key": "config/valid/defaults.json",
@@ -3599,6 +3607,76 @@ Each object below is one traceability row. `key` is the frozen operation/status/
     "key": "scheduler.per-conversation-fifo-global-limit-and-round-robin",
     "fixture": "contracts/fixtures/stores/v1/work.valid.json",
     "test": "bridge/internal/scheduler/scheduler_test.go"
+  },
+  {
+    "id": "stage4-events-frozen-sanitized-payloads",
+    "category": "stage4_behavior",
+    "key": "events.frozen-answer-summary-tool-approval-artifact-and-inert-ui-payloads",
+    "fixture": "contracts/events.schema.json",
+    "test": "bridge/internal/events/types_test.go"
+  },
+  {
+    "id": "stage4-journal-compaction-concurrency",
+    "category": "stage4_behavior",
+    "key": "journal.atomic-compaction-partial-tail-recovery-and-multi-instance-serialization",
+    "fixture": "contracts/events.schema.json",
+    "test": "bridge/internal/events/types_test.go"
+  },
+  {
+    "id": "stage4-projection-throttle-terminal-flush",
+    "category": "stage4_behavior",
+    "key": "projection.at-most-four-hz-and-terminal-flush",
+    "fixture": "contracts/events.schema.json",
+    "test": "bridge/internal/api/runtime_jobs_test.go"
+  },
+  {
+    "id": "stage4-sse-auth-snapshot-live-terminal",
+    "category": "stage4_behavior",
+    "key": "sse.authenticated-initial-snapshot-live-update-and-terminal-close",
+    "fixture": "contracts/openapi.yaml",
+    "test": "bridge/internal/api/job_events_test.go"
+  },
+  {
+    "id": "stage4-sse-cancel-convergence",
+    "category": "stage4_behavior",
+    "key": "sse.queued-and-active-cancel-terminal-snapshots",
+    "fixture": "contracts/fixtures/state-machines/v1/job.json",
+    "test": "bridge/internal/api/job_events_test.go"
+  },
+  {
+    "id": "stage4-sse-keepalive-write-bound",
+    "category": "stage4_behavior",
+    "key": "sse.keepalive-refreshes-bounded-per-write-deadline",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/api/job_events_test.go"
+  },
+  {
+    "id": "stage4-sse-recovery-convergence",
+    "category": "stage4_behavior",
+    "key": "sse.restart-recovery-persists-terminal-snapshot",
+    "fixture": "contracts/fixtures/state-machines/v1/job.json",
+    "test": "bridge/internal/api/runtime_jobs_test.go"
+  },
+  {
+    "id": "stage4-sse-replay-reset-rotation",
+    "category": "stage4_behavior",
+    "key": "sse.retained-cursor-replay-stale-reset-and-stream-rotation",
+    "fixture": "contracts/events.schema.json",
+    "test": "bridge/internal/events/types_test.go"
+  },
+  {
+    "id": "stage4-sse-slow-client-bounds",
+    "category": "stage4_behavior",
+    "key": "sse.global-subscriber-cap-bounded-queues-and-overflow-disconnect",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/events/hub_test.go"
+  },
+  {
+    "id": "stage4-transport-oracle-drop-reconnect-poll",
+    "category": "stage4_behavior",
+    "key": "transport.intentional-drop-reconnect-and-authoritative-poll-fallback",
+    "fixture": "contracts/openapi.yaml",
+    "test": "bridge/cmd/derby-oracle/main_test.go"
   },
   {
     "id": "state-approval-transition-rows-activation-epoch-change-invalidates-approved-approval",

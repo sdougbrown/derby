@@ -371,7 +371,7 @@ func (c Config) Validate() error {
 		{"limits.uploads.unclaimed_retention_seconds", c.Limits.Uploads.UnclaimedRetentionSeconds, 60, 604800},
 		{"limits.source.max_text_file_bytes", c.Limits.Source.MaxTextFileBytes, 1024, 16777216},
 		{"limits.source.max_search_matches", c.Limits.Source.MaxSearchMatches, 1, 5000},
-		{"limits.events.max_journal_bytes", c.Limits.Events.MaxJournalBytes, 1048576, 268435456},
+		{"limits.events.max_journal_bytes", c.Limits.Events.MaxJournalBytes, 5242880, 268435456},
 		{"limits.events.max_stdout_bytes", c.Limits.Events.MaxStdoutBytes, 1024, 268435456},
 		{"limits.events.max_stderr_bytes", c.Limits.Events.MaxStderrBytes, 1024, 268435456},
 		{"limits.artifacts.max_total_bytes_per_job", c.Limits.Artifacts.MaxTotalBytesPerJob, 1024, 1073741824},
