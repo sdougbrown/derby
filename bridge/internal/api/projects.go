@@ -106,7 +106,7 @@ func (s *CatalogService) handleGetProject(w http.ResponseWriter, r *http.Request
 	if status.Focus != nil {
 		view.StatusSummary = *status.Focus
 	}
-	gitState, err := snapshotGitState(project.RootPath, s.config.Roots.StateRoot)
+	gitState, err := snapshotGitState(project.RootPath, s.config.Roots.StateRoot, s.config.Validation.Project.ForbiddenPathSegments, s.config.Validation.Project.ForbiddenPathPrefixes)
 	if err != nil {
 		WriteError(w, r, serviceUnavailableError(err))
 		return

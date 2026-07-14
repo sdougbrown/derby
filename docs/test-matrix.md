@@ -4239,6 +4239,307 @@ Each object below is one traceability row. `key` is the frozen operation/status/
     "test": "bridge/internal/api/project_admin_test.go"
   },
   {
+    "id": "stage7-api-getprojectgitdiff-200-success",
+    "category": "stage7_api",
+    "key": "getProjectGitDiff|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-getprojectgitdiff-400-invalid-request",
+    "category": "stage7_api",
+    "key": "getProjectGitDiff|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-getprojectgitdiff-401-unauthenticated",
+    "category": "stage7_api",
+    "key": "getProjectGitDiff|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-getprojectgitdiff-404-not-found",
+    "category": "stage7_api",
+    "key": "getProjectGitDiff|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-getprojectgitdiff-422-capability-unavailable",
+    "category": "stage7_api",
+    "key": "getProjectGitDiff|422|capability_unavailable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-getprojectgitdiff-422-path-not-allowed",
+    "category": "stage7_api",
+    "key": "getProjectGitDiff|422|path_not_allowed",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-getprojectgitstatus-200-success",
+    "category": "stage7_api",
+    "key": "getProjectGitStatus|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-getprojectgitstatus-401-unauthenticated",
+    "category": "stage7_api",
+    "key": "getProjectGitStatus|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-getprojectgitstatus-404-not-found",
+    "category": "stage7_api",
+    "key": "getProjectGitStatus|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-getprojectgitstatus-422-capability-unavailable",
+    "category": "stage7_api",
+    "key": "getProjectGitStatus|422|capability_unavailable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-getprojectsourcefile-200-success",
+    "category": "stage7_api",
+    "key": "getProjectSourceFile|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-getprojectsourcefile-400-invalid-request",
+    "category": "stage7_api",
+    "key": "getProjectSourceFile|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-getprojectsourcefile-401-unauthenticated",
+    "category": "stage7_api",
+    "key": "getProjectSourceFile|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-getprojectsourcefile-404-not-found",
+    "category": "stage7_api",
+    "key": "getProjectSourceFile|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-getprojectsourcefile-422-content-too-large",
+    "category": "stage7_api",
+    "key": "getProjectSourceFile|422|content_too_large",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-getprojectsourcefile-422-path-not-allowed",
+    "category": "stage7_api",
+    "key": "getProjectSourceFile|422|path_not_allowed",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-listprojectgitbranches-200-success",
+    "category": "stage7_api",
+    "key": "listProjectGitBranches|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-listprojectgitbranches-401-unauthenticated",
+    "category": "stage7_api",
+    "key": "listProjectGitBranches|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-listprojectgitbranches-404-not-found",
+    "category": "stage7_api",
+    "key": "listProjectGitBranches|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-listprojectgitlog-200-success",
+    "category": "stage7_api",
+    "key": "listProjectGitLog|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-listprojectgitlog-400-invalid-pagination",
+    "category": "stage7_api",
+    "key": "listProjectGitLog|400|invalid_pagination",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-listprojectgitlog-400-invalid-request",
+    "category": "stage7_api",
+    "key": "listProjectGitLog|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-listprojectgitlog-401-unauthenticated",
+    "category": "stage7_api",
+    "key": "listProjectGitLog|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-listprojectgitlog-404-not-found",
+    "category": "stage7_api",
+    "key": "listProjectGitLog|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-listprojectsourceentries-200-success",
+    "category": "stage7_api",
+    "key": "listProjectSourceEntries|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-listprojectsourceentries-400-invalid-pagination",
+    "category": "stage7_api",
+    "key": "listProjectSourceEntries|400|invalid_pagination",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-listprojectsourceentries-400-invalid-request",
+    "category": "stage7_api",
+    "key": "listProjectSourceEntries|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-listprojectsourceentries-401-unauthenticated",
+    "category": "stage7_api",
+    "key": "listProjectSourceEntries|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-listprojectsourceentries-404-not-found",
+    "category": "stage7_api",
+    "key": "listProjectSourceEntries|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-listprojectsourceentries-422-path-not-allowed",
+    "category": "stage7_api",
+    "key": "listProjectSourceEntries|422|path_not_allowed",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-searchprojectsource-200-success",
+    "category": "stage7_api",
+    "key": "searchProjectSource|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-searchprojectsource-400-invalid-request",
+    "category": "stage7_api",
+    "key": "searchProjectSource|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-searchprojectsource-401-unauthenticated",
+    "category": "stage7_api",
+    "key": "searchProjectSource|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-searchprojectsource-404-not-found",
+    "category": "stage7_api",
+    "key": "searchProjectSource|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-searchprojectsource-422-invalid-search-pattern",
+    "category": "stage7_api",
+    "key": "searchProjectSource|422|invalid_search_pattern",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-api-searchprojectsource-422-path-not-allowed",
+    "category": "stage7_api",
+    "key": "searchProjectSource|422|path_not_allowed",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-git-malicious-names-output-bounds",
+    "category": "stage7_behavior",
+    "key": "git.malicious-names-and-bounded-status-diff-log-output",
+    "fixture": "contracts/openapi.yaml",
+    "test": "bridge/internal/git/runner_test.go"
+  },
+  {
+    "id": "stage7-git-read-api",
+    "category": "stage7_behavior",
+    "key": "git.authenticated-status-diff-branches-log-frozen-shapes",
+    "fixture": "contracts/openapi.yaml",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-git-sanitized-runner",
+    "category": "stage7_behavior",
+    "key": "git.fixed-executable-no-shell-pager-hook-helper-textconv-or-submodule",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/git/runner_test.go"
+  },
+  {
+    "id": "stage7-source-component-swap",
+    "category": "stage7_behavior",
+    "key": "source.component-swap-never-escapes-open-root",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/source/browser_test.go"
+  },
+  {
+    "id": "stage7-source-descriptor-confinement",
+    "category": "stage7_behavior",
+    "key": "source.descriptor-rooted-no-symlink-list-and-read",
+    "fixture": "contracts/config.schema.json",
+    "test": "bridge/internal/source/browser_test.go"
+  },
+  {
+    "id": "stage7-source-search-bounds",
+    "category": "stage7_behavior",
+    "key": "source.literal-regex-glob-time-file-and-match-bounds",
+    "fixture": "contracts/openapi.yaml",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
+    "id": "stage7-source-sensitive-and-content-limits",
+    "category": "stage7_behavior",
+    "key": "source.credentials-build-binary-and-oversized-content-refused",
+    "fixture": "contracts/openapi.yaml",
+    "test": "bridge/internal/api/source_git_test.go"
+  },
+  {
     "id": "state-approval-transition-rows-activation-epoch-change-invalidates-approved-approval",
     "category": "state",
     "key": "approval|transition_rows|activation_epoch_change_invalidates_approved_approval",
@@ -4961,28 +5262,28 @@ Each object below is one traceability row. `key` is the frozen operation/status/
     "category": "threat",
     "key": "filesystem.block_dotgit_credentials_and_build_dirs",
     "fixture": "contracts/config.schema.json",
-    "test": "bridge/internal/contracts/matrix_test.go"
+    "test": "bridge/internal/api/source_git_test.go"
   },
   {
     "id": "threat-filesystem-no-symlink-escape",
     "category": "threat",
     "key": "filesystem.no_symlink_escape",
     "fixture": "contracts/config.schema.json",
-    "test": "bridge/internal/contracts/matrix_test.go"
+    "test": "bridge/internal/source/browser_test.go"
   },
   {
     "id": "threat-filesystem-registered-roots",
     "category": "threat",
     "key": "filesystem.registered_project_roots_only",
     "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
-    "test": "bridge/internal/contracts/matrix_test.go"
+    "test": "bridge/internal/api/source_git_test.go"
   },
   {
     "id": "threat-git-sanitized-runner",
     "category": "threat",
     "key": "git.no_shell_alias_hooks_or_helpers",
     "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
-    "test": "bridge/internal/contracts/matrix_test.go"
+    "test": "bridge/internal/git/runner_test.go"
   },
   {
     "id": "threat-network-loopback-only",

@@ -210,22 +210,9 @@ func TestProjectJobPersistsAndLaunchesExactContextAndRetryRefreshes(t *testing.T
 	_ = server.Shutdown(context.Background())
 }
 
-func TestParseGitStatus(t *testing.T) {
-	parsed, err := parseGitStatus("# branch.oid 0123456789abcdef0123456789abcdef01234567\n# branch.head main\n1 .M N... 100644 100644 100644 abc abc file.go\n? new.go\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if parsed.HeadSHA == "" || parsed.Branch != "main" || !parsed.Dirty {
-		t.Fatalf("parsed=%+v", parsed)
-	}
-	if _, err := parseGitStatus("unexpected\n"); err == nil {
-		t.Fatal("unknown git record accepted")
-	}
-}
-
 func TestGitContextUsesSanitizedApprovedRunner(t *testing.T) {
-	gitExecutable, err := fixedGitExecutable()
-	if err != nil {
+	gitExecutable := "/usr/bin/git"
+	if _, err := os.Stat(gitExecutable); err != nil {
 		t.Skip(err)
 	}
 	root := t.TempDir()
@@ -243,7 +230,11 @@ func TestGitContextUsesSanitizedApprovedRunner(t *testing.T) {
 	if err := os.Chmod(stateRoot, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := snapshotGitState(root, stateRoot)
+	cfg, err := config.Default(filepath.Join(t.TempDir(), "home"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := snapshotGitState(root, stateRoot, cfg.Validation.Project.ForbiddenPathSegments, cfg.Validation.Project.ForbiddenPathPrefixes)
 	if err != nil {
 		t.Fatal(err)
 	}

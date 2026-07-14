@@ -446,6 +446,13 @@ func (s *CatalogService) BindRoutes(_ *http.ServeMux, authenticated *http.ServeM
 	authenticated.HandleFunc("GET /api/v1/projects/{projectId}/ledger/{entryDate}", s.handleGetProjectLedgerEntry)
 	authenticated.HandleFunc("GET /api/v1/projects/{projectId}/tasks", s.handleListProjectTasks)
 	authenticated.HandleFunc("GET /api/v1/projects/{projectId}/automations", s.handleListProjectAutomations)
+	authenticated.HandleFunc("GET /api/v1/projects/{projectId}/source/entries", s.handleListSourceEntries)
+	authenticated.HandleFunc("GET /api/v1/projects/{projectId}/source/file", s.handleGetSourceFile)
+	authenticated.HandleFunc("POST /api/v1/projects/{projectId}/source/search", s.handleSearchSource)
+	authenticated.HandleFunc("GET /api/v1/projects/{projectId}/git/status", s.handleGetGitStatus)
+	authenticated.HandleFunc("GET /api/v1/projects/{projectId}/git/diff", s.handleGetGitDiff)
+	authenticated.HandleFunc("GET /api/v1/projects/{projectId}/git/branches", s.handleListGitBranches)
+	authenticated.HandleFunc("GET /api/v1/projects/{projectId}/git/log", s.handleListGitLog)
 }
 
 func (s *CatalogService) Health(context.Context) (HealthStatus, *APIError) {

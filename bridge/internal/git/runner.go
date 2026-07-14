@@ -1,0 +1,520 @@
+package git
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/sdougbrown/derby/bridge/internal/domain"
+	"github.com/sdougbrown/derby/bridge/internal/platform"
+)
+
+var (
+	ErrRepositoryUnavailable = errors.New("git repository unavailable")
+	ErrOutputLimit           = errors.New("git output exceeds limit")
+	ErrCommand               = errors.New("git command failed")
+	ErrPathNotAllowed        = errors.New("git path not allowed")
+)
+
+const (
+	maxStatusPaths = 5000
+	maxDiffBytes   = 1 << 20
+	maxGitOutput   = 4 << 20
+	maxGitStderr   = 64 << 10
+)
+
+type PathStatus struct{ Path, Status string }
+type Head struct {
+	Branch, CommitSHA string
+	Dirty             bool
+}
+type Status struct {
+	Head             Head
+	Staged, Unstaged []PathStatus
+	Untracked        []string
+}
+type Diff struct {
+	Scope, Path, HeadSHA, Text string
+	Truncated                  bool
+}
+type Branch struct {
+	Name          string
+	IsHead        bool
+	LastCommitSHA string
+}
+type BranchList struct {
+	Current string
+	Items   []Branch
+}
+type LogEntry struct{ CommitSHA, AuthorName, CommittedAt, Subject string }
+
+type Runner struct {
+	executable        string
+	hooksPath         string
+	forbiddenSegments map[string]bool
+	forbiddenPrefixes []string
+}
+
+var projectLocks sync.Map
+
+func NewRunner(stateRoot string, forbiddenSegments, forbiddenPrefixes []string) (*Runner, error) {
+	executable, err := fixedExecutable()
+	if err != nil {
+		return nil, err
+	}
+	hooks := pathJoin(stateRoot, "git-hooks")
+	if err := ensurePrivateDirectory(hooks); err != nil {
+		return nil, err
+	}
+	segments := make(map[string]bool, len(forbiddenSegments))
+	for _, segment := range forbiddenSegments {
+		segments[segment] = true
+	}
+	return &Runner{executable: executable, hooksPath: hooks, forbiddenSegments: segments, forbiddenPrefixes: append([]string(nil), forbiddenPrefixes...)}, nil
+}
+
+func (r *Runner) Status(ctx context.Context, root string) (Status, error) {
+	var result Status
+	err := r.withProject(root, func() error {
+		output, err := r.run(ctx, root, 5*time.Second, maxGitOutput, false, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--ignore-submodules=all")
+		if err != nil {
+			return err
+		}
+		parsed, err := r.parseStatus(output.stdout, false)
+		if err != nil {
+			return err
+		}
+		result = parsed
+		return nil
+	})
+	return result, err
+}
+
+// Snapshot returns the bounded Git state used in authoritative project context.
+// Unlike the public status shape, it permits a repository without an initial commit.
+func (r *Runner) Snapshot(ctx context.Context, root string) (Head, error) {
+	var result Head
+	err := r.withProject(root, func() error {
+		output, err := r.run(ctx, root, 5*time.Second, maxGitOutput, false, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--ignore-submodules=all")
+		if err != nil {
+			return err
+		}
+		status, err := r.parseStatus(output.stdout, true)
+		if err != nil {
+			return err
+		}
+		result = status.Head
+		return nil
+	})
+	return result, err
+}
+
+func (r *Runner) Diff(ctx context.Context, root, scope, relative string) (Diff, error) {
+	if scope != "working" && scope != "staged" {
+		return Diff{}, fmt.Errorf("invalid diff scope")
+	}
+	if relative != "" {
+		if err := r.validatePath(relative); err != nil {
+			return Diff{}, err
+		}
+	}
+	var result Diff
+	err := r.withProject(root, func() error {
+		head, err := r.headSHA(ctx, root)
+		if err != nil {
+			return err
+		}
+		args := []string{"diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=all", "--src-prefix=a/", "--dst-prefix=b/"}
+		if scope == "staged" {
+			args = append(args, "--cached")
+		}
+		if relative != "" {
+			args = append(args, "--", relative)
+		}
+		output, err := r.run(ctx, root, 10*time.Second, maxDiffBytes, true, args...)
+		if err != nil {
+			return err
+		}
+		headAfter, err := r.headSHA(ctx, root)
+		if err != nil || headAfter != head {
+			return ErrCommand
+		}
+		text := sanitizeGitText(strings.ToValidUTF8(string(output.stdout), "�"), true)
+		sanitizedTruncated := len(text) > maxDiffBytes
+		text = truncateUTF8Bytes(text, maxDiffBytes)
+		result = Diff{Scope: scope, Path: relative, HeadSHA: head, Text: text, Truncated: output.truncated || sanitizedTruncated}
+		return nil
+	})
+	return result, err
+}
+
+func (r *Runner) Branches(ctx context.Context, root string) (BranchList, error) {
+	var result BranchList
+	err := r.withProject(root, func() error {
+		currentOutput, err := r.run(ctx, root, 5*time.Second, 512, false, "branch", "--show-current")
+		if err != nil {
+			return err
+		}
+		current := strings.TrimSpace(string(currentOutput.stdout))
+		if current == "" {
+			current = "HEAD"
+		}
+		if !validRefDisplay(current) {
+			return ErrCommand
+		}
+		output, err := r.run(ctx, root, 5*time.Second, maxGitOutput, false, "for-each-ref", "--format=%(refname:short)%00%(objectname)%00%(HEAD)", "refs/heads")
+		if err != nil {
+			return err
+		}
+		items, err := parseBranches(output.stdout)
+		if err != nil {
+			return err
+		}
+		result = BranchList{Current: current, Items: items}
+		return nil
+	})
+	return result, err
+}
+
+func (r *Runner) Log(ctx context.Context, root string, skip, count int) ([]LogEntry, bool, error) {
+	if skip < 0 || count < 1 || count > 501 {
+		return nil, false, fmt.Errorf("invalid log bounds")
+	}
+	var entries []LogEntry
+	var more bool
+	err := r.withProject(root, func() error {
+		output, err := r.run(ctx, root, 5*time.Second, maxGitOutput, false, "log", fmt.Sprintf("--skip=%d", skip), fmt.Sprintf("--max-count=%d", count), "--format=%H%x00%an%x00%ct%x00%s")
+		if err != nil {
+			return err
+		}
+		parsed, err := parseLog(output.stdout)
+		if err != nil {
+			return err
+		}
+		entries = parsed
+		more = len(entries) == count
+		return nil
+	})
+	return entries, more, err
+}
+
+func (r *Runner) headSHA(ctx context.Context, root string) (string, error) {
+	output, err := r.run(ctx, root, 5*time.Second, 128, false, "rev-parse", "--verify", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	value := strings.TrimSpace(string(output.stdout))
+	if err := domain.ValidateHex40("head_sha", value); err != nil {
+		return "", ErrRepositoryUnavailable
+	}
+	return value, nil
+}
+
+func (r *Runner) withProject(root string, fn func() error) error {
+	lockValue, _ := projectLocks.LoadOrStore(root, &sync.Mutex{})
+	lock := lockValue.(*sync.Mutex)
+	lock.Lock()
+	defer lock.Unlock()
+	rootBefore, gitBefore, err := repositoryIdentity(root)
+	if err != nil {
+		return err
+	}
+	if err := fn(); err != nil {
+		return err
+	}
+	rootAfter, gitAfter, err := repositoryIdentity(root)
+	if err != nil || !os.SameFile(rootBefore, rootAfter) || !os.SameFile(gitBefore, gitAfter) {
+		return ErrRepositoryUnavailable
+	}
+	if gitBefore.Mode().IsRegular() && (gitBefore.Size() != gitAfter.Size() || !gitBefore.ModTime().Equal(gitAfter.ModTime())) {
+		return ErrRepositoryUnavailable
+	}
+	return nil
+}
+
+type commandOutput struct {
+	stdout    []byte
+	truncated bool
+}
+
+func (r *Runner) run(parent context.Context, root string, timeout time.Duration, stdoutLimit int, allowTruncate bool, args ...string) (commandOutput, error) {
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+	common := []string{"--no-optional-locks", "--no-replace-objects", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "core.hooksPath=" + r.hooksPath, "-c", "core.pager=cat", "-c", "pager.status=false", "-c", "pager.diff=false", "-c", "pager.log=false", "-c", "pager.branch=false", "-c", "core.attributesFile=/dev/null", "-c", "core.excludesFile=/dev/null", "-c", "diff.external=", "-c", "interactive.diffFilter=", "-c", "core.quotePath=true", "-c", "submodule.recurse=false", "-c", "status.submoduleSummary=false", "-c", "diff.ignoreSubmodules=all", "-c", "color.ui=false", "-C", root}
+	command := exec.CommandContext(ctx, r.executable, append(common, args...)...)
+	command.Dir = root
+	command.Env = safeEnvironment()
+	stdout := &boundedBuffer{max: stdoutLimit}
+	stderr := &boundedBuffer{max: maxGitStderr}
+	command.Stdout, command.Stderr = stdout, stderr
+	err := command.Run()
+	if ctx.Err() != nil {
+		return commandOutput{}, fmt.Errorf("%w: timeout", ErrCommand)
+	}
+	if stderr.exceeded {
+		return commandOutput{}, ErrOutputLimit
+	}
+	if err != nil {
+		return commandOutput{}, ErrCommand
+	}
+	if stdout.exceeded && !allowTruncate {
+		return commandOutput{}, ErrOutputLimit
+	}
+	return commandOutput{stdout: append([]byte(nil), stdout.buf.Bytes()...), truncated: stdout.exceeded}, nil
+}
+
+func (r *Runner) parseStatus(output []byte, allowInitial bool) (Status, error) {
+	var result Status
+	rawDirty := false
+	records := bytes.Split(output, []byte{0})
+	for index := 0; index < len(records); index++ {
+		record := string(records[index])
+		if record == "" {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(record, "# branch.oid "):
+			sha := strings.TrimPrefix(record, "# branch.oid ")
+			if sha == "(initial)" {
+				result.Head.CommitSHA = ""
+				continue
+			}
+			if err := domain.ValidateHex40("head_sha", sha); err != nil {
+				return Status{}, ErrCommand
+			}
+			result.Head.CommitSHA = sha
+		case strings.HasPrefix(record, "# branch.head "):
+			branch := strings.TrimPrefix(record, "# branch.head ")
+			if branch == "(detached)" {
+				branch = "HEAD"
+			}
+			if !validRefDisplay(branch) {
+				return Status{}, ErrCommand
+			}
+			result.Head.Branch = branch
+		case strings.HasPrefix(record, "1 "):
+			rawDirty = true
+			fields := strings.SplitN(record, " ", 9)
+			if len(fields) != 9 {
+				return Status{}, ErrCommand
+			}
+			r.addStatus(fields[1], fields[8], &result)
+		case strings.HasPrefix(record, "2 "):
+			rawDirty = true
+			fields := strings.SplitN(record, " ", 10)
+			if len(fields) != 10 || index+1 >= len(records) {
+				return Status{}, ErrCommand
+			}
+			r.addStatus(fields[1], fields[9], &result)
+			index++
+		case strings.HasPrefix(record, "u "):
+			rawDirty = true
+			fields := strings.SplitN(record, " ", 11)
+			if len(fields) != 11 {
+				return Status{}, ErrCommand
+			}
+			r.addStatus(fields[1], fields[10], &result)
+		case strings.HasPrefix(record, "? "):
+			rawDirty = true
+			value := strings.TrimPrefix(record, "? ")
+			if r.validatePath(value) == nil {
+				result.Untracked = append(result.Untracked, value)
+			}
+		case strings.HasPrefix(record, "! "):
+		default:
+			return Status{}, ErrCommand
+		}
+		if len(result.Staged)+len(result.Unstaged)+len(result.Untracked) > maxStatusPaths {
+			return Status{}, ErrOutputLimit
+		}
+	}
+	if result.Head.Branch == "" || (!allowInitial && result.Head.CommitSHA == "") {
+		return Status{}, ErrRepositoryUnavailable
+	}
+	sort.Slice(result.Staged, func(i, j int) bool { return result.Staged[i].Path < result.Staged[j].Path })
+	sort.Slice(result.Unstaged, func(i, j int) bool { return result.Unstaged[i].Path < result.Unstaged[j].Path })
+	sort.Strings(result.Untracked)
+	result.Head.Dirty = rawDirty
+	return result, nil
+}
+
+func (r *Runner) addStatus(xy, value string, result *Status) {
+	if len(xy) != 2 || r.validatePath(value) != nil {
+		return
+	}
+	if xy[0] != '.' {
+		result.Staged = append(result.Staged, PathStatus{Path: value, Status: string(xy[0])})
+	}
+	if xy[1] != '.' {
+		result.Unstaged = append(result.Unstaged, PathStatus{Path: value, Status: string(xy[1])})
+	}
+}
+
+func parseBranches(output []byte) ([]Branch, error) {
+	lines := bytes.Split(bytes.TrimSuffix(output, []byte{'\n'}), []byte{'\n'})
+	items := make([]Branch, 0, len(lines))
+	for _, line := range lines {
+		if len(line) == 0 {
+			continue
+		}
+		fields := bytes.Split(line, []byte{0})
+		if len(fields) != 3 {
+			return nil, ErrCommand
+		}
+		name, sha := string(fields[0]), string(fields[1])
+		if !validRefDisplay(name) || domain.ValidateHex40("commit_sha", sha) != nil {
+			return nil, ErrCommand
+		}
+		items = append(items, Branch{Name: name, IsHead: strings.TrimSpace(string(fields[2])) == "*", LastCommitSHA: sha})
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].Name < items[j].Name })
+	return items, nil
+}
+
+func parseLog(output []byte) ([]LogEntry, error) {
+	lines := bytes.Split(bytes.TrimSuffix(output, []byte{'\n'}), []byte{'\n'})
+	items := make([]LogEntry, 0, len(lines))
+	for _, line := range lines {
+		if len(line) == 0 {
+			continue
+		}
+		fields := bytes.SplitN(line, []byte{0}, 4)
+		if len(fields) != 4 {
+			return nil, ErrCommand
+		}
+		sha, author, committedRaw, subject := string(fields[0]), string(fields[1]), string(fields[2]), string(fields[3])
+		seconds, err := strconv.ParseInt(committedRaw, 10, 64)
+		if domain.ValidateHex40("commit_sha", sha) != nil || err != nil || subject == "" {
+			return nil, ErrCommand
+		}
+		committedAt := time.Unix(seconds, 0).UTC().Format(time.RFC3339)
+		items = append(items, LogEntry{CommitSHA: sha, AuthorName: truncateRunes(sanitizeGitText(strings.ToValidUTF8(author, "�"), false), 256), CommittedAt: committedAt, Subject: truncateRunes(sanitizeGitText(strings.ToValidUTF8(subject, "�"), false), 4096)})
+	}
+	return items, nil
+}
+
+func (r *Runner) validatePath(value string) error {
+	if value == "" || len(value) > 4096 || !utf8.ValidString(value) || strings.IndexFunc(value, unicode.IsControl) >= 0 || strings.ContainsRune(value, 0) || strings.Contains(value, "\\") || strings.HasPrefix(value, "/") || strings.HasSuffix(value, "/") || strings.Contains(value, "//") || path.Clean(value) != value {
+		return ErrPathNotAllowed
+	}
+	for _, segment := range strings.Split(value, "/") {
+		if segment == "" || segment == "." || segment == ".." || r.forbiddenSegments[segment] {
+			return ErrPathNotAllowed
+		}
+		for _, prefix := range r.forbiddenPrefixes {
+			if strings.HasPrefix(segment, prefix) {
+				return ErrPathNotAllowed
+			}
+		}
+	}
+	return nil
+}
+
+func repositoryIdentity(root string) (os.FileInfo, os.FileInfo, error) {
+	rootInfo, err := os.Lstat(root)
+	if err != nil || !rootInfo.IsDir() || rootInfo.Mode()&os.ModeSymlink != 0 {
+		return nil, nil, ErrRepositoryUnavailable
+	}
+	gitInfo, err := os.Lstat(pathJoin(root, ".git"))
+	if err != nil {
+		return nil, nil, ErrRepositoryUnavailable
+	}
+	if gitInfo.Mode()&os.ModeSymlink != 0 || (!gitInfo.IsDir() && !gitInfo.Mode().IsRegular()) || !platform.OwnedByCurrentUser(gitInfo) || (gitInfo.Mode().IsRegular() && gitInfo.Size() > 4096) {
+		return nil, nil, ErrRepositoryUnavailable
+	}
+	return rootInfo, gitInfo, nil
+}
+
+func ensurePrivateDirectory(value string) error {
+	if err := os.MkdirAll(value, 0o700); err != nil {
+		return err
+	}
+	info, err := os.Lstat(value)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0o700 || !platform.OwnedByCurrentUser(info) {
+		return fmt.Errorf("unsafe Git runtime directory")
+	}
+	return nil
+}
+
+func fixedExecutable() (string, error) {
+	const candidate = "/usr/bin/git"
+	info, err := os.Lstat(candidate)
+	if err == nil && info.Mode()&os.ModeSymlink == 0 && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
+		return candidate, nil
+	}
+	return "", ErrRepositoryUnavailable
+}
+
+func safeEnvironment() []string {
+	return []string{"PATH=/usr/bin:/bin", "HOME=/nonexistent", "LANG=C", "LC_ALL=C", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=", "GIT_PAGER=cat", "PAGER=cat", "GIT_EXTERNAL_DIFF=", "GIT_OPTIONAL_LOCKS=0", "GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1"}
+}
+
+type boundedBuffer struct {
+	buf      bytes.Buffer
+	max      int
+	exceeded bool
+}
+
+func (b *boundedBuffer) Write(value []byte) (int, error) {
+	original := len(value)
+	remaining := b.max - b.buf.Len()
+	if remaining <= 0 {
+		b.exceeded = true
+		return original, nil
+	}
+	if len(value) > remaining {
+		b.exceeded = true
+		value = value[:remaining]
+	}
+	_, _ = b.buf.Write(value)
+	return original, nil
+}
+
+func sanitizeGitText(value string, allowLayout bool) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && !(allowLayout && (r == '\n' || r == '\t')) {
+			return '�'
+		}
+		return r
+	}, value)
+}
+func validRefDisplay(value string) bool {
+	return value != "" && utf8.ValidString(value) && utf8.RuneCountInString(value) <= 255 && !strings.ContainsAny(value, "\x00\r\n")
+}
+func truncateRunes(value string, max int) string {
+	if utf8.RuneCountInString(value) <= max {
+		return value
+	}
+	runes := []rune(value)
+	return string(runes[:max])
+}
+func truncateUTF8Bytes(value string, max int) string {
+	if len(value) <= max {
+		return value
+	}
+	value = value[:max]
+	for !utf8.ValidString(value) {
+		value = value[:len(value)-1]
+	}
+	return value
+}
+func pathJoin(a, b string) string {
+	if strings.HasSuffix(a, "/") {
+		return a + b
+	}
+	return a + "/" + b
+}

@@ -184,14 +184,34 @@ var stage6BehaviorRows = []row{
 	{ID: "stage6-project-git-context", Category: "stage6_behavior", Key: "projects.bounded-sanitized-read-only-git-context", Fixture: "contracts/openapi.yaml", Test: "bridge/internal/api/projects_test.go"},
 }
 
+var stage7OperationTests = map[string]string{
+	"listProjectSourceEntries": "bridge/internal/api/source_git_test.go",
+	"getProjectSourceFile":     "bridge/internal/api/source_git_test.go",
+	"searchProjectSource":      "bridge/internal/api/source_git_test.go",
+	"getProjectGitStatus":      "bridge/internal/api/source_git_test.go",
+	"getProjectGitDiff":        "bridge/internal/api/source_git_test.go",
+	"listProjectGitBranches":   "bridge/internal/api/source_git_test.go",
+	"listProjectGitLog":        "bridge/internal/api/source_git_test.go",
+}
+
+var stage7BehaviorRows = []row{
+	{ID: "stage7-source-descriptor-confinement", Category: "stage7_behavior", Key: "source.descriptor-rooted-no-symlink-list-and-read", Fixture: "contracts/config.schema.json", Test: "bridge/internal/source/browser_test.go"},
+	{ID: "stage7-source-component-swap", Category: "stage7_behavior", Key: "source.component-swap-never-escapes-open-root", Fixture: "contracts/config.schema.json", Test: "bridge/internal/source/browser_test.go"},
+	{ID: "stage7-source-sensitive-and-content-limits", Category: "stage7_behavior", Key: "source.credentials-build-binary-and-oversized-content-refused", Fixture: "contracts/openapi.yaml", Test: "bridge/internal/api/source_git_test.go"},
+	{ID: "stage7-source-search-bounds", Category: "stage7_behavior", Key: "source.literal-regex-glob-time-file-and-match-bounds", Fixture: "contracts/openapi.yaml", Test: "bridge/internal/api/source_git_test.go"},
+	{ID: "stage7-git-sanitized-runner", Category: "stage7_behavior", Key: "git.fixed-executable-no-shell-pager-hook-helper-textconv-or-submodule", Fixture: "contracts/config.schema.json", Test: "bridge/internal/git/runner_test.go"},
+	{ID: "stage7-git-malicious-names-output-bounds", Category: "stage7_behavior", Key: "git.malicious-names-and-bounded-status-diff-log-output", Fixture: "contracts/openapi.yaml", Test: "bridge/internal/git/runner_test.go"},
+	{ID: "stage7-git-read-api", Category: "stage7_behavior", Key: "git.authenticated-status-diff-branches-log-frozen-shapes", Fixture: "contracts/openapi.yaml", Test: "bridge/internal/api/source_git_test.go"},
+}
+
 var threatRows = []row{
 	{ID: "threat-auth-bearer-required", Category: "threat", Key: "auth.bearer_required_on_api", Fixture: contractmatrix.APITupleFixturePath, Test: "bridge/internal/contracts/matrix_test.go"},
 	{ID: "threat-network-loopback-only", Category: "threat", Key: "network.loopback_only_bind", Fixture: "contracts/config.schema.json", Test: "bridge/internal/contracts/matrix_test.go"},
 	{ID: "threat-network-tailnet-boundary", Category: "threat", Key: "network.tailnet_https_proxy_boundary", Fixture: "docs/decisions/0001-deployment-baseline.md", Test: "bridge/internal/contracts/matrix_test.go"},
-	{ID: "threat-filesystem-registered-roots", Category: "threat", Key: "filesystem.registered_project_roots_only", Fixture: contractmatrix.APITupleFixturePath, Test: "bridge/internal/contracts/matrix_test.go"},
-	{ID: "threat-filesystem-no-symlink-escape", Category: "threat", Key: "filesystem.no_symlink_escape", Fixture: "contracts/config.schema.json", Test: "bridge/internal/contracts/matrix_test.go"},
-	{ID: "threat-filesystem-blocked-sensitive-paths", Category: "threat", Key: "filesystem.block_dotgit_credentials_and_build_dirs", Fixture: "contracts/config.schema.json", Test: "bridge/internal/contracts/matrix_test.go"},
-	{ID: "threat-git-sanitized-runner", Category: "threat", Key: "git.no_shell_alias_hooks_or_helpers", Fixture: contractmatrix.APITupleFixturePath, Test: "bridge/internal/contracts/matrix_test.go"},
+	{ID: "threat-filesystem-registered-roots", Category: "threat", Key: "filesystem.registered_project_roots_only", Fixture: contractmatrix.APITupleFixturePath, Test: "bridge/internal/api/source_git_test.go"},
+	{ID: "threat-filesystem-no-symlink-escape", Category: "threat", Key: "filesystem.no_symlink_escape", Fixture: "contracts/config.schema.json", Test: "bridge/internal/source/browser_test.go"},
+	{ID: "threat-filesystem-blocked-sensitive-paths", Category: "threat", Key: "filesystem.block_dotgit_credentials_and_build_dirs", Fixture: "contracts/config.schema.json", Test: "bridge/internal/api/source_git_test.go"},
+	{ID: "threat-git-sanitized-runner", Category: "threat", Key: "git.no_shell_alias_hooks_or_helpers", Fixture: contractmatrix.APITupleFixturePath, Test: "bridge/internal/git/runner_test.go"},
 	{ID: "threat-approval-separate-execute", Category: "threat", Key: "approval.separate_approve_and_execute", Fixture: "contracts/fixtures/state-machines/v1/approval.json", Test: "bridge/internal/approvals/types_test.go"},
 	{ID: "threat-uploads-exact-private-bounded", Category: "threat", Key: "uploads.exact_length_private_and_single_claim", Fixture: contractmatrix.APITupleFixturePath, Test: "bridge/internal/contracts/matrix_test.go"},
 	{ID: "threat-reasoning-hidden-forbidden", Category: "threat", Key: "reasoning.hidden_chain_of_thought_forbidden", Fixture: "contracts/events.schema.json", Test: "bridge/internal/contracts/contracts_test.go"},
@@ -224,6 +244,8 @@ func main() {
 	rows = append(rows, stage5BehaviorRows...)
 	rows = append(rows, stage6APIRows(spec)...)
 	rows = append(rows, stage6BehaviorRows...)
+	rows = append(rows, stage7APIRows(spec)...)
+	rows = append(rows, stage7BehaviorRows...)
 	rows = append(rows, stateRows()...)
 	rows = append(rows, configRows()...)
 	rows = append(rows, idempotencyRows(idempotencyFixture)...)
@@ -329,6 +351,19 @@ func stage6APIRows(spec *contractmatrix.Spec) []row {
 			continue
 		}
 		rows = append(rows, row{ID: fmt.Sprintf("stage6-api-%s-%d-%s", slug(tuple.OperationID), tuple.Status, slug(tuple.Outcome)), Category: "stage6_api", Key: fmt.Sprintf("%s|%d|%s", tuple.OperationID, tuple.Status, tuple.Outcome), Fixture: contractmatrix.APITupleFixturePath, Test: test})
+	}
+	return rows
+}
+
+func stage7APIRows(spec *contractmatrix.Spec) []row {
+	fixture := contractmatrix.BuildAPITupleFixture(spec)
+	rows := make([]row, 0)
+	for _, tuple := range fixture.Rows {
+		test := stage7OperationTests[tuple.OperationID]
+		if test == "" {
+			continue
+		}
+		rows = append(rows, row{ID: fmt.Sprintf("stage7-api-%s-%d-%s", slug(tuple.OperationID), tuple.Status, slug(tuple.Outcome)), Category: "stage7_api", Key: fmt.Sprintf("%s|%d|%s", tuple.OperationID, tuple.Status, tuple.Outcome), Fixture: contractmatrix.APITupleFixturePath, Test: test})
 	}
 	return rows
 }

@@ -1,0 +1,180 @@
+package git
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+var forbiddenSegments = []string{".git", "..", ".", "node_modules", "dist", "build", "vendor", "Pods", "DerivedData", ".build", ".gradle", ".ssh", ".aws", ".env", ".npmrc", ".pypirc", ".netrc"}
+
+func gitCommand(t *testing.T, root string, args ...string) string {
+	t.Helper()
+	command := exec.Command("/usr/bin/git", append([]string{"-C", root}, args...)...)
+	command.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v %s", args, err, output)
+	}
+	return string(output)
+}
+
+func gitRepository(t *testing.T) (string, *Runner) {
+	t.Helper()
+	root := t.TempDir()
+	gitCommand(t, root, "init", "-q", "-b", "main")
+	gitCommand(t, root, "config", "user.name", "Derby Test")
+	gitCommand(t, root, "config", "user.email", "derby@example.invalid")
+	if err := os.WriteFile(filepath.Join(root, "tracked.txt"), []byte("base\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitCommand(t, root, "add", "tracked.txt")
+	gitCommand(t, root, "commit", "-q", "-m", "initial")
+	state := t.TempDir()
+	if err := os.Chmod(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runner, err := NewRunner(state, forbiddenSegments, []string{".env."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root, runner
+}
+
+func TestRunnerStatusDiffBranchesAndLog(t *testing.T) {
+	root, runner := gitRepository(t)
+	if err := os.WriteFile(filepath.Join(root, "tracked.txt"), []byte("base\nworking\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "staged.txt"), []byte("staged\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitCommand(t, root, "add", "staged.txt")
+	if err := os.WriteFile(filepath.Join(root, "untracked.txt"), []byte("new\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	status, err := runner.Status(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Head.Branch != "main" || len(status.Head.CommitSHA) != 40 || !status.Head.Dirty || len(status.Staged) != 1 || len(status.Unstaged) != 1 || len(status.Untracked) != 1 {
+		t.Fatalf("status=%+v", status)
+	}
+	working, err := runner.Diff(context.Background(), root, "working", "tracked.txt")
+	if err != nil || !strings.Contains(working.Text, "+working") || working.Truncated {
+		t.Fatalf("working=%+v err=%v", working, err)
+	}
+	staged, err := runner.Diff(context.Background(), root, "staged", "staged.txt")
+	if err != nil || !strings.Contains(staged.Text, "+staged") {
+		t.Fatalf("staged=%+v err=%v", staged, err)
+	}
+	if _, err := runner.Diff(context.Background(), root, "working", ".git/config"); !errors.Is(err, ErrPathNotAllowed) {
+		t.Fatalf("path err=%v", err)
+	}
+	branches, err := runner.Branches(context.Background(), root)
+	if err != nil || branches.Current != "main" || len(branches.Items) != 1 || !branches.Items[0].IsHead {
+		t.Fatalf("branches=%+v err=%v", branches, err)
+	}
+	log, more, err := runner.Log(context.Background(), root, 0, 2)
+	if err != nil || more || len(log) != 1 || log[0].Subject != "initial" {
+		t.Fatalf("log=%+v more=%v err=%v", log, more, err)
+	}
+}
+
+func TestRunnerDisablesConfiguredHelpersPagersHooksAndTextconv(t *testing.T) {
+	root, runner := gitRepository(t)
+	marker := filepath.Join(root, "helper-ran")
+	for key, value := range map[string]string{
+		"core.fsmonitor":     "touch " + marker,
+		"diff.external":      "touch " + marker,
+		"pager.diff":         "touch " + marker,
+		"diff.evil.textconv": "touch " + marker,
+	} {
+		gitCommand(t, root, "config", key, value)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".gitattributes"), []byte("*.txt diff=evil\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "tracked.txt"), []byte("changed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runner.Status(context.Background(), root); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runner.Diff(context.Background(), root, "working", "tracked.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("configured helper executed: %v", err)
+	}
+}
+
+func TestRunnerSanitizesMaliciousNamesAndBoundsDiff(t *testing.T) {
+	root, runner := gitRepository(t)
+	if err := os.WriteFile(filepath.Join(root, "bad\nname"), []byte("bad"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".env.local"), []byte("SECRET=value"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "visible"), []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	status, err := runner.Status(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(status.Untracked) != 1 || status.Untracked[0] != "visible" {
+		t.Fatalf("untracked=%q", status.Untracked)
+	}
+	large := strings.Repeat("old line\n", 140000)
+	if err := os.WriteFile(filepath.Join(root, "large.txt"), []byte(large), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitCommand(t, root, "add", "large.txt")
+	gitCommand(t, root, "commit", "-q", "-m", "large")
+	if err := os.WriteFile(filepath.Join(root, "large.txt"), []byte(strings.Repeat("new line\n", 140000)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	diff, err := runner.Diff(context.Background(), root, "working", "large.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !diff.Truncated || len(diff.Text) > maxDiffBytes || !strings.HasPrefix(diff.Text, "diff --git") {
+		t.Fatalf("len=%d truncated=%v", len(diff.Text), diff.Truncated)
+	}
+}
+
+func TestRunnerRefusesSymlinkGitMetadataAndInitialRepository(t *testing.T) {
+	state := t.TempDir()
+	if err := os.Chmod(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runner, err := NewRunner(state, forbiddenSegments, []string{".env."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(root, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runner.Status(context.Background(), root); !errors.Is(err, ErrRepositoryUnavailable) {
+		t.Fatalf("symlink err=%v", err)
+	}
+	if err := os.Remove(filepath.Join(root, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	gitCommand(t, root, "init", "-q")
+	if _, err := runner.Status(context.Background(), root); !errors.Is(err, ErrRepositoryUnavailable) {
+		t.Fatalf("initial err=%v", err)
+	}
+	snapshot, err := runner.Snapshot(context.Background(), root)
+	if err != nil || snapshot.CommitSHA != "" || snapshot.Branch == "" {
+		t.Fatalf("snapshot=%+v err=%v", snapshot, err)
+	}
+}

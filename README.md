@@ -1,6 +1,6 @@
 # Derby
 
-Derby is a private AI engineering system with a Go bridge, frozen wire contracts, and a native SwiftUI client. The repository implements the Stage 2 bridge foundation, Stage 3 durable Avenor runtime, Stage 4 reconnectable event transport, the implementable Stage 5 content boundary, and Stage 6 project memory: a local-owner project registry, private status/daily ledgers, durable tasks, display-only automations, authenticated project reads, and exact hashed project context on every project job. Installed Avenor attachment/artifact relay remains explicitly blocked pending a versioned upstream contract. Confined source browsing, the full Git surface, and the product iOS UI belong to later stages.
+Derby is a private AI engineering system with a Go bridge, frozen wire contracts, and a native SwiftUI client. The repository implements the Stage 2 bridge foundation, Stage 3 durable Avenor runtime, Stage 4 reconnectable event transport, the implementable Stage 5 content boundary, Stage 6 project memory, and Stage 7 confined source inspection plus sanitized read-only Git. Installed Avenor attachment/artifact relay remains explicitly blocked pending a versioned upstream contract. Optimistic source edits, Git mutations, approvals, and the product iOS UI belong to later stages.
 
 ## Repository layout
 
@@ -8,7 +8,7 @@ Derby is a private AI engineering system with a Go bridge, frozen wire contracts
 - `contracts/`: frozen OpenAPI, JSON Schemas, and shared Go/Swift fixtures.
 - `ios/`: checked-in native Xcode app, core, and test targets.
 - `docs/decisions/`: deployment and Avenor runtime boundaries.
-- `docs/operations/`: operator guidance — [Stage 4 SSE transport](docs/operations/stage4-sse.md), [Stage 5 uploads/artifacts/attachments](docs/operations/stage5-content.md), [Stage 6 projects and ledger](docs/operations/stage6-projects.md).
+- `docs/operations/`: operator guidance — [Stage 4 SSE transport](docs/operations/stage4-sse.md), [Stage 5 uploads/artifacts/attachments](docs/operations/stage5-content.md), [Stage 6 projects and ledger](docs/operations/stage6-projects.md), [Stage 7 source and Git reads](docs/operations/stage7-source-git.md).
 - `docs/test-matrix.md`: generated contract and implementation traceability.
 
 ## Bridge commands
@@ -146,6 +146,12 @@ go run ./bridge/cmd/derby-oracle \
 ```
 
 `limits.events.max_journal_bytes` accepts 5 MiB through 256 MiB and defaults to 20 MiB. Authoritative snapshot payloads are capped at 4 MiB, so the 5 MiB journal floor leaves room for one complete envelope when compaction cannot retain a tail. See `docs/operations/stage4-sse.md` for cursor, backpressure, compaction, and recovery guidance.
+
+## Confined source and read-only Git (Stage 7)
+
+Authenticated project routes can list allowed source directories, read bounded UTF-8 text previews, perform bounded literal or RE2 searches, and inspect Git status, working/staged diffs, local branches, and local history. Source paths are opened through a descriptor-rooted `os.Root`; traversal, symlinks, special files, `.git`, credential files, and dependency/build directories are hidden or refused. Git uses only the fixed `/usr/bin/git` executable with argument arrays, bounded output/time, a per-project lock, and disabled pagers, hooks, fsmonitor, textconv, external diff, prompts, optional locks, and submodule recursion.
+
+These APIs are read-only. The frozen owner-direct optimistic edit and approval-gated Git mutation routes remain Stage 8 work. See `docs/operations/stage7-source-git.md` for exact routes, limits, and failure behavior.
 
 ## Verification
 

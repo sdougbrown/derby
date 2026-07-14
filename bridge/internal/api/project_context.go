@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,15 +9,13 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/sdougbrown/derby/bridge/internal/domain"
+	derbygit "github.com/sdougbrown/derby/bridge/internal/git"
 	"github.com/sdougbrown/derby/bridge/internal/ledger"
-	"github.com/sdougbrown/derby/bridge/internal/platform"
 	"github.com/sdougbrown/derby/bridge/internal/projects"
 )
 
@@ -74,7 +71,7 @@ func (s *CatalogService) buildProjectContext(snapshot stateSnapshot, projectID s
 		}
 	}
 	sort.Slice(tasks, func(i, j int) bool { return tasks[i].TaskID < tasks[j].TaskID })
-	git, err := snapshotGitState(canonical, s.config.Roots.StateRoot)
+	git, err := snapshotGitState(canonical, s.config.Roots.StateRoot, s.config.Validation.Project.ForbiddenPathSegments, s.config.Validation.Project.ForbiddenPathPrefixes)
 	if err != nil {
 		return "", err
 	}
@@ -166,119 +163,21 @@ func findProjectContextMessage(messages []messageRecord, jobID string) (messageR
 	return messageRecord{}, false
 }
 
-func snapshotGitState(root, stateRoot string) (gitSnapshot, error) {
-	gitPath := filepath.Join(root, ".git")
-	info, err := os.Lstat(gitPath)
-	if os.IsNotExist(err) {
+func snapshotGitState(root, stateRoot string, forbiddenSegments, forbiddenPrefixes []string) (gitSnapshot, error) {
+	if _, err := os.Lstat(filepath.Join(root, ".git")); os.IsNotExist(err) {
 		return gitSnapshot{Repository: false}, nil
+	} else if err != nil {
+		return gitSnapshot{}, err
 	}
+	runner, err := derbygit.NewRunner(stateRoot, forbiddenSegments, forbiddenPrefixes)
 	if err != nil {
 		return gitSnapshot{}, err
 	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-		return gitSnapshot{}, fmt.Errorf("git metadata path is unsafe")
-	}
-	hooks := filepath.Join(stateRoot, "git-hooks")
-	if err := os.MkdirAll(hooks, 0o700); err != nil {
-		return gitSnapshot{}, err
-	}
-	hooksInfo, err := os.Lstat(hooks)
+	head, err := runner.Snapshot(context.Background(), root)
 	if err != nil {
 		return gitSnapshot{}, err
 	}
-	if !hooksInfo.IsDir() || hooksInfo.Mode()&os.ModeSymlink != 0 || hooksInfo.Mode().Perm() != 0o700 || !platform.OwnedByCurrentUser(hooksInfo) {
-		return gitSnapshot{}, fmt.Errorf("git hooks directory is unsafe")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	args := []string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "core.hooksPath=" + hooks, "-c", "core.pager=cat", "-c", "pager.status=false", "-c", "diff.external=", "-c", "core.quotePath=true", "-c", "submodule.recurse=false", "-c", "status.submoduleSummary=false", "-c", "diff.ignoreSubmodules=all", "-C", root, "status", "--porcelain=v2", "--branch", "--untracked-files=normal"}
-	gitExecutable, err := fixedGitExecutable()
-	if err != nil {
-		return gitSnapshot{}, err
-	}
-	cmd := exec.CommandContext(ctx, gitExecutable, args...)
-	cmd.Dir = root
-	cmd.Env = safeGitEnvironment()
-	stdout := &boundedCommandBuffer{max: 1 << 20}
-	stderr := &boundedCommandBuffer{max: 64 << 10}
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
-	err = cmd.Run()
-	if ctx.Err() != nil {
-		return gitSnapshot{}, fmt.Errorf("git status timed out")
-	}
-	if stdout.exceeded || stderr.exceeded {
-		return gitSnapshot{}, fmt.Errorf("git status output exceeds limit")
-	}
-	if err != nil {
-		return gitSnapshot{}, fmt.Errorf("git status: %w", err)
-	}
-	return parseGitStatus(stdout.String())
-}
-
-type boundedCommandBuffer struct {
-	buf      bytes.Buffer
-	max      int
-	exceeded bool
-}
-
-func (b *boundedCommandBuffer) Write(p []byte) (int, error) {
-	original := len(p)
-	remaining := b.max - b.buf.Len()
-	if remaining <= 0 {
-		b.exceeded = true
-		return original, nil
-	}
-	if len(p) > remaining {
-		b.exceeded = true
-		p = p[:remaining]
-	}
-	_, _ = b.buf.Write(p)
-	return original, nil
-}
-func (b *boundedCommandBuffer) String() string { return b.buf.String() }
-
-func fixedGitExecutable() (string, error) {
-	const candidate = "/usr/bin/git"
-	info, err := os.Lstat(candidate)
-	if err == nil && info.Mode()&os.ModeSymlink == 0 && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
-		return candidate, nil
-	}
-	return "", fmt.Errorf("approved git executable is unavailable")
-}
-
-func safeGitEnvironment() []string {
-	return []string{"PATH=/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", "HOME=/nonexistent", "LANG=C", "LC_ALL=C", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "GIT_PAGER=cat", "PAGER=cat", "GIT_EXTERNAL_DIFF=", "GIT_OPTIONAL_LOCKS=0"}
-}
-
-func parseGitStatus(output string) (gitSnapshot, error) {
-	result := gitSnapshot{Repository: true}
-	for _, line := range strings.Split(output, "\n") {
-		switch {
-		case strings.HasPrefix(line, "# branch.oid "):
-			value := strings.TrimPrefix(line, "# branch.oid ")
-			if value != "(initial)" {
-				if len(value) != 40 {
-					return gitSnapshot{}, fmt.Errorf("invalid git head")
-				}
-				result.HeadSHA = value
-			}
-		case strings.HasPrefix(line, "# branch.head "):
-			value := strings.TrimPrefix(line, "# branch.head ")
-			if len(value) > 255 {
-				return gitSnapshot{}, fmt.Errorf("invalid git branch")
-			}
-			if value != "(detached)" {
-				result.Branch = value
-			}
-		case strings.HasPrefix(line, "1 "), strings.HasPrefix(line, "2 "), strings.HasPrefix(line, "u "), strings.HasPrefix(line, "? "):
-			result.Dirty = true
-		case line == "", strings.HasPrefix(line, "# "), strings.HasPrefix(line, "! "):
-		default:
-			return gitSnapshot{}, fmt.Errorf("unknown git status record")
-		}
-	}
-	return result, nil
+	return gitSnapshot{Repository: true, Branch: head.Branch, HeadSHA: head.CommitSHA, Dirty: head.Dirty}, nil
 }
 
 var errNoProjectContext = errors.New("project context is unavailable")
