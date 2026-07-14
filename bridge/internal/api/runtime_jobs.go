@@ -16,6 +16,7 @@ import (
 
 	"github.com/sdougbrown/derby/bridge/internal/events"
 	"github.com/sdougbrown/derby/bridge/internal/jobs"
+	"github.com/sdougbrown/derby/bridge/internal/ledger"
 	"github.com/sdougbrown/derby/bridge/internal/lifecycle"
 	"github.com/sdougbrown/derby/bridge/internal/platform"
 	"github.com/sdougbrown/derby/bridge/internal/projects"
@@ -444,6 +445,11 @@ func (s *jobSupervisor) launchRequest(ctx context.Context, job jobs.Record, prom
 	if job.ResolvedRunConfig.BackendKind == runconfig.BackendPi {
 		if session, ok := s.segments.ResumeSession(job.ConversationID, job.ResolvedRunConfig.BackendKind, nil, nil); ok {
 			request.ResumeSessionID = session
+			if contextual, contextErr := s.service.projectPromptForResume(job, prompt); contextErr != nil {
+				return request, nil, contextErr
+			} else {
+				request.Prompt = contextual
+			}
 		} else if aggregated, aggregateErr := s.service.aggregateRuntimePrompt(job, prompt); aggregateErr != nil {
 			return request, nil, aggregateErr
 		} else {
@@ -471,6 +477,12 @@ func (s *jobSupervisor) launchRequest(ctx context.Context, job jobs.Record, prom
 	request.BackendGeneration = instanceGeneration(lease.Record)
 	if session, ok := s.segments.ResumeSession(job.ConversationID, job.ResolvedRunConfig.BackendKind, job.ResolvedRunConfig.BackendInstanceID, &request.BackendGeneration); ok {
 		request.ResumeSessionID = session
+		if contextual, contextErr := s.service.projectPromptForResume(job, prompt); contextErr != nil {
+			lease.Release()
+			return request, nil, contextErr
+		} else {
+			request.Prompt = contextual
+		}
 	} else if aggregated, aggregateErr := s.service.aggregateRuntimePrompt(job, prompt); aggregateErr != nil {
 		lease.Release()
 		return request, nil, aggregateErr
@@ -810,6 +822,27 @@ func upsertMessage(messages []messageRecord, message messageRecord) []messageRec
 	return append(messages, message)
 }
 
+func (s *CatalogService) projectPromptForResume(job jobs.Record, current promptRecord) (string, error) {
+	if job.ResolvedRunConfig.ProjectID == nil {
+		return deref(current.Text), nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	snapshot, err := s.loadSnapshot()
+	if err != nil {
+		return "", err
+	}
+	message, ok := findProjectContextMessage(snapshot.Messages.Messages, job.JobID)
+	if !ok || message.Text == nil || validateProjectContextText(*message.Text) != nil {
+		return "", fmt.Errorf("authoritative project context is unavailable")
+	}
+	result := *message.Text + "\n\n### Current request\n" + deref(current.Text)
+	if len(result) > 1<<20 {
+		return "", fmt.Errorf("aggregated runtime prompt exceeds limit")
+	}
+	return result, nil
+}
+
 func (s *CatalogService) aggregateRuntimePrompt(job jobs.Record, current promptRecord) (string, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -818,6 +851,14 @@ func (s *CatalogService) aggregateRuntimePrompt(job jobs.Record, current promptR
 		return "", err
 	}
 	messages := messagesForConversation(snapshot.Messages.Messages, job.ConversationID)
+	projectContextText := ""
+	if job.ResolvedRunConfig.ProjectID != nil {
+		contextMessage, ok := findProjectContextMessage(messages, job.JobID)
+		if !ok || contextMessage.Text == nil || validateProjectContextText(*contextMessage.Text) != nil {
+			return "", fmt.Errorf("authoritative project context is unavailable")
+		}
+		projectContextText = *contextMessage.Text
+	}
 	prior := make([]messageRecord, 0, len(messages))
 	for _, message := range messages {
 		if message.JobID != nil && *message.JobID == job.JobID {
@@ -832,14 +873,20 @@ func (s *CatalogService) aggregateRuntimePrompt(job jobs.Record, current promptR
 	}
 	const maxPromptBytes = 1 << 20
 	currentText := deref(current.Text)
-	if len(prior) == 0 {
+	if len(prior) == 0 && projectContextText == "" {
 		if len(currentText) > maxPromptBytes {
 			return "", fmt.Errorf("aggregated runtime prompt exceeds limit")
 		}
 		return currentText, nil
 	}
 	var builder strings.Builder
-	builder.WriteString("### Authoritative Derby conversation context\n")
+	if projectContextText != "" {
+		builder.WriteString(projectContextText)
+		builder.WriteString("\n\n")
+	}
+	if len(prior) > 0 {
+		builder.WriteString("### Authoritative Derby conversation context\n")
+	}
 	for _, message := range prior {
 		line := fmt.Sprintf("\n**%s:** %s\n", message.Role, *message.Text)
 		if builder.Len()+len(line)+len(currentText)+len("\n### Current request\n") > maxPromptBytes {
@@ -868,18 +915,14 @@ func (s *CatalogService) resolveProjectBinding(config runconfig.ResolvedRunConfi
 			if config.ProjectRootHash == nil || project.RootHash != *config.ProjectRootHash {
 				return projects.ProjectRecord{}, fmt.Errorf("project root hash mismatch")
 			}
-			info, err := os.Lstat(project.RootPath)
+			canonical, err := ledger.CanonicalRoot(project.RootPath)
 			if err != nil {
 				return projects.ProjectRecord{}, err
 			}
-			if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-				return projects.ProjectRecord{}, fmt.Errorf("project catalog root is unsafe")
+			if canonical != project.RootPath || ledger.RootHash(canonical) != project.RootHash {
+				return projects.ProjectRecord{}, fmt.Errorf("project catalog root identity mismatch")
 			}
-			canonical, err := filepath.EvalSymlinks(project.RootPath)
-			if err != nil {
-				return projects.ProjectRecord{}, err
-			}
-			project.RootPath = filepath.Clean(canonical)
+			project.RootPath = canonical
 			return project, nil
 		}
 	}

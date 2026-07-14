@@ -161,6 +161,29 @@ var stage5BehaviorRows = []row{
 	{ID: "stage5-artifact-api-event", Category: "stage5_behavior", Key: "artifacts.authenticated-pagination-range-and-durable-live-created-event", Fixture: "contracts/events.schema.json", Test: "bridge/internal/api/artifacts_test.go"},
 }
 
+var stage6OperationTests = map[string]string{
+	"listProjects":             "bridge/internal/api/projects_test.go",
+	"getProject":               "bridge/internal/api/projects_test.go",
+	"getProjectStatus":         "bridge/internal/api/projects_test.go",
+	"listProjectLedgerEntries": "bridge/internal/api/projects_test.go",
+	"getProjectLedgerEntry":    "bridge/internal/api/projects_test.go",
+	"listProjectTasks":         "bridge/internal/api/projects_test.go",
+	"listProjectAutomations":   "bridge/internal/api/projects_test.go",
+}
+
+var stage6BehaviorRows = []row{
+	{ID: "stage6-project-owner-cli", Category: "stage6_behavior", Key: "projects.local-owner-canonical-add-list-remove", Fixture: "contracts/fixtures/stores/v1/projects.valid.json", Test: "bridge/cmd/derbyd/project_commands_test.go"},
+	{ID: "stage6-project-collision-refusal", Category: "stage6_behavior", Key: "projects.slug-case-and-canonical-root-collisions-refused", Fixture: "contracts/fixtures/stores/v1/projects.refuse-noncanonical-root.json", Test: "bridge/internal/api/project_admin_test.go"},
+	{ID: "stage6-project-remove-nondestructive", Category: "stage6_behavior", Key: "projects.removal-archives-ledger-and-preserves-source", Fixture: "contracts/fixtures/stores/v1/projects.valid.json", Test: "bridge/internal/api/project_admin_test.go"},
+	{ID: "stage6-ledger-private-append-reindex", Category: "stage6_behavior", Key: "ledger.private-status-same-day-append-and-generated-metadata", Fixture: "contracts/fixtures/stores/v1/projects.valid.json", Test: "bridge/internal/ledger/ledger_test.go"},
+	{ID: "stage6-ledger-concurrent-restart", Category: "stage6_behavior", Key: "ledger.concurrent-append-reindex-and-restart-convergence", Fixture: "contracts/fixtures/stores/v1/tasks.valid.json", Test: "bridge/internal/ledger/ledger_test.go"},
+	{ID: "stage6-ledger-corruption-refusal", Category: "stage6_behavior", Key: "ledger.symlink-mode-hash-and-unknown-entry-refusal", Fixture: "contracts/fixtures/stores/v1/projects.valid.json", Test: "bridge/internal/ledger/ledger_test.go"},
+	{ID: "stage6-project-cross-reference-startup", Category: "stage6_behavior", Key: "projects.startup-validates-ledger-task-and-automation-references", Fixture: "contracts/fixtures/stores/v1/automations.valid.json", Test: "bridge/internal/api/projects_test.go"},
+	{ID: "stage6-project-context-exact", Category: "stage6_behavior", Key: "projects.job-linked-hashed-context-persisted-and-launched-exactly", Fixture: "contracts/fixtures/stores/v1/work.valid.json", Test: "bridge/internal/api/projects_test.go"},
+	{ID: "stage6-project-context-retry", Category: "stage6_behavior", Key: "projects.retry-snapshots-fresh-authoritative-context", Fixture: "contracts/fixtures/stores/v1/work.valid.json", Test: "bridge/internal/api/projects_test.go"},
+	{ID: "stage6-project-git-context", Category: "stage6_behavior", Key: "projects.bounded-sanitized-read-only-git-context", Fixture: "contracts/openapi.yaml", Test: "bridge/internal/api/projects_test.go"},
+}
+
 var threatRows = []row{
 	{ID: "threat-auth-bearer-required", Category: "threat", Key: "auth.bearer_required_on_api", Fixture: contractmatrix.APITupleFixturePath, Test: "bridge/internal/contracts/matrix_test.go"},
 	{ID: "threat-network-loopback-only", Category: "threat", Key: "network.loopback_only_bind", Fixture: "contracts/config.schema.json", Test: "bridge/internal/contracts/matrix_test.go"},
@@ -199,6 +222,8 @@ func main() {
 	rows = append(rows, stage4BehaviorRows...)
 	rows = append(rows, stage5APIRows(spec)...)
 	rows = append(rows, stage5BehaviorRows...)
+	rows = append(rows, stage6APIRows(spec)...)
+	rows = append(rows, stage6BehaviorRows...)
 	rows = append(rows, stateRows()...)
 	rows = append(rows, configRows()...)
 	rows = append(rows, idempotencyRows(idempotencyFixture)...)
@@ -291,6 +316,19 @@ func stage5APIRows(spec *contractmatrix.Spec) []row {
 			Fixture:  contractmatrix.APITupleFixturePath,
 			Test:     test,
 		})
+	}
+	return rows
+}
+
+func stage6APIRows(spec *contractmatrix.Spec) []row {
+	fixture := contractmatrix.BuildAPITupleFixture(spec)
+	rows := make([]row, 0)
+	for _, tuple := range fixture.Rows {
+		test := stage6OperationTests[tuple.OperationID]
+		if test == "" {
+			continue
+		}
+		rows = append(rows, row{ID: fmt.Sprintf("stage6-api-%s-%d-%s", slug(tuple.OperationID), tuple.Status, slug(tuple.Outcome)), Category: "stage6_api", Key: fmt.Sprintf("%s|%d|%s", tuple.OperationID, tuple.Status, tuple.Outcome), Fixture: contractmatrix.APITupleFixturePath, Test: test})
 	}
 	return rows
 }

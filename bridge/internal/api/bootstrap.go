@@ -10,6 +10,7 @@ import (
 
 	"github.com/sdougbrown/derby/bridge/internal/auth"
 	"github.com/sdougbrown/derby/bridge/internal/config"
+	"github.com/sdougbrown/derby/bridge/internal/ledger"
 	"github.com/sdougbrown/derby/bridge/internal/lifecycle"
 	"github.com/sdougbrown/derby/bridge/internal/store"
 )
@@ -71,6 +72,10 @@ func NewCatalogServer(opts CatalogServerOptions) (*Server, *CatalogService, erro
 		_ = lock.Close()
 		return nil, nil, fmt.Errorf("validate startup catalogs: %w", err)
 	}
+	if _, err := ledger.RecoverAudit(stateRoot); err != nil {
+		_ = lock.Close()
+		return nil, nil, fmt.Errorf("recover project audit: %w", err)
+	}
 	paths := service.Paths()
 	if err := store.ValidateStartupCatalogs(store.StartupCatalogPaths{
 		Version: paths.Version, Backends: paths.Backends, RunPresets: paths.RunPresets,
@@ -79,6 +84,10 @@ func NewCatalogServer(opts CatalogServerOptions) (*Server, *CatalogService, erro
 	}); err != nil {
 		_ = lock.Close()
 		return nil, nil, fmt.Errorf("validate startup catalogs: %w", err)
+	}
+	if err := service.ValidateProjectState(); err != nil {
+		_ = lock.Close()
+		return nil, nil, fmt.Errorf("validate project ledger: %w", err)
 	}
 	if err := service.ReconcileInterruptedUploads(); err != nil {
 		_ = lock.Close()

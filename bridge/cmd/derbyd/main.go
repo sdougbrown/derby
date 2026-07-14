@@ -56,6 +56,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, lookupEnv
 		return runServe(ctx, cfg, *version, remaining[1:], stdout, stderr, lookupEnv)
 	case "presets":
 		return runPresets(ctx, cfg, *version, remaining[1:], stdout, stderr)
+	case "projects":
+		return runProjects(cfg, *version, remaining[1:], stdout, stderr)
+	case "ledger":
+		return runLedger(cfg, *version, remaining[1:], stdout, stderr)
+	case "tasks":
+		return runTasks(cfg, *version, remaining[1:], stdout, stderr)
 	case "repair-permissions":
 		return runRepairPermissions(cfg, remaining[1:], stdout, stderr)
 	default:
@@ -270,7 +276,7 @@ func writeJSON(w io.Writer, value any) int {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: derbyd [--home DIR] [--config FILE] [--version VERSION] <serve|presets|repair-permissions> ...")
+	fmt.Fprintln(w, "usage: derbyd [--home DIR] [--config FILE] [--version VERSION] <serve|presets|projects|ledger|tasks|repair-permissions> ...")
 }
 
 func printPresetUsage(w io.Writer) {

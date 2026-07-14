@@ -1,6 +1,10 @@
 package projects
 
-import "github.com/sdougbrown/derby/bridge/internal/domain"
+import (
+	"unicode/utf8"
+
+	"github.com/sdougbrown/derby/bridge/internal/domain"
+)
 
 type TaskState string
 
@@ -67,8 +71,8 @@ func (r ProjectRecord) Validate() error {
 	if err := domain.ValidateProjectID("project_id", r.ProjectID); err != nil {
 		return err
 	}
-	if r.Name == "" {
-		return domain.ValidationError{Field: "name", Code: "invalid_value", Message: "required"}
+	if !utf8.ValidString(r.Name) || utf8.RuneCountInString(r.Name) < 1 || utf8.RuneCountInString(r.Name) > 128 {
+		return domain.ValidationError{Field: "name", Code: "invalid_value", Message: "must contain 1 to 128 characters"}
 	}
 	if err := domain.ValidateAbsolutePath("root_path", r.RootPath); err != nil {
 		return err
@@ -99,8 +103,8 @@ func (r TaskRecord) Validate() error {
 	if err := domain.ValidateProjectID("project_id", r.ProjectID); err != nil {
 		return err
 	}
-	if r.Title == "" {
-		return domain.ValidationError{Field: "title", Code: "invalid_value", Message: "required"}
+	if !utf8.ValidString(r.Title) || utf8.RuneCountInString(r.Title) < 1 || utf8.RuneCountInString(r.Title) > 256 {
+		return domain.ValidationError{Field: "title", Code: "invalid_value", Message: "must contain 1 to 256 characters"}
 	}
 	if err := r.State.Validate("state"); err != nil {
 		return err
@@ -130,8 +134,8 @@ func (r AutomationRecord) Validate() error {
 	if err := domain.ValidateProjectID("project_id", r.ProjectID); err != nil {
 		return err
 	}
-	if r.Name == "" {
-		return domain.ValidationError{Field: "name", Code: "invalid_value", Message: "required"}
+	if !utf8.ValidString(r.Name) || utf8.RuneCountInString(r.Name) < 1 || utf8.RuneCountInString(r.Name) > 128 {
+		return domain.ValidationError{Field: "name", Code: "invalid_value", Message: "must contain 1 to 128 characters"}
 	}
 	if err := r.Mode.Validate("mode"); err != nil {
 		return err

@@ -3973,6 +3973,272 @@ Each object below is one traceability row. `key` is the frozen operation/status/
     "test": "bridge/internal/api/uploads_test.go"
   },
   {
+    "id": "stage6-api-getproject-200-success",
+    "category": "stage6_api",
+    "key": "getProject|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/projects_test.go"
+  },
+  {
+    "id": "stage6-api-getproject-401-unauthenticated",
+    "category": "stage6_api",
+    "key": "getProject|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/projects_test.go"
+  },
+  {
+    "id": "stage6-api-getproject-404-not-found",
+    "category": "stage6_api",
+    "key": "getProject|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/projects_test.go"
+  },
+  {
+    "id": "stage6-api-getprojectledgerentry-200-success",
+    "category": "stage6_api",
+    "key": "getProjectLedgerEntry|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/projects_test.go"
+  },
+  {
+    "id": "stage6-api-getprojectledgerentry-401-unauthenticated",
+    "category": "stage6_api",
+    "key": "getProjectLedgerEntry|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/projects_test.go"
+  },
+  {
+    "id": "stage6-api-getprojectledgerentry-404-not-found",
+    "category": "stage6_api",
+    "key": "getProjectLedgerEntry|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/projects_test.go"
+  },
+  {
+    "id": "stage6-api-getprojectstatus-200-success",
+    "category": "stage6_api",
+    "key": "getProjectStatus|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/projects_test.go"
+  },
+  {
+    "id": "stage6-api-getprojectstatus-401-unauthenticated",
+    "category": "stage6_api",
+    "key": "getProjectStatus|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/projects_test.go"
+  },
+  {
+    "id": "stage6-api-getprojectstatus-404-not-found",
+    "category": "stage6_api",
+    "key": "getProjectStatus|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/projects_test.go"
+  },
+  {
+    "id": "stage6-api-listprojectautomations-200-success",
+    "category": "stage6_api",
+    "key": "listProjectAutomations|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/projects_test.go"
+  },
+  {
+    "id": "stage6-api-listprojectautomations-400-invalid-pagination",
+    "category": "stage6_api",
+    "key": "listProjectAutomations|400|invalid_pagination",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/projects_test.go"
+  },
+  {
+    "id": "stage6-api-listprojectautomations-400-invalid-request",
+    "category": "stage6_api",
+    "key": "listProjectAutomations|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/projects_test.go"
+  },
+  {
+    "id": "stage6-api-listprojectautomations-401-unauthenticated",
+    "category": "stage6_api",
+    "key": "listProjectAutomations|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/projects_test.go"
+  },
+  {
+    "id": "stage6-api-listprojectautomations-404-not-found",
+    "category": "stage6_api",
+    "key": "listProjectAutomations|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/projects_test.go"
+  },
+  {
+    "id": "stage6-api-listprojectledgerentries-200-success",
+    "category": "stage6_api",
+    "key": "listProjectLedgerEntries|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/projects_test.go"
+  },
+  {
+    "id": "stage6-api-listprojectledgerentries-400-invalid-pagination",
+    "category": "stage6_api",
+    "key": "listProjectLedgerEntries|400|invalid_pagination",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/projects_test.go"
+  },
+  {
+    "id": "stage6-api-listprojectledgerentries-400-invalid-request",
+    "category": "stage6_api",
+    "key": "listProjectLedgerEntries|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/projects_test.go"
+  },
+  {
+    "id": "stage6-api-listprojectledgerentries-401-unauthenticated",
+    "category": "stage6_api",
+    "key": "listProjectLedgerEntries|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/projects_test.go"
+  },
+  {
+    "id": "stage6-api-listprojectledgerentries-404-not-found",
+    "category": "stage6_api",
+    "key": "listProjectLedgerEntries|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/projects_test.go"
+  },
+  {
+    "id": "stage6-api-listprojects-200-success",
+    "category": "stage6_api",
+    "key": "listProjects|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/projects_test.go"
+  },
+  {
+    "id": "stage6-api-listprojects-400-invalid-pagination",
+    "category": "stage6_api",
+    "key": "listProjects|400|invalid_pagination",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/projects_test.go"
+  },
+  {
+    "id": "stage6-api-listprojects-400-invalid-request",
+    "category": "stage6_api",
+    "key": "listProjects|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/projects_test.go"
+  },
+  {
+    "id": "stage6-api-listprojects-401-unauthenticated",
+    "category": "stage6_api",
+    "key": "listProjects|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/projects_test.go"
+  },
+  {
+    "id": "stage6-api-listprojecttasks-200-success",
+    "category": "stage6_api",
+    "key": "listProjectTasks|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/projects_test.go"
+  },
+  {
+    "id": "stage6-api-listprojecttasks-400-invalid-pagination",
+    "category": "stage6_api",
+    "key": "listProjectTasks|400|invalid_pagination",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/projects_test.go"
+  },
+  {
+    "id": "stage6-api-listprojecttasks-400-invalid-request",
+    "category": "stage6_api",
+    "key": "listProjectTasks|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/projects_test.go"
+  },
+  {
+    "id": "stage6-api-listprojecttasks-401-unauthenticated",
+    "category": "stage6_api",
+    "key": "listProjectTasks|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/projects_test.go"
+  },
+  {
+    "id": "stage6-api-listprojecttasks-404-not-found",
+    "category": "stage6_api",
+    "key": "listProjectTasks|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/projects_test.go"
+  },
+  {
+    "id": "stage6-ledger-concurrent-restart",
+    "category": "stage6_behavior",
+    "key": "ledger.concurrent-append-reindex-and-restart-convergence",
+    "fixture": "contracts/fixtures/stores/v1/tasks.valid.json",
+    "test": "bridge/internal/ledger/ledger_test.go"
+  },
+  {
+    "id": "stage6-ledger-corruption-refusal",
+    "category": "stage6_behavior",
+    "key": "ledger.symlink-mode-hash-and-unknown-entry-refusal",
+    "fixture": "contracts/fixtures/stores/v1/projects.valid.json",
+    "test": "bridge/internal/ledger/ledger_test.go"
+  },
+  {
+    "id": "stage6-ledger-private-append-reindex",
+    "category": "stage6_behavior",
+    "key": "ledger.private-status-same-day-append-and-generated-metadata",
+    "fixture": "contracts/fixtures/stores/v1/projects.valid.json",
+    "test": "bridge/internal/ledger/ledger_test.go"
+  },
+  {
+    "id": "stage6-project-collision-refusal",
+    "category": "stage6_behavior",
+    "key": "projects.slug-case-and-canonical-root-collisions-refused",
+    "fixture": "contracts/fixtures/stores/v1/projects.refuse-noncanonical-root.json",
+    "test": "bridge/internal/api/project_admin_test.go"
+  },
+  {
+    "id": "stage6-project-context-exact",
+    "category": "stage6_behavior",
+    "key": "projects.job-linked-hashed-context-persisted-and-launched-exactly",
+    "fixture": "contracts/fixtures/stores/v1/work.valid.json",
+    "test": "bridge/internal/api/projects_test.go"
+  },
+  {
+    "id": "stage6-project-context-retry",
+    "category": "stage6_behavior",
+    "key": "projects.retry-snapshots-fresh-authoritative-context",
+    "fixture": "contracts/fixtures/stores/v1/work.valid.json",
+    "test": "bridge/internal/api/projects_test.go"
+  },
+  {
+    "id": "stage6-project-cross-reference-startup",
+    "category": "stage6_behavior",
+    "key": "projects.startup-validates-ledger-task-and-automation-references",
+    "fixture": "contracts/fixtures/stores/v1/automations.valid.json",
+    "test": "bridge/internal/api/projects_test.go"
+  },
+  {
+    "id": "stage6-project-git-context",
+    "category": "stage6_behavior",
+    "key": "projects.bounded-sanitized-read-only-git-context",
+    "fixture": "contracts/openapi.yaml",
+    "test": "bridge/internal/api/projects_test.go"
+  },
+  {
+    "id": "stage6-project-owner-cli",
+    "category": "stage6_behavior",
+    "key": "projects.local-owner-canonical-add-list-remove",
+    "fixture": "contracts/fixtures/stores/v1/projects.valid.json",
+    "test": "bridge/cmd/derbyd/project_commands_test.go"
+  },
+  {
+    "id": "stage6-project-remove-nondestructive",
+    "category": "stage6_behavior",
+    "key": "projects.removal-archives-ledger-and-preserves-source",
+    "fixture": "contracts/fixtures/stores/v1/projects.valid.json",
+    "test": "bridge/internal/api/project_admin_test.go"
+  },
+  {
     "id": "state-approval-transition-rows-activation-epoch-change-invalidates-approved-approval",
     "category": "state",
     "key": "approval|transition_rows|activation_epoch_change_invalidates_approved_approval",

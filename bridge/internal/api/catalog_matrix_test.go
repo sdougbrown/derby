@@ -63,7 +63,9 @@ func TestStage2MutationRequestStatusMatrix(t *testing.T) {
 		})
 
 		t.Run("capability unavailable", func(t *testing.T) {
-			server, service := newCatalogTestServer(t, seedCatalogState(t, seedOptions{}), nil)
+			root := seedCatalogState(t, seedOptions{})
+			seedRegisteredProject(t, root)
+			server, service := newCatalogTestServer(t, root, nil)
 			projectID := projectDemoApp
 			conversationID := createConversationForTest(t, server, presetOpenCodeExec, &projectID, "matrix-capability-conversation")
 			backends := mustReadJSON[store.BackendCatalog](t, service.Paths().Backends)

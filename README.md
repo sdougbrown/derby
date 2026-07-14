@@ -1,6 +1,6 @@
 # Derby
 
-Derby is a private AI engineering system with a Go bridge, frozen wire contracts, and a native SwiftUI client. The repository implements the Stage 2 bridge foundation, Stage 3 durable Avenor runtime, Stage 4 reconnectable event transport, and the implementable Stage 5 content boundary: authenticated reserve/PUT uploads, authenticated ranged media reads, a bounded per-job artifact store, atomic attachment claim/retry/consume state, and `artifact.created` event publication. Installed Avenor attachment/artifact relay remains explicitly blocked pending a versioned upstream contract. Project/Git operations and the product iOS UI belong to later stages.
+Derby is a private AI engineering system with a Go bridge, frozen wire contracts, and a native SwiftUI client. The repository implements the Stage 2 bridge foundation, Stage 3 durable Avenor runtime, Stage 4 reconnectable event transport, the implementable Stage 5 content boundary, and Stage 6 project memory: a local-owner project registry, private status/daily ledgers, durable tasks, display-only automations, authenticated project reads, and exact hashed project context on every project job. Installed Avenor attachment/artifact relay remains explicitly blocked pending a versioned upstream contract. Confined source browsing, the full Git surface, and the product iOS UI belong to later stages.
 
 ## Repository layout
 
@@ -8,7 +8,7 @@ Derby is a private AI engineering system with a Go bridge, frozen wire contracts
 - `contracts/`: frozen OpenAPI, JSON Schemas, and shared Go/Swift fixtures.
 - `ios/`: checked-in native Xcode app, core, and test targets.
 - `docs/decisions/`: deployment and Avenor runtime boundaries.
-- `docs/operations/`: operator guidance — [Stage 4 SSE transport](docs/operations/stage4-sse.md), [Stage 5 uploads/artifacts/attachments](docs/operations/stage5-content.md).
+- `docs/operations/`: operator guidance — [Stage 4 SSE transport](docs/operations/stage4-sse.md), [Stage 5 uploads/artifacts/attachments](docs/operations/stage5-content.md), [Stage 6 projects and ledger](docs/operations/stage6-projects.md).
 - `docs/test-matrix.md`: generated contract and implementation traceability.
 
 ## Bridge commands
@@ -33,6 +33,22 @@ go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json presets list
 go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json presets show preset_aaaaaaaaaaaaaaaa
 go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json presets remove preset_aaaaaaaaaaaaaaaa
 ```
+
+Projects are registered only through the local CLI while the service is stopped. Ledger and task mutations also use versioned local JSON inputs; the mobile API remains read-only for these resources:
+
+```sh
+go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json projects add --name 'Demo App' demo-app /absolute/path/to/project
+go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json projects list
+go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json ledger status --template
+go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json ledger status --file /absolute/path/to/status.json demo-app
+go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json ledger append --template
+go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json ledger append --file /absolute/path/to/entry.json demo-app
+go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json tasks put --template
+go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json tasks put --file /absolute/path/to/task.json
+go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json projects remove demo-app
+```
+
+See `docs/operations/stage6-projects.md` for complete syntax, storage, recovery, and authoritative job-context behavior.
 
 Permission repair is deliberately two-step. Dry-run does not mutate state and exits nonzero when it finds changes. Apply first creates and verifies a quiesced snapshot, then repairs managed directories to `0700` and files to `0600`.
 

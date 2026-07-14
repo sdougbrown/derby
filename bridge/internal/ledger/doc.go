@@ -1,2 +1,2 @@
-// Package ledger reserves the Stage 0 ledger package boundary.
+// Package ledger stores Derby-owned project status, daily memory, generated indexes, and audit records.
 package ledger

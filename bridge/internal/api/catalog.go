@@ -26,6 +26,7 @@ import (
 	"github.com/sdougbrown/derby/bridge/internal/domain"
 	"github.com/sdougbrown/derby/bridge/internal/events"
 	"github.com/sdougbrown/derby/bridge/internal/jobs"
+	"github.com/sdougbrown/derby/bridge/internal/projects"
 	"github.com/sdougbrown/derby/bridge/internal/runconfig"
 	derbyruntime "github.com/sdougbrown/derby/bridge/internal/runtime"
 	"github.com/sdougbrown/derby/bridge/internal/scheduler"
@@ -90,6 +91,9 @@ type stateSnapshot struct {
 	Work          store.WorkCatalog
 	Messages      messageCatalog
 	Idempotency   idempotencyCatalog
+	Projects      store.ProjectCatalog
+	Tasks         store.TaskCatalog
+	Automations   store.AutomationCatalog
 }
 
 type messageCatalog struct {
@@ -435,6 +439,13 @@ func (s *CatalogService) BindRoutes(_ *http.ServeMux, authenticated *http.ServeM
 	authenticated.HandleFunc("GET /api/v1/uploads/{uploadId}", s.handleGetUpload)
 	authenticated.HandleFunc("PUT /api/v1/uploads/{uploadId}", s.handlePutUploadContent)
 	authenticated.HandleFunc("GET /api/v1/media/{mediaId}", s.handleGetMedia)
+	authenticated.HandleFunc("GET /api/v1/projects", s.handleListProjects)
+	authenticated.HandleFunc("GET /api/v1/projects/{projectId}", s.handleGetProject)
+	authenticated.HandleFunc("GET /api/v1/projects/{projectId}/status", s.handleGetProjectStatus)
+	authenticated.HandleFunc("GET /api/v1/projects/{projectId}/ledger", s.handleListProjectLedgerEntries)
+	authenticated.HandleFunc("GET /api/v1/projects/{projectId}/ledger/{entryDate}", s.handleGetProjectLedgerEntry)
+	authenticated.HandleFunc("GET /api/v1/projects/{projectId}/tasks", s.handleListProjectTasks)
+	authenticated.HandleFunc("GET /api/v1/projects/{projectId}/automations", s.handleListProjectAutomations)
 }
 
 func (s *CatalogService) Health(context.Context) (HealthStatus, *APIError) {
@@ -443,8 +454,12 @@ func (s *CatalogService) Health(context.Context) (HealthStatus, *APIError) {
 	if s.uploadSweepErr != nil {
 		return HealthStatus{Degraded: true, StoreReady: false}, serviceUnavailableError(s.uploadSweepErr)
 	}
-	if _, err := s.loadSnapshot(); err != nil {
+	snapshot, err := s.loadSnapshot()
+	if err != nil {
 		return HealthStatus{StoreReady: false}, serviceUnavailableError(err)
+	}
+	if err := validateProjectSnapshot(s.config.Roots.StateRoot, snapshot); err != nil {
+		return HealthStatus{Degraded: true, StoreReady: false}, serviceUnavailableError(err)
 	}
 	return HealthStatus{StoreReady: true}, nil
 }
@@ -638,6 +653,12 @@ func (s *CatalogService) handleCreateConversation(w http.ResponseWriter, r *http
 	if apiErr != nil {
 		WriteError(w, r, apiErr)
 		return
+	}
+	if req.Selection.ProjectID != nil {
+		if _, ok := projectByID(snapshot.Projects.Projects, *req.Selection.ProjectID); !ok {
+			WriteError(w, r, &APIError{Status: http.StatusUnprocessableEntity, Code: "capability_unavailable", Message: "selected project is unavailable"})
+			return
+		}
 	}
 	conversationID := deterministicID("conv", "createConversation", key)
 	existing, existingIndex := findConversationIndex(snapshot.Conversations.Conversations, conversationID)
@@ -870,7 +891,9 @@ func (s *CatalogService) handleCreateConversationJob(w http.ResponseWriter, r *h
 	}
 	job := jobs.Record{JobID: jobID, ConversationID: conversationID, State: jobs.StateQueued, CreatedAt: s.nowRFC3339(), UpdatedAt: s.nowRFC3339(), ResolvedRunConfig: resolvedRunConfig}
 	recovered := false
+	jobWasExisting := false
 	if existingJob, ok := findJob(snapshot.Work.Jobs, jobID); ok {
+		jobWasExisting = true
 		if !reflect.DeepEqual(existingJob.ResolvedRunConfig, job.ResolvedRunConfig) || existingJob.ConversationID != job.ConversationID || existingJob.RetryOf != nil {
 			WriteError(w, r, idempotencyConflictError())
 			return
@@ -888,6 +911,27 @@ func (s *CatalogService) handleCreateConversationJob(w http.ResponseWriter, r *h
 		recovered = true
 	} else {
 		snapshot.Messages.Messages = append(snapshot.Messages.Messages, promptMessage)
+	}
+	if conversation.ProjectID != nil {
+		contextMessageID := deterministicID("msg", "projectContext", jobID)
+		existingContext, contextExists := findProjectContextMessage(snapshot.Messages.Messages, jobID)
+		if jobWasExisting {
+			if !contextExists || existingContext.MessageID != contextMessageID || existingContext.Text == nil || validateProjectContextText(*existingContext.Text) != nil {
+				WriteError(w, r, serviceUnavailableError(fmt.Errorf("persisted project context is unavailable")))
+				return
+			}
+		} else {
+			if contextExists {
+				WriteError(w, r, idempotencyConflictError())
+				return
+			}
+			contextText, err := s.buildProjectContext(snapshot, *conversation.ProjectID)
+			if err != nil {
+				WriteError(w, r, serviceUnavailableError(err))
+				return
+			}
+			snapshot.Messages.Messages = append(snapshot.Messages.Messages, buildProjectContextMessage(jobID, conversationID, contextMessageID, job.CreatedAt, contextText))
+		}
 	}
 	if uploadsChanged != nil {
 		snapshot.Work.Uploads = uploadsChanged
@@ -1193,7 +1237,9 @@ func (s *CatalogService) handleRetryJob(w http.ResponseWriter, r *http.Request) 
 	}
 	newJob := jobs.Record{JobID: newJobID, ConversationID: sourceJob.ConversationID, State: jobs.StateQueued, CreatedAt: s.nowRFC3339(), UpdatedAt: s.nowRFC3339(), RetryOf: &sourceJob.JobID, ResolvedRunConfig: sourceJob.ResolvedRunConfig}
 	recovered := false
+	jobWasExisting := false
 	if existing, ok := findJob(snapshot.Work.Jobs, newJobID); ok {
+		jobWasExisting = true
 		if !reflect.DeepEqual(existing.ResolvedRunConfig, newJob.ResolvedRunConfig) || existing.ConversationID != newJob.ConversationID || existing.RetryOf == nil || *existing.RetryOf != sourceJob.JobID {
 			WriteError(w, r, idempotencyConflictError())
 			return
@@ -1212,6 +1258,27 @@ func (s *CatalogService) handleRetryJob(w http.ResponseWriter, r *http.Request) 
 		recovered = true
 	} else {
 		snapshot.Messages.Messages = append(snapshot.Messages.Messages, newMessage)
+	}
+	if newJob.ResolvedRunConfig.ProjectID != nil {
+		contextMessageID := deterministicID("msg", "projectContext", newJobID)
+		existingContext, contextExists := findProjectContextMessage(snapshot.Messages.Messages, newJobID)
+		if jobWasExisting {
+			if !contextExists || existingContext.MessageID != contextMessageID || existingContext.Text == nil || validateProjectContextText(*existingContext.Text) != nil {
+				WriteError(w, r, serviceUnavailableError(fmt.Errorf("persisted project context is unavailable")))
+				return
+			}
+		} else {
+			if contextExists {
+				WriteError(w, r, idempotencyConflictError())
+				return
+			}
+			contextText, err := s.buildProjectContext(snapshot, *newJob.ResolvedRunConfig.ProjectID)
+			if err != nil {
+				WriteError(w, r, serviceUnavailableError(err))
+				return
+			}
+			snapshot.Messages.Messages = append(snapshot.Messages.Messages, buildProjectContextMessage(newJobID, newJob.ConversationID, contextMessageID, newJob.CreatedAt, contextText))
+		}
 	}
 	updatedUploads, apiErr := reattachRetryUploads(snapshot.Work.Uploads, promptSource.Attachments, sourceJob.JobID, newJobID, s.nowRFC3339())
 	if apiErr != nil {
@@ -1288,6 +1355,18 @@ func (s *CatalogService) loadSnapshot() (stateSnapshot, error) {
 	if err != nil {
 		return stateSnapshot{}, err
 	}
+	projectsCatalog, err := s.loadProjectCatalog(version)
+	if err != nil {
+		return stateSnapshot{}, err
+	}
+	tasksCatalog, err := s.loadTaskCatalog(version)
+	if err != nil {
+		return stateSnapshot{}, err
+	}
+	automationsCatalog, err := s.loadAutomationCatalog(version)
+	if err != nil {
+		return stateSnapshot{}, err
+	}
 	for _, catalog := range []struct {
 		name   string
 		header domain.StoreHeader
@@ -1298,12 +1377,15 @@ func (s *CatalogService) loadSnapshot() (stateSnapshot, error) {
 		{name: "work", header: workCatalog.StoreHeader},
 		{name: "messages", header: messagesCatalog.StoreHeader},
 		{name: "idempotency", header: idempotencyCatalog.StoreHeader},
+		{name: "projects", header: projectsCatalog.StoreHeader},
+		{name: "tasks", header: tasksCatalog.StoreHeader},
+		{name: "automations", header: automationsCatalog.StoreHeader},
 	} {
 		if catalog.header.DeploymentID != version.DeploymentID || catalog.header.ActivationEpoch != version.ActivationEpoch {
 			return stateSnapshot{}, fmt.Errorf("%s catalog deployment identity does not match version.json", catalog.name)
 		}
 	}
-	return stateSnapshot{Version: version, Backends: backends, RunPresets: runPresets, Conversations: conversationsCatalog, Work: workCatalog, Messages: messagesCatalog, Idempotency: idempotencyCatalog}, nil
+	return stateSnapshot{Version: version, Backends: backends, RunPresets: runPresets, Conversations: conversationsCatalog, Work: workCatalog, Messages: messagesCatalog, Idempotency: idempotencyCatalog, Projects: projectsCatalog, Tasks: tasksCatalog, Automations: automationsCatalog}, nil
 }
 
 func (s *CatalogService) loadConversationCatalog(version store.VersionStore) (store.ConversationCatalog, error) {
@@ -1348,6 +1430,30 @@ func (s *CatalogService) loadIdempotencyCatalog(version store.VersionStore) (ide
 		return idempotencyCatalog{}, err
 	}
 	return catalog, nil
+}
+
+func (s *CatalogService) loadProjectCatalog(version store.VersionStore) (store.ProjectCatalog, error) {
+	catalog, err := loadOptionalJSON(s.paths.Projects, store.ProjectCatalog{StoreHeader: domain.StoreHeader{SchemaVersion: store.ProjectsSchema, DeploymentID: version.DeploymentID, ActivationEpoch: version.ActivationEpoch, UpdatedAt: version.ActivatedAt}, Projects: []projects.ProjectRecord{}})
+	if err != nil {
+		return store.ProjectCatalog{}, err
+	}
+	return catalog, catalog.Validate()
+}
+
+func (s *CatalogService) loadTaskCatalog(version store.VersionStore) (store.TaskCatalog, error) {
+	catalog, err := loadOptionalJSON(s.paths.Tasks, store.TaskCatalog{StoreHeader: domain.StoreHeader{SchemaVersion: store.TasksSchema, DeploymentID: version.DeploymentID, ActivationEpoch: version.ActivationEpoch, UpdatedAt: version.ActivatedAt}, Tasks: []projects.TaskRecord{}})
+	if err != nil {
+		return store.TaskCatalog{}, err
+	}
+	return catalog, catalog.Validate()
+}
+
+func (s *CatalogService) loadAutomationCatalog(version store.VersionStore) (store.AutomationCatalog, error) {
+	catalog, err := loadOptionalJSON(s.paths.Automations, store.AutomationCatalog{StoreHeader: domain.StoreHeader{SchemaVersion: store.AutomationsSchema, DeploymentID: version.DeploymentID, ActivationEpoch: version.ActivationEpoch, UpdatedAt: version.ActivatedAt}, Automations: []projects.AutomationRecord{}})
+	if err != nil {
+		return store.AutomationCatalog{}, err
+	}
+	return catalog, catalog.Validate()
 }
 
 func loadOptionalJSON[T any](path string, zero T) (T, error) {
@@ -2012,6 +2118,14 @@ func (r messageRecord) Validate() error {
 	for _, attachment := range r.Attachments {
 		if err := attachment.Validate(); err != nil {
 			return err
+		}
+	}
+	if r.StatusCode != nil && *r.StatusCode == projectContextStatusCode {
+		if r.Role != messageRoleStatus || r.JobID == nil || r.Text == nil {
+			return domain.ValidationError{Field: "project_context", Code: "invalid_value", Message: "project context message is incomplete"}
+		}
+		if err := validateProjectContextText(*r.Text); err != nil {
+			return domain.ValidationError{Field: "project_context", Code: "invalid_value", Message: err.Error()}
 		}
 	}
 	return nil

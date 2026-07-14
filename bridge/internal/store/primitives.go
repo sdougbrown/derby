@@ -116,6 +116,14 @@ func WriteJSONAtomic(path string, value any) error {
 	})
 }
 
+// WriteFileAtomic durably replaces a private managed file. It writes a unique
+// same-directory temporary file, fsyncs it, renames it, then fsyncs the parent.
+func WriteFileAtomic(path string, data []byte) error {
+	return withPathLock(path, func() error {
+		return writeAtomic(path, data)
+	})
+}
+
 func UpdateJSON[T any](path string, zero T, update func(*T) error) error {
 	return withPathLock(path, func() error {
 		current := zero

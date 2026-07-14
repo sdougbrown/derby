@@ -14,7 +14,10 @@ import (
 	"time"
 
 	"github.com/sdougbrown/derby/bridge/internal/config"
+	"github.com/sdougbrown/derby/bridge/internal/domain"
 	"github.com/sdougbrown/derby/bridge/internal/jobs"
+	"github.com/sdougbrown/derby/bridge/internal/ledger"
+	"github.com/sdougbrown/derby/bridge/internal/projects"
 	"github.com/sdougbrown/derby/bridge/internal/store"
 	"github.com/sdougbrown/derby/bridge/internal/testutil"
 )
@@ -406,7 +409,9 @@ func TestCatalogCreateConversationIdempotencyReplayAndConflict(t *testing.T) {
 func TestCatalogConversationJobLockAndImmutableResolvedConfig(t *testing.T) {
 	t.Parallel()
 
-	server, service := newCatalogTestServer(t, seedCatalogState(t, seedOptions{}), nil)
+	root := seedCatalogState(t, seedOptions{})
+	seedRegisteredProject(t, root)
+	server, service := newCatalogTestServer(t, root, nil)
 
 	created := authedJSONRequest(t, server, http.MethodPost, "/api/v1/conversations", map[string]any{
 		"title": "Exec lane",
@@ -517,12 +522,14 @@ func TestCatalogConversationJobLockAndImmutableResolvedConfig(t *testing.T) {
 	var messagePage struct {
 		Data struct {
 			Items []struct {
-				Text string `json:"text"`
+				Role       string `json:"role"`
+				Text       string `json:"text"`
+				StatusCode string `json:"status_code"`
 			} `json:"items"`
 		} `json:"data"`
 	}
 	decodeJSONResponse(t, messages, &messagePage)
-	if len(messagePage.Data.Items) != 2 || messagePage.Data.Items[0].Text != "first pass" || messagePage.Data.Items[1].Text != "second pass" {
+	if len(messagePage.Data.Items) != 4 || messagePage.Data.Items[0].Text != "first pass" || messagePage.Data.Items[1].StatusCode != projectContextStatusCode || messagePage.Data.Items[2].Text != "second pass" || messagePage.Data.Items[3].StatusCode != projectContextStatusCode {
 		t.Fatalf("unexpected message page: %#v", messagePage.Data.Items)
 	}
 }
@@ -853,6 +860,37 @@ func seedCatalogState(t *testing.T, opts seedOptions) string {
 		mustWriteJSON(t, filepath.Join(root, "run-presets.json"), presets)
 	}
 	return root
+}
+
+func seedRegisteredProject(t *testing.T, root string) projects.ProjectRecord {
+	t.Helper()
+	version := mustReadJSON[store.VersionStore](t, filepath.Join(root, "version.json"))
+	sourceRoot := filepath.Join(t.TempDir(), "demo-app")
+	if err := os.Mkdir(sourceRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	canonical, err := ledger.CanonicalRoot(sourceRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootHash := ledger.RootHash(canonical)
+	record := projects.ProjectRecord{ProjectID: projectDemoApp, Name: "Demo App", RootPath: canonical, RootHash: rootHash, CreatedAt: version.ActivatedAt, UpdatedAt: version.ActivatedAt}
+	mustWriteJSON(t, filepath.Join(root, "projects.json"), store.ProjectCatalog{StoreHeader: domain.StoreHeader{SchemaVersion: store.ProjectsSchema, DeploymentID: version.DeploymentID, ActivationEpoch: version.ActivationEpoch, UpdatedAt: version.ActivatedAt}, Projects: []projects.ProjectRecord{record}})
+	backends := mustReadJSON[store.BackendCatalog](t, filepath.Join(root, "backends.json"))
+	for index := range backends.Instances {
+		if backends.Instances[index].ProjectID == projectDemoApp {
+			backends.Instances[index].ProjectRootHash = rootHash
+		}
+	}
+	mustWriteJSON(t, filepath.Join(root, "backends.json"), backends)
+	projectLedger, err := ledger.New(root, projectDemoApp, ledger.Options{Now: func() time.Time { parsed, _ := time.Parse(domain.TimestampLayout, version.ActivatedAt); return parsed }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := projectLedger.Initialize(ledger.Status{ProjectID: projectDemoApp, State: "active", Priority: "medium", SourcePath: canonical, UpdatedAt: version.ActivatedAt}, rootHash); err != nil {
+		t.Fatal(err)
+	}
+	return record
 }
 
 func copyFixture(t *testing.T, root, name, fixture string) {

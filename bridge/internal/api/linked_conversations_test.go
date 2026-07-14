@@ -9,6 +9,7 @@ import (
 
 	"github.com/sdougbrown/derby/bridge/internal/domain"
 	"github.com/sdougbrown/derby/bridge/internal/jobs"
+	"github.com/sdougbrown/derby/bridge/internal/ledger"
 	"github.com/sdougbrown/derby/bridge/internal/projects"
 	derbyruntime "github.com/sdougbrown/derby/bridge/internal/runtime"
 	"github.com/sdougbrown/derby/bridge/internal/store"
@@ -75,8 +76,19 @@ func TestLinkedForkUsesOnlyAuthoritativeSelectedContext(t *testing.T) {
 func TestPromotionPreviewAndCreateRecomputeExactContext(t *testing.T) {
 	root := seedCatalogState(t, seedOptions{})
 	version := mustReadJSON[store.VersionStore](t, filepath.Join(root, "version.json"))
-	projectRoot := t.TempDir()
-	mustWriteJSON(t, filepath.Join(root, "projects.json"), store.ProjectCatalog{StoreHeader: domain.StoreHeader{SchemaVersion: store.ProjectsSchema, DeploymentID: version.DeploymentID, ActivationEpoch: version.ActivationEpoch, UpdatedAt: version.ActivatedAt}, Projects: []projects.ProjectRecord{{ProjectID: "demo-app", Name: "Demo", RootPath: projectRoot, RootHash: strings.Repeat("1a", 32), CreatedAt: version.ActivatedAt, UpdatedAt: version.ActivatedAt}}})
+	projectRoot, err := ledger.CanonicalRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootHash := ledger.RootHash(projectRoot)
+	mustWriteJSON(t, filepath.Join(root, "projects.json"), store.ProjectCatalog{StoreHeader: domain.StoreHeader{SchemaVersion: store.ProjectsSchema, DeploymentID: version.DeploymentID, ActivationEpoch: version.ActivationEpoch, UpdatedAt: version.ActivatedAt}, Projects: []projects.ProjectRecord{{ProjectID: "demo-app", Name: "Demo", RootPath: projectRoot, RootHash: rootHash, CreatedAt: version.ActivatedAt, UpdatedAt: version.ActivatedAt}}})
+	backends := mustReadJSON[store.BackendCatalog](t, filepath.Join(root, "backends.json"))
+	backends.Instances[0].ProjectRootHash = rootHash
+	mustWriteJSON(t, filepath.Join(root, "backends.json"), backends)
+	projectLedger, _ := ledger.New(root, "demo-app")
+	if err := projectLedger.Initialize(ledger.Status{ProjectID: "demo-app", State: "active", Priority: "medium", SourcePath: projectRoot, UpdatedAt: version.ActivatedAt}, rootHash); err != nil {
+		t.Fatal(err)
+	}
 	fake := derbyruntime.NewFakeRuntime()
 	server, _ := newRuntimeCatalogServer(t, root, fake, 2)
 	source := createConversationForTest(t, server, "preset_20260712aa01c001", nil, "idem-promotion-source-conv")
@@ -97,7 +109,7 @@ func TestPromotionPreviewAndCreateRecomputeExactContext(t *testing.T) {
 	if err := json.Unmarshal(previewResponse.Body.Bytes(), &preview); err != nil {
 		t.Fatal(err)
 	}
-	if preview.Data.ContextSHA256 == "" || preview.Data.ProjectSnapshot.ProjectRootHash != strings.Repeat("1a", 32) {
+	if preview.Data.ContextSHA256 == "" || preview.Data.ProjectSnapshot.ProjectRootHash != rootHash {
 		t.Fatalf("preview=%#v", preview.Data)
 	}
 	createBody := map[string]any{"selection": selection, "objective": objective, "context_sha256": preview.Data.ContextSHA256}
