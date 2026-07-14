@@ -23,6 +23,7 @@ import (
 	derbyruntime "github.com/sdougbrown/derby/bridge/internal/runtime"
 	"github.com/sdougbrown/derby/bridge/internal/scheduler"
 	"github.com/sdougbrown/derby/bridge/internal/store"
+	"github.com/sdougbrown/derby/bridge/internal/uploads"
 )
 
 type ManagedInstances interface {
@@ -187,6 +188,9 @@ func (s *CatalogService) StartRuntime(options RuntimeOptions) error {
 }
 
 func (s *CatalogService) StopRuntime(ctx context.Context) error {
+	if err := s.stopUploadMaintenance(ctx); err != nil {
+		return err
+	}
 	s.mu.RLock()
 	supervisor := s.supervisor
 	s.mu.RUnlock()
@@ -430,6 +434,13 @@ func (s *jobSupervisor) launchRequest(ctx context.Context, job jobs.Record, prom
 		return derbyruntime.LaunchRequest{}, nil, err
 	}
 	request := derbyruntime.LaunchRequest{JobID: job.JobID, ConversationID: job.ConversationID, ResolvedConfig: job.ResolvedRunConfig, Prompt: deref(prompt.Text), EventPath: rawPath, ControlSocket: socketPath}
+	if len(prompt.Attachments) > 0 {
+		attachmentPaths, attachmentErr := s.service.prepareAttachmentPaths(job.JobID, prompt.Attachments)
+		if attachmentErr != nil {
+			return request, nil, attachmentErr
+		}
+		request.AttachmentPaths = attachmentPaths
+	}
 	if job.ResolvedRunConfig.BackendKind == runconfig.BackendPi {
 		if session, ok := s.segments.ResumeSession(job.ConversationID, job.ResolvedRunConfig.BackendKind, nil, nil); ok {
 			request.ResumeSessionID = session
@@ -671,6 +682,25 @@ func (s *CatalogService) finalizeRuntimeSuccess(jobID string) (jobs.State, jobs.
 	job.State = outcome.ToState
 	job.UpdatedAt = s.nowRFC3339()
 	snapshot.Work.Jobs[index] = job
+	if job.State == jobs.StateCompleted {
+		for uploadIndex := range snapshot.Work.Uploads {
+			upload := snapshot.Work.Uploads[uploadIndex]
+			if upload.State != uploads.StateClaimed || upload.ClaimedJobID == nil || *upload.ClaimedJobID != jobID {
+				continue
+			}
+			claimOutcome, transitionErr := uploads.ApplyTransition(upload.State, uploads.ActionConsumeClaim, true)
+			if transitionErr != nil {
+				return "", "", transitionErr
+			}
+			consumedAt := s.nowRFC3339()
+			upload.State = claimOutcome.ToState
+			upload.ConsumedAt = &consumedAt
+			if err := upload.Validate(); err != nil {
+				return "", "", err
+			}
+			snapshot.Work.Uploads[uploadIndex] = upload
+		}
+	}
 	if reasonCode != "" {
 		statusID := deterministicID("msg", "runtimeStatus", jobID+":"+string(job.State))
 		text := message

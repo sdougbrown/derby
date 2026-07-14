@@ -127,10 +127,18 @@ func (r LaunchRequest) Validate() error {
 	if err := domain.ValidateAbsolutePath("control_socket", r.ControlSocket); err != nil {
 		return err
 	}
+	if len(r.AttachmentPaths) > 10 {
+		return domain.ValidationError{Field: "attachment_paths", Code: "invalid_value", Message: "must not contain more than 10 paths"}
+	}
+	seenAttachmentPaths := make(map[string]struct{}, len(r.AttachmentPaths))
 	for i, path := range r.AttachmentPaths {
 		if err := domain.ValidateAbsolutePath(fmt.Sprintf("attachment_paths[%d]", i), path); err != nil {
 			return err
 		}
+		if _, duplicate := seenAttachmentPaths[path]; duplicate {
+			return domain.ValidationError{Field: fmt.Sprintf("attachment_paths[%d]", i), Code: "invalid_value", Message: "attachment paths must be unique"}
+		}
+		seenAttachmentPaths[path] = struct{}{}
 	}
 	switch r.ResolvedConfig.BackendKind {
 	case runconfig.BackendPi:

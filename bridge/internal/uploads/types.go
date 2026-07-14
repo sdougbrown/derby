@@ -2,6 +2,8 @@ package uploads
 
 import "github.com/sdougbrown/derby/bridge/internal/domain"
 
+const MaxContractBytes int64 = 25 << 20
+
 type State string
 
 const (
@@ -157,6 +159,9 @@ func (r Record) Validate() error {
 	}
 	if err := domain.ValidateNonNegativeInt64("byte_length", r.ByteLength); err != nil {
 		return err
+	}
+	if r.ByteLength > MaxContractBytes {
+		return domain.ValidationError{Field: "byte_length", Code: "invalid_value", Message: "must not exceed 26214400 bytes"}
 	}
 	if err := domain.ValidateOptionalHex64("sha256", r.SHA256); err != nil {
 		return err

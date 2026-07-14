@@ -88,6 +88,39 @@ func TestNewAdapterValidatesAndHashesExecutable(t *testing.T) {
 	}
 }
 
+func TestAdapterRefusesAttachmentsBeforeOwnershipOrProcessStart(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "started")
+	binary := filepath.Join(t.TempDir(), "avenor")
+	script := "#!/bin/sh\nprintf started > " + strconv.Quote(marker) + "\n"
+	if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	adapter, err := NewAdapter(AdapterOptions{AvenorBinary: binary})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := runtimeRequest(runconfig.BackendPi)
+	request.AttachmentPaths = []string{filepath.Join(t.TempDir(), "attachment.bin")}
+	persisted := false
+	if _, err := adapter.Launch(context.Background(), request, func(derbyruntime.ProcessOwnership) error {
+		persisted = true
+		return nil
+	}); err == nil {
+		t.Fatal("expected installed Avenor attachment boundary refusal")
+	} else {
+		var launchErr derbyruntime.LaunchError
+		if !errors.As(err, &launchErr) || launchErr.Code != derbyruntime.LaunchCodeBackendUnavailable {
+			t.Fatalf("error=%v", err)
+		}
+	}
+	if persisted {
+		t.Fatal("ownership persisted for a refused attachment launch")
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("Avenor process started despite attachment refusal: %v", err)
+	}
+}
+
 func TestAdapterCancellationKillsAndReapsSIGTERMIgnoringProcess(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "avenor")
 	script := "#!/bin/sh\nDERBY_AVENOR_ADAPTER_HELPER=1 exec " + strconv.Quote(os.Args[0]) + " -test.run=TestAvenorAdapterHelperProcess -- \"$@\"\n"

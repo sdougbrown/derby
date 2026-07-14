@@ -3679,6 +3679,300 @@ Each object below is one traceability row. `key` is the frozen operation/status/
     "test": "bridge/cmd/derby-oracle/main_test.go"
   },
   {
+    "id": "stage5-api-getartifact-200-success",
+    "category": "stage5_api",
+    "key": "getArtifact|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/artifacts_test.go"
+  },
+  {
+    "id": "stage5-api-getartifact-206-success",
+    "category": "stage5_api",
+    "key": "getArtifact|206|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/artifacts_test.go"
+  },
+  {
+    "id": "stage5-api-getartifact-401-unauthenticated",
+    "category": "stage5_api",
+    "key": "getArtifact|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/artifacts_test.go"
+  },
+  {
+    "id": "stage5-api-getartifact-404-not-found",
+    "category": "stage5_api",
+    "key": "getArtifact|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/artifacts_test.go"
+  },
+  {
+    "id": "stage5-api-getartifact-416-range-not-satisfiable",
+    "category": "stage5_api",
+    "key": "getArtifact|416|range_not_satisfiable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/artifacts_test.go"
+  },
+  {
+    "id": "stage5-api-getmedia-200-success",
+    "category": "stage5_api",
+    "key": "getMedia|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/uploads_test.go"
+  },
+  {
+    "id": "stage5-api-getmedia-206-success",
+    "category": "stage5_api",
+    "key": "getMedia|206|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/uploads_test.go"
+  },
+  {
+    "id": "stage5-api-getmedia-401-unauthenticated",
+    "category": "stage5_api",
+    "key": "getMedia|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/uploads_test.go"
+  },
+  {
+    "id": "stage5-api-getmedia-404-not-found",
+    "category": "stage5_api",
+    "key": "getMedia|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/uploads_test.go"
+  },
+  {
+    "id": "stage5-api-getmedia-416-range-not-satisfiable",
+    "category": "stage5_api",
+    "key": "getMedia|416|range_not_satisfiable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/uploads_test.go"
+  },
+  {
+    "id": "stage5-api-getupload-200-success",
+    "category": "stage5_api",
+    "key": "getUpload|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/uploads_test.go"
+  },
+  {
+    "id": "stage5-api-getupload-401-unauthenticated",
+    "category": "stage5_api",
+    "key": "getUpload|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/uploads_test.go"
+  },
+  {
+    "id": "stage5-api-getupload-404-not-found",
+    "category": "stage5_api",
+    "key": "getUpload|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/uploads_test.go"
+  },
+  {
+    "id": "stage5-api-getupload-410-upload-expired",
+    "category": "stage5_api",
+    "key": "getUpload|410|upload_expired",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/uploads_test.go"
+  },
+  {
+    "id": "stage5-api-listjobartifacts-200-success",
+    "category": "stage5_api",
+    "key": "listJobArtifacts|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/artifacts_test.go"
+  },
+  {
+    "id": "stage5-api-listjobartifacts-400-invalid-pagination",
+    "category": "stage5_api",
+    "key": "listJobArtifacts|400|invalid_pagination",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/artifacts_test.go"
+  },
+  {
+    "id": "stage5-api-listjobartifacts-400-invalid-request",
+    "category": "stage5_api",
+    "key": "listJobArtifacts|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/artifacts_test.go"
+  },
+  {
+    "id": "stage5-api-listjobartifacts-401-unauthenticated",
+    "category": "stage5_api",
+    "key": "listJobArtifacts|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/artifacts_test.go"
+  },
+  {
+    "id": "stage5-api-listjobartifacts-404-not-found",
+    "category": "stage5_api",
+    "key": "listJobArtifacts|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/artifacts_test.go"
+  },
+  {
+    "id": "stage5-api-putuploadcontent-201-success",
+    "category": "stage5_api",
+    "key": "putUploadContent|201|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/uploads_test.go"
+  },
+  {
+    "id": "stage5-api-putuploadcontent-401-unauthenticated",
+    "category": "stage5_api",
+    "key": "putUploadContent|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/uploads_test.go"
+  },
+  {
+    "id": "stage5-api-putuploadcontent-404-not-found",
+    "category": "stage5_api",
+    "key": "putUploadContent|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/uploads_test.go"
+  },
+  {
+    "id": "stage5-api-putuploadcontent-409-state-conflict",
+    "category": "stage5_api",
+    "key": "putUploadContent|409|state_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/uploads_test.go"
+  },
+  {
+    "id": "stage5-api-putuploadcontent-410-upload-expired",
+    "category": "stage5_api",
+    "key": "putUploadContent|410|upload_expired",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/uploads_test.go"
+  },
+  {
+    "id": "stage5-api-putuploadcontent-413-request-too-large",
+    "category": "stage5_api",
+    "key": "putUploadContent|413|request_too_large",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/uploads_test.go"
+  },
+  {
+    "id": "stage5-api-putuploadcontent-415-unsupported-media-type",
+    "category": "stage5_api",
+    "key": "putUploadContent|415|unsupported_media_type",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/uploads_test.go"
+  },
+  {
+    "id": "stage5-api-putuploadcontent-422-upload-length-mismatch",
+    "category": "stage5_api",
+    "key": "putUploadContent|422|upload_length_mismatch",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/uploads_test.go"
+  },
+  {
+    "id": "stage5-api-reserveupload-201-success",
+    "category": "stage5_api",
+    "key": "reserveUpload|201|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/uploads_test.go"
+  },
+  {
+    "id": "stage5-api-reserveupload-400-invalid-idempotency-key",
+    "category": "stage5_api",
+    "key": "reserveUpload|400|invalid_idempotency_key",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/uploads_test.go"
+  },
+  {
+    "id": "stage5-api-reserveupload-400-invalid-request",
+    "category": "stage5_api",
+    "key": "reserveUpload|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/uploads_test.go"
+  },
+  {
+    "id": "stage5-api-reserveupload-401-unauthenticated",
+    "category": "stage5_api",
+    "key": "reserveUpload|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/uploads_test.go"
+  },
+  {
+    "id": "stage5-api-reserveupload-409-idempotency-key-conflict",
+    "category": "stage5_api",
+    "key": "reserveUpload|409|idempotency_key_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/uploads_test.go"
+  },
+  {
+    "id": "stage5-api-reserveupload-413-request-too-large",
+    "category": "stage5_api",
+    "key": "reserveUpload|413|request_too_large",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/uploads_test.go"
+  },
+  {
+    "id": "stage5-api-reserveupload-415-unsupported-media-type",
+    "category": "stage5_api",
+    "key": "reserveUpload|415|unsupported_media_type",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/uploads_test.go"
+  },
+  {
+    "id": "stage5-artifact-api-event",
+    "category": "stage5_behavior",
+    "key": "artifacts.authenticated-pagination-range-and-durable-live-created-event",
+    "fixture": "contracts/events.schema.json",
+    "test": "bridge/internal/api/artifacts_test.go"
+  },
+  {
+    "id": "stage5-artifact-private-bounded-recovery",
+    "category": "stage5_behavior",
+    "key": "artifacts.per-job-private-streaming-limit-idempotency-and-fail-closed-recovery",
+    "fixture": "contracts/fixtures/events/valid/artifact_created.json",
+    "test": "bridge/internal/artifacts/store_test.go"
+  },
+  {
+    "id": "stage5-attachment-avenor-boundary",
+    "category": "stage5_behavior",
+    "key": "attachments.installed-avenor-contract-absence-fails-before-process-launch",
+    "fixture": "docs/evidence/avenor/2026-07-12-stage5-attachment-boundary.txt",
+    "test": "bridge/internal/avenor/adapter_test.go"
+  },
+  {
+    "id": "stage5-attachment-claim-retry-consume",
+    "category": "stage5_behavior",
+    "key": "attachments.atomic-claim-internal-path-preparation-retry-and-terminal-consumption",
+    "fixture": "contracts/fixtures/stores/v1/work.valid.json",
+    "test": "bridge/internal/api/attachments_test.go"
+  },
+  {
+    "id": "stage5-media-auth-range-identity",
+    "category": "stage5_behavior",
+    "key": "media.authenticated-full-single-range-etag-disposition-and-hash-identity",
+    "fixture": "contracts/openapi.yaml",
+    "test": "bridge/internal/api/uploads_test.go"
+  },
+  {
+    "id": "stage5-upload-private-publish-restart-sweep",
+    "category": "stage5_behavior",
+    "key": "uploads.private-fsync-publish-interruption-reconciliation-expiry-and-sweep",
+    "fixture": "contracts/fixtures/state-machines/v1/upload.json",
+    "test": "bridge/internal/api/uploads_test.go"
+  },
+  {
+    "id": "stage5-upload-reservation-idempotency-normalization",
+    "category": "stage5_behavior",
+    "key": "uploads.idempotent-reservation-and-safe-filename-media-normalization",
+    "fixture": "contracts/fixtures/api/valid/reserve-upload.json",
+    "test": "bridge/internal/api/uploads_test.go"
+  },
+  {
+    "id": "stage5-upload-stream-exact-length-mime-bounds",
+    "category": "stage5_behavior",
+    "key": "uploads.chunked-streaming-exact-short-long-duplicate-and-mime-validation",
+    "fixture": "contracts/openapi.yaml",
+    "test": "bridge/internal/api/uploads_test.go"
+  },
+  {
     "id": "state-approval-transition-rows-activation-epoch-change-invalidates-approved-approval",
     "category": "state",
     "key": "approval|transition_rows|activation_epoch_change_invalidates_approved_approval",
@@ -4355,6 +4649,14 @@ Each object below is one traceability row. `key` is the frozen operation/status/
     "category": "store",
     "key": "stores/v1/work.refuse-invalid-fallback-policy.json",
     "fixture": "contracts/fixtures/stores/v1/work.refuse-invalid-fallback-policy.json",
+    "test": "bridge/internal/store/types_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "store-stores-v1-work-refuse-oversized-upload-json",
+    "category": "store",
+    "key": "stores/v1/work.refuse-oversized-upload.json",
+    "fixture": "contracts/fixtures/stores/v1/work.refuse-oversized-upload.json",
     "test": "bridge/internal/store/types_test.go",
     "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
   },

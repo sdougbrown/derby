@@ -80,6 +80,18 @@ func NewCatalogServer(opts CatalogServerOptions) (*Server, *CatalogService, erro
 		_ = lock.Close()
 		return nil, nil, fmt.Errorf("validate startup catalogs: %w", err)
 	}
+	if err := service.ReconcileInterruptedUploads(); err != nil {
+		_ = lock.Close()
+		return nil, nil, fmt.Errorf("reconcile uploads: %w", err)
+	}
+	if err := service.SweepExpiredUploads(); err != nil {
+		_ = lock.Close()
+		return nil, nil, fmt.Errorf("sweep expired uploads: %w", err)
+	}
+	if err := service.initializeArtifactStore(); err != nil {
+		_ = lock.Close()
+		return nil, nil, fmt.Errorf("recover artifacts: %w", err)
+	}
 	if opts.Runtime.Agent != nil && opts.Runtime.Instances == nil && opts.OpenCodeBinary != "" {
 		instances, instanceErr := lifecycle.NewInstanceManager(lifecycle.InstanceManagerOptions{
 			StateRoot: stateRoot, OpenCodeBinary: opts.OpenCodeBinary,
@@ -114,6 +126,7 @@ func NewCatalogServer(opts CatalogServerOptions) (*Server, *CatalogService, erro
 		_ = lock.Close()
 		return nil, nil, fmt.Errorf("start durable runtime: %w", err)
 	}
+	service.startUploadMaintenance()
 	server, err := NewServer(ServerOptions{Config: opts.Config, Version: opts.Version, Bearer: bearer, Logger: opts.Logger, Health: service.Health, BindRoutes: service.BindRoutes, StateLock: lock, BeforeDrain: service.closeEventStreams, BeforeShutdown: service.StopRuntime})
 	if err != nil {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

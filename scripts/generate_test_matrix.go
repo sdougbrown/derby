@@ -141,6 +141,26 @@ var stage4BehaviorRows = []row{
 	{ID: "stage4-transport-oracle-drop-reconnect-poll", Category: "stage4_behavior", Key: "transport.intentional-drop-reconnect-and-authoritative-poll-fallback", Fixture: "contracts/openapi.yaml", Test: "bridge/cmd/derby-oracle/main_test.go"},
 }
 
+var stage5OperationTests = map[string]string{
+	"reserveUpload":    "bridge/internal/api/uploads_test.go",
+	"putUploadContent": "bridge/internal/api/uploads_test.go",
+	"getUpload":        "bridge/internal/api/uploads_test.go",
+	"getMedia":         "bridge/internal/api/uploads_test.go",
+	"listJobArtifacts": "bridge/internal/api/artifacts_test.go",
+	"getArtifact":      "bridge/internal/api/artifacts_test.go",
+}
+
+var stage5BehaviorRows = []row{
+	{ID: "stage5-upload-reservation-idempotency-normalization", Category: "stage5_behavior", Key: "uploads.idempotent-reservation-and-safe-filename-media-normalization", Fixture: "contracts/fixtures/api/valid/reserve-upload.json", Test: "bridge/internal/api/uploads_test.go"},
+	{ID: "stage5-upload-stream-exact-length-mime-bounds", Category: "stage5_behavior", Key: "uploads.chunked-streaming-exact-short-long-duplicate-and-mime-validation", Fixture: "contracts/openapi.yaml", Test: "bridge/internal/api/uploads_test.go"},
+	{ID: "stage5-upload-private-publish-restart-sweep", Category: "stage5_behavior", Key: "uploads.private-fsync-publish-interruption-reconciliation-expiry-and-sweep", Fixture: "contracts/fixtures/state-machines/v1/upload.json", Test: "bridge/internal/api/uploads_test.go"},
+	{ID: "stage5-attachment-claim-retry-consume", Category: "stage5_behavior", Key: "attachments.atomic-claim-internal-path-preparation-retry-and-terminal-consumption", Fixture: "contracts/fixtures/stores/v1/work.valid.json", Test: "bridge/internal/api/attachments_test.go"},
+	{ID: "stage5-attachment-avenor-boundary", Category: "stage5_behavior", Key: "attachments.installed-avenor-contract-absence-fails-before-process-launch", Fixture: "docs/evidence/avenor/2026-07-12-stage5-attachment-boundary.txt", Test: "bridge/internal/avenor/adapter_test.go"},
+	{ID: "stage5-media-auth-range-identity", Category: "stage5_behavior", Key: "media.authenticated-full-single-range-etag-disposition-and-hash-identity", Fixture: "contracts/openapi.yaml", Test: "bridge/internal/api/uploads_test.go"},
+	{ID: "stage5-artifact-private-bounded-recovery", Category: "stage5_behavior", Key: "artifacts.per-job-private-streaming-limit-idempotency-and-fail-closed-recovery", Fixture: "contracts/fixtures/events/valid/artifact_created.json", Test: "bridge/internal/artifacts/store_test.go"},
+	{ID: "stage5-artifact-api-event", Category: "stage5_behavior", Key: "artifacts.authenticated-pagination-range-and-durable-live-created-event", Fixture: "contracts/events.schema.json", Test: "bridge/internal/api/artifacts_test.go"},
+}
+
 var threatRows = []row{
 	{ID: "threat-auth-bearer-required", Category: "threat", Key: "auth.bearer_required_on_api", Fixture: contractmatrix.APITupleFixturePath, Test: "bridge/internal/contracts/matrix_test.go"},
 	{ID: "threat-network-loopback-only", Category: "threat", Key: "network.loopback_only_bind", Fixture: "contracts/config.schema.json", Test: "bridge/internal/contracts/matrix_test.go"},
@@ -177,6 +197,8 @@ func main() {
 	rows = append(rows, stage2BehaviorRows...)
 	rows = append(rows, stage3BehaviorRows...)
 	rows = append(rows, stage4BehaviorRows...)
+	rows = append(rows, stage5APIRows(spec)...)
+	rows = append(rows, stage5BehaviorRows...)
 	rows = append(rows, stateRows()...)
 	rows = append(rows, configRows()...)
 	rows = append(rows, idempotencyRows(idempotencyFixture)...)
@@ -246,6 +268,25 @@ func stage2APIRows(spec *contractmatrix.Spec) []row {
 		rows = append(rows, row{
 			ID:       fmt.Sprintf("stage2-api-%s-%d-%s", slug(tuple.OperationID), tuple.Status, slug(tuple.Outcome)),
 			Category: "stage2_api",
+			Key:      fmt.Sprintf("%s|%d|%s", tuple.OperationID, tuple.Status, tuple.Outcome),
+			Fixture:  contractmatrix.APITupleFixturePath,
+			Test:     test,
+		})
+	}
+	return rows
+}
+
+func stage5APIRows(spec *contractmatrix.Spec) []row {
+	fixture := contractmatrix.BuildAPITupleFixture(spec)
+	rows := make([]row, 0)
+	for _, tuple := range fixture.Rows {
+		test := stage5OperationTests[tuple.OperationID]
+		if test == "" {
+			continue
+		}
+		rows = append(rows, row{
+			ID:       fmt.Sprintf("stage5-api-%s-%d-%s", slug(tuple.OperationID), tuple.Status, slug(tuple.Outcome)),
+			Category: "stage5_api",
 			Key:      fmt.Sprintf("%s|%d|%s", tuple.OperationID, tuple.Status, tuple.Outcome),
 			Fixture:  contractmatrix.APITupleFixturePath,
 			Test:     test,

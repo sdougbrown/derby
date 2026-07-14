@@ -837,6 +837,13 @@ func seedCatalogState(t *testing.T, opts seedOptions) string {
 	if opts.fixtures {
 		copyFixture(t, root, "conversations.json", "contracts/fixtures/stores/v1/conversations.valid.json")
 		copyFixture(t, root, "work.json", "contracts/fixtures/stores/v1/work.valid.json")
+		// The frozen catalog fixture intentionally uses illustrative hashes and
+		// has no companion binary-content fixture. Server tests keep its jobs but
+		// remove those synthetic upload records rather than fabricating content
+		// identity that production startup must verify.
+		work := mustReadJSON[store.WorkCatalog](t, filepath.Join(root, "work.json"))
+		work.Uploads = work.Uploads[:0]
+		mustWriteJSON(t, filepath.Join(root, "work.json"), work)
 	}
 	if opts.mutate != nil {
 		backends := mustReadJSON[store.BackendCatalog](t, filepath.Join(root, "backends.json"))

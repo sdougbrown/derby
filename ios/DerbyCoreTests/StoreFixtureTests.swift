@@ -31,6 +31,9 @@ final class StoreFixtureTests: XCTestCase {
         let ownerlessClaim = try FixtureLoader.decode("stores/v1/work.refuse-ownerless-claim.json", as: WorkCatalog.self)
         XCTAssertThrowsError(try ownerlessClaim.validate())
 
+        let oversizedUpload = try FixtureLoader.decode("stores/v1/work.refuse-oversized-upload.json", as: WorkCatalog.self)
+        XCTAssertThrowsError(try oversizedUpload.validate())
+
         let relativeRoot = try FixtureLoader.decode("stores/v1/projects.refuse-relative-root.json", as: ProjectCatalog.self)
         XCTAssertThrowsError(try relativeRoot.validate())
 

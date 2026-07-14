@@ -126,6 +126,9 @@ struct UploadRecord: Decodable, Equatable, Validatable {
         try Validators.validateMediaType(field: "media_type", value: mediaType)
         try Validators.validateFilename(field: "filename", value: filename)
         try Validators.validateNonNegativeInt64(field: "byte_length", value: byteLength)
+        guard byteLength <= 26_214_400 else {
+            throw ValidationError.issue(field: "byte_length", code: "invalid_value", message: "must not exceed 26214400 bytes")
+        }
         try Validators.validateHex64(field: "sha256", value: sha256)
         if let claimedJobID {
             try Validators.validatePrefixedID(field: "claimed_job_id", value: claimedJobID, prefix: "job")

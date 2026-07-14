@@ -1,6 +1,6 @@
 # Derby
 
-Derby is a private AI engineering system with a Go bridge, frozen wire contracts, and a native SwiftUI client. The repository implements the Stage 2 bridge foundation, Stage 3 durable Avenor runtime, and Stage 4 reconnectable event transport: authenticated catalog APIs, atomic file stores, durable scheduled jobs, process ownership and cancellation/reconciliation, bounded sanitized journals, and replayable SSE. Uploads, project/Git operations, and the product iOS UI belong to later stages.
+Derby is a private AI engineering system with a Go bridge, frozen wire contracts, and a native SwiftUI client. The repository implements the Stage 2 bridge foundation, Stage 3 durable Avenor runtime, Stage 4 reconnectable event transport, and the implementable Stage 5 content boundary: authenticated reserve/PUT uploads, authenticated ranged media reads, a bounded per-job artifact store, atomic attachment claim/retry/consume state, and `artifact.created` event publication. Installed Avenor attachment/artifact relay remains explicitly blocked pending a versioned upstream contract. Project/Git operations and the product iOS UI belong to later stages.
 
 ## Repository layout
 
@@ -8,7 +8,7 @@ Derby is a private AI engineering system with a Go bridge, frozen wire contracts
 - `contracts/`: frozen OpenAPI, JSON Schemas, and shared Go/Swift fixtures.
 - `ios/`: checked-in native Xcode app, core, and test targets.
 - `docs/decisions/`: deployment and Avenor runtime boundaries.
-- `docs/operations/`: operator guidance for implemented bridge features.
+- `docs/operations/`: operator guidance — [Stage 4 SSE transport](docs/operations/stage4-sse.md), [Stage 5 uploads/artifacts/attachments](docs/operations/stage5-content.md).
 - `docs/test-matrix.md`: generated contract and implementation traceability.
 
 ## Bridge commands
@@ -96,7 +96,7 @@ The adapter rejects the following configurations until they are verified against
 - **Explicit reasoning levels** — the installed Avenor does not expose a verified reasoning-level control.
 - **Agent profiles** — Avenor agent-profile mapping is unavailable.
 - **Non-default model overrides** — model overrides on the installed Avenor are not verified.
-- **Runtime attachments** — attachment relay is not enabled.
+- **Runtime attachments** — Derby uploads and artifact store are operational, but the installed Avenor binary does not expose an attachment or artifact parameter in its spawn protocol. The adapter rejects any launch with attachment paths. See `docs/evidence/avenor/2026-07-12-stage5-attachment-boundary.txt`.
 
 These rejections use typed `LaunchError` codes such as `backend_unavailable`, `capability_stale`, `profile_unavailable`, and `model_unsupported`, so callers can distinguish verification gaps from other failures. Derby performs this check before accepting a runtime-enabled job and never silently substitutes another backend or setting.
 

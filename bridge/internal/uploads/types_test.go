@@ -56,6 +56,21 @@ func TestUploadFixtureTransitions(t *testing.T) {
 	}
 }
 
+func TestUploadRecordRejectsContentAboveFrozenWireLimit(t *testing.T) {
+	record := Record{
+		UploadID:   "upl_abcdef1234567890",
+		State:      StateReserved,
+		CreatedAt:  "2026-07-12T12:00:00Z",
+		ExpiresAt:  "2026-07-13T12:00:00Z",
+		MediaType:  "application/octet-stream",
+		Filename:   "large.bin",
+		ByteLength: MaxContractBytes + 1,
+	}
+	if err := record.Validate(); err == nil {
+		t.Fatal("expected oversized upload record refusal")
+	}
+}
+
 func assertUpload(t *testing.T, outcome Outcome, err error, expected expected) {
 	t.Helper()
 	if expected.Kind == "error" {

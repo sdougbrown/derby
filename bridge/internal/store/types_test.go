@@ -87,6 +87,9 @@ func TestStoreFixturesRefuseUnsupportedSchemasAndEnums(t *testing.T) {
 	if got := testutil.LoadJSON[WorkCatalog](t, "contracts/fixtures/stores/v1/work.refuse-ownerless-claim.json"); errorCode(got.Validate()) != "invalid_value" {
 		t.Fatalf("expected ownerless claim error, got %v", got.Validate())
 	}
+	if got := testutil.LoadJSON[WorkCatalog](t, "contracts/fixtures/stores/v1/work.refuse-oversized-upload.json"); errorCode(got.Validate()) != "invalid_value" {
+		t.Fatalf("expected oversized upload error, got %v", got.Validate())
+	}
 	if got := testutil.LoadJSON[ProjectCatalog](t, "contracts/fixtures/stores/v1/projects.refuse-relative-root.json"); errorCode(got.Validate()) != "invalid_value" {
 		t.Fatalf("expected invalid_value error, got %v", got.Validate())
 	}

@@ -20,6 +20,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/sdougbrown/derby/bridge/internal/artifacts"
 	"github.com/sdougbrown/derby/bridge/internal/config"
 	"github.com/sdougbrown/derby/bridge/internal/conversations"
 	"github.com/sdougbrown/derby/bridge/internal/domain"
@@ -50,15 +51,20 @@ type CatalogOptions struct {
 }
 
 type CatalogService struct {
-	config        config.Config
-	version       string
-	now           func() time.Time
-	paths         statePaths
-	sseKeepalive  time.Duration
-	sseWriteLimit time.Duration
-	eventHub      *events.Hub
-	mu            sync.RWMutex
-	supervisor    *jobSupervisor
+	config            config.Config
+	version           string
+	now               func() time.Time
+	paths             statePaths
+	sseKeepalive      time.Duration
+	sseWriteLimit     time.Duration
+	eventHub          *events.Hub
+	artifactStore     *artifacts.Store
+	artifactMu        sync.Mutex
+	mu                sync.RWMutex
+	uploadSweepCancel context.CancelFunc
+	uploadSweepDone   <-chan struct{}
+	uploadSweepErr    error
+	supervisor        *jobSupervisor
 }
 
 type statePaths struct {
@@ -423,11 +429,20 @@ func (s *CatalogService) BindRoutes(_ *http.ServeMux, authenticated *http.ServeM
 	authenticated.HandleFunc("GET /api/v1/jobs/{jobId}/events", s.handleStreamJobEvents)
 	authenticated.HandleFunc("POST /api/v1/jobs/{jobId}/cancel", s.handleCancelJob)
 	authenticated.HandleFunc("POST /api/v1/jobs/{jobId}/retry", s.handleRetryJob)
+	authenticated.HandleFunc("GET /api/v1/jobs/{jobId}/artifacts", s.handleListJobArtifacts)
+	authenticated.HandleFunc("GET /api/v1/artifacts/{artifactId}", s.handleGetArtifact)
+	authenticated.HandleFunc("POST /api/v1/uploads", s.handleReserveUpload)
+	authenticated.HandleFunc("GET /api/v1/uploads/{uploadId}", s.handleGetUpload)
+	authenticated.HandleFunc("PUT /api/v1/uploads/{uploadId}", s.handlePutUploadContent)
+	authenticated.HandleFunc("GET /api/v1/media/{mediaId}", s.handleGetMedia)
 }
 
 func (s *CatalogService) Health(context.Context) (HealthStatus, *APIError) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if s.uploadSweepErr != nil {
+		return HealthStatus{Degraded: true, StoreReady: false}, serviceUnavailableError(s.uploadSweepErr)
+	}
 	if _, err := s.loadSnapshot(); err != nil {
 		return HealthStatus{StoreReady: false}, serviceUnavailableError(err)
 	}
@@ -746,7 +761,7 @@ func (s *CatalogService) handleCreateConversationJob(w http.ResponseWriter, r *h
 		WriteError(w, r, apiErr)
 		return
 	}
-	if apiErr := validateCreateJobRequest(req, s.config.Limits.Jobs.MaxAttachmentsPerJob); apiErr != nil {
+	if apiErr := validateCreateJobRequest(req, min(s.config.Limits.Jobs.MaxAttachmentsPerJob, 10)); apiErr != nil {
 		WriteError(w, r, apiErr)
 		return
 	}
