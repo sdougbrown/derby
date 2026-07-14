@@ -26,14 +26,15 @@ enum FixtureLoader {
             XCTFail("Missing fixtures resource bundle", file: file, line: line)
             throw NSError(domain: "FixtureLoader", code: 1)
         }
-        let directoryURL = rootURL.appendingPathComponent(relativeDirectory)
+        let directoryURL = rootURL.appendingPathComponent(relativeDirectory).resolvingSymlinksInPath()
         guard let enumerator = FileManager.default.enumerator(at: directoryURL, includingPropertiesForKeys: nil) else {
             XCTFail("Missing fixture directory \(relativeDirectory)", file: file, line: line)
             throw NSError(domain: "FixtureLoader", code: 2)
         }
         return enumerator.compactMap { item -> String? in
             guard let url = item as? URL, url.pathExtension == "json" else { return nil }
-            return relativeDirectory + "/" + url.path.replacingOccurrences(of: directoryURL.path + "/", with: "")
+            let resolved = url.resolvingSymlinksInPath()
+            return relativeDirectory + "/" + resolved.path.replacingOccurrences(of: directoryURL.path + "/", with: "")
         }.sorted()
     }
 }

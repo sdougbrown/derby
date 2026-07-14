@@ -223,6 +223,20 @@ var stage8BehaviorRows = []row{
 	{ID: "stage8-ledger-outcomes", Category: "stage8_behavior", Key: "mutations.outcomes-appended-once-to-project-ledger", Fixture: "contracts/fixtures/stores/v1/projects.valid.json", Test: "bridge/internal/api/stage8_test.go"},
 }
 
+var stage9BehaviorRows = []row{
+	{ID: "stage9-endpoint-keychain", Category: "stage9_behavior", Key: "ios.https-endpoint-and-device-only-keychain-enrollment", Fixture: "contracts/fixtures/api/valid/health.json", Test: "ios/DerbyCoreTests/TransportFixtureTests.swift", SwiftTest: "ios/DerbyCoreTests/TransportFixtureTests.swift"},
+	{ID: "stage9-auth-rotation", Category: "stage9_behavior", Key: "ios.bearer-auth-read-per-request-and-rotation", Fixture: "contracts/fixtures/api/valid/get-job.json", Test: "ios/DerbyCoreTests/TransportFixtureTests.swift", SwiftTest: "ios/DerbyCoreTests/TransportFixtureTests.swift"},
+	{ID: "stage9-error-redaction", Category: "stage9_behavior", Key: "ios.typed-errors-request-id-and-redacted-details", Fixture: "contracts/fixtures/api/shared/operation-status-error-matrix.json", Test: "ios/DerbyCoreTests/TransportFixtureTests.swift", SwiftTest: "ios/DerbyCoreTests/TransportFixtureTests.swift"},
+	{ID: "stage9-redirect-content-type", Category: "stage9_behavior", Key: "ios.redirect-refusal-and-content-type-validation", Fixture: "contracts/openapi.yaml", Test: "ios/DerbyCoreTests/TransportFixtureTests.swift", SwiftTest: "ios/DerbyCoreTests/TransportFixtureTests.swift"},
+	{ID: "stage9-event-contract", Category: "stage9_behavior", Key: "ios.frozen-event-fixtures-strictly-decoded", Fixture: "contracts/events.schema.json", Test: "ios/DerbyCoreTests/TransportFixtureTests.swift", SwiftTest: "ios/DerbyCoreTests/TransportFixtureTests.swift"},
+	{ID: "stage9-sse-parser", Category: "stage9_behavior", Key: "ios.sse-comments-multiline-eof-cursors-and-bounds", Fixture: "contracts/fixtures/events/valid/job_snapshot.json", Test: "ios/DerbyCoreTests/TransportFixtureTests.swift", SwiftTest: "ios/DerbyCoreTests/TransportFixtureTests.swift"},
+	{ID: "stage9-long-stream", Category: "stage9_behavior", Key: "ios.long-stream-retains-only-bounded-pending-state", Fixture: "contracts/fixtures/events/valid/job_snapshot.json", Test: "ios/DerbyCoreTests/TransportFixtureTests.swift", SwiftTest: "ios/DerbyCoreTests/TransportFixtureTests.swift"},
+	{ID: "stage9-authoritative-reconciliation", Category: "stage9_behavior", Key: "ios.snapshot-before-sse-and-duplicate-suppression", Fixture: "contracts/fixtures/events/valid/job_snapshot.json", Test: "ios/DerbyCoreTests/TransportFixtureTests.swift", SwiftTest: "ios/DerbyCoreTests/TransportFixtureTests.swift"},
+	{ID: "stage9-stale-stream", Category: "stage9_behavior", Key: "ios.stale-stream-resets-to-authoritative-polling", Fixture: "contracts/fixtures/events/valid/job_state.json", Test: "ios/DerbyCoreTests/TransportFixtureTests.swift", SwiftTest: "ios/DerbyCoreTests/TransportFixtureTests.swift"},
+	{ID: "stage9-reachability-foreground", Category: "stage9_behavior", Key: "ios.network-and-foreground-snapshot-reconciliation", Fixture: "contracts/fixtures/events/valid/job_snapshot.json", Test: "ios/DerbyCoreTests/TransportFixtureTests.swift", SwiftTest: "ios/DerbyCoreTests/TransportFixtureTests.swift"},
+	{ID: "stage9-backoff-cancellation", Category: "stage9_behavior", Key: "ios.bounded-backoff-and-cancellation", Fixture: "contracts/openapi.yaml", Test: "ios/DerbyCoreTests/TransportFixtureTests.swift", SwiftTest: "ios/DerbyCoreTests/TransportFixtureTests.swift"},
+}
+
 var threatRows = []row{
 	{ID: "threat-auth-bearer-required", Category: "threat", Key: "auth.bearer_required_on_api", Fixture: contractmatrix.APITupleFixturePath, Test: "bridge/internal/contracts/matrix_test.go"},
 	{ID: "threat-network-loopback-only", Category: "threat", Key: "network.loopback_only_bind", Fixture: "contracts/config.schema.json", Test: "bridge/internal/contracts/matrix_test.go"},
@@ -267,6 +281,7 @@ func main() {
 	rows = append(rows, stage7BehaviorRows...)
 	rows = append(rows, stage8APIRows(spec)...)
 	rows = append(rows, stage8BehaviorRows...)
+	rows = append(rows, stage9BehaviorRows...)
 	rows = append(rows, stateRows()...)
 	rows = append(rows, configRows()...)
 	rows = append(rows, idempotencyRows(idempotencyFixture)...)

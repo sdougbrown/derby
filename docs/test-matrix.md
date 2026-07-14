@@ -4988,6 +4988,94 @@ Each object below is one traceability row. `key` is the frozen operation/status/
     "test": "bridge/internal/api/stage8_test.go"
   },
   {
+    "id": "stage9-auth-rotation",
+    "category": "stage9_behavior",
+    "key": "ios.bearer-auth-read-per-request-and-rotation",
+    "fixture": "contracts/fixtures/api/valid/get-job.json",
+    "test": "ios/DerbyCoreTests/TransportFixtureTests.swift",
+    "swift_test": "ios/DerbyCoreTests/TransportFixtureTests.swift"
+  },
+  {
+    "id": "stage9-authoritative-reconciliation",
+    "category": "stage9_behavior",
+    "key": "ios.snapshot-before-sse-and-duplicate-suppression",
+    "fixture": "contracts/fixtures/events/valid/job_snapshot.json",
+    "test": "ios/DerbyCoreTests/TransportFixtureTests.swift",
+    "swift_test": "ios/DerbyCoreTests/TransportFixtureTests.swift"
+  },
+  {
+    "id": "stage9-backoff-cancellation",
+    "category": "stage9_behavior",
+    "key": "ios.bounded-backoff-and-cancellation",
+    "fixture": "contracts/openapi.yaml",
+    "test": "ios/DerbyCoreTests/TransportFixtureTests.swift",
+    "swift_test": "ios/DerbyCoreTests/TransportFixtureTests.swift"
+  },
+  {
+    "id": "stage9-endpoint-keychain",
+    "category": "stage9_behavior",
+    "key": "ios.https-endpoint-and-device-only-keychain-enrollment",
+    "fixture": "contracts/fixtures/api/valid/health.json",
+    "test": "ios/DerbyCoreTests/TransportFixtureTests.swift",
+    "swift_test": "ios/DerbyCoreTests/TransportFixtureTests.swift"
+  },
+  {
+    "id": "stage9-error-redaction",
+    "category": "stage9_behavior",
+    "key": "ios.typed-errors-request-id-and-redacted-details",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "ios/DerbyCoreTests/TransportFixtureTests.swift",
+    "swift_test": "ios/DerbyCoreTests/TransportFixtureTests.swift"
+  },
+  {
+    "id": "stage9-event-contract",
+    "category": "stage9_behavior",
+    "key": "ios.frozen-event-fixtures-strictly-decoded",
+    "fixture": "contracts/events.schema.json",
+    "test": "ios/DerbyCoreTests/TransportFixtureTests.swift",
+    "swift_test": "ios/DerbyCoreTests/TransportFixtureTests.swift"
+  },
+  {
+    "id": "stage9-long-stream",
+    "category": "stage9_behavior",
+    "key": "ios.long-stream-retains-only-bounded-pending-state",
+    "fixture": "contracts/fixtures/events/valid/job_snapshot.json",
+    "test": "ios/DerbyCoreTests/TransportFixtureTests.swift",
+    "swift_test": "ios/DerbyCoreTests/TransportFixtureTests.swift"
+  },
+  {
+    "id": "stage9-reachability-foreground",
+    "category": "stage9_behavior",
+    "key": "ios.network-and-foreground-snapshot-reconciliation",
+    "fixture": "contracts/fixtures/events/valid/job_snapshot.json",
+    "test": "ios/DerbyCoreTests/TransportFixtureTests.swift",
+    "swift_test": "ios/DerbyCoreTests/TransportFixtureTests.swift"
+  },
+  {
+    "id": "stage9-redirect-content-type",
+    "category": "stage9_behavior",
+    "key": "ios.redirect-refusal-and-content-type-validation",
+    "fixture": "contracts/openapi.yaml",
+    "test": "ios/DerbyCoreTests/TransportFixtureTests.swift",
+    "swift_test": "ios/DerbyCoreTests/TransportFixtureTests.swift"
+  },
+  {
+    "id": "stage9-sse-parser",
+    "category": "stage9_behavior",
+    "key": "ios.sse-comments-multiline-eof-cursors-and-bounds",
+    "fixture": "contracts/fixtures/events/valid/job_snapshot.json",
+    "test": "ios/DerbyCoreTests/TransportFixtureTests.swift",
+    "swift_test": "ios/DerbyCoreTests/TransportFixtureTests.swift"
+  },
+  {
+    "id": "stage9-stale-stream",
+    "category": "stage9_behavior",
+    "key": "ios.stale-stream-resets-to-authoritative-polling",
+    "fixture": "contracts/fixtures/events/valid/job_state.json",
+    "test": "ios/DerbyCoreTests/TransportFixtureTests.swift",
+    "swift_test": "ios/DerbyCoreTests/TransportFixtureTests.swift"
+  },
+  {
     "id": "state-approval-transition-rows-activation-epoch-change-invalidates-approved-approval",
     "category": "state",
     "key": "approval|transition_rows|activation_epoch_change_invalidates_approved_approval",
