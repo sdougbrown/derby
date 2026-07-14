@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"unicode/utf8"
 
+	"github.com/sdougbrown/derby/bridge/internal/approvals"
 	"github.com/sdougbrown/derby/bridge/internal/domain"
 	"github.com/sdougbrown/derby/bridge/internal/ledger"
 	"github.com/sdougbrown/derby/bridge/internal/platform"
@@ -229,6 +230,11 @@ func (s *CatalogService) RemoveRegisteredProject(projectID string) (projects.Pro
 	}
 	if err := ledger.ValidateAll(s.config.Roots.StateRoot, snapshot.Projects, snapshot.Tasks, snapshot.Automations); err != nil {
 		return projects.ProjectRecord{}, err
+	}
+	for _, approval := range snapshot.Approvals.Approvals {
+		if approval.ProjectID == projectID && (approval.State == approvals.StateRequested || approval.State == approvals.StateApproved) {
+			return projects.ProjectRecord{}, fmt.Errorf("project has active approval %s", approval.ApprovalID)
+		}
 	}
 	for _, job := range snapshot.Work.Jobs {
 		if job.ResolvedRunConfig.ProjectID != nil && *job.ResolvedRunConfig.ProjectID == projectID && !job.State.Terminal() {

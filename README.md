@@ -1,6 +1,6 @@
 # Derby
 
-Derby is a private AI engineering system with a Go bridge, frozen wire contracts, and a native SwiftUI client. The repository implements the Stage 2 bridge foundation, Stage 3 durable Avenor runtime, Stage 4 reconnectable event transport, the implementable Stage 5 content boundary, Stage 6 project memory, and Stage 7 confined source inspection plus sanitized read-only Git. Installed Avenor attachment/artifact relay remains explicitly blocked pending a versioned upstream contract. Optimistic source edits, Git mutations, approvals, and the product iOS UI belong to later stages.
+Derby is a private AI engineering system with a Go bridge, frozen wire contracts, and a native SwiftUI client. The repository implements the Stage 2 bridge foundation, Stage 3 durable Avenor runtime, Stage 4 reconnectable event transport, the implementable Stage 5 content boundary, Stage 6 project memory, Stage 7 confined source inspection plus sanitized read-only Git, and Stage 8 optimistic source edits and approval-gated Git mutations. Installed Avenor attachment/artifact relay remains explicitly blocked pending a versioned upstream contract. The product iOS UI belongs to later stages.
 
 ## Repository layout
 
@@ -8,7 +8,7 @@ Derby is a private AI engineering system with a Go bridge, frozen wire contracts
 - `contracts/`: frozen OpenAPI, JSON Schemas, and shared Go/Swift fixtures.
 - `ios/`: checked-in native Xcode app, core, and test targets.
 - `docs/decisions/`: deployment and Avenor runtime boundaries.
-- `docs/operations/`: operator guidance — [Stage 4 SSE transport](docs/operations/stage4-sse.md), [Stage 5 uploads/artifacts/attachments](docs/operations/stage5-content.md), [Stage 6 projects and ledger](docs/operations/stage6-projects.md), [Stage 7 source and Git reads](docs/operations/stage7-source-git.md).
+- `docs/operations/`: operator guidance — [Stage 4 SSE transport](docs/operations/stage4-sse.md), [Stage 5 uploads/artifacts/attachments](docs/operations/stage5-content.md), [Stage 6 projects and ledger](docs/operations/stage6-projects.md), [Stage 7 source and Git reads](docs/operations/stage7-source-git.md), [Stage 8 mutations and approvals](docs/operations/stage8-mutations-approvals.md).
 - `docs/test-matrix.md`: generated contract and implementation traceability.
 
 ## Bridge commands
@@ -151,7 +151,13 @@ go run ./bridge/cmd/derby-oracle \
 
 Authenticated project routes can list allowed source directories, read bounded UTF-8 text previews, perform bounded literal or RE2 searches, and inspect Git status, working/staged diffs, local branches, and local history. Source paths are opened through a descriptor-rooted `os.Root`; traversal, symlinks, special files, `.git`, credential files, and dependency/build directories are hidden or refused. Git uses only the fixed `/usr/bin/git` executable with argument arrays, bounded output/time, a per-project lock, and disabled pagers, hooks, fsmonitor, textconv, external diff, prompts, optional locks, and submodule recursion.
 
-These APIs are read-only. The frozen owner-direct optimistic edit and approval-gated Git mutation routes remain Stage 8 work. See `docs/operations/stage7-source-git.md` for exact routes, limits, and failure behavior.
+These inspection APIs remain read-only. See `docs/operations/stage7-source-git.md` for exact routes, limits, and failure behavior.
+
+## Optimistic mutations and approvals (Stage 8)
+
+Owner-direct `PATCH .../source/file` uses an original SHA-256, descriptor identity checks, mode-preserving atomic replacement, idempotency, and a Derby ledger audit. Sensitive source or Git requests use immutable approval records: request, approve or reject, then a separate nonce-gated execute call. Approve alone never mutates state. Expiry, owner-credential generation, activation epoch, HEAD, index, and content snapshots are revalidated before execution.
+
+Git stage and unstage build a temporary index with filters and helpers disabled, verify the original index again, and atomically publish it. Local commits are hook-free and unsigned with a bounded stored UTF-8 message. Remote operations, branch mutation, merge, rebase, and arbitrary Git flags remain unavailable. See `docs/operations/stage8-mutations-approvals.md`.
 
 ## Verification
 

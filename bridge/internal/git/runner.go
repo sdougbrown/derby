@@ -5,19 +5,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path"
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/sdougbrown/derby/bridge/internal/domain"
 	"github.com/sdougbrown/derby/bridge/internal/platform"
+	"github.com/sdougbrown/derby/bridge/internal/projectlock"
 )
 
 var (
@@ -65,8 +66,6 @@ type Runner struct {
 	forbiddenSegments map[string]bool
 	forbiddenPrefixes []string
 }
-
-var projectLocks sync.Map
 
 func NewRunner(stateRoot string, forbiddenSegments, forbiddenPrefixes []string) (*Runner, error) {
 	executable, err := fixedExecutable()
@@ -222,25 +221,23 @@ func (r *Runner) headSHA(ctx context.Context, root string) (string, error) {
 }
 
 func (r *Runner) withProject(root string, fn func() error) error {
-	lockValue, _ := projectLocks.LoadOrStore(root, &sync.Mutex{})
-	lock := lockValue.(*sync.Mutex)
-	lock.Lock()
-	defer lock.Unlock()
-	rootBefore, gitBefore, err := repositoryIdentity(root)
-	if err != nil {
-		return err
-	}
-	if err := fn(); err != nil {
-		return err
-	}
-	rootAfter, gitAfter, err := repositoryIdentity(root)
-	if err != nil || !os.SameFile(rootBefore, rootAfter) || !os.SameFile(gitBefore, gitAfter) {
-		return ErrRepositoryUnavailable
-	}
-	if gitBefore.Mode().IsRegular() && (gitBefore.Size() != gitAfter.Size() || !gitBefore.ModTime().Equal(gitAfter.ModTime())) {
-		return ErrRepositoryUnavailable
-	}
-	return nil
+	return projectlock.With(root, func() error {
+		rootBefore, gitBefore, err := repositoryIdentity(root)
+		if err != nil {
+			return err
+		}
+		if err := fn(); err != nil {
+			return err
+		}
+		rootAfter, gitAfter, err := repositoryIdentity(root)
+		if err != nil || !os.SameFile(rootBefore, rootAfter) || !os.SameFile(gitBefore, gitAfter) {
+			return ErrRepositoryUnavailable
+		}
+		if gitBefore.Mode().IsRegular() && (gitBefore.Size() != gitAfter.Size() || !gitBefore.ModTime().Equal(gitAfter.ModTime())) {
+			return ErrRepositoryUnavailable
+		}
+		return nil
+	})
 }
 
 type commandOutput struct {
@@ -249,12 +246,17 @@ type commandOutput struct {
 }
 
 func (r *Runner) run(parent context.Context, root string, timeout time.Duration, stdoutLimit int, allowTruncate bool, args ...string) (commandOutput, error) {
+	return r.runAdvanced(parent, root, timeout, stdoutLimit, allowTruncate, nil, nil, args...)
+}
+
+func (r *Runner) runAdvanced(parent context.Context, root string, timeout time.Duration, stdoutLimit int, allowTruncate bool, stdin io.Reader, extraEnv []string, args ...string) (commandOutput, error) {
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
-	common := []string{"--no-optional-locks", "--no-replace-objects", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "core.hooksPath=" + r.hooksPath, "-c", "core.pager=cat", "-c", "pager.status=false", "-c", "pager.diff=false", "-c", "pager.log=false", "-c", "pager.branch=false", "-c", "core.attributesFile=/dev/null", "-c", "core.excludesFile=/dev/null", "-c", "diff.external=", "-c", "interactive.diffFilter=", "-c", "core.quotePath=true", "-c", "submodule.recurse=false", "-c", "status.submoduleSummary=false", "-c", "diff.ignoreSubmodules=all", "-c", "color.ui=false", "-C", root}
+	common := []string{"--no-optional-locks", "--no-replace-objects", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "core.hooksPath=" + r.hooksPath, "-c", "core.pager=cat", "-c", "pager.status=false", "-c", "pager.diff=false", "-c", "pager.log=false", "-c", "pager.branch=false", "-c", "core.attributesFile=/dev/null", "-c", "core.excludesFile=/dev/null", "-c", "diff.external=", "-c", "interactive.diffFilter=", "-c", "core.quotePath=true", "-c", "submodule.recurse=false", "-c", "status.submoduleSummary=false", "-c", "diff.ignoreSubmodules=all", "-c", "color.ui=false", "-C", root}
 	command := exec.CommandContext(ctx, r.executable, append(common, args...)...)
 	command.Dir = root
-	command.Env = safeEnvironment()
+	command.Env = append(safeEnvironment(), extraEnv...)
+	command.Stdin = stdin
 	stdout := &boundedBuffer{max: stdoutLimit}
 	stderr := &boundedBuffer{max: maxGitStderr}
 	command.Stdout, command.Stderr = stdout, stderr

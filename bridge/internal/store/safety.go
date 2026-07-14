@@ -978,7 +978,7 @@ func managedRootFile(name string) bool {
 
 func managedRootSnapshotFile(name string) bool {
 	switch name {
-	case "version.json", "backends.json", "run-presets.json", "conversations.json", "work.json", "projects.json", "tasks.json", "automations.json", "approvals.json", "messages.json", "idempotency.json", "catalog-transaction.json":
+	case "version.json", "backends.json", "run-presets.json", "conversations.json", "work.json", "projects.json", "tasks.json", "automations.json", "approvals.json", "approval-payloads.json", "owner-credential.json", "messages.json", "idempotency.json", "catalog-transaction.json":
 		return true
 	default:
 		return false

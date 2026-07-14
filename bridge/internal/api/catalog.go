@@ -20,6 +20,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/sdougbrown/derby/bridge/internal/approvals"
 	"github.com/sdougbrown/derby/bridge/internal/artifacts"
 	"github.com/sdougbrown/derby/bridge/internal/config"
 	"github.com/sdougbrown/derby/bridge/internal/conversations"
@@ -69,31 +70,35 @@ type CatalogService struct {
 }
 
 type statePaths struct {
-	Version       string
-	Backends      string
-	RunPresets    string
-	Conversations string
-	Work          string
-	Messages      string
-	Idempotency   string
-	Projects      string
-	Tasks         string
-	Automations   string
-	Approvals     string
-	Transaction   string
+	Version          string
+	Backends         string
+	RunPresets       string
+	Conversations    string
+	Work             string
+	Messages         string
+	Idempotency      string
+	Projects         string
+	Tasks            string
+	Automations      string
+	Approvals        string
+	ApprovalPayloads string
+	OwnerCredential  string
+	Transaction      string
 }
 
 type stateSnapshot struct {
-	Version       store.VersionStore
-	Backends      store.BackendCatalog
-	RunPresets    store.RunPresetCatalog
-	Conversations store.ConversationCatalog
-	Work          store.WorkCatalog
-	Messages      messageCatalog
-	Idempotency   idempotencyCatalog
-	Projects      store.ProjectCatalog
-	Tasks         store.TaskCatalog
-	Automations   store.AutomationCatalog
+	Version          store.VersionStore
+	Backends         store.BackendCatalog
+	RunPresets       store.RunPresetCatalog
+	Conversations    store.ConversationCatalog
+	Work             store.WorkCatalog
+	Messages         messageCatalog
+	Idempotency      idempotencyCatalog
+	Projects         store.ProjectCatalog
+	Tasks            store.TaskCatalog
+	Automations      store.AutomationCatalog
+	Approvals        store.ApprovalCatalog
+	ApprovalPayloads approvalPayloadCatalog
 }
 
 type messageCatalog struct {
@@ -396,18 +401,20 @@ func NewCatalogService(opts CatalogOptions) (*CatalogService, error) {
 		sseWriteLimit: max(time.Duration(opts.Config.Limits.HTTP.WriteTimeoutSeconds)*time.Second, 2*keepalive),
 		eventHub:      events.NewHub(hubMax, opts.EventSubscriberQueue),
 		paths: statePaths{
-			Version:       filepath.Join(root, "version.json"),
-			Backends:      filepath.Join(root, "backends.json"),
-			RunPresets:    filepath.Join(root, "run-presets.json"),
-			Conversations: filepath.Join(root, "conversations.json"),
-			Work:          filepath.Join(root, "work.json"),
-			Messages:      filepath.Join(root, "messages.json"),
-			Idempotency:   filepath.Join(root, "idempotency.json"),
-			Projects:      filepath.Join(root, "projects.json"),
-			Tasks:         filepath.Join(root, "tasks.json"),
-			Automations:   filepath.Join(root, "automations.json"),
-			Approvals:     filepath.Join(root, "approvals.json"),
-			Transaction:   filepath.Join(root, "catalog-transaction.json"),
+			Version:          filepath.Join(root, "version.json"),
+			Backends:         filepath.Join(root, "backends.json"),
+			RunPresets:       filepath.Join(root, "run-presets.json"),
+			Conversations:    filepath.Join(root, "conversations.json"),
+			Work:             filepath.Join(root, "work.json"),
+			Messages:         filepath.Join(root, "messages.json"),
+			Idempotency:      filepath.Join(root, "idempotency.json"),
+			Projects:         filepath.Join(root, "projects.json"),
+			Tasks:            filepath.Join(root, "tasks.json"),
+			Automations:      filepath.Join(root, "automations.json"),
+			Approvals:        filepath.Join(root, "approvals.json"),
+			ApprovalPayloads: filepath.Join(root, "approval-payloads.json"),
+			OwnerCredential:  filepath.Join(root, "owner-credential.json"),
+			Transaction:      filepath.Join(root, "catalog-transaction.json"),
 		},
 	}, nil
 }
@@ -448,11 +455,18 @@ func (s *CatalogService) BindRoutes(_ *http.ServeMux, authenticated *http.ServeM
 	authenticated.HandleFunc("GET /api/v1/projects/{projectId}/automations", s.handleListProjectAutomations)
 	authenticated.HandleFunc("GET /api/v1/projects/{projectId}/source/entries", s.handleListSourceEntries)
 	authenticated.HandleFunc("GET /api/v1/projects/{projectId}/source/file", s.handleGetSourceFile)
+	authenticated.HandleFunc("PATCH /api/v1/projects/{projectId}/source/file", s.handlePatchSourceFile)
 	authenticated.HandleFunc("POST /api/v1/projects/{projectId}/source/search", s.handleSearchSource)
 	authenticated.HandleFunc("GET /api/v1/projects/{projectId}/git/status", s.handleGetGitStatus)
 	authenticated.HandleFunc("GET /api/v1/projects/{projectId}/git/diff", s.handleGetGitDiff)
 	authenticated.HandleFunc("GET /api/v1/projects/{projectId}/git/branches", s.handleListGitBranches)
 	authenticated.HandleFunc("GET /api/v1/projects/{projectId}/git/log", s.handleListGitLog)
+	authenticated.HandleFunc("GET /api/v1/approvals", s.handleListApprovals)
+	authenticated.HandleFunc("POST /api/v1/approvals/requests", s.handleCreateApproval)
+	authenticated.HandleFunc("GET /api/v1/approvals/{approvalId}", s.handleGetApproval)
+	authenticated.HandleFunc("POST /api/v1/approvals/{approvalId}/approve", s.handleApproveApproval)
+	authenticated.HandleFunc("POST /api/v1/approvals/{approvalId}/reject", s.handleRejectApproval)
+	authenticated.HandleFunc("POST /api/v1/approvals/{approvalId}/execute", s.handleExecuteApproval)
 }
 
 func (s *CatalogService) Health(context.Context) (HealthStatus, *APIError) {
@@ -1374,6 +1388,17 @@ func (s *CatalogService) loadSnapshot() (stateSnapshot, error) {
 	if err != nil {
 		return stateSnapshot{}, err
 	}
+	approvalsCatalog, err := s.loadApprovalCatalog(version)
+	if err != nil {
+		return stateSnapshot{}, err
+	}
+	approvalPayloads, err := s.loadApprovalPayloadCatalog(version)
+	if err != nil {
+		return stateSnapshot{}, err
+	}
+	if err := validateApprovalPayloadLinks(approvalsCatalog.Approvals, approvalPayloads.Payloads); err != nil {
+		return stateSnapshot{}, err
+	}
 	for _, catalog := range []struct {
 		name   string
 		header domain.StoreHeader
@@ -1387,12 +1412,14 @@ func (s *CatalogService) loadSnapshot() (stateSnapshot, error) {
 		{name: "projects", header: projectsCatalog.StoreHeader},
 		{name: "tasks", header: tasksCatalog.StoreHeader},
 		{name: "automations", header: automationsCatalog.StoreHeader},
+		{name: "approvals", header: approvalsCatalog.StoreHeader},
+		{name: "approval_payloads", header: approvalPayloads.StoreHeader},
 	} {
 		if catalog.header.DeploymentID != version.DeploymentID || catalog.header.ActivationEpoch != version.ActivationEpoch {
 			return stateSnapshot{}, fmt.Errorf("%s catalog deployment identity does not match version.json", catalog.name)
 		}
 	}
-	return stateSnapshot{Version: version, Backends: backends, RunPresets: runPresets, Conversations: conversationsCatalog, Work: workCatalog, Messages: messagesCatalog, Idempotency: idempotencyCatalog, Projects: projectsCatalog, Tasks: tasksCatalog, Automations: automationsCatalog}, nil
+	return stateSnapshot{Version: version, Backends: backends, RunPresets: runPresets, Conversations: conversationsCatalog, Work: workCatalog, Messages: messagesCatalog, Idempotency: idempotencyCatalog, Projects: projectsCatalog, Tasks: tasksCatalog, Automations: automationsCatalog, Approvals: approvalsCatalog, ApprovalPayloads: approvalPayloads}, nil
 }
 
 func (s *CatalogService) loadConversationCatalog(version store.VersionStore) (store.ConversationCatalog, error) {
@@ -1461,6 +1488,30 @@ func (s *CatalogService) loadAutomationCatalog(version store.VersionStore) (stor
 		return store.AutomationCatalog{}, err
 	}
 	return catalog, catalog.Validate()
+}
+
+func (s *CatalogService) loadApprovalCatalog(version store.VersionStore) (store.ApprovalCatalog, error) {
+	catalog, err := loadOptionalJSON(s.paths.Approvals, store.ApprovalCatalog{StoreHeader: domain.StoreHeader{SchemaVersion: store.ApprovalsSchema, DeploymentID: version.DeploymentID, ActivationEpoch: version.ActivationEpoch, UpdatedAt: version.ActivatedAt}, OwnerCredentialGeneration: 1, Approvals: []approvals.Record{}})
+	if err != nil {
+		return store.ApprovalCatalog{}, err
+	}
+	return catalog, catalog.Validate()
+}
+func (s *CatalogService) loadApprovalPayloadCatalog(version store.VersionStore) (approvalPayloadCatalog, error) {
+	if err := validateApprovalPayloadFileSize(s.paths.ApprovalPayloads); err != nil {
+		return approvalPayloadCatalog{}, err
+	}
+	catalog, err := loadOptionalJSON(s.paths.ApprovalPayloads, approvalPayloadCatalog{StoreHeader: domain.StoreHeader{SchemaVersion: approvalPayloadSchema, DeploymentID: version.DeploymentID, ActivationEpoch: version.ActivationEpoch, UpdatedAt: version.ActivatedAt}, Payloads: []approvalPayload{}})
+	if err != nil {
+		return approvalPayloadCatalog{}, err
+	}
+	if err := catalog.Validate(); err != nil {
+		return approvalPayloadCatalog{}, err
+	}
+	if err := validateApprovalPayloadCatalogSize(catalog); err != nil {
+		return approvalPayloadCatalog{}, err
+	}
+	return catalog, nil
 }
 
 func loadOptionalJSON[T any](path string, zero T) (T, error) {

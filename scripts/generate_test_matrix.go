@@ -204,6 +204,25 @@ var stage7BehaviorRows = []row{
 	{ID: "stage7-git-read-api", Category: "stage7_behavior", Key: "git.authenticated-status-diff-branches-log-frozen-shapes", Fixture: "contracts/openapi.yaml", Test: "bridge/internal/api/source_git_test.go"},
 }
 
+var stage8OperationTests = map[string]string{
+	"patchProjectSourceFile": "bridge/internal/api/stage8_test.go",
+	"listApprovals":          "bridge/internal/api/stage8_test.go",
+	"createApprovalRequest":  "bridge/internal/api/stage8_test.go",
+	"getApproval":            "bridge/internal/api/stage8_test.go",
+	"approveApproval":        "bridge/internal/api/stage8_test.go",
+	"rejectApproval":         "bridge/internal/api/stage8_test.go",
+	"executeApproval":        "bridge/internal/api/stage8_test.go",
+}
+
+var stage8BehaviorRows = []row{
+	{ID: "stage8-owner-edit-optimistic-atomic-audit", Category: "stage8_behavior", Key: "source.owner-direct-original-sha-atomic-mode-preserving-audited-edit", Fixture: "contracts/fixtures/api/valid/source-edit.json", Test: "bridge/internal/api/stage8_test.go"},
+	{ID: "stage8-approval-separate-execute", Category: "stage8_behavior", Key: "approvals.request-approve-explicit-execute-separation", Fixture: "contracts/fixtures/state-machines/v1/approval.json", Test: "bridge/internal/api/stage8_test.go"},
+	{ID: "stage8-approval-terminal-stale-expiry", Category: "stage8_behavior", Key: "approvals.reject-expire-credential-rotate-stale-and-consumed-no-write", Fixture: "contracts/fixtures/stores/v1/approvals.valid.json", Test: "bridge/internal/api/stage8_test.go"},
+	{ID: "stage8-git-safe-index-mutations", Category: "stage8_behavior", Key: "git.stage-unstage-atomic-index-no-clean-filter-or-partial-publish", Fixture: "contracts/openapi.yaml", Test: "bridge/internal/git/mutations_test.go"},
+	{ID: "stage8-git-approved-commit", Category: "stage8_behavior", Key: "git.approved-unsigned-local-commit-fixed-message-and-stale-head", Fixture: "contracts/openapi.yaml", Test: "bridge/internal/api/stage8_test.go"},
+	{ID: "stage8-ledger-outcomes", Category: "stage8_behavior", Key: "mutations.outcomes-appended-once-to-project-ledger", Fixture: "contracts/fixtures/stores/v1/projects.valid.json", Test: "bridge/internal/api/stage8_test.go"},
+}
+
 var threatRows = []row{
 	{ID: "threat-auth-bearer-required", Category: "threat", Key: "auth.bearer_required_on_api", Fixture: contractmatrix.APITupleFixturePath, Test: "bridge/internal/contracts/matrix_test.go"},
 	{ID: "threat-network-loopback-only", Category: "threat", Key: "network.loopback_only_bind", Fixture: "contracts/config.schema.json", Test: "bridge/internal/contracts/matrix_test.go"},
@@ -212,7 +231,7 @@ var threatRows = []row{
 	{ID: "threat-filesystem-no-symlink-escape", Category: "threat", Key: "filesystem.no_symlink_escape", Fixture: "contracts/config.schema.json", Test: "bridge/internal/source/browser_test.go"},
 	{ID: "threat-filesystem-blocked-sensitive-paths", Category: "threat", Key: "filesystem.block_dotgit_credentials_and_build_dirs", Fixture: "contracts/config.schema.json", Test: "bridge/internal/api/source_git_test.go"},
 	{ID: "threat-git-sanitized-runner", Category: "threat", Key: "git.no_shell_alias_hooks_or_helpers", Fixture: contractmatrix.APITupleFixturePath, Test: "bridge/internal/git/runner_test.go"},
-	{ID: "threat-approval-separate-execute", Category: "threat", Key: "approval.separate_approve_and_execute", Fixture: "contracts/fixtures/state-machines/v1/approval.json", Test: "bridge/internal/approvals/types_test.go"},
+	{ID: "threat-approval-separate-execute", Category: "threat", Key: "approval.separate_approve_and_execute", Fixture: "contracts/fixtures/state-machines/v1/approval.json", Test: "bridge/internal/api/stage8_test.go"},
 	{ID: "threat-uploads-exact-private-bounded", Category: "threat", Key: "uploads.exact_length_private_and_single_claim", Fixture: contractmatrix.APITupleFixturePath, Test: "bridge/internal/contracts/matrix_test.go"},
 	{ID: "threat-reasoning-hidden-forbidden", Category: "threat", Key: "reasoning.hidden_chain_of_thought_forbidden", Fixture: "contracts/events.schema.json", Test: "bridge/internal/contracts/contracts_test.go"},
 	{ID: "threat-ui-inert-only", Category: "threat", Key: "generated_ui.inert_action_requests_only", Fixture: "contracts/ui-blocks.schema.json", Test: "bridge/internal/contracts/contracts_test.go"},
@@ -246,6 +265,8 @@ func main() {
 	rows = append(rows, stage6BehaviorRows...)
 	rows = append(rows, stage7APIRows(spec)...)
 	rows = append(rows, stage7BehaviorRows...)
+	rows = append(rows, stage8APIRows(spec)...)
+	rows = append(rows, stage8BehaviorRows...)
 	rows = append(rows, stateRows()...)
 	rows = append(rows, configRows()...)
 	rows = append(rows, idempotencyRows(idempotencyFixture)...)
@@ -364,6 +385,19 @@ func stage7APIRows(spec *contractmatrix.Spec) []row {
 			continue
 		}
 		rows = append(rows, row{ID: fmt.Sprintf("stage7-api-%s-%d-%s", slug(tuple.OperationID), tuple.Status, slug(tuple.Outcome)), Category: "stage7_api", Key: fmt.Sprintf("%s|%d|%s", tuple.OperationID, tuple.Status, tuple.Outcome), Fixture: contractmatrix.APITupleFixturePath, Test: test})
+	}
+	return rows
+}
+
+func stage8APIRows(spec *contractmatrix.Spec) []row {
+	fixture := contractmatrix.BuildAPITupleFixture(spec)
+	rows := make([]row, 0)
+	for _, tuple := range fixture.Rows {
+		test := stage8OperationTests[tuple.OperationID]
+		if test == "" {
+			continue
+		}
+		rows = append(rows, row{ID: fmt.Sprintf("stage8-api-%s-%d-%s", slug(tuple.OperationID), tuple.Status, slug(tuple.Outcome)), Category: "stage8_api", Key: fmt.Sprintf("%s|%d|%s", tuple.OperationID, tuple.Status, tuple.Outcome), Fixture: contractmatrix.APITupleFixturePath, Test: test})
 	}
 	return rows
 }

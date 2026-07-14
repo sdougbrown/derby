@@ -56,6 +56,9 @@ func openLocalCatalog(cfg config.Config, version string, validateProjects ...boo
 	if err := service.RecoverPendingCatalogTransaction(); err != nil {
 		return nil, err
 	}
+	if err := service.ReconcileApprovals(); err != nil {
+		return nil, err
+	}
 	if _, err := ledger.RecoverAudit(stateRoot); err != nil {
 		return nil, err
 	}

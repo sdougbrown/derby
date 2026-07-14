@@ -4540,6 +4540,454 @@ Each object below is one traceability row. `key` is the frozen operation/status/
     "test": "bridge/internal/api/source_git_test.go"
   },
   {
+    "id": "stage8-api-approveapproval-200-success",
+    "category": "stage8_api",
+    "key": "approveApproval|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-approveapproval-401-unauthenticated",
+    "category": "stage8_api",
+    "key": "approveApproval|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-approveapproval-404-not-found",
+    "category": "stage8_api",
+    "key": "approveApproval|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-approveapproval-409-idempotency-key-conflict",
+    "category": "stage8_api",
+    "key": "approveApproval|409|idempotency_key_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-approveapproval-409-state-conflict",
+    "category": "stage8_api",
+    "key": "approveApproval|409|state_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-approveapproval-410-approval-expired",
+    "category": "stage8_api",
+    "key": "approveApproval|410|approval_expired",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-approveapproval-422-approval-consumed",
+    "category": "stage8_api",
+    "key": "approveApproval|422|approval_consumed",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-approveapproval-422-approval-stale",
+    "category": "stage8_api",
+    "key": "approveApproval|422|approval_stale",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-createapprovalrequest-201-success",
+    "category": "stage8_api",
+    "key": "createApprovalRequest|201|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-createapprovalrequest-400-invalid-idempotency-key",
+    "category": "stage8_api",
+    "key": "createApprovalRequest|400|invalid_idempotency_key",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-createapprovalrequest-400-invalid-request",
+    "category": "stage8_api",
+    "key": "createApprovalRequest|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-createapprovalrequest-401-unauthenticated",
+    "category": "stage8_api",
+    "key": "createApprovalRequest|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-createapprovalrequest-404-not-found",
+    "category": "stage8_api",
+    "key": "createApprovalRequest|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-createapprovalrequest-409-idempotency-key-conflict",
+    "category": "stage8_api",
+    "key": "createApprovalRequest|409|idempotency_key_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-createapprovalrequest-409-stale-content",
+    "category": "stage8_api",
+    "key": "createApprovalRequest|409|stale_content",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-createapprovalrequest-409-stale-head",
+    "category": "stage8_api",
+    "key": "createApprovalRequest|409|stale_head",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-createapprovalrequest-422-capability-unavailable",
+    "category": "stage8_api",
+    "key": "createApprovalRequest|422|capability_unavailable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-createapprovalrequest-422-content-too-large",
+    "category": "stage8_api",
+    "key": "createApprovalRequest|422|content_too_large",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-createapprovalrequest-422-path-not-allowed",
+    "category": "stage8_api",
+    "key": "createApprovalRequest|422|path_not_allowed",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-executeapproval-200-success",
+    "category": "stage8_api",
+    "key": "executeApproval|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-executeapproval-401-unauthenticated",
+    "category": "stage8_api",
+    "key": "executeApproval|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-executeapproval-404-not-found",
+    "category": "stage8_api",
+    "key": "executeApproval|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-executeapproval-409-idempotency-key-conflict",
+    "category": "stage8_api",
+    "key": "executeApproval|409|idempotency_key_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-executeapproval-409-stale-content",
+    "category": "stage8_api",
+    "key": "executeApproval|409|stale_content",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-executeapproval-409-stale-head",
+    "category": "stage8_api",
+    "key": "executeApproval|409|stale_head",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-executeapproval-409-state-conflict",
+    "category": "stage8_api",
+    "key": "executeApproval|409|state_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-executeapproval-410-approval-expired",
+    "category": "stage8_api",
+    "key": "executeApproval|410|approval_expired",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-executeapproval-422-approval-consumed",
+    "category": "stage8_api",
+    "key": "executeApproval|422|approval_consumed",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-executeapproval-422-approval-stale",
+    "category": "stage8_api",
+    "key": "executeApproval|422|approval_stale",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-executeapproval-422-capability-unavailable",
+    "category": "stage8_api",
+    "key": "executeApproval|422|capability_unavailable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-executeapproval-422-content-too-large",
+    "category": "stage8_api",
+    "key": "executeApproval|422|content_too_large",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-executeapproval-422-path-not-allowed",
+    "category": "stage8_api",
+    "key": "executeApproval|422|path_not_allowed",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-executeapproval-503-service-unavailable",
+    "category": "stage8_api",
+    "key": "executeApproval|503|service_unavailable",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-getapproval-200-success",
+    "category": "stage8_api",
+    "key": "getApproval|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-getapproval-401-unauthenticated",
+    "category": "stage8_api",
+    "key": "getApproval|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-getapproval-404-not-found",
+    "category": "stage8_api",
+    "key": "getApproval|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-listapprovals-200-success",
+    "category": "stage8_api",
+    "key": "listApprovals|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-listapprovals-400-invalid-pagination",
+    "category": "stage8_api",
+    "key": "listApprovals|400|invalid_pagination",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-listapprovals-400-invalid-request",
+    "category": "stage8_api",
+    "key": "listApprovals|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-listapprovals-401-unauthenticated",
+    "category": "stage8_api",
+    "key": "listApprovals|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-patchprojectsourcefile-200-success",
+    "category": "stage8_api",
+    "key": "patchProjectSourceFile|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-patchprojectsourcefile-400-invalid-idempotency-key",
+    "category": "stage8_api",
+    "key": "patchProjectSourceFile|400|invalid_idempotency_key",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-patchprojectsourcefile-400-invalid-request",
+    "category": "stage8_api",
+    "key": "patchProjectSourceFile|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-patchprojectsourcefile-401-unauthenticated",
+    "category": "stage8_api",
+    "key": "patchProjectSourceFile|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-patchprojectsourcefile-404-not-found",
+    "category": "stage8_api",
+    "key": "patchProjectSourceFile|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-patchprojectsourcefile-409-idempotency-key-conflict",
+    "category": "stage8_api",
+    "key": "patchProjectSourceFile|409|idempotency_key_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-patchprojectsourcefile-409-stale-content",
+    "category": "stage8_api",
+    "key": "patchProjectSourceFile|409|stale_content",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-patchprojectsourcefile-413-request-too-large",
+    "category": "stage8_api",
+    "key": "patchProjectSourceFile|413|request_too_large",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-patchprojectsourcefile-422-content-too-large",
+    "category": "stage8_api",
+    "key": "patchProjectSourceFile|422|content_too_large",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-patchprojectsourcefile-422-path-not-allowed",
+    "category": "stage8_api",
+    "key": "patchProjectSourceFile|422|path_not_allowed",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-rejectapproval-200-success",
+    "category": "stage8_api",
+    "key": "rejectApproval|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-rejectapproval-401-unauthenticated",
+    "category": "stage8_api",
+    "key": "rejectApproval|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-rejectapproval-404-not-found",
+    "category": "stage8_api",
+    "key": "rejectApproval|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-rejectapproval-409-idempotency-key-conflict",
+    "category": "stage8_api",
+    "key": "rejectApproval|409|idempotency_key_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-rejectapproval-409-state-conflict",
+    "category": "stage8_api",
+    "key": "rejectApproval|409|state_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-rejectapproval-410-approval-expired",
+    "category": "stage8_api",
+    "key": "rejectApproval|410|approval_expired",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-rejectapproval-422-approval-consumed",
+    "category": "stage8_api",
+    "key": "rejectApproval|422|approval_consumed",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-api-rejectapproval-422-approval-stale",
+    "category": "stage8_api",
+    "key": "rejectApproval|422|approval_stale",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-approval-separate-execute",
+    "category": "stage8_behavior",
+    "key": "approvals.request-approve-explicit-execute-separation",
+    "fixture": "contracts/fixtures/state-machines/v1/approval.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-approval-terminal-stale-expiry",
+    "category": "stage8_behavior",
+    "key": "approvals.reject-expire-credential-rotate-stale-and-consumed-no-write",
+    "fixture": "contracts/fixtures/stores/v1/approvals.valid.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-git-approved-commit",
+    "category": "stage8_behavior",
+    "key": "git.approved-unsigned-local-commit-fixed-message-and-stale-head",
+    "fixture": "contracts/openapi.yaml",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-git-safe-index-mutations",
+    "category": "stage8_behavior",
+    "key": "git.stage-unstage-atomic-index-no-clean-filter-or-partial-publish",
+    "fixture": "contracts/openapi.yaml",
+    "test": "bridge/internal/git/mutations_test.go"
+  },
+  {
+    "id": "stage8-ledger-outcomes",
+    "category": "stage8_behavior",
+    "key": "mutations.outcomes-appended-once-to-project-ledger",
+    "fixture": "contracts/fixtures/stores/v1/projects.valid.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage8-owner-edit-optimistic-atomic-audit",
+    "category": "stage8_behavior",
+    "key": "source.owner-direct-original-sha-atomic-mode-preserving-audited-edit",
+    "fixture": "contracts/fixtures/api/valid/source-edit.json",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
     "id": "state-approval-transition-rows-activation-epoch-change-invalidates-approved-approval",
     "category": "state",
     "key": "approval|transition_rows|activation_epoch_change_invalidates_approved_approval",
@@ -5248,7 +5696,7 @@ Each object below is one traceability row. `key` is the frozen operation/status/
     "category": "threat",
     "key": "approval.separate_approve_and_execute",
     "fixture": "contracts/fixtures/state-machines/v1/approval.json",
-    "test": "bridge/internal/approvals/types_test.go"
+    "test": "bridge/internal/api/stage8_test.go"
   },
   {
     "id": "threat-auth-bearer-required",

@@ -89,6 +89,16 @@ func NewCatalogServer(opts CatalogServerOptions) (*Server, *CatalogService, erro
 		_ = lock.Close()
 		return nil, nil, fmt.Errorf("validate project ledger: %w", err)
 	}
+	if opts.Token != "" {
+		if err := service.ReconcileOwnerCredential(opts.Token); err != nil {
+			_ = lock.Close()
+			return nil, nil, fmt.Errorf("reconcile owner credential: %w", err)
+		}
+	}
+	if err := service.ReconcileApprovals(); err != nil {
+		_ = lock.Close()
+		return nil, nil, fmt.Errorf("reconcile approvals: %w", err)
+	}
 	if err := service.ReconcileInterruptedUploads(); err != nil {
 		_ = lock.Close()
 		return nil, nil, fmt.Errorf("reconcile uploads: %w", err)

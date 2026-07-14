@@ -74,6 +74,33 @@ func TestBrowserListsAndReadsOnlyAllowedUTF8RegularFiles(t *testing.T) {
 	}
 }
 
+func TestBrowserReplaceTextIsOptimisticAtomicAndPreservesMode(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "edit.txt")
+	if err := os.WriteFile(path, []byte("before\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	browser := openTestBrowser(t, root, 1<<20)
+	before, err := browser.ReadText("edit.txt", MaxWireTextBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := browser.ReplaceText("edit.txt", before.SHA256, "after\n", MaxWireTextBytes)
+	if err != nil || updated.Text != "after\n" {
+		t.Fatalf("updated=%+v err=%v", updated, err)
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != 0o640 {
+		t.Fatalf("mode=%v err=%v", info.Mode(), err)
+	}
+	if _, err := browser.ReplaceText("edit.txt", before.SHA256, "stale", MaxWireTextBytes); !errors.Is(err, ErrStale) {
+		t.Fatalf("stale err=%v", err)
+	}
+	if data, _ := os.ReadFile(path); string(data) != "after\n" {
+		t.Fatalf("data=%q", data)
+	}
+}
+
 func TestBrowserRejectsOversizedAndNonUTF8Content(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "large.txt"), []byte(strings.Repeat("x", 33)), 0o600); err != nil {

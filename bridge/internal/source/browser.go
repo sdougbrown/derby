@@ -4,6 +4,7 @@ package source
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -24,6 +25,7 @@ var (
 	ErrContentTooLarge = errors.New("source content too large")
 	ErrNotText         = errors.New("source content is not UTF-8 text")
 	ErrChanged         = errors.New("source changed during read")
+	ErrStale           = errors.New("source content is stale")
 	ErrLimit           = errors.New("source inspection limit reached")
 )
 
@@ -47,6 +49,7 @@ type TextFile struct {
 	SHA256    string
 	Text      string
 	LineCount int
+	identity  os.FileInfo
 }
 
 type Match struct {
@@ -112,7 +115,7 @@ func (b *Browser) ValidatePath(value string, allowEmpty bool) (string, error) {
 	}
 	segments := strings.Split(value, "/")
 	for _, segment := range segments {
-		if segment == "" || segment == "." || segment == ".." || b.forbiddenSegments[segment] {
+		if segment == "" || segment == "." || segment == ".." || strings.HasPrefix(segment, ".derby-edit-") || b.forbiddenSegments[segment] {
 			return "", ErrPathNotAllowed
 		}
 		for _, prefix := range b.forbiddenPrefixes {
@@ -184,6 +187,15 @@ func (b *Browser) List(relative string) ([]Entry, error) {
 	return result, nil
 }
 
+// OpenRegular opens an allowed regular file by descriptor without following symlinks.
+func (b *Browser) OpenRegular(relative string) (*os.File, os.FileInfo, error) {
+	relative, err := b.ValidatePath(relative, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	return b.openNoSymlink(relative, false)
+}
+
 func (b *Browser) ReadText(relative string, wireLimit int64) (TextFile, error) {
 	relative, err := b.ValidatePath(relative, false)
 	if err != nil {
@@ -229,7 +241,105 @@ func (b *Browser) ReadText(relative string, wireLimit int64) (TextFile, error) {
 			lineCount++
 		}
 	}
-	return TextFile{Path: relative, SizeBytes: int64(len(data)), SHA256: hex.EncodeToString(sum[:]), Text: string(data), LineCount: lineCount}, nil
+	return TextFile{Path: relative, SizeBytes: int64(len(data)), SHA256: hex.EncodeToString(sum[:]), Text: string(data), LineCount: lineCount, identity: after}, nil
+}
+
+func (b *Browser) ReplaceText(relative, expectedSHA, newText string, wireLimit int64) (TextFile, error) {
+	if !utf8.ValidString(newText) || strings.IndexByte(newText, 0) >= 0 {
+		return TextFile{}, ErrNotText
+	}
+	limit := b.maxTextBytes
+	if wireLimit > 0 && wireLimit < limit {
+		limit = wireLimit
+	}
+	if int64(len(newText)) > limit {
+		return TextFile{}, ErrContentTooLarge
+	}
+	current, err := b.ReadText(relative, wireLimit)
+	if err != nil {
+		return TextFile{}, err
+	}
+	if current.SHA256 != expectedSHA {
+		return TextFile{}, ErrStale
+	}
+	parent, base := path.Split(relative)
+	parent = strings.TrimSuffix(parent, "/")
+	sum := sha256.Sum256([]byte(newText))
+	var nonce [12]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return TextFile{}, err
+	}
+	temporary := path.Join(parent, ".derby-edit-"+base+"-"+hex.EncodeToString(nonce[:]))
+	file, err := b.root.OpenFile(temporary, os.O_CREATE|os.O_EXCL|os.O_WRONLY, current.identity.Mode().Perm())
+	if err != nil {
+		return TextFile{}, err
+	}
+	published := false
+	defer func() {
+		if !published {
+			_ = b.root.Remove(temporary)
+		}
+	}()
+	data := []byte(newText)
+	written, writeErr := file.Write(data)
+	if writeErr == nil && written != len(data) {
+		writeErr = io.ErrShortWrite
+	}
+	if writeErr == nil {
+		writeErr = file.Chmod(current.identity.Mode().Perm())
+	}
+	if writeErr == nil {
+		writeErr = file.Sync()
+	}
+	if closeErr := file.Close(); writeErr == nil {
+		writeErr = closeErr
+	}
+	if writeErr != nil {
+		return TextFile{}, writeErr
+	}
+	pathInfo, err := b.root.Lstat(relative)
+	if err != nil || pathInfo.Mode()&os.ModeSymlink != 0 || !os.SameFile(current.identity, pathInfo) {
+		return TextFile{}, ErrChanged
+	}
+	verify, err := b.ReadText(relative, wireLimit)
+	if err != nil {
+		return TextFile{}, err
+	}
+	if verify.SHA256 != expectedSHA {
+		return TextFile{}, ErrStale
+	}
+	if err := b.root.Rename(temporary, relative); err != nil {
+		return TextFile{}, err
+	}
+	published = true
+	directoryName := parent
+	if directoryName == "" {
+		directoryName = "."
+	}
+	directory, err := b.root.Open(directoryName)
+	if err != nil {
+		return TextFile{}, err
+	}
+	syncErr := directory.Sync()
+	closeErr := directory.Close()
+	if syncErr != nil {
+		return TextFile{}, syncErr
+	}
+	if closeErr != nil {
+		return TextFile{}, closeErr
+	}
+	return TextFile{Path: relative, SizeBytes: int64(len(data)), SHA256: hex.EncodeToString(sum[:]), Text: newText, LineCount: countLines(data)}, nil
+}
+
+func countLines(data []byte) int {
+	if len(data) == 0 {
+		return 0
+	}
+	count := bytes.Count(data, []byte{'\n'})
+	if data[len(data)-1] != '\n' {
+		count++
+	}
+	return count
 }
 
 func (b *Browser) WalkText(ctx context.Context, start, fileGlob string, visit func(TextFile) bool) (bool, error) {
