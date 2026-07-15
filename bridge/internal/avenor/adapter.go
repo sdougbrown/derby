@@ -149,6 +149,7 @@ func (a *Adapter) Launch(ctx context.Context, request derbyruntime.LaunchRequest
 	cleanupEventPipe := func() { _ = eventPipe.Close(); _ = os.Remove(request.EventPath) }
 	args := supervisorArguments(request.ControlSocket)
 	cmd := exec.Command(a.binary, args...)
+	cmd.Env = platform.SubprocessEnvironment(os.Environ())
 	configureProcessGroup(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

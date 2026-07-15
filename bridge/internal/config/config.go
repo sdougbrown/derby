@@ -497,8 +497,8 @@ func validateBindAddr(value string) error {
 	if err != nil {
 		return domain.ValidationError{Field: "network.bind_addr", Code: "invalid_value", Message: value}
 	}
-	if !addrPort.Addr().Is4() || addrPort.Addr().String() != "127.0.0.1" {
-		return domain.ValidationError{Field: "network.bind_addr", Code: "invalid_value", Message: "bind_addr must remain loopback-only"}
+	if !addrPort.Addr().Is4() || addrPort.Addr().String() != "127.0.0.1" || addrPort.Port() != 47821 {
+		return domain.ValidationError{Field: "network.bind_addr", Code: "invalid_value", Message: fmt.Sprintf("bind_addr must remain %s", DefaultBindAddr)}
 	}
 	return nil
 }

@@ -3038,6 +3038,48 @@ Each object below is one traceability row. `key` is the frozen operation/status/
     "swift_test": "ios/DerbyCoreTests/TransportFixtureTests.swift"
   },
   {
+    "id": "stage13-service-network-inspection",
+    "category": "stage13_behavior",
+    "key": "network.tailscale-serve-target-rollback-reset-and-loopback-listener-inspection",
+    "fixture": "docs/decisions/0001-deployment-baseline.md",
+    "test": "bridge/cmd/derbyd/service_commands_test.go"
+  },
+  {
+    "id": "stage13-service-render-install",
+    "category": "stage13_behavior",
+    "key": "service.per-user-launchagent-and-systemd-user-render-activate-update-restart-drift-and-rollback",
+    "fixture": "contracts/fixtures/platform/systemd/derby.service",
+    "test": "bridge/cmd/derbyd/service_commands_test.go"
+  },
+  {
+    "id": "stage13-service-runtime-path",
+    "category": "stage13_behavior",
+    "key": "service.verified-avenor-opencode-path-and-minimal-child-search-path",
+    "fixture": "contracts/fixtures/platform/launchd/derby-agent.plist",
+    "test": "bridge/cmd/derbyd/service_commands_test.go"
+  },
+  {
+    "id": "stage13-token-child-environment",
+    "category": "stage13_behavior",
+    "key": "auth.owner-token-removed-from-service-avenor-and-opencode-child-environments",
+    "fixture": "docs/operations/stage13-packaging-network.md",
+    "test": "bridge/internal/platform/environment_test.go"
+  },
+  {
+    "id": "stage13-token-durable-rotation",
+    "category": "stage13_behavior",
+    "key": "auth.owner-token-csprng-digest-restart-rollback-and-generation-invalidation",
+    "fixture": "docs/operations/stage13-packaging-network.md",
+    "test": "bridge/internal/api/stage8_test.go"
+  },
+  {
+    "id": "stage13-token-terminal-output",
+    "category": "stage13_behavior",
+    "key": "auth.owner-token-plaintext-output-requires-os-terminal-before-mutation",
+    "fixture": "docs/operations/stage13-packaging-network.md",
+    "test": "bridge/cmd/derbyd/service_commands_test.go"
+  },
+  {
     "id": "stage2-api-canceljob-200-success",
     "category": "stage2_api",
     "key": "cancelJob|200|success",

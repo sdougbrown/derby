@@ -271,6 +271,15 @@ var stage12BehaviorRows = []row{
 	{ID: "stage12-generated-ui-historical-replay", Category: "stage12_behavior", Key: "ios.generated-ui.authoritative-history-and-sse-replay-remain-inert", Fixture: "contracts/fixtures/events/valid/ui_block_created.json", Test: "ios/DerbyCoreTests/ConversationStateTests.swift", SwiftTest: "ios/DerbyCoreTests/ConversationStateTests.swift"},
 }
 
+var stage13BehaviorRows = []row{
+	{ID: "stage13-service-render-install", Category: "stage13_behavior", Key: "service.per-user-launchagent-and-systemd-user-render-activate-update-restart-drift-and-rollback", Fixture: "contracts/fixtures/platform/systemd/derby.service", Test: "bridge/cmd/derbyd/service_commands_test.go"},
+	{ID: "stage13-service-runtime-path", Category: "stage13_behavior", Key: "service.verified-avenor-opencode-path-and-minimal-child-search-path", Fixture: "contracts/fixtures/platform/launchd/derby-agent.plist", Test: "bridge/cmd/derbyd/service_commands_test.go"},
+	{ID: "stage13-service-network-inspection", Category: "stage13_behavior", Key: "network.tailscale-serve-target-rollback-reset-and-loopback-listener-inspection", Fixture: "docs/decisions/0001-deployment-baseline.md", Test: "bridge/cmd/derbyd/service_commands_test.go"},
+	{ID: "stage13-token-durable-rotation", Category: "stage13_behavior", Key: "auth.owner-token-csprng-digest-restart-rollback-and-generation-invalidation", Fixture: "docs/operations/stage13-packaging-network.md", Test: "bridge/internal/api/stage8_test.go"},
+	{ID: "stage13-token-terminal-output", Category: "stage13_behavior", Key: "auth.owner-token-plaintext-output-requires-os-terminal-before-mutation", Fixture: "docs/operations/stage13-packaging-network.md", Test: "bridge/cmd/derbyd/service_commands_test.go"},
+	{ID: "stage13-token-child-environment", Category: "stage13_behavior", Key: "auth.owner-token-removed-from-service-avenor-and-opencode-child-environments", Fixture: "docs/operations/stage13-packaging-network.md", Test: "bridge/internal/platform/environment_test.go"},
+}
+
 var threatRows = []row{
 	{ID: "threat-auth-bearer-required", Category: "threat", Key: "auth.bearer_required_on_api", Fixture: contractmatrix.APITupleFixturePath, Test: "bridge/internal/contracts/matrix_test.go"},
 	{ID: "threat-network-loopback-only", Category: "threat", Key: "network.loopback_only_bind", Fixture: "contracts/config.schema.json", Test: "bridge/internal/contracts/matrix_test.go"},
@@ -319,6 +328,7 @@ func main() {
 	rows = append(rows, stage10BehaviorRows...)
 	rows = append(rows, stage11BehaviorRows...)
 	rows = append(rows, stage12BehaviorRows...)
+	rows = append(rows, stage13BehaviorRows...)
 	rows = append(rows, stateRows()...)
 	rows = append(rows, configRows()...)
 	rows = append(rows, idempotencyRows(idempotencyFixture)...)

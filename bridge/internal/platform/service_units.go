@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"text/template"
+	"unicode"
 )
 
 type LaunchAgentConfig struct {
@@ -23,6 +24,7 @@ type LaunchAgentConfig struct {
 type SystemdUnitConfig struct {
 	Description      string
 	ExecStart        string
+	ExecStartArgs    []string
 	WorkingDirectory string
 	Environment      map[string]string
 	Restart          string
@@ -45,6 +47,39 @@ func RenderLaunchAgent(cfg LaunchAgentConfig) (string, error) {
 		return "", fmt.Errorf("launch agent program is required")
 	}
 
+	fields := map[string]string{
+		"label":             cfg.Label,
+		"program":           cfg.Program,
+		"working directory": cfg.WorkingDirectory,
+		"stdout path":       cfg.StdoutPath,
+		"stderr path":       cfg.StderrPath,
+	}
+	for name, value := range fields {
+		if containsControlCharacter(value) {
+			return "", fmt.Errorf("launch agent %s contains a forbidden control character", name)
+		}
+	}
+	programArguments := append([]string{cfg.Program}, cfg.Arguments...)
+	for index, value := range programArguments {
+		if containsControlCharacter(value) {
+			return "", fmt.Errorf("launch agent ProgramArguments[%d] contains a forbidden control character", index)
+		}
+	}
+	for key, value := range cfg.Environment {
+		if key == "DERBY_OWNER_TOKEN" {
+			return "", fmt.Errorf("launch agent environment key %q is forbidden", key)
+		}
+		if !validEnvironmentKey(key) {
+			return "", fmt.Errorf("invalid launch agent environment key %q", key)
+		}
+		if containsControlCharacter(key) {
+			return "", fmt.Errorf("launch agent environment key %q contains a forbidden control character", key)
+		}
+		if containsControlCharacter(value) {
+			return "", fmt.Errorf("launch agent environment value %q contains a forbidden control character", key)
+		}
+	}
+
 	data := struct {
 		Label            string
 		ProgramArguments []string
@@ -54,7 +89,7 @@ func RenderLaunchAgent(cfg LaunchAgentConfig) (string, error) {
 		StderrPath       string
 	}{
 		Label:            cfg.Label,
-		ProgramArguments: append([]string{cfg.Program}, cfg.Arguments...),
+		ProgramArguments: programArguments,
 		WorkingDirectory: cfg.WorkingDirectory,
 		Environment:      sortedEnv(cfg.Environment),
 		StdoutPath:       cfg.StdoutPath,
@@ -72,6 +107,14 @@ func RenderSystemdUserUnit(cfg SystemdUnitConfig) (string, error) {
 	if strings.TrimSpace(cfg.Description) == "" {
 		return "", fmt.Errorf("systemd description is required")
 	}
+	if len(cfg.ExecStartArgs) > 0 {
+		for index, value := range cfg.ExecStartArgs {
+			if containsControlCharacter(value) {
+				return "", fmt.Errorf("systemd ExecStartArgs[%d] contains a forbidden control character", index)
+			}
+		}
+		cfg.ExecStart = renderSystemdExecStart(cfg.ExecStartArgs)
+	}
 	if strings.TrimSpace(cfg.ExecStart) == "" {
 		return "", fmt.Errorf("systemd ExecStart is required")
 	}
@@ -87,16 +130,19 @@ func RenderSystemdUserUnit(cfg SystemdUnitConfig) (string, error) {
 		"WantedBy":         cfg.WantedBy,
 	}
 	for name, value := range fields {
-		if strings.ContainsAny(value, "\r\n\x00") {
+		if containsControlCharacter(value) {
 			return "", fmt.Errorf("systemd %s contains a forbidden control character", name)
 		}
 	}
 	for key, value := range cfg.Environment {
+		if key == "DERBY_OWNER_TOKEN" {
+			return "", fmt.Errorf("systemd environment key %q is forbidden", key)
+		}
 		if !validEnvironmentKey(key) {
 			return "", fmt.Errorf("invalid systemd environment key %q", key)
 		}
-		if strings.ContainsRune(value, '\x00') {
-			return "", fmt.Errorf("systemd environment value %q contains NUL", key)
+		if containsControlCharacter(value) {
+			return "", fmt.Errorf("systemd environment value %q contains a forbidden control character", key)
 		}
 	}
 
@@ -122,11 +168,20 @@ func RenderSystemdUserUnit(cfg SystemdUnitConfig) (string, error) {
 	}{
 		SystemdUnitConfig: cfg,
 		Environment:       sortedEnv(cfg.Environment),
-	}, template.FuncMap{"quote": strconv.Quote})
+	}, template.FuncMap{"quote": systemdQuote})
 	if err != nil {
 		return "", err
 	}
 	return rendered, nil
+}
+
+func containsControlCharacter(value string) bool {
+	for _, char := range value {
+		if unicode.IsControl(char) {
+			return true
+		}
+	}
+	return false
 }
 
 func validEnvironmentKey(key string) bool {
@@ -178,6 +233,18 @@ func xmlEscape(value string) string {
 	return buf.String()
 }
 
+func renderSystemdExecStart(args []string) string {
+	quoted := make([]string, 0, len(args))
+	for _, arg := range args {
+		quoted = append(quoted, systemdQuote(arg))
+	}
+	return strings.Join(quoted, " ")
+}
+
+func systemdQuote(value string) string {
+	return strconv.Quote(strings.ReplaceAll(value, "%", "%%"))
+}
+
 const launchAgentTemplate = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -214,11 +281,11 @@ const launchAgentTemplate = `<?xml version="1.0" encoding="UTF-8"?>
 `
 
 const systemdUnitTemplate = `[Unit]
-Description={{ .Description }}
+Description={{ quote .Description }}
 
 [Service]
 Type=simple
-WorkingDirectory={{ .WorkingDirectory }}
+WorkingDirectory={{ quote .WorkingDirectory }}
 ExecStart={{ .ExecStart }}
 {{- range .Environment }}
 Environment={{ quote (printf "%s=%s" .Key .Value) }}

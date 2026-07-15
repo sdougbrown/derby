@@ -223,12 +223,13 @@ func findApprovalPayload(values []approvalPayload, id string) (approvalPayload, 
 const ownerCredentialSchema = "derby.owner-credential.v1"
 
 type ownerCredentialRecord struct {
-	SchemaVersion   string `json:"schema_version"`
-	DeploymentID    string `json:"deployment_id"`
-	ActivationEpoch int    `json:"activation_epoch"`
-	Generation      int    `json:"generation"`
-	TokenSHA256     string `json:"token_sha256"`
-	UpdatedAt       string `json:"updated_at"`
+	SchemaVersion       string `json:"schema_version"`
+	DeploymentID        string `json:"deployment_id"`
+	ActivationEpoch     int    `json:"activation_epoch"`
+	Generation          int    `json:"generation"`
+	TokenSHA256         string `json:"token_sha256"`
+	PreviousTokenSHA256 string `json:"previous_token_sha256,omitempty"`
+	UpdatedAt           string `json:"updated_at"`
 }
 
 func (r ownerCredentialRecord) Validate(version store.VersionStore) error {
@@ -237,6 +238,11 @@ func (r ownerCredentialRecord) Validate(version store.VersionStore) error {
 	}
 	if domain.ValidateHex64("token_sha256", r.TokenSHA256) != nil {
 		return fmt.Errorf("owner credential hash invalid")
+	}
+	if r.PreviousTokenSHA256 != "" {
+		if domain.ValidateHex64("previous_token_sha256", r.PreviousTokenSHA256) != nil || r.PreviousTokenSHA256 == r.TokenSHA256 {
+			return fmt.Errorf("previous owner credential hash invalid")
+		}
 	}
 	return domain.ValidateTimestamp("updated_at", r.UpdatedAt)
 }

@@ -16,6 +16,33 @@ import (
 	"github.com/sdougbrown/derby/bridge/internal/testutil"
 )
 
+func TestRequiredExecutableAllowsConfiguredRelativePath(t *testing.T) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("Getwd returned error: %v", err)
+	}
+	root := t.TempDir()
+	if err := os.Chdir(root); err != nil {
+		t.Fatalf("Chdir returned error: %v", err)
+	}
+	defer func() { _ = os.Chdir(cwd) }()
+
+	relative := filepath.Join("bin", "avenor")
+	writeExecutable(t, filepath.Join(root, relative))
+	path, err := requiredExecutable(func(key string) (string, bool) {
+		if key == "DERBY_AVENOR_BINARY" {
+			return relative, true
+		}
+		return "", false
+	}, "DERBY_AVENOR_BINARY", "avenor")
+	if err != nil {
+		t.Fatalf("requiredExecutable returned error: %v", err)
+	}
+	if path != relative {
+		t.Fatalf("path = %q, want %q", path, relative)
+	}
+}
+
 func TestRunRepairPermissionsDryRunDoesNotMutate(t *testing.T) {
 	t.Parallel()
 

@@ -6,7 +6,11 @@
   <string>com.sdougbrown.derby.bridge</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/usr/local/bin/derbyd</string>
+    <string>/tmp/derby-fixture/install/derbyd</string>
+    <string>--home</string>
+    <string>/tmp/derby-fixture/home</string>
+    <string>--config</string>
+    <string>/tmp/derby-fixture/install/config.json</string>
     <string>serve</string>
   </array>
   <key>RunAtLoad</key>
@@ -16,13 +20,15 @@
   <key>ProcessType</key>
   <string>Background</string>
   <key>WorkingDirectory</key>
-  <string>/tmp/derby-fixture/repo</string>
+  <string>/tmp/derby-fixture/home</string>
   <key>EnvironmentVariables</key>
   <dict>
-    <key>DERBY_LOG_ROOT</key>
-    <string>/tmp/derby-fixture/log</string>
-    <key>DERBY_STATE_ROOT</key>
-    <string>/tmp/derby-fixture/state</string>
+    <key>DERBY_AVENOR_BINARY</key>
+    <string>/usr/local/bin/avenor</string>
+    <key>DERBY_OPENCODE_BINARY</key>
+    <string>/usr/local/bin/opencode</string>
+    <key>PATH</key>
+    <string>/usr/local/bin:/usr/bin:/bin</string>
   </dict>
   <key>StandardOutPath</key>
   <string>/tmp/derby-fixture/log/derby.stdout.log</string>

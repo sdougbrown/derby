@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -47,6 +48,22 @@ func NewBearerWithMinimumBits(expected string, minimumBits int) (*Bearer, error)
 		return nil, fmt.Errorf("expected bearer token does not meet the %d-bit minimum", minimumBits)
 	}
 	return NewBearer(expected)
+}
+
+// NewBearerFromSHA256 initializes the verifier from a durable lowercase SHA-256
+// digest. It permits service-manager restarts without persisting the plaintext
+// owner token.
+func NewBearerFromSHA256(encoded string) (*Bearer, error) {
+	if len(encoded) != sha256.Size*2 || encoded != strings.ToLower(encoded) {
+		return nil, fmt.Errorf("expected bearer digest must be lowercase SHA-256")
+	}
+	decoded, err := hex.DecodeString(encoded)
+	if err != nil || len(decoded) != sha256.Size {
+		return nil, fmt.Errorf("expected bearer digest must be lowercase SHA-256")
+	}
+	var digest [sha256.Size]byte
+	copy(digest[:], decoded)
+	return &Bearer{digest: digest}, nil
 }
 
 func (b *Bearer) Check(header string) error {

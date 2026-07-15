@@ -277,6 +277,107 @@ func TestOwnerTokenRotationAutomaticallyInvalidatesPendingApprovals(t *testing.T
 	}
 }
 
+func TestFirstDurableOwnerCredentialRotationAdvancesGeneration(t *testing.T) {
+	root, _ := seedStage7Repository(t)
+	clearStage8Approvals(t, root)
+	cfg, err := config.Default(filepath.Join(t.TempDir(), "home"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Roots.StateRoot = root
+	service, err := NewCatalogService(CatalogOptions{Config: cfg, Version: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := mustReadJSON[store.ApprovalCatalog](t, service.Paths().Approvals)
+	token, generation, err := service.RotateOwnerCredential()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if token == "" || generation != before.OwnerCredentialGeneration+1 {
+		t.Fatalf("token length=%d generation=%d before=%d", len(token), generation, before.OwnerCredentialGeneration)
+	}
+	after := mustReadJSON[store.ApprovalCatalog](t, service.Paths().Approvals)
+	credential := mustReadJSON[ownerCredentialRecord](t, service.Paths().OwnerCredential)
+	if after.OwnerCredentialGeneration != generation || credential.Generation != generation || credential.PreviousTokenSHA256 != "" {
+		t.Fatalf("after generation=%d credential=%+v", after.OwnerCredentialGeneration, credential)
+	}
+}
+
+func TestDurableOwnerCredentialRotationAndRollback(t *testing.T) {
+	root, project := seedStage7Repository(t)
+	clearStage8Approvals(t, root)
+	cfg, err := config.Default(filepath.Join(t.TempDir(), "home"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Roots.StateRoot = root
+	server, service, err := NewCatalogServer(CatalogServerOptions{Config: cfg, Token: testToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := map[string]any{"operation_kind": "source_edit", "project_id": project.ProjectID, "path": "README.md", "original_sha256": shaText("# Demo\nsearch needle\n"), "new_text": "rotate\n", "context": map[string]any{"request_source": "owner"}}
+	created := authedJSONRequest(t, server, http.MethodPost, "/api/v1/approvals/requests", body, map[string]string{"Idempotency-Key": "stage13-token-rotate-create"})
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create=%d %s", created.Code, created.Body.String())
+	}
+	approval := decodeApprovalResponse(t, created.Body.Bytes())
+	rotatedToken, generation, err := service.RotateOwnerCredential()
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := base64.RawURLEncoding.DecodeString(rotatedToken)
+	if err != nil || len(decoded) < 32 {
+		t.Fatalf("rotated token is not canonical 256-bit base64url: len=%d err=%v", len(decoded), err)
+	}
+	credential := mustReadJSON[ownerCredentialRecord](t, service.Paths().OwnerCredential)
+	credentialBytes, err := os.ReadFile(service.Paths().OwnerCredential)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if credential.Generation != generation || credential.TokenSHA256 == "" || credential.PreviousTokenSHA256 == "" || strings.Contains(string(credentialBytes), rotatedToken) {
+		t.Fatalf("credential=%+v", credential)
+	}
+	catalog := mustReadJSON[store.ApprovalCatalog](t, service.Paths().Approvals)
+	record, index := findApproval(catalog.Approvals, approval.ID)
+	if index < 0 || record.State != approvals.StateInvalidated || record.InvalidationReason == nil || *record.InvalidationReason != approvals.ReasonCredentialGenerationMismatch {
+		t.Fatalf("record=%+v", record)
+	}
+	if err := server.Shutdown(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	server, service, err = NewCatalogServer(CatalogServerOptions{Config: cfg, UsePersistedCredential: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response := authedJSONRequestWithToken(t, server, http.MethodGet, "/api/v1/system", nil, nil, testToken); response.Code != http.StatusUnauthorized {
+		t.Fatalf("old token status=%d body=%s", response.Code, response.Body.String())
+	}
+	if response := authedJSONRequestWithToken(t, server, http.MethodGet, "/api/v1/system", nil, nil, rotatedToken); response.Code != http.StatusOK {
+		t.Fatalf("rotated token status=%d body=%s", response.Code, response.Body.String())
+	}
+	rollbackGeneration, err := service.RollbackOwnerCredential()
+	if err != nil || rollbackGeneration <= generation {
+		t.Fatalf("rollback generation=%d err=%v", rollbackGeneration, err)
+	}
+	if err := server.Shutdown(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	server, _, err = NewCatalogServer(CatalogServerOptions{Config: cfg, UsePersistedCredential: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Shutdown(t.Context())
+	if response := authedJSONRequestWithToken(t, server, http.MethodGet, "/api/v1/system", nil, nil, testToken); response.Code != http.StatusOK {
+		t.Fatalf("rolled-back token status=%d body=%s", response.Code, response.Body.String())
+	}
+	if response := authedJSONRequestWithToken(t, server, http.MethodGet, "/api/v1/system", nil, nil, rotatedToken); response.Code != http.StatusUnauthorized {
+		t.Fatalf("replaced token status=%d body=%s", response.Code, response.Body.String())
+	}
+}
+
 func TestGitApprovalStaleWorktreeMakesNoIndexMutation(t *testing.T) {
 	root, project := seedStage7Repository(t)
 	clearStage8Approvals(t, root)

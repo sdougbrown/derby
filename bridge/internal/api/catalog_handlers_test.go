@@ -68,6 +68,35 @@ func TestCatalogAPIAuthAndSystem(t *testing.T) {
 	}
 }
 
+func TestForwardedIdentityHeadersNeverAuthenticate(t *testing.T) {
+	t.Parallel()
+
+	root := seedCatalogState(t, seedOptions{})
+	cfg, err := config.Default(filepath.Join(t.TempDir(), "home"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Roots.StateRoot = root
+	if err := os.Chmod(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	server, _, err := NewCatalogServer(CatalogServerOptions{Config: cfg, Version: "test", Token: testToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Shutdown(context.Background())
+
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/system", nil)
+	request.Header.Set("Tailscale-User-Login", "owner@example.invalid")
+	request.Header.Set("X-Forwarded-User", "owner@example.invalid")
+	request.Header.Set("X-Forwarded-For", "100.64.0.1")
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusUnauthorized || !strings.Contains(recorder.Body.String(), "unauthenticated") {
+		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+}
+
 func TestNewCatalogServerProtectsAPIRoutesWithoutToken(t *testing.T) {
 	t.Parallel()
 
@@ -907,6 +936,26 @@ func copyFixture(t *testing.T, root, name, fixture string) {
 func authedJSONRequest(t *testing.T, server *Server, method, path string, body any, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
 	return jsonRequest(t, server, true, method, path, body, headers)
+}
+
+func authedJSONRequestWithToken(t *testing.T, server *Server, method, path string, body any, headers map[string]string, token string) *httptest.ResponseRecorder {
+	t.Helper()
+	request := httptest.NewRequest(method, path, nil)
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			t.Fatalf("marshal body: %v", err)
+		}
+		request = httptest.NewRequest(method, path, bytes.NewReader(data))
+		request.Header.Set("Content-Type", "application/json")
+	}
+	request.Header.Set("Authorization", "Bearer "+token)
+	for key, value := range headers {
+		request.Header.Set(key, value)
+	}
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, request)
+	return recorder
 }
 
 func jsonRequest(t *testing.T, server *Server, authenticated bool, method, path string, body any, headers map[string]string) *httptest.ResponseRecorder {

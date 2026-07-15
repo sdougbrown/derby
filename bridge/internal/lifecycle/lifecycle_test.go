@@ -21,6 +21,9 @@ func TestOpenCodeHelperProcess(t *testing.T) {
 	if os.Getenv("DERBY_OPENCODE_HELPER") != "1" {
 		return
 	}
+	if os.Getenv("DERBY_OWNER_TOKEN") != "" {
+		os.Exit(4)
+	}
 	port := ""
 	for i, arg := range os.Args {
 		if arg == "--port" && i+1 < len(os.Args) {
@@ -44,6 +47,7 @@ func TestOpenCodeHelperProcess(t *testing.T) {
 }
 
 func TestManagedInstanceProjectBindingReuseNoisyDrainAndKill(t *testing.T) {
+	t.Setenv("DERBY_OWNER_TOKEN", "plaintext-secret")
 	state := t.TempDir()
 	binary := helperBinary(t)
 	project := t.TempDir()

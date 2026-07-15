@@ -17,7 +17,7 @@ func TestLoadDefaultsAndEnvOverrides(t *testing.T) {
 		t.Fatalf("mkdir home: %v", err)
 	}
 	cfg, err := Load("", home, lookupFromMap(map[string]string{
-		"DERBY_BIND_ADDR":                                "127.0.0.1:49000",
+		"DERBY_BIND_ADDR":                                "127.0.0.1:47821",
 		"DERBY_STATE_ROOT":                               filepath.Join(home, "state-override"),
 		"DERBY_LIMIT_JSON_BODY_BYTES":                    "2048",
 		"DERBY_AUTH_MINIMUM_TOKEN_BITS":                  "512",
@@ -31,7 +31,7 @@ func TestLoadDefaultsAndEnvOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
-	if cfg.Network.BindAddr != "127.0.0.1:49000" {
+	if cfg.Network.BindAddr != "127.0.0.1:47821" {
 		t.Fatalf("bind addr = %q", cfg.Network.BindAddr)
 	}
 	if cfg.Roots.StateRoot != filepath.Join(home, "state-override") {
@@ -97,7 +97,7 @@ func TestLoadRejectsTrailingJSONAndExplicitEmptyOverrides(t *testing.T) {
 	}
 }
 
-func TestLoadRejectsInvalidLoopbackBind(t *testing.T) {
+func TestLoadRejectsNonCanonicalLoopbackBind(t *testing.T) {
 	t.Parallel()
 
 	home := filepath.Join(t.TempDir(), "home")
@@ -105,7 +105,7 @@ func TestLoadRejectsInvalidLoopbackBind(t *testing.T) {
 		t.Fatalf("mkdir home: %v", err)
 	}
 	cfg := DefaultMust(t, home)
-	cfg.Network.BindAddr = "0.0.0.0:47821"
+	cfg.Network.BindAddr = "127.0.0.1:49000"
 	path := filepath.Join(t.TempDir(), "config.json")
 	writeJSON(t, path, cfg)
 	_, err := Load(path, home, lookupFromMap(nil))

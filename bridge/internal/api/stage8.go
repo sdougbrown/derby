@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -1051,6 +1052,127 @@ func (s *CatalogService) ReconcileApprovals() error {
 	return s.writeApprovalCatalog(snapshot)
 }
 
+// OwnerCredentialDigest returns the current durable verifier without exposing
+// or reconstructing the plaintext owner token.
+func (s *CatalogService) OwnerCredentialDigest() (string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	snapshot, err := s.loadSnapshot()
+	if err != nil {
+		return "", err
+	}
+	record, err := store.ReadJSON[ownerCredentialRecord](s.paths.OwnerCredential)
+	if err != nil {
+		return "", err
+	}
+	if err := record.Validate(snapshot.Version); err != nil {
+		return "", err
+	}
+	if record.Generation != snapshot.Approvals.OwnerCredentialGeneration {
+		return "", fmt.Errorf("owner credential generation mismatch")
+	}
+	return record.TokenSHA256, nil
+}
+
+// RotateOwnerCredential generates a canonical base64url token with the OS
+// CSPRNG, durably installs only its digest, and returns the plaintext once to
+// the initiating local command.
+func (s *CatalogService) RotateOwnerCredential() (string, int, error) {
+	byteCount := max(32, (s.config.Validation.Auth.MinimumTokenBits+7)/8)
+	random := make([]byte, byteCount)
+	if _, err := rand.Read(random); err != nil {
+		return "", 0, err
+	}
+	token := base64.RawURLEncoding.EncodeToString(random)
+	sum := sha256.Sum256([]byte(token))
+	generation, err := s.replaceOwnerCredentialDigest(hex.EncodeToString(sum[:]), false)
+	if err != nil {
+		return "", 0, err
+	}
+	return token, generation, nil
+}
+
+// RollbackOwnerCredential swaps the current digest with the immediately
+// previous digest. The old plaintext is intentionally not recoverable here.
+func (s *CatalogService) RollbackOwnerCredential() (int, error) {
+	return s.replaceOwnerCredentialDigest("", true)
+}
+
+func (s *CatalogService) replaceOwnerCredentialDigest(nextDigest string, rollback bool) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	snapshot, err := s.loadSnapshot()
+	if err != nil {
+		return 0, err
+	}
+	now := s.nowRFC3339()
+	loaded, readErr := store.ReadJSON[ownerCredentialRecord](s.paths.OwnerCredential)
+	if os.IsNotExist(readErr) {
+		if rollback {
+			return 0, fmt.Errorf("owner credential rollback is unavailable")
+		}
+		if domainValidateHex64(nextDigest) != nil {
+			return 0, fmt.Errorf("owner credential hash invalid")
+		}
+		invalidateApprovalsForCredentialChange(&snapshot.Approvals, now)
+		record := ownerCredentialRecord{
+			SchemaVersion: ownerCredentialSchema, DeploymentID: snapshot.Version.DeploymentID,
+			ActivationEpoch: snapshot.Version.ActivationEpoch, Generation: snapshot.Approvals.OwnerCredentialGeneration,
+			TokenSHA256: nextDigest, UpdatedAt: now,
+		}
+		if err := s.writeCatalogTransaction(transactionTarget{path: s.paths.Approvals, value: snapshot.Approvals}, transactionTarget{path: s.paths.OwnerCredential, value: record}); err != nil {
+			return 0, err
+		}
+		return record.Generation, nil
+	}
+	if readErr != nil {
+		return 0, readErr
+	}
+	if err := loaded.Validate(snapshot.Version); err != nil {
+		return 0, err
+	}
+	if loaded.Generation != snapshot.Approvals.OwnerCredentialGeneration {
+		return 0, fmt.Errorf("owner credential generation mismatch")
+	}
+	if rollback {
+		if loaded.PreviousTokenSHA256 == "" {
+			return 0, fmt.Errorf("owner credential rollback is unavailable")
+		}
+		nextDigest = loaded.PreviousTokenSHA256
+	} else if domainValidateHex64(nextDigest) != nil {
+		return 0, fmt.Errorf("owner credential hash invalid")
+	}
+	if nextDigest == loaded.TokenSHA256 {
+		return 0, fmt.Errorf("owner credential is unchanged")
+	}
+	previousDigest := loaded.TokenSHA256
+	invalidateApprovalsForCredentialChange(&snapshot.Approvals, now)
+	record := ownerCredentialRecord{
+		SchemaVersion: ownerCredentialSchema, DeploymentID: snapshot.Version.DeploymentID,
+		ActivationEpoch: snapshot.Version.ActivationEpoch, Generation: snapshot.Approvals.OwnerCredentialGeneration,
+		TokenSHA256: nextDigest, PreviousTokenSHA256: previousDigest, UpdatedAt: now,
+	}
+	if err := s.writeCatalogTransaction(transactionTarget{path: s.paths.Approvals, value: snapshot.Approvals}, transactionTarget{path: s.paths.OwnerCredential, value: record}); err != nil {
+		return 0, err
+	}
+	return record.Generation, nil
+}
+
+func invalidateApprovalsForCredentialChange(catalog *store.ApprovalCatalog, now string) {
+	catalog.OwnerCredentialGeneration++
+	catalog.UpdatedAt = now
+	for index := range catalog.Approvals {
+		record := &catalog.Approvals[index]
+		if record.State != approvals.StateRequested && record.State != approvals.StateApproved {
+			continue
+		}
+		reason := approvals.ReasonCredentialGenerationMismatch
+		record.State = approvals.StateInvalidated
+		record.InvalidationReason = &reason
+		record.UpdatedAt = now
+	}
+}
+
 func (s *CatalogService) ReconcileOwnerCredential(token string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1069,7 +1191,7 @@ func (s *CatalogService) ReconcileOwnerCredential(token string) error {
 	if readErr != nil {
 		return readErr
 	}
-	if loaded.SchemaVersion != ownerCredentialSchema || loaded.DeploymentID != snapshot.Version.DeploymentID || loaded.Generation < 1 || domainValidateHex64(loaded.TokenSHA256) != nil {
+	if loaded.SchemaVersion != ownerCredentialSchema || loaded.DeploymentID != snapshot.Version.DeploymentID || loaded.Generation < 1 || domainValidateHex64(loaded.TokenSHA256) != nil || (loaded.PreviousTokenSHA256 != "" && (domainValidateHex64(loaded.PreviousTokenSHA256) != nil || loaded.PreviousTokenSHA256 == loaded.TokenSHA256)) {
 		return fmt.Errorf("owner credential record is corrupt")
 	}
 	if loaded.TokenSHA256 == tokenHash {
@@ -1080,10 +1202,11 @@ func (s *CatalogService) ReconcileOwnerCredential(token string) error {
 			return nil
 		}
 		record.Generation = loaded.Generation
+		record.PreviousTokenSHA256 = loaded.PreviousTokenSHA256
 		return s.writeCatalogTransaction(transactionTarget{path: s.paths.OwnerCredential, value: record})
 	}
-	snapshot.Approvals.OwnerCredentialGeneration++
-	snapshot.Approvals.UpdatedAt = now
+	invalidateApprovalsForCredentialChange(&snapshot.Approvals, now)
 	record.Generation = snapshot.Approvals.OwnerCredentialGeneration
+	record.PreviousTokenSHA256 = loaded.TokenSHA256
 	return s.writeCatalogTransaction(transactionTarget{path: s.paths.Approvals, value: snapshot.Approvals}, transactionTarget{path: s.paths.OwnerCredential, value: record})
 }

@@ -23,6 +23,9 @@ func TestAvenorAdapterHelperProcess(t *testing.T) {
 	if os.Getenv("DERBY_AVENOR_ADAPTER_HELPER") != "1" {
 		return
 	}
+	if os.Getenv("DERBY_OWNER_TOKEN") != "" {
+		os.Exit(5)
+	}
 	signal.Ignore(syscall.SIGTERM)
 	socketPath := ""
 	for i, arg := range os.Args {
@@ -122,6 +125,7 @@ func TestAdapterRefusesAttachmentsBeforeOwnershipOrProcessStart(t *testing.T) {
 }
 
 func TestAdapterCancellationKillsAndReapsSIGTERMIgnoringProcess(t *testing.T) {
+	t.Setenv("DERBY_OWNER_TOKEN", "plaintext-secret")
 	binary := filepath.Join(t.TempDir(), "avenor")
 	script := "#!/bin/sh\nDERBY_AVENOR_ADAPTER_HELPER=1 exec " + strconv.Quote(os.Args[0]) + " -test.run=TestAvenorAdapterHelperProcess -- \"$@\"\n"
 	if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {

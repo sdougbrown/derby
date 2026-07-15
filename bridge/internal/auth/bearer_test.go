@@ -57,6 +57,26 @@ func TestBearerRejectsMalformedConfiguredTokensAndEnforcesMinimumBits(t *testing
 	}
 }
 
+func TestBearerFromSHA256MatchesWithoutPlaintextInitialization(t *testing.T) {
+	t.Parallel()
+
+	validator, err := NewBearerFromSHA256("7c7b2659d108c77583a0ccdeb668aea8ecb97003afd314fe498fe15106c3b2e0")
+	if err != nil {
+		t.Fatalf("NewBearerFromSHA256 returned error: %v", err)
+	}
+	if err := validator.Check("Bearer fake-stage2-token"); err != nil {
+		t.Fatalf("valid bearer rejected: %v", err)
+	}
+	if err := validator.Check("Bearer wrong-token"); !errors.Is(err, ErrInvalidBearerToken) {
+		t.Fatalf("wrong token err = %v", err)
+	}
+	for _, digest := range []string{"", "7C7B2659D108C77583A0CCDEB668AEA8ECB97003AFD314FE498FE15106C3B2E0", "zz7b2659d108c77583a0ccdeb668aea8ecb97003afd314fe498fe15106c3b2e0"} {
+		if _, err := NewBearerFromSHA256(digest); err == nil {
+			t.Fatalf("accepted invalid digest %q", digest)
+		}
+	}
+}
+
 func TestBearerMiddlewareReturnsReasonToUnauthorizedHandler(t *testing.T) {
 	t.Parallel()
 

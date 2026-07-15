@@ -1,6 +1,6 @@
 # Derby
 
-Derby is a private AI engineering system with a Go bridge, frozen wire contracts, and a native SwiftUI client. The repository implements the Stage 2 bridge foundation, Stage 3 durable Avenor runtime, Stage 4 reconnectable event transport, the implementable Stage 5 content boundary, Stage 6 project memory, Stage 7 confined source inspection plus sanitized read-only Git, and Stage 8 optimistic source edits and approval-gated Git mutations. Installed Avenor attachment/artifact relay remains explicitly blocked pending a versioned upstream contract. The native Stage 11 client now adds attachment staging/uploads plus authenticated media and artifact retrieval on top of the Stage 10 conversation UI, while Stage 12 implements native iOS Work, approval review, and inert generated UI.
+Derby is a private AI engineering system with a Go bridge, frozen wire contracts, and a native SwiftUI client. The repository implements the Stage 2 bridge foundation, Stage 3 durable Avenor runtime, Stage 4 reconnectable event transport, the implementable Stage 5 content boundary, Stage 6 project memory, Stage 7 confined source inspection plus sanitized read-only Git, and Stage 8 optimistic source edits and approval-gated Git mutations. Installed Avenor attachment/artifact relay remains explicitly blocked pending a versioned upstream contract. The native Stage 11 client now adds attachment staging/uploads plus authenticated media and artifact retrieval on top of the Stage 10 conversation UI, while Stage 12 implements native iOS Work, approval review, and inert generated UI. Stage 13 adds digest-backed owner-token rotation, per-user launchd/systemd packaging, atomic update rollback, and fail-closed Tailscale Serve inspection.
 
 ## Repository layout
 
@@ -8,14 +8,14 @@ Derby is a private AI engineering system with a Go bridge, frozen wire contracts
 - `contracts/`: frozen OpenAPI, JSON Schemas, and shared Go/Swift fixtures.
 - `ios/`: checked-in native Xcode app, core, and test targets.
 - `docs/decisions/`: deployment and Avenor runtime boundaries.
-- `docs/operations/`: operator guidance — [Stage 4 SSE transport](docs/operations/stage4-sse.md), [Stage 5 uploads/artifacts/attachments](docs/operations/stage5-content.md), [Stage 6 projects and ledger](docs/operations/stage6-projects.md), [Stage 7 source and Git reads](docs/operations/stage7-source-git.md), [Stage 8 mutations and approvals](docs/operations/stage8-mutations-approvals.md), [Stage 9 iOS transport](docs/operations/stage9-ios-transport.md), [Stage 10 conversation state and Chat UI](docs/operations/stage10-ios-conversation-chat.md), [Stage 11 iOS attachments and media](docs/operations/stage11-ios-attachments-media.md), [Stage 12 iOS Work, approval review, and generated UI](docs/operations/stage12-ios-work.md).
+- `docs/operations/`: operator guidance — [Stage 4 SSE transport](docs/operations/stage4-sse.md), [Stage 5 uploads/artifacts/attachments](docs/operations/stage5-content.md), [Stage 6 projects and ledger](docs/operations/stage6-projects.md), [Stage 7 source and Git reads](docs/operations/stage7-source-git.md), [Stage 8 mutations and approvals](docs/operations/stage8-mutations-approvals.md), [Stage 9 iOS transport](docs/operations/stage9-ios-transport.md), [Stage 10 conversation state and Chat UI](docs/operations/stage10-ios-conversation-chat.md), [Stage 11 iOS attachments and media](docs/operations/stage11-ios-attachments-media.md), [Stage 12 iOS Work, approval review, and generated UI](docs/operations/stage12-ios-work.md), [Stage 13 packaging and private-network operations](docs/operations/stage13-packaging-network.md).
 - `docs/test-matrix.md`: generated contract and implementation traceability.
 
 ## Bridge commands
 
 All global flags precede the command. `--config` accepts a strict JSON config matching `contracts/config.schema.json`; `DERBY_*` values can override its network, root, limit, pagination, and validation settings. The bridge binds only to `127.0.0.1`.
 
-Serving requires `DERBY_OWNER_TOKEN` encoded as canonical unpadded base64url and decoding to at least the configured 256-bit minimum. Derby does not accept the token as a command-line argument, which keeps it out of process listings. Required version, backend, and run-preset catalogs must already exist and validate before the server will start. Configured state, backup, snapshot, and restore roots are refused when the root itself is a symlink.
+Serving accepts `DERBY_OWNER_TOKEN` encoded as canonical unpadded base64url and decoding to at least the configured 256-bit minimum. Derby does not accept the token as a command-line argument, which keeps it out of process listings. When the environment variable is absent, `serve` bootstraps the bearer verifier from the current SHA-256 digest persisted in the owner-credential file, enabling service-manager restarts without a plaintext credential. Required version, backend, and run-preset catalogs must already exist and validate before the server will start. Configured state, backup, snapshot, and restore roots are refused when the root itself is a symlink.
 
 Related mutable catalogs and their idempotency record are committed through a private write-ahead log. After an interruption, Derby rolls a complete pending transaction forward under the exclusive state-root lock before validating catalogs or serving requests.
 
@@ -52,10 +52,31 @@ See `docs/operations/stage6-projects.md` for complete syntax, storage, recovery,
 
 Permission repair is deliberately two-step. Dry-run does not mutate state and exits nonzero when it finds changes. Apply first creates and verifies a quiesced snapshot, then repairs managed directories to `0700` and files to `0600`.
 
+Service packaging writes a Derby-managed binary/config bundle plus a per-user launchd or `systemd --user` definition, checks Tailscale Serve against the fixed `127.0.0.1:47821` loopback target, resets Serve back to verified empty state when install/update must roll back from empty config, clears only the exact Derby-owned mapping on uninstall, and preserves rollback copies (`derbyd.rollback`, `config.json.rollback`) of the last working binary/config. Install, update, restart, and uninstall all validate the service definition against the rendered Derby expectation, refuse drift and symlinks, and verify file modes (`0700` for binaries, `0600` for configs and definitions). On restart failure, token operations auto-rollback the credential digest; see `docs/operations/stage13-packaging-network.md` for enrollment order and negative probe guidance.
+
 ```sh
 go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json repair-permissions --dry-run
 go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json repair-permissions --apply
 ```
+
+```sh
+go build -o /absolute/path/to/derbyd ./bridge/cmd/derbyd
+go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json service install --binary /absolute/path/to/derbyd
+go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json service update --binary /absolute/path/to/derbyd
+go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json service restart
+go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json service logs --lines 200
+go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json service check
+go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json service uninstall
+```
+
+Token rotation and rollback manage the durable owner-credential digest. `token rotate` generates a fresh token from the OS CSPRNG, prints it once to the terminal, increments the credential generation, invalidates all pending approvals, stops a running service, persists the new digest, and restarts the service — auto-rolling back the digest if restart fails. `token rollback` swaps the current digest to the immediately previous one. `token rotate` refuses to print its plaintext token to non-terminal stdout; both commands require clean state-root permissions:
+
+```sh
+go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json token rotate
+go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json token rollback
+```
+
+See `docs/operations/stage13-packaging-network.md` for the required initial enrollment order (seed valid catalogs, `token rotate`, `service install`), launchd `gui/$UID` and systemd `--user`+lingering prerequisites, Tailscale Serve HTTPS transport expectations, and fail-closed drift/symlink/mode behavior.
 
 ## Durable runtime (Stage 3)
 

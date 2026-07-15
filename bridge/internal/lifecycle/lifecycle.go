@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/sdougbrown/derby/bridge/internal/domain"
+	"github.com/sdougbrown/derby/bridge/internal/platform"
 	"github.com/sdougbrown/derby/bridge/internal/store"
 )
 
@@ -428,6 +429,7 @@ func (m *InstanceManager) launch(ctx context.Context, instanceID string, binding
 	args := []string{"serve", "--pure", "--hostname", "127.0.0.1", "--port", fmt.Sprintf("%d", port)}
 	command := exec.Command(m.binary, args...)
 	command.Dir = canonical
+	command.Env = platform.SubprocessEnvironment(os.Environ())
 	configureProcessGroup(command)
 	logDir := filepath.Join(m.stateRoot, "log", "opencode")
 	if err := os.MkdirAll(logDir, 0o700); err != nil {

@@ -1,12 +1,13 @@
 [Unit]
-Description=Derby bridge
+Description="Derby bridge"
 
 [Service]
 Type=simple
-WorkingDirectory=/tmp/derby-fixture/repo
-ExecStart=/usr/local/bin/derbyd serve
-Environment="DERBY_LOG_ROOT=/tmp/derby-fixture/log"
-Environment="DERBY_STATE_ROOT=/tmp/derby-fixture/state"
+WorkingDirectory="/tmp/derby-fixture/home"
+ExecStart="/tmp/derby-fixture/install/derbyd" "--home" "/tmp/derby-fixture/home" "--config" "/tmp/derby-fixture/install/config.json" "serve"
+Environment="DERBY_AVENOR_BINARY=/usr/local/bin/avenor"
+Environment="DERBY_OPENCODE_BINARY=/usr/local/bin/opencode"
+Environment="PATH=/usr/local/bin:/usr/bin:/bin"
 Restart=on-failure
 RestartSec=5s
 KillMode=mixed

@@ -62,6 +62,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, lookupEnv
 		return runLedger(cfg, *version, remaining[1:], stdout, stderr)
 	case "tasks":
 		return runTasks(cfg, *version, remaining[1:], stdout, stderr)
+	case "service":
+		return runService(ctx, cfg, *home, remaining[1:], stdout, stderr, lookupEnv)
+	case "token":
+		return runToken(ctx, cfg, *version, *home, remaining[1:], stdout, stderr, lookupEnv)
 	case "repair-permissions":
 		return runRepairPermissions(cfg, remaining[1:], stdout, stderr)
 	default:
@@ -77,10 +81,6 @@ func runServe(ctx context.Context, cfg config.Config, version string, args []str
 		return 2
 	}
 	token := envOr(lookupEnv, "DERBY_OWNER_TOKEN")
-	if strings.TrimSpace(token) == "" {
-		fmt.Fprintln(stderr, "serve requires DERBY_OWNER_TOKEN")
-		return 2
-	}
 	logger := slog.New(slog.NewJSONHandler(stderr, nil))
 	avenorBinary, err := requiredExecutable(lookupEnv, "DERBY_AVENOR_BINARY", "avenor")
 	if err != nil {
@@ -97,7 +97,7 @@ func runServe(ctx context.Context, cfg config.Config, version string, args []str
 		fmt.Fprintf(stderr, "runtime: %v\n", err)
 		return 1
 	}
-	server, _, err := api.NewCatalogServer(api.CatalogServerOptions{Config: cfg, Version: version, Token: token, Logger: logger, Runtime: api.RuntimeOptions{Agent: runtimeAdapter}, OpenCodeBinary: opencodeBinary})
+	server, _, err := api.NewCatalogServer(api.CatalogServerOptions{Config: cfg, Version: version, Token: token, UsePersistedCredential: strings.TrimSpace(token) == "", Logger: logger, Runtime: api.RuntimeOptions{Agent: runtimeAdapter}, OpenCodeBinary: opencodeBinary})
 	if err != nil {
 		fmt.Fprintf(stderr, "bootstrap server: %v\n", err)
 		return 1
@@ -276,7 +276,7 @@ func writeJSON(w io.Writer, value any) int {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: derbyd [--home DIR] [--config FILE] [--version VERSION] <serve|presets|projects|ledger|tasks|repair-permissions> ...")
+	fmt.Fprintln(w, "usage: derbyd [--home DIR] [--config FILE] [--version VERSION] <serve|presets|projects|ledger|tasks|service|token|repair-permissions> ...")
 }
 
 func printPresetUsage(w io.Writer) {

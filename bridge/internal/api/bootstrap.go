@@ -19,6 +19,7 @@ type CatalogServerOptions struct {
 	Config                 config.Config
 	Version                string
 	Token                  string
+	UsePersistedCredential bool
 	Logger                 *slog.Logger
 	Now                    func() time.Time
 	Runtime                RuntimeOptions
@@ -93,6 +94,17 @@ func NewCatalogServer(opts CatalogServerOptions) (*Server, *CatalogService, erro
 		if err := service.ReconcileOwnerCredential(opts.Token); err != nil {
 			_ = lock.Close()
 			return nil, nil, fmt.Errorf("reconcile owner credential: %w", err)
+		}
+	} else if opts.UsePersistedCredential {
+		digest, digestErr := service.OwnerCredentialDigest()
+		if digestErr != nil {
+			_ = lock.Close()
+			return nil, nil, fmt.Errorf("load persisted owner credential: %w", digestErr)
+		}
+		bearer, digestErr = auth.NewBearerFromSHA256(digest)
+		if digestErr != nil {
+			_ = lock.Close()
+			return nil, nil, fmt.Errorf("load persisted owner credential: %w", digestErr)
 		}
 	}
 	if err := service.ReconcileApprovals(); err != nil {
