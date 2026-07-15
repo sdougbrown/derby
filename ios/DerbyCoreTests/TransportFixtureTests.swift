@@ -357,11 +357,19 @@ final class TransportFixtureTests: XCTestCase {
 
     private func makeResponse(_ path: String, status override: Int? = nil, headers: [String: String] = [:], body: Any? = nil) throws -> FixtureResponse {
         let root = try FixtureLoader.jsonObject(path)
-        guard let fixture = root as? [String: Any], let response = fixture["response"] as? [String: Any], let status = response["status"] as? Int, let responseHeaders = response["headers"] as? [String: String] else {
+        guard let fixture = root as? [String: Any], let response = fixture["response"] as? [String: Any], let status = response["status"] as? Int, let responseHeaders = response["headers"] as? [String: Any] else {
             throw FixtureLoopbackServerError.invalidRequest
         }
         let responseBody = try JSONSerialization.data(withJSONObject: body ?? (response["body"] ?? [:]))
-        var allHeaders = responseHeaders
+        var allHeaders = responseHeaders.reduce(into: [String: String]()) { output, pair in
+            if let value = pair.value as? String {
+                output[pair.key] = value
+            } else if let value = pair.value as? Bool {
+                output[pair.key] = value ? "true" : "false"
+            } else if let value = pair.value as? NSNumber {
+                output[pair.key] = value.stringValue
+            }
+        }
         allHeaders["Content-Type"] = allHeaders["Content-Type"] ?? "application/json"
         allHeaders.merge(headers) { _, new in new }
         return FixtureResponse(status: override ?? status, headers: allHeaders, body: responseBody)
@@ -548,6 +556,117 @@ final class TransportFixtureTests: XCTestCase {
         XCTAssertEqual(events.count, 1)
         XCTAssertEqual(observedTokens.read(), ["\(token)A", "\(token)B", "\(token)B"])
         XCTAssertEqual(observedLastEventID.read(), ["\(streamID):7"])
+    }
+
+    func testWorkTransportUsesFrozenRoutesBodiesStatusesAndCurrentToken() async throws {
+        let fixtureNames = [
+            "GET /api/v1/projects/demo-app": "api/valid/project-detail.json",
+            "GET /api/v1/projects/demo-app/source/entries?path=bridge": "api/valid/source-list.json",
+            "GET /api/v1/projects/demo-app/source/file?path=README.md": "api/valid/source-read.json",
+            "PATCH /api/v1/projects/demo-app/source/file": "api/valid/source-edit.json",
+            "POST /api/v1/projects/demo-app/source/search": "api/valid/source-search.json",
+            "GET /api/v1/projects/demo-app/git/status": "api/valid/git-status.json",
+            "GET /api/v1/projects/demo-app/git/diff?scope=staged&path=README.md": "api/valid/git-diff.json",
+            "GET /api/v1/projects/demo-app/git/log?page_size=2": "api/valid/git-log.json",
+            "POST /api/v1/approvals/requests": "api/valid/approval-request.json",
+            "GET /api/v1/approvals/apr_01hstage1demo0001": "api/valid/approval-get.json",
+            "POST /api/v1/approvals/apr_01hstage1demo0001/approve": "api/valid/approval-approve.json",
+            "POST /api/v1/approvals/apr_01hstage1demo0001/execute": "api/valid/approval-execute.json",
+        ]
+        var builtResponses: [String: FixtureResponse] = [:]
+        for (key, fixture) in fixtureNames {
+            builtResponses[key] = try makeResponse(fixture)
+        }
+        let responses = builtResponses
+        let observedTokens = LockedValue<[String]>([])
+        let observedRequests = LockedValue<[String]>([])
+
+        server.setHandler { request in
+            let key = "\(request.method) \(request.path)"
+            observedRequests.update { $0.append(key) }
+            guard let authorization = request.header("authorization") else {
+                return self.makeErrorResponse(code: "unauthenticated", requestID: "req_missing_auth", status: 401, message: "missing")
+            }
+            observedTokens.update { $0.append(String(authorization.dropFirst(7))) }
+
+            if request.method == "PATCH" {
+                XCTAssertEqual(request.header("idempotency-key"), "idem_source_edit_0001")
+                XCTAssertEqual(request.header("content-type"), "application/json")
+                let body = try XCTUnwrap(JSONSerialization.jsonObject(with: request.body) as? [String: Any])
+                XCTAssertEqual(body["path"] as? String, "README.md")
+                XCTAssertEqual(body["original_sha256"] as? String, String(repeating: "b", count: 64))
+                XCTAssertEqual(body["new_text"] as? String, "# Demo App\n\nContract freeze notes.\n")
+            } else if key == "POST /api/v1/projects/demo-app/source/search" {
+                let body = try XCTUnwrap(JSONSerialization.jsonObject(with: request.body) as? [String: Any])
+                XCTAssertEqual(body["mode"] as? String, "literal")
+                XCTAssertEqual(body["query"] as? String, "TODO")
+                XCTAssertEqual(body["path"] as? String, "bridge")
+            } else if key == "POST /api/v1/approvals/requests" {
+                XCTAssertEqual(request.header("idempotency-key"), "idem_approval_request_0001")
+                let body = try XCTUnwrap(JSONSerialization.jsonObject(with: request.body) as? [String: Any])
+                XCTAssertEqual(body["operation_kind"] as? String, "git_commit")
+                XCTAssertEqual(body["expected_head_sha"] as? String, "0123456789abcdef0123456789abcdef01234567")
+                let context = try XCTUnwrap(body["context"] as? [String: Any])
+                XCTAssertEqual(context["request_source"] as? String, "job")
+                XCTAssertEqual(context["job_id"] as? String, "job_01hstage1demo0001")
+                XCTAssertEqual(context["message_id"] as? String, "msg_01hstage1demo0003")
+            } else if key.hasSuffix("/approve") {
+                XCTAssertEqual(request.header("idempotency-key"), "idem_approval_approve_0001")
+                XCTAssertTrue(request.body.isEmpty)
+            } else if key.hasSuffix("/execute") {
+                XCTAssertEqual(request.header("idempotency-key"), "idem_approval_execute_0001")
+                let body = try XCTUnwrap(JSONSerialization.jsonObject(with: request.body) as? [String: Any])
+                XCTAssertEqual(body["execute_nonce"] as? String, "nonce_demo_execute_approved_0001")
+            }
+            return try XCTUnwrap(responses[key])
+        }
+
+        let firstToken = "\(token)A"
+        let secondToken = "\(token)B"
+        let store = InMemoryDerbyTokenStore(token: firstToken)
+        let client = try DerbyAPIClient(endpoint: try endpoint(), tokenStore: store)
+
+        _ = try await client.getProject(projectID: "demo-app")
+        _ = try await client.listProjectSourceEntries(projectID: "demo-app", path: "bridge")
+        _ = try await client.getProjectSourceFile(projectID: "demo-app", path: "README.md")
+        _ = try await client.patchProjectSourceFile(
+            projectID: "demo-app",
+            request: DerbyPatchSourceFileRequestBody(
+                path: "README.md",
+                originalSHA256: String(repeating: "b", count: 64),
+                newText: "# Demo App\n\nContract freeze notes.\n"
+            ),
+            idempotencyKey: "idem_source_edit_0001"
+        )
+        _ = try await client.searchProjectSource(
+            projectID: "demo-app",
+            request: DerbySearchSourceRequestBody(mode: .literal, query: "TODO", path: "bridge")
+        )
+        _ = try await client.getProjectGitStatus(projectID: "demo-app")
+
+        try store.write(secondToken)
+        _ = try await client.getProjectGitDiff(projectID: "demo-app", scope: .staged, path: "README.md")
+        _ = try await client.listProjectGitLog(projectID: "demo-app", pageSize: 2)
+        _ = try await client.createApprovalRequest(
+            request: .gitCommit(
+                projectID: "demo-app",
+                expectedHeadSHA: "0123456789abcdef0123456789abcdef01234567",
+                message: "🧪 Freeze Stage 1 Derby contracts",
+                context: .job(jobID: "job_01hstage1demo0001", messageID: "msg_01hstage1demo0003")
+            ),
+            idempotencyKey: "idem_approval_request_0001"
+        )
+        _ = try await client.getApproval(approvalID: "apr_01hstage1demo0001")
+        _ = try await client.approveApproval(approvalID: "apr_01hstage1demo0001", idempotencyKey: "idem_approval_approve_0001")
+        _ = try await client.executeApproval(
+            approvalID: "apr_01hstage1demo0001",
+            request: DerbyExecuteApprovalRequestBody(executeNonce: "nonce_demo_execute_approved_0001"),
+            idempotencyKey: "idem_approval_execute_0001"
+        )
+
+        XCTAssertEqual(observedRequests.read().count, fixtureNames.count)
+        XCTAssertEqual(Set(observedRequests.read()), Set(fixtureNames.keys))
+        XCTAssertEqual(observedTokens.read(), Array(repeating: firstToken, count: 6) + Array(repeating: secondToken, count: 6))
     }
 
     func testReserveAndPutUploadUseCurrentTokenAndExactContracts() async throws {

@@ -45,6 +45,7 @@ final class DerbyAppDelegate: NSObject, UIApplicationDelegate {
 @MainActor
 final class DerbySession: ObservableObject {
     @Published var store: DerbyChatStore?
+    @Published var workStore: DerbyWorkStore
     @Published var endpointText: String
     @Published var tokenText = ""
     @Published var errorMessage: String?
@@ -55,16 +56,30 @@ final class DerbySession: ObservableObject {
 
     init(tokenStore: KeychainDerbyTokenStore = KeychainDerbyTokenStore()) {
         self.tokenStore = tokenStore
+        self.workStore = DerbyWorkStore()
         self.endpointText = UserDefaults.standard.string(forKey: endpointDefaultsKey) ?? ""
         restore()
+    }
+
+    private func configureStores(endpoint: DerbyEndpoint) {
+        do {
+            store = try DerbyChatStore(endpoint: endpoint, tokenStore: tokenStore)
+            workStore = try DerbyWorkStore(endpoint: endpoint, tokenStore: tokenStore)
+        } catch {
+            store = nil
+            workStore = DerbyWorkStore()
+        }
     }
 
     func restore() {
         guard let url = URL(string: endpointText),
               let endpoint = try? DerbyEndpoint(url: url),
-              let _ = try? tokenStore.read(),
-              let configuredStore = try? DerbyChatStore(endpoint: endpoint, tokenStore: tokenStore) else { return }
-        store = configuredStore
+              let _ = try? tokenStore.read() else {
+            store = nil
+            workStore = DerbyWorkStore()
+            return
+        }
+        configureStores(endpoint: endpoint)
     }
 
     func enroll() async {
@@ -86,9 +101,11 @@ final class DerbySession: ObservableObject {
             UserDefaults.standard.set(trimmedEndpoint, forKey: endpointDefaultsKey)
             endpointText = trimmedEndpoint
             tokenText = ""
-            store = try DerbyChatStore(endpoint: endpoint, tokenStore: tokenStore)
+            configureStores(endpoint: endpoint)
         } catch {
             errorMessage = "Enrollment failed: \(String(describing: error))"
+            store = nil
+            workStore = DerbyWorkStore()
         }
     }
 }
@@ -100,7 +117,7 @@ struct DerbyRootView: View {
     var body: some View {
         Group {
             if let store = session.store {
-                ContentView(store: store)
+                ContentView(store: store, workStore: session.workStore)
             } else {
                 DerbyEnrollmentView(session: session)
             }

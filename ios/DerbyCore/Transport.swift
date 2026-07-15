@@ -814,7 +814,7 @@ public struct DerbyAPIClient {
         }
     }
 
-    private func request(path: String, authenticated: Bool, queryItems: [URLQueryItem] = []) async throws -> DerbyJSONValue {
+    internal func request(path: String, authenticated: Bool, queryItems: [URLQueryItem] = []) async throws -> DerbyJSONValue {
         let request = try makeRequest(path: path, authenticated: authenticated, accept: "application/json", queryItems: queryItems, lastEventID: nil)
         do {
             let (bytes, response) = try await session.bytes(for: request, delegate: DerbyNoRedirectDelegate.shared)
@@ -848,11 +848,11 @@ public struct DerbyAPIClient {
         }
     }
 
-    private func makeRequest(path: String, authenticated: Bool, accept: String, queryItems: [URLQueryItem] = [], lastEventID: String?) throws -> URLRequest {
+    internal func makeRequest(path: String, authenticated: Bool, accept: String, queryItems: [URLQueryItem] = [], lastEventID: String?) throws -> URLRequest {
         try makeRequest(path: path, method: "GET", authenticated: authenticated, accept: accept, queryItems: queryItems, lastEventID: lastEventID, extraHeaders: [:])
     }
 
-    private func makeRequest(
+    internal func makeRequest(
         path: String,
         method: String,
         authenticated: Bool,
@@ -1191,7 +1191,7 @@ public struct DerbyAPIClient {
         )
     }
 
-    private func requestDecoded<T: Decodable & Sendable>(path: String, authenticated: Bool, queryItems: [URLQueryItem] = []) async throws -> T {
+    internal func requestDecoded<T: Decodable & Sendable>(path: String, authenticated: Bool, queryItems: [URLQueryItem] = []) async throws -> T {
         let request = try makeRequest(path: path, authenticated: authenticated, accept: "application/json", queryItems: queryItems, lastEventID: nil)
         do {
             let (bytes, response) = try await session.bytes(for: request, delegate: DerbyNoRedirectDelegate.shared)
@@ -1221,7 +1221,7 @@ public struct DerbyAPIClient {
         }
     }
 
-    private func postDecoded<RequestBody: Encodable, ResponseBody: Decodable & Sendable>(path: String, body: RequestBody?, headers: [String: String], expectedStatuses: Set<Int>) async throws -> ResponseBody {
+    internal func postDecoded<RequestBody: Encodable, ResponseBody: Decodable & Sendable>(path: String, body: RequestBody?, headers: [String: String], expectedStatuses: Set<Int>) async throws -> ResponseBody {
         let request = try makePostRequest(path: path, body: body, headers: headers)
         do {
             let (bytes, response) = try await session.bytes(for: request, delegate: DerbyNoRedirectDelegate.shared)
@@ -1246,7 +1246,38 @@ public struct DerbyAPIClient {
         }
     }
 
-    private func makePostRequest<RequestBody: Encodable>(path: String, body: RequestBody?, headers: [String: String]) throws -> URLRequest {
+    internal func patchDecoded<RequestBody: Encodable, ResponseBody: Decodable & Sendable>(path: String, body: RequestBody?, headers: [String: String], expectedStatuses: Set<Int>) async throws -> ResponseBody {
+        var request = try makeRequest(path: path, method: "PATCH", authenticated: true, accept: "application/json", extraHeaders: headers)
+        if let body {
+            let encoded = try JSONEncoder().encode(body)
+            guard encoded.count <= 1_048_576 else { throw DerbyTransportError.invalidRequest }
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = encoded
+        }
+        do {
+            let (bytes, response) = try await session.bytes(for: request, delegate: DerbyNoRedirectDelegate.shared)
+            guard let http = response as? HTTPURLResponse, http.url == request.url else { throw DerbyTransportError.network }
+            let requestID = requestID(http)
+            guard hasContentType(http, expected: "application/json") else { throw DerbyTransportError.invalidContentType }
+            let responseBody = try await readBounded(bytes, limit: maxResponseBytes)
+            guard expectedStatuses.contains(http.statusCode) else {
+                if (200 ... 299).contains(http.statusCode) { throw DerbyTransportError.malformedResponse }
+                throw decodeAPIError(status: http.statusCode, headerRequestID: requestID, body: responseBody)
+            }
+            guard requestID != nil else { throw DerbyTransportError.malformedResponse }
+            return try decodeStrictSuccess(responseBody, as: ResponseBody.self)
+        } catch let e as DerbyTransportError {
+            throw e
+        } catch is DecodingError {
+            throw DerbyTransportError.malformedResponse
+        } catch is CancellationError {
+            throw DerbyTransportError.cancelled
+        } catch {
+            throw DerbyTransportError.network
+        }
+    }
+
+    internal func makePostRequest<RequestBody: Encodable>(path: String, body: RequestBody?, headers: [String: String]) throws -> URLRequest {
         var r = URLRequest(url: try endpoint.appending(path: path), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 45)
         r.httpMethod = "POST"
         r.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -1514,7 +1545,7 @@ public struct DerbyAPIClient {
         }
     }
 
-    private func requestHeaders(idempotencyKey: String?) throws -> [String: String] {
+    internal func requestHeaders(idempotencyKey: String?) throws -> [String: String] {
         guard let idempotencyKey,
               idempotencyKey.range(of: "^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$", options: .regularExpression) != nil else {
             throw DerbyTransportError.invalidRequest
@@ -1522,7 +1553,7 @@ public struct DerbyAPIClient {
         return ["Idempotency-Key": idempotencyKey]
     }
 
-    private func buildQueryItems(pageSize: Int? = nil, pageToken: String? = nil) throws -> [URLQueryItem] {
+    internal func buildQueryItems(pageSize: Int? = nil, pageToken: String? = nil) throws -> [URLQueryItem] {
         var items: [URLQueryItem] = []
         if let pageSize {
             guard (1 ... 100).contains(pageSize) else { throw DerbyTransportError.invalidRequest }

@@ -60,6 +60,7 @@ public final class DerbyLocalCompletionNotifier: DerbyCompletionNotifying {
 public enum DerbyAppTab: Hashable, Sendable {
     case home
     case chat
+    case work
 }
 
 public enum DerbyViewPhase: Equatable, Sendable {
@@ -153,8 +154,10 @@ public struct DerbyTranscriptItem: Identifiable, Equatable, Sendable {
     public var statusCode: String?
     public var attachments: [DerbyAttachmentSnapshot]
     public var mediaReferences: [DerbyMediaRenderReference]
+    public var generatedUI: DerbyGeneratedUI?
+    public var generatedUIIsHistorical: Bool
 
-    public init(id: String, conversationID: String, jobID: String?, role: Role, createdAt: String, markdownText: String? = nil, reasoningSummary: String? = nil, reasoningExpanded: Bool = false, toolCalls: [DerbyToolRenderState] = [], statusCode: String? = nil, attachments: [DerbyAttachmentSnapshot] = [], mediaReferences: [DerbyMediaRenderReference] = []) {
+    public init(id: String, conversationID: String, jobID: String?, role: Role, createdAt: String, markdownText: String? = nil, reasoningSummary: String? = nil, reasoningExpanded: Bool = false, toolCalls: [DerbyToolRenderState] = [], statusCode: String? = nil, attachments: [DerbyAttachmentSnapshot] = [], mediaReferences: [DerbyMediaRenderReference] = [], generatedUI: DerbyGeneratedUI? = nil, generatedUIIsHistorical: Bool = false) {
         self.id = id
         self.conversationID = conversationID
         self.jobID = jobID
@@ -167,10 +170,12 @@ public struct DerbyTranscriptItem: Identifiable, Equatable, Sendable {
         self.statusCode = statusCode
         self.attachments = attachments
         self.mediaReferences = mediaReferences
+        self.generatedUI = generatedUI
+        self.generatedUIIsHistorical = generatedUIIsHistorical
     }
 
     var hasVisibleContent: Bool {
-        !(markdownText?.isEmpty ?? true) || !(reasoningSummary?.isEmpty ?? true) || !toolCalls.isEmpty || statusCode != nil || !attachments.isEmpty || !mediaReferences.isEmpty
+        !(markdownText?.isEmpty ?? true) || !(reasoningSummary?.isEmpty ?? true) || !toolCalls.isEmpty || statusCode != nil || !attachments.isEmpty || !mediaReferences.isEmpty || generatedUI != nil
     }
 }
 
@@ -1006,11 +1011,17 @@ public final class DerbyChatStore: ObservableObject {
                 }
             }
         case "ui_block.created":
-            guard let ui = event.payload["ui"] else { return }
-            let itemID = event.payload["message_id"]?.string ?? thread.assistantMessageIDByJobID[event.jobID] ?? "assistant_\(event.jobID)"
-            thread.assistantMessageIDByJobID[event.jobID] = itemID
-            let references = Self.mediaReferences(in: ui)
+            guard let uiValue = event.payload["ui"],
+                  let generatedUI = try? DerbyGeneratedUI(value: uiValue),
+                  let messageID = event.payload["message_id"]?.string,
+                  generatedUI.actionContextsAreBound(toJobID: event.jobID, messageID: messageID) else { return }
+            let itemID = assistantMessageID(for: event.jobID, messageID: messageID, thread: &thread, createdAt: event.occurredAt)
+            let references = Self.mediaReferences(in: generatedUI)
+            let eventPredatesHistoryBaseline = !thread.hasLoadedHistory
             mutateTranscriptItem(in: &thread, itemID: itemID, conversationID: conversationID, role: .assistant, createdAt: event.occurredAt, jobID: event.jobID) { item in
+                let isHistoricalReplay = eventPredatesHistoryBaseline || (item.generatedUIIsHistorical && item.generatedUI == generatedUI)
+                item.generatedUI = generatedUI
+                item.generatedUIIsHistorical = isHistoricalReplay
                 item.mediaReferences = references
             }
         default:
@@ -1122,9 +1133,16 @@ public final class DerbyChatStore: ObservableObject {
 
     private func mergeAuthoritativeMessage(_ message: DerbyMessageView, into thread: inout ThreadState) {
         let role = DerbyTranscriptItem.Role(rawValue: message.role) ?? .status
-        let mediaReferences = Self.mediaReferences(in: message.ui)
-        guard !(message.text?.isEmpty ?? true) || !(message.reasoningSummaryText?.isEmpty ?? true) || message.statusCode != nil || !message.attachments.isEmpty || !mediaReferences.isEmpty else { return }
-        var item = DerbyTranscriptItem(id: message.id, conversationID: message.conversationID, jobID: message.jobID, role: role, createdAt: message.createdAt, markdownText: message.text, reasoningSummary: message.reasoningSummaryText, reasoningExpanded: false, statusCode: message.statusCode, attachments: message.attachments, mediaReferences: mediaReferences)
+        let generatedUI = message.ui.flatMap { value -> DerbyGeneratedUI? in
+            guard let parsed = try? DerbyGeneratedUI(value: value) else { return nil }
+            guard let jobID = message.jobID else {
+                return parsed.containsActionRequest ? nil : parsed
+            }
+            return parsed.actionContextsAreBound(toJobID: jobID, messageID: message.id) ? parsed : nil
+        }
+        let mediaReferences = Self.mediaReferences(in: generatedUI)
+        guard !(message.text?.isEmpty ?? true) || !(message.reasoningSummaryText?.isEmpty ?? true) || message.statusCode != nil || !message.attachments.isEmpty || !mediaReferences.isEmpty || generatedUI != nil else { return }
+        var item = DerbyTranscriptItem(id: message.id, conversationID: message.conversationID, jobID: message.jobID, role: role, createdAt: message.createdAt, markdownText: message.text, reasoningSummary: message.reasoningSummaryText, reasoningExpanded: false, toolCalls: [], statusCode: message.statusCode, attachments: message.attachments, mediaReferences: mediaReferences, generatedUI: generatedUI, generatedUIIsHistorical: generatedUI != nil)
         if role == .assistant, let jobID = message.jobID {
             thread.assistantMessageIDByJobID[jobID] = message.id
         }
@@ -1134,6 +1152,12 @@ public final class DerbyChatStore: ObservableObject {
             item.reasoningExpanded = current.reasoningExpanded
             item.toolCalls = current.toolCalls
             if item.mediaReferences.isEmpty { item.mediaReferences = current.mediaReferences }
+            if item.generatedUI == nil {
+                item.generatedUI = current.generatedUI
+                item.generatedUIIsHistorical = current.generatedUIIsHistorical
+            } else if item.generatedUI == current.generatedUI {
+                item.generatedUIIsHistorical = current.generatedUIIsHistorical
+            }
             thread.transcript[index] = item
         } else if let index = thread.transcript.firstIndex(where: { $0.jobID == message.jobID && $0.role == role && currentTextMatches($0.markdownText, message.text) }) {
             let current = thread.transcript[index]
@@ -1141,6 +1165,12 @@ public final class DerbyChatStore: ObservableObject {
             item.reasoningExpanded = current.reasoningExpanded
             item.toolCalls = current.toolCalls
             if item.mediaReferences.isEmpty { item.mediaReferences = current.mediaReferences }
+            if item.generatedUI == nil {
+                item.generatedUI = current.generatedUI
+                item.generatedUIIsHistorical = current.generatedUIIsHistorical
+            } else if item.generatedUI == current.generatedUI {
+                item.generatedUIIsHistorical = current.generatedUIIsHistorical
+            }
             thread.transcript[index] = item
         } else {
             thread.transcript.append(item)
@@ -1272,7 +1302,7 @@ public final class DerbyChatStore: ObservableObject {
         if thread.assistantMessageIDByJobID[jobID] == nil || thread.assistantMessageIDByJobID[jobID]?.hasPrefix("assistant_") == true {
             thread.assistantMessageIDByJobID[jobID] = messageID
             if let index = thread.transcript.firstIndex(where: { $0.id == "assistant_\(jobID)" }) {
-                thread.transcript[index] = DerbyTranscriptItem(id: messageID, conversationID: thread.transcript[index].conversationID, jobID: thread.transcript[index].jobID ?? jobID, role: thread.transcript[index].role, createdAt: thread.transcript[index].createdAt, markdownText: thread.transcript[index].markdownText, reasoningSummary: thread.transcript[index].reasoningSummary, reasoningExpanded: thread.transcript[index].reasoningExpanded, toolCalls: thread.transcript[index].toolCalls, statusCode: thread.transcript[index].statusCode, attachments: thread.transcript[index].attachments, mediaReferences: thread.transcript[index].mediaReferences)
+                thread.transcript[index] = DerbyTranscriptItem(id: messageID, conversationID: thread.transcript[index].conversationID, jobID: thread.transcript[index].jobID ?? jobID, role: thread.transcript[index].role, createdAt: thread.transcript[index].createdAt, markdownText: thread.transcript[index].markdownText, reasoningSummary: thread.transcript[index].reasoningSummary, reasoningExpanded: thread.transcript[index].reasoningExpanded, toolCalls: thread.transcript[index].toolCalls, statusCode: thread.transcript[index].statusCode, attachments: thread.transcript[index].attachments, mediaReferences: thread.transcript[index].mediaReferences, generatedUI: thread.transcript[index].generatedUI, generatedUIIsHistorical: thread.transcript[index].generatedUIIsHistorical)
             }
         }
         return thread.assistantMessageIDByJobID[jobID] ?? messageID
@@ -1645,36 +1675,33 @@ public final class DerbyChatStore: ObservableObject {
         return ("selected_messages", ids, ids.count, hash, excerpt)
     }
 
-    private static func mediaReferences(in value: DerbyJSONValue?) -> [DerbyMediaRenderReference] {
-        guard let value else { return [] }
+    private static func mediaReferences(in generatedUI: DerbyGeneratedUI?) -> [DerbyMediaRenderReference] {
+        guard let generatedUI else { return [] }
         var references: [DerbyMediaRenderReference] = []
         var seen = Set<String>()
-        var pending: [(value: DerbyJSONValue, depth: Int)] = [(value, 1)]
-        var visitedNodes = 0
-
-        while let next = pending.popLast(), references.count < 50 {
-            guard next.depth <= 16 else { return [] }
-            visitedNodes += 1
-            guard visitedNodes <= 200 else { return [] }
-            if let object = next.value.object {
-                if let kind = object["kind"]?.string, ["image_ref", "audio_ref", "video_ref"].contains(kind),
-                   let mediaID = object["media_id"]?.string,
-                   mediaID.range(of: "^(?:med|art)_[a-z0-9]{16,32}$", options: .regularExpression) != nil,
-                   let altText = object["alt_text"]?.string,
-                   DerbyWireValidation.bounded(altText, min: 1, max: 8_192),
-                   object["caption"]?.string.map({ DerbyWireValidation.bounded($0, max: 8_192) }) ?? true {
-                    let reference = DerbyMediaRenderReference(kind: kind, mediaID: mediaID, altText: altText, caption: object["caption"]?.string)
-                    if seen.insert(reference.id).inserted { references.append(reference) }
-                }
-                pending.append(contentsOf: object.keys.sorted(by: >).compactMap { key in
-                    guard let child = object[key], child.object != nil || child.array != nil else { return nil }
-                    return (child, next.depth + 1)
-                })
-            } else if let array = next.value.array {
-                pending.append(contentsOf: array.reversed().map { ($0, next.depth + 1) })
-            }
-        }
+        collectMediaReferences(from: generatedUI.root, references: &references, seen: &seen)
         return references
+    }
+
+    private static func collectMediaReferences(from node: DerbyGeneratedUINode, references: inout [DerbyMediaRenderReference], seen: inout Set<String>) {
+        guard references.count < 50 else { return }
+        switch node.kind {
+        case .imageRef, .audioRef, .videoRef:
+            guard let mediaID = node.mediaID, let altText = node.altText else { return }
+            let reference = DerbyMediaRenderReference(kind: node.kind.rawValue, mediaID: mediaID, altText: altText, caption: node.caption)
+            if seen.insert(reference.id).inserted {
+                references.append(reference)
+            }
+        case .toggleDisplay:
+            if let child = node.child {
+                collectMediaReferences(from: child, references: &references, seen: &seen)
+            }
+        default:
+            break
+        }
+        for child in node.children where references.count < 50 {
+            collectMediaReferences(from: child, references: &references, seen: &seen)
+        }
     }
 
     private func nextIdempotencyKey(prefix: String) -> String {

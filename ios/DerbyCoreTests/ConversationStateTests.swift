@@ -963,6 +963,122 @@ final class ConversationStateTests: XCTestCase {
         XCTAssertFalse(store.transcript.contains { $0.id == "msg_cccccccccccccccc" })
     }
 
+    func testHistoricalGeneratedActionRemainsInertWhenSSEReplaysTheSameUI() async throws {
+        let transport = try makeTransport()
+        let historicalUI = try XCTUnwrap(FixtureLoader.jsonObject("ui-blocks/valid/complete-tree.json") as? [String: Any])
+        let historyStarted = Gate<Void>()
+        let releaseHistory = Gate<Void>()
+        let historicalMessages = try makeMessageList([[
+            "id": "msg_01hstage1demo0004",
+            "conversation_id": "conv_01hstage1demo0001",
+            "job_id": "job_01hstage1demo0001",
+            "role": "assistant",
+            "created_at": "2026-07-12T18:31:05Z",
+            "ui": historicalUI,
+        ]])
+        transport.messagesHandler = { _, _, _ in
+            await historyStarted.resume(())
+            _ = try await releaseHistory.wait()
+            return historicalMessages
+        }
+        var working = try dataValue("api/valid/get-job.json").object!
+        working.removeValue(forKey: "answer_text")
+        working.removeValue(forKey: "reasoning_summary_text")
+        let snapshotWorking = try AuthoritativeJobSnapshot(job: .object(working))
+        transport.fetchSnapshotHandler = { _ in snapshotWorking }
+        let streamSnapshotData = try JSONSerialization.data(withJSONObject: FixtureLoader.jsonObject("events/valid/job_snapshot.json"))
+        let streamSnapshot = try JSONDecoder().decode(DerbyEvent.self, from: streamSnapshotData)
+        let uiBlockData = try JSONSerialization.data(withJSONObject: FixtureLoader.jsonObject("events/valid/ui_block_created.json"))
+        let uiBlock = try JSONDecoder().decode(DerbyEvent.self, from: uiBlockData)
+        let started = Gate<Void>()
+        let finish = Gate<Void>()
+        transport.streamHandler = { _, _ in
+            AsyncThrowingStream { continuation in
+                Task {
+                    continuation.yield(streamSnapshot)
+                    continuation.yield(uiBlock)
+                    await started.resume(())
+                    _ = try? await finish.wait()
+                    continuation.finish()
+                }
+            }
+        }
+
+        let store = DerbyChatStore(transport: transport, notifier: DerbyNoopCompletionNotifier())
+        let reloadTask = Task { await store.reload() }
+        _ = try await historyStarted.wait()
+        _ = try await started.wait()
+        try await eventually {
+            store.transcript.first { $0.id == "msg_01hstage1demo0004" }?.generatedUIIsHistorical == true
+        }
+
+        await releaseHistory.resume(())
+        await reloadTask.value
+        let historical = try XCTUnwrap(store.transcript.first { $0.id == "msg_01hstage1demo0004" })
+        XCTAssertNotNil(historical.generatedUI)
+        XCTAssertTrue(historical.generatedUIIsHistorical)
+
+        store.setForeground(false)
+        await finish.resume(())
+    }
+
+    func testUIBlockCreatedReplacesAssistantPlaceholderAndPreservesToolCalls() async throws {
+        let transport = try makeTransport()
+        var working = try dataValue("api/valid/get-job.json").object!
+        working.removeValue(forKey: "answer_text")
+        working.removeValue(forKey: "reasoning_summary_text")
+        let snapshotWorking = try AuthoritativeJobSnapshot(job: .object(working))
+        transport.fetchSnapshotHandler = { _ in snapshotWorking }
+        let toolStart = try event(
+            "events/valid/tool_start.json",
+            streamID: "str_01hstage1demo0001",
+            eventID: 14,
+            payload: [
+                "tool_call_id": "tool_demo_status",
+                "tool_name": "project_status",
+                "summary": "Reading STATUS.md",
+            ]
+        )
+        let streamSnapshotData = try JSONSerialization.data(withJSONObject: FixtureLoader.jsonObject("events/valid/job_snapshot.json"))
+        let streamSnapshot = try JSONDecoder().decode(DerbyEvent.self, from: streamSnapshotData)
+        let uiBlockData = try JSONSerialization.data(withJSONObject: FixtureLoader.jsonObject("events/valid/ui_block_created.json"))
+        let uiBlock = try JSONDecoder().decode(DerbyEvent.self, from: uiBlockData)
+        XCTAssertNoThrow(try DerbyGeneratedUI(value: try XCTUnwrap(uiBlock.payload["ui"])))
+        let releaseStream = Gate<Void>()
+        let started = Gate<Void>()
+        let finish = Gate<Void>()
+        transport.streamHandler = { _, _ in
+            AsyncThrowingStream { continuation in
+                Task {
+                    _ = try? await releaseStream.wait()
+                    continuation.yield(streamSnapshot)
+                    continuation.yield(toolStart)
+                    continuation.yield(uiBlock)
+                    await started.resume(())
+                    _ = try? await finish.wait()
+                    continuation.finish()
+                }
+            }
+        }
+
+        let store = DerbyChatStore(transport: transport, notifier: DerbyNoopCompletionNotifier())
+        await store.reload()
+        await releaseStream.resume(())
+        _ = try await started.wait()
+        try await eventually { store.transcript.contains { $0.id == "msg_01hstage1demo0004" } }
+
+        let assistant = try XCTUnwrap(store.transcript.first { $0.id == "msg_01hstage1demo0004" })
+        XCTAssertNotNil(assistant.generatedUI)
+        XCTAssertFalse(assistant.generatedUIIsHistorical)
+        XCTAssertEqual(assistant.toolCalls.map(\.id), ["tool_demo_status"])
+        XCTAssertEqual(assistant.toolCalls.first?.summary, "Reading STATUS.md")
+        XCTAssertEqual(store.transcript.filter { $0.role == .assistant && $0.jobID == snapshotWorking.jobID }.count, 1)
+        XCTAssertFalse(store.transcript.contains { $0.id == "assistant_\(snapshotWorking.jobID)" })
+
+        store.setForeground(false)
+        await finish.resume(())
+    }
+
     func testAnswerStartDoesNotCreateEmptyAssistantPlaceholder() async throws {
         let transport = try makeTransport()
         var working = try dataValue("api/valid/get-job.json").object!

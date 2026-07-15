@@ -33,6 +33,12 @@
 		000000000000000000000217 /* AttachmentTransfers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000117 /* AttachmentTransfers.swift */; };
 		000000000000000000000218 /* AttachmentTransferTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000118 /* AttachmentTransferTests.swift */; };
 		000000000000000000000219 /* AttachmentSources.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000119 /* AttachmentSources.swift */; };
+		000000000000000000000230 /* WorkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000231 /* WorkTests.swift */; };
+		000000000000000000000261 /* WorkView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000251 /* WorkView.swift */; };
+		000000000000000000000262 /* GeneratedUI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000252 /* GeneratedUI.swift */; };
+		000000000000000000000263 /* WorkModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000253 /* WorkModels.swift */; };
+		000000000000000000000264 /* WorkStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000254 /* WorkStore.swift */; };
+		000000000000000000000265 /* WorkTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000255 /* WorkTransport.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -83,6 +89,12 @@
 		000000000000000000000017 /* DerbyCore.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = DerbyCore.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000018 /* DerbyCoreTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DerbyCoreTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000101 /* Validation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Validation.swift; sourceTree = "<group>"; };
+		000000000000000000000231 /* WorkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkTests.swift; sourceTree = "<group>"; };
+		000000000000000000000251 /* WorkView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkView.swift; sourceTree = "<group>"; };
+		000000000000000000000252 /* GeneratedUI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeneratedUI.swift; sourceTree = "<group>"; };
+		000000000000000000000253 /* WorkModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkModels.swift; sourceTree = "<group>"; };
+		000000000000000000000254 /* WorkStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkStore.swift; sourceTree = "<group>"; };
+		000000000000000000000255 /* WorkTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkTransport.swift; sourceTree = "<group>"; };
 		000000000000000000000102 /* RunConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunConfiguration.swift; sourceTree = "<group>"; };
 		000000000000000000000103 /* JobStateMachine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JobStateMachine.swift; sourceTree = "<group>"; };
 		000000000000000000000104 /* ConversationStateMachine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationStateMachine.swift; sourceTree = "<group>"; };
@@ -157,6 +169,7 @@
 				000000000000000000000011 /* DerbyApp.swift */,
 				000000000000000000000012 /* ContentView.swift */,
 				000000000000000000000119 /* AttachmentSources.swift */,
+				000000000000000000000251 /* WorkView.swift */,
 			);
 			path = DerbyApp;
 			sourceTree = "<group>";
@@ -176,6 +189,10 @@
 				000000000000000000000114 /* APIModels.swift */,
 				000000000000000000000115 /* ChatStore.swift */,
 				000000000000000000000117 /* AttachmentTransfers.swift */,
+				000000000000000000000252 /* GeneratedUI.swift */,
+				000000000000000000000253 /* WorkModels.swift */,
+				000000000000000000000254 /* WorkStore.swift */,
+				000000000000000000000255 /* WorkTransport.swift */,
 			);
 			path = DerbyCore;
 			sourceTree = "<group>";
@@ -191,6 +208,7 @@
 				000000000000000000000113 /* TransportFixtureTests.swift */,
 				000000000000000000000116 /* ConversationStateTests.swift */,
 				000000000000000000000118 /* AttachmentTransferTests.swift */,
+				000000000000000000000231 /* WorkTests.swift */,
 			);
 			path = DerbyCoreTests;
 			sourceTree = "<group>";
@@ -336,6 +354,7 @@
 				000000000000000000000021 /* DerbyApp.swift in Sources */,
 				000000000000000000000022 /* ContentView.swift in Sources */,
 				000000000000000000000219 /* AttachmentSources.swift in Sources */,
+				000000000000000000000261 /* WorkView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -355,6 +374,10 @@
 				000000000000000000000214 /* APIModels.swift in Sources */,
 				000000000000000000000215 /* ChatStore.swift in Sources */,
 				000000000000000000000217 /* AttachmentTransfers.swift in Sources */,
+				000000000000000000000262 /* GeneratedUI.swift in Sources */,
+				000000000000000000000263 /* WorkModels.swift in Sources */,
+				000000000000000000000264 /* WorkStore.swift in Sources */,
+				000000000000000000000265 /* WorkTransport.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -369,6 +392,7 @@
 				000000000000000000000213 /* TransportFixtureTests.swift in Sources */,
 				000000000000000000000216 /* ConversationStateTests.swift in Sources */,
 				000000000000000000000218 /* AttachmentTransferTests.swift in Sources */,
+				000000000000000000000230 /* WorkTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

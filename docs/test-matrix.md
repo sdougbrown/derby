@@ -2966,6 +2966,78 @@ Each object below is one traceability row. `key` is the frozen operation/status/
     "swift_test": "ios/DerbyCoreTests/ConversationStateTests.swift"
   },
   {
+    "id": "stage12-generated-ui-historical-replay",
+    "category": "stage12_behavior",
+    "key": "ios.generated-ui.authoritative-history-and-sse-replay-remain-inert",
+    "fixture": "contracts/fixtures/events/valid/ui_block_created.json",
+    "test": "ios/DerbyCoreTests/ConversationStateTests.swift",
+    "swift_test": "ios/DerbyCoreTests/ConversationStateTests.swift"
+  },
+  {
+    "id": "stage12-generated-ui-inert-bounded",
+    "category": "stage12_behavior",
+    "key": "ios.generated-ui.validated-bounded-action-preview-and-context-binding",
+    "fixture": "contracts/ui-blocks.schema.json",
+    "test": "ios/DerbyCoreTests/WorkTests.swift",
+    "swift_test": "ios/DerbyCoreTests/WorkTests.swift"
+  },
+  {
+    "id": "stage12-work-approval-authoritative-refresh",
+    "category": "stage12_behavior",
+    "key": "ios.work.approval-failures-refresh-authoritative-state",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "ios/DerbyCoreTests/WorkTests.swift",
+    "swift_test": "ios/DerbyCoreTests/WorkTests.swift"
+  },
+  {
+    "id": "stage12-work-approval-separate-execute",
+    "category": "stage12_behavior",
+    "key": "ios.work.exact-local-review-request-approve-and-explicit-execute-are-separate",
+    "fixture": "contracts/fixtures/state-machines/v1/approval.json",
+    "test": "ios/DerbyCoreTests/WorkTests.swift",
+    "swift_test": "ios/DerbyCoreTests/WorkTests.swift"
+  },
+  {
+    "id": "stage12-work-confined-source-requests",
+    "category": "stage12_behavior",
+    "key": "ios.work.confined-source-path-search-and-text-request-bounds",
+    "fixture": "contracts/openapi.yaml",
+    "test": "ios/DerbyCoreTests/WorkTests.swift",
+    "swift_test": "ios/DerbyCoreTests/WorkTests.swift"
+  },
+  {
+    "id": "stage12-work-owner-edit-stale-retention",
+    "category": "stage12_behavior",
+    "key": "ios.work.owner-direct-edit-conflict-retains-dirty-text",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "ios/DerbyCoreTests/WorkTests.swift",
+    "swift_test": "ios/DerbyCoreTests/WorkTests.swift"
+  },
+  {
+    "id": "stage12-work-owner-edit-success",
+    "category": "stage12_behavior",
+    "key": "ios.work.owner-direct-edit-result-identity-truncated-refusal-and-git-refresh",
+    "fixture": "contracts/fixtures/api/valid/source-edit.json",
+    "test": "ios/DerbyCoreTests/WorkTests.swift",
+    "swift_test": "ios/DerbyCoreTests/WorkTests.swift"
+  },
+  {
+    "id": "stage12-work-project-read-projection",
+    "category": "stage12_behavior",
+    "key": "ios.work.project-status-ledger-tasks-source-and-git-read-projection",
+    "fixture": "contracts/openapi.yaml",
+    "test": "ios/DerbyCoreTests/WorkTests.swift",
+    "swift_test": "ios/DerbyCoreTests/WorkTests.swift"
+  },
+  {
+    "id": "stage12-work-transport-contracts",
+    "category": "stage12_behavior",
+    "key": "ios.work.frozen-routes-bodies-statuses-fixtures-and-current-keychain-token",
+    "fixture": "contracts/fixtures/api/valid/project-detail.json",
+    "test": "ios/DerbyCoreTests/TransportFixtureTests.swift",
+    "swift_test": "ios/DerbyCoreTests/TransportFixtureTests.swift"
+  },
+  {
     "id": "stage2-api-canceljob-200-success",
     "category": "stage2_api",
     "key": "cancelJob|200|success",

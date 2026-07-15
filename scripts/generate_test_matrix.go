@@ -259,6 +259,18 @@ var stage11BehaviorRows = []row{
 	{ID: "stage11-transcript-attachments-media", Category: "stage11_behavior", Key: "ios.chat.authoritative-attachment-chips-and-bounded-media-reference-projection", Fixture: "contracts/ui-blocks.schema.json", Test: "ios/DerbyCoreTests/ConversationStateTests.swift", SwiftTest: "ios/DerbyCoreTests/ConversationStateTests.swift"},
 }
 
+var stage12BehaviorRows = []row{
+	{ID: "stage12-work-project-read-projection", Category: "stage12_behavior", Key: "ios.work.project-status-ledger-tasks-source-and-git-read-projection", Fixture: "contracts/openapi.yaml", Test: "ios/DerbyCoreTests/WorkTests.swift", SwiftTest: "ios/DerbyCoreTests/WorkTests.swift"},
+	{ID: "stage12-work-confined-source-requests", Category: "stage12_behavior", Key: "ios.work.confined-source-path-search-and-text-request-bounds", Fixture: "contracts/openapi.yaml", Test: "ios/DerbyCoreTests/WorkTests.swift", SwiftTest: "ios/DerbyCoreTests/WorkTests.swift"},
+	{ID: "stage12-work-transport-contracts", Category: "stage12_behavior", Key: "ios.work.frozen-routes-bodies-statuses-fixtures-and-current-keychain-token", Fixture: "contracts/fixtures/api/valid/project-detail.json", Test: "ios/DerbyCoreTests/TransportFixtureTests.swift", SwiftTest: "ios/DerbyCoreTests/TransportFixtureTests.swift"},
+	{ID: "stage12-work-owner-edit-stale-retention", Category: "stage12_behavior", Key: "ios.work.owner-direct-edit-conflict-retains-dirty-text", Fixture: "contracts/fixtures/api/shared/operation-status-error-matrix.json", Test: "ios/DerbyCoreTests/WorkTests.swift", SwiftTest: "ios/DerbyCoreTests/WorkTests.swift"},
+	{ID: "stage12-work-owner-edit-success", Category: "stage12_behavior", Key: "ios.work.owner-direct-edit-result-identity-truncated-refusal-and-git-refresh", Fixture: "contracts/fixtures/api/valid/source-edit.json", Test: "ios/DerbyCoreTests/WorkTests.swift", SwiftTest: "ios/DerbyCoreTests/WorkTests.swift"},
+	{ID: "stage12-work-approval-separate-execute", Category: "stage12_behavior", Key: "ios.work.exact-local-review-request-approve-and-explicit-execute-are-separate", Fixture: "contracts/fixtures/state-machines/v1/approval.json", Test: "ios/DerbyCoreTests/WorkTests.swift", SwiftTest: "ios/DerbyCoreTests/WorkTests.swift"},
+	{ID: "stage12-work-approval-authoritative-refresh", Category: "stage12_behavior", Key: "ios.work.approval-failures-refresh-authoritative-state", Fixture: "contracts/fixtures/api/shared/operation-status-error-matrix.json", Test: "ios/DerbyCoreTests/WorkTests.swift", SwiftTest: "ios/DerbyCoreTests/WorkTests.swift"},
+	{ID: "stage12-generated-ui-inert-bounded", Category: "stage12_behavior", Key: "ios.generated-ui.validated-bounded-action-preview-and-context-binding", Fixture: "contracts/ui-blocks.schema.json", Test: "ios/DerbyCoreTests/WorkTests.swift", SwiftTest: "ios/DerbyCoreTests/WorkTests.swift"},
+	{ID: "stage12-generated-ui-historical-replay", Category: "stage12_behavior", Key: "ios.generated-ui.authoritative-history-and-sse-replay-remain-inert", Fixture: "contracts/fixtures/events/valid/ui_block_created.json", Test: "ios/DerbyCoreTests/ConversationStateTests.swift", SwiftTest: "ios/DerbyCoreTests/ConversationStateTests.swift"},
+}
+
 var threatRows = []row{
 	{ID: "threat-auth-bearer-required", Category: "threat", Key: "auth.bearer_required_on_api", Fixture: contractmatrix.APITupleFixturePath, Test: "bridge/internal/contracts/matrix_test.go"},
 	{ID: "threat-network-loopback-only", Category: "threat", Key: "network.loopback_only_bind", Fixture: "contracts/config.schema.json", Test: "bridge/internal/contracts/matrix_test.go"},
@@ -306,6 +318,7 @@ func main() {
 	rows = append(rows, stage9BehaviorRows...)
 	rows = append(rows, stage10BehaviorRows...)
 	rows = append(rows, stage11BehaviorRows...)
+	rows = append(rows, stage12BehaviorRows...)
 	rows = append(rows, stateRows()...)
 	rows = append(rows, configRows()...)
 	rows = append(rows, idempotencyRows(idempotencyFixture)...)

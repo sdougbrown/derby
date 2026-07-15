@@ -8,6 +8,7 @@ import UIKit
 @MainActor
 struct ContentView: View {
     @StateObject private var store: DerbyChatStore
+    @StateObject private var workStore: DerbyWorkStore
     @Environment(\.scenePhase) private var scenePhase
     @State private var isDocumentImporterPresented = false
     @State private var selectedPhotoItem: PhotosPickerItem?
@@ -18,10 +19,17 @@ struct ContentView: View {
 
     @MainActor init() {
         _store = StateObject(wrappedValue: DerbyChatStore())
+        _workStore = StateObject(wrappedValue: DerbyWorkStore())
     }
 
     @MainActor init(store: DerbyChatStore) {
         _store = StateObject(wrappedValue: store)
+        _workStore = StateObject(wrappedValue: DerbyWorkStore())
+    }
+
+    @MainActor init(store: DerbyChatStore, workStore: DerbyWorkStore) {
+        _store = StateObject(wrappedValue: store)
+        _workStore = StateObject(wrappedValue: workStore)
     }
 
     var body: some View {
@@ -39,6 +47,12 @@ struct ContentView: View {
                 }
                 .badge(store.chatBadgeCount > 0 ? Text(String(store.chatBadgeCount)) : nil)
                 .tag(DerbyAppTab.chat)
+
+            WorkView(store: workStore)
+                .tabItem {
+                    Label("Work", systemImage: "hammer")
+                }
+                .tag(DerbyAppTab.work)
         }
         .task {
             await store.reload()
@@ -84,6 +98,11 @@ struct ContentView: View {
                                 store.selectedTab = .chat
                             }
                             .accessibilityLabel("Open chat tab")
+
+                            Button("Open Work") {
+                                store.selectedTab = .work
+                            }
+                            .accessibilityLabel("Open work tab")
                         }
                     }
                 }
@@ -191,7 +210,7 @@ struct ContentView: View {
                             ContentUnavailableView("No Messages", systemImage: "text.bubble", description: Text("Send a prompt after Derby finishes creating the conversation."))
                         case .loaded:
                             ForEach(store.transcript) { item in
-                                TranscriptRow(item: item, toggleReasoning: {
+                                TranscriptRow(item: item, workStore: workStore, toggleReasoning: {
                                     store.toggleReasoning(messageID: item.id)
                                 }, loadMedia: { mediaID in
                                     await store.loadMedia(mediaID: mediaID)
@@ -578,6 +597,7 @@ private enum AttachmentPreparationKind {
 
 private struct TranscriptRow: View {
     let item: DerbyTranscriptItem
+    let workStore: DerbyWorkStore
     let toggleReasoning: () -> Void
     let loadMedia: (String) async -> URL?
 
@@ -620,7 +640,9 @@ private struct TranscriptRow: View {
             if let text = item.markdownText, !text.isEmpty {
                 MarkdownBlock(markdown: text)
             }
-            if !item.mediaReferences.isEmpty {
+            if let generatedUI = item.generatedUI {
+                GeneratedUIBlockView(ui: generatedUI, workStore: workStore, generatedUIIsHistorical: item.generatedUIIsHistorical, loadMedia: loadMedia)
+            } else if !item.mediaReferences.isEmpty {
                 ForEach(item.mediaReferences) { reference in
                     MediaReferenceView(reference: reference, loadMedia: loadMedia)
                 }
@@ -661,10 +683,28 @@ private struct TranscriptRow: View {
             guard let value, !value.isEmpty else { return nil }
             return value
         }
+        if let generatedUI = item.generatedUI {
+            parts.append(generatedUISummary(for: generatedUI.root))
+        }
         parts.append(contentsOf: item.toolCalls.map { "Tool \($0.name), \($0.summary), status \($0.status)" })
         parts.append(contentsOf: item.attachments.map { "Attachment \($0.filename)" })
         parts.append(contentsOf: item.mediaReferences.map { $0.altText })
-        return parts.joined(separator: ". ")
+        return parts.filter { !$0.isEmpty }.joined(separator: ". ")
+    }
+
+    private func generatedUISummary(for node: DerbyGeneratedUINode) -> String {
+        var parts: [String] = []
+        if let text = node.text, !text.isEmpty { parts.append(text) }
+        if let label = node.label, !label.isEmpty { parts.append(label) }
+        if let title = node.title, !title.isEmpty { parts.append(title) }
+        if let description = node.description, !description.isEmpty { parts.append(description) }
+        if let child = node.child {
+            parts.append(generatedUISummary(for: child))
+        }
+        for child in node.children {
+            parts.append(generatedUISummary(for: child))
+        }
+        return parts.filter { !$0.isEmpty }.joined(separator: ". ")
     }
 
     private var roleTitle: String {
@@ -680,6 +720,271 @@ private struct TranscriptRow: View {
         case .user: return .accentColor.opacity(0.12)
         case .assistant: return .secondary.opacity(0.10)
         case .status: return .orange.opacity(0.10)
+        }
+    }
+}
+
+private struct GeneratedUIBlockView: View {
+    let ui: DerbyGeneratedUI
+    let workStore: DerbyWorkStore
+    let generatedUIIsHistorical: Bool
+    let loadMedia: (String) async -> URL?
+
+    var body: some View {
+        GeneratedUINodeView(node: ui.root, workStore: workStore, generatedUIIsHistorical: generatedUIIsHistorical, loadMedia: loadMedia)
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.06)))
+    }
+}
+
+private struct GeneratedUINodeView: View {
+    let node: DerbyGeneratedUINode
+    let workStore: DerbyWorkStore
+    let generatedUIIsHistorical: Bool
+    let loadMedia: (String) async -> URL?
+    @State private var isExpanded = false
+
+    var body: some View {
+        content
+            .onAppear {
+                if !isExpanded {
+                    isExpanded = node.defaultOpen ?? false
+                }
+            }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch node.kind {
+        case .text:
+            if let text = node.text {
+                Text(text)
+                    .font(.footnote)
+                    .foregroundStyle(textToneColor)
+                    .textSelection(.enabled)
+            }
+        case .heading:
+            if let text = node.text {
+                Text(text)
+                    .font(headingFont)
+            }
+        case .keyValue:
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(node.keyValueEntries.enumerated()), id: \.offset) { item in
+                    let entry = item.element
+                    HStack(alignment: .top) {
+                        Text(entry.key)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 12)
+                        Text(entry.value)
+                            .font(entry.emphasis == .strong ? .footnote.weight(.semibold) : .footnote)
+                            .foregroundStyle(entry.emphasis == .muted ? .secondary : .primary)
+                            .multilineTextAlignment(.trailing)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+        case .progress:
+            VStack(alignment: .leading, spacing: 6) {
+                if let label = node.label, !label.isEmpty {
+                    Text(label)
+                        .font(.footnote.weight(.semibold))
+                }
+                ProgressView(value: node.value ?? 0)
+                if let detail = node.detail, !detail.isEmpty {
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        case .choices:
+            VStack(alignment: .leading, spacing: 6) {
+                if let label = node.label, !label.isEmpty {
+                    Text(label)
+                        .font(.footnote.weight(.semibold))
+                }
+                ForEach(Array(node.options.enumerated()), id: \.offset) { item in
+                    let option = item.element
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label(option.label, systemImage: option.selected == true ? "checkmark.circle.fill" : "circle")
+                            .font(.footnote)
+                        if let description = option.description, !description.isEmpty {
+                            Text(description)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        case .actionRequest:
+            VStack(alignment: .leading, spacing: 6) {
+                if let title = node.title, !title.isEmpty {
+                    Text(title)
+                        .font(.footnote.weight(.semibold))
+                }
+                if let description = node.description, !description.isEmpty {
+                    Text(description)
+                        .font(.footnote)
+                }
+                if let request = node.request {
+                    Text(requestSummary(request))
+                        .font(.caption.monospaced())
+                        .textSelection(.enabled)
+                    Text(generatedUIIsHistorical ? "This request is from conversation history and is read-only." : "Action requests are preview-only here. Review them in Work.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    if generatedUIIsHistorical == false,
+                       let typedRequest = try? request.asApprovalRequestInput() {
+                        let alreadyRequested = workStore.hasActiveApprovalRequest(typedRequest)
+                        Button(alreadyRequested ? "Approval requested" : (node.confirmLabel ?? "Request approval")) {
+                            Task { await workStore.requestApproval(typedRequest) }
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(alreadyRequested || workStore.approvalMutationInFlight)
+                    }
+                }
+                if generatedUIIsHistorical == false, node.request == nil {
+                    Text("No request payload available.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.secondary.opacity(0.2)))
+        case .imageRef, .audioRef, .videoRef:
+            if let mediaID = node.mediaID, let altText = node.altText {
+                MediaReferenceView(reference: DerbyMediaRenderReference(kind: node.kind.rawValue, mediaID: mediaID, altText: altText, caption: node.caption), loadMedia: loadMedia)
+            }
+        case .verticalStack:
+            VStack(alignment: .leading, spacing: stackSpacing) {
+                ForEach(Array(node.children.enumerated()), id: \.offset) { item in
+                    GeneratedUINodeView(node: item.element, workStore: workStore, generatedUIIsHistorical: generatedUIIsHistorical, loadMedia: loadMedia)
+                }
+            }
+        case .horizontalStack:
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: stackSpacing) {
+                    ForEach(Array(node.children.enumerated()), id: \.offset) { item in
+                        GeneratedUINodeView(node: item.element, workStore: workStore, generatedUIIsHistorical: generatedUIIsHistorical, loadMedia: loadMedia)
+                    }
+                }
+            }
+        case .toggleDisplay:
+            if let child = node.child {
+                DisclosureGroup(isExpanded: $isExpanded) {
+                    GeneratedUINodeView(node: child, workStore: workStore, generatedUIIsHistorical: generatedUIIsHistorical, loadMedia: loadMedia)
+                        .padding(.top, 6)
+                } label: {
+                    Text(node.label ?? "Details")
+                        .font(.footnote.weight(.semibold))
+                }
+            }
+        case .gauge:
+            VStack(alignment: .leading, spacing: 6) {
+                if let label = node.label, !label.isEmpty {
+                    Text(label)
+                        .font(.footnote.weight(.semibold))
+                }
+                ProgressView(value: gaugeProgress)
+                Text(gaugeValueText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        case .divider:
+            Divider()
+        case .spacer:
+            Color.clear.frame(height: spacerHeight)
+        }
+    }
+
+    private var headingFont: Font {
+        switch node.level ?? 2 {
+        case 1: return .title3.weight(.bold)
+        case 2: return .headline
+        default: return .subheadline.weight(.semibold)
+        }
+    }
+
+    private var textToneColor: Color {
+        switch node.tone {
+        case .success: return .green
+        case .warning: return .orange
+        case .danger: return .red
+        case .muted: return .secondary
+        default: return .primary
+        }
+    }
+
+    private var stackSpacing: CGFloat {
+        switch node.gap {
+        case .some(.none): return 0
+        case .some(.xs): return 4
+        case .some(.sm): return 8
+        case .some(.md): return 12
+        case .some(.lg): return 16
+        case Optional.none: return 10
+        }
+    }
+
+    private var spacerHeight: CGFloat {
+        switch node.spacerSize {
+        case .xs: return 4
+        case .sm: return 8
+        case .md: return 16
+        case .lg: return 24
+        default: return 12
+        }
+    }
+
+    private var gaugeProgress: Double {
+        guard let value = node.value, let minimum = node.minimum, let maximum = node.maximum, maximum > minimum else { return 0 }
+        return (value - minimum) / (maximum - minimum)
+    }
+
+    private var gaugeValueText: String {
+        guard let value = node.value else { return "" }
+        switch node.gaugeFormat {
+        case .percent:
+            return NumberFormatter.localizedString(from: NSNumber(value: value), number: .percent)
+        default:
+            return NumberFormatter.localizedString(from: NSNumber(value: value), number: .decimal)
+        }
+    }
+
+    private func requestSummary(_ request: DerbyGeneratedUIActionRequest) -> String {
+        var parts = [
+            "operation=\(request.operationKind.rawValue)",
+            "project_id=\(request.projectID)",
+        ]
+        switch request.operationKind {
+        case .sourceEdit:
+            parts.append("path=\(request.path ?? "")")
+            parts.append("original_sha256=\(request.originalSHA256 ?? "")")
+            parts.append("new_text=\(request.newText ?? "")")
+        case .gitStage, .gitUnstage:
+            parts.append("paths=[\((request.paths ?? []).joined(separator: ", "))]")
+            parts.append("expected_head_sha=\(request.expectedHeadSHA ?? "")")
+        case .gitCommit:
+            parts.append("expected_head_sha=\(request.expectedHeadSHA ?? "")")
+            parts.append("message=\(request.message ?? "")")
+        }
+        parts.append(contextSummary(request.context))
+        return parts.joined(separator: " ")
+    }
+
+    private func contextSummary(_ context: DerbyGeneratedUIApprovalContext) -> String {
+        switch context.requestSource {
+        case .owner:
+            return "context={request_source=owner}"
+        case .job:
+            if let messageID = context.messageID {
+                return "context={request_source=job job_id=\(context.jobID) message_id=\(messageID)}"
+            }
+            return "context={request_source=job job_id=\(context.jobID)}"
+        case .generatedUI:
+            return "context={request_source=generated_ui job_id=\(context.jobID) message_id=\(context.messageID ?? "")}"
         }
     }
 }
