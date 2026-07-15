@@ -21,7 +21,7 @@ The store accepts a `DerbyEndpoint` and Keychain token store for production wiri
 - Answer and reasoning-summary deltas update one transcript item in place. Tool start/update/end events render bounded summaries; empty answer starts do not create visible assistant bubbles. Hidden or raw reasoning fields remain rejected.
 - Typed API calls require valid idempotency keys where the frozen contract requires them, enforce exact success statuses, stream responses into bounded buffers, retain strict known-field semantics, and ignore safe additive response fields. History pagination is bounded to ten 100-item pages per reload.
 - Home/Chat badges, deep links, loading/error/empty states, VoiceOver labels, Dynamic Type-compatible layouts, and best-effort foreground completion notification delivery are included. Notification text is generic and only an observed active-to-terminal transition queues a notification; historical terminal jobs do not.
-- Attachment selection, upload, and media presentation remain Stage 11 work. Work, approvals, artifacts, and generated UI remain Stage 12 work.
+- Stage 11 adds attachment selection, upload, and authenticated media/artifact retrieval on top of this store. Work, approvals, and generated UI remain later stages.
 
 ## Verification
 

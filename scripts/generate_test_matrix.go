@@ -251,6 +251,14 @@ var stage10BehaviorRows = []row{
 	{ID: "stage10-conversation-post-boundaries", Category: "stage10_behavior", Key: "ios.api.auth-idempotency-body-exact-status-and-bounded-post-response", Fixture: "contracts/fixtures/api/valid/create-job.json", Test: "ios/DerbyCoreTests/ConversationStateTests.swift", SwiftTest: "ios/DerbyCoreTests/ConversationStateTests.swift"},
 }
 
+var stage11BehaviorRows = []row{
+	{ID: "stage11-attachment-sources", Category: "stage11_behavior", Key: "ios.attachments.document-photo-camera-scanner-file-backed-private-preparation", Fixture: "contracts/openapi.yaml", Test: "ios/DerbyApp/AttachmentSources.swift"},
+	{ID: "stage11-attachment-durability", Category: "stage11_behavior", Key: "ios.attachments.bounded-retry-relaunch-status-reconciliation-and-redacted-state", Fixture: "docs/operations/stage5-content.md", Test: "ios/DerbyCoreTests/AttachmentTransferTests.swift", SwiftTest: "ios/DerbyCoreTests/AttachmentTransferTests.swift"},
+	{ID: "stage11-attachment-submit", Category: "stage11_behavior", Key: "ios.attachments.submit-existing-upload-ids-and-clean-persisted-batch-only-after-202", Fixture: "contracts/fixtures/api/valid/create-job.json", Test: "ios/DerbyCoreTests/ConversationStateTests.swift", SwiftTest: "ios/DerbyCoreTests/ConversationStateTests.swift"},
+	{ID: "stage11-media-artifact-download", Category: "stage11_behavior", Key: "ios.media-and-artifacts.authenticated-inline-bounded-single-range-download-and-redirect-refusal", Fixture: "contracts/openapi.yaml", Test: "ios/DerbyCoreTests/TransportFixtureTests.swift", SwiftTest: "ios/DerbyCoreTests/TransportFixtureTests.swift"},
+	{ID: "stage11-transcript-attachments-media", Category: "stage11_behavior", Key: "ios.chat.authoritative-attachment-chips-and-bounded-media-reference-projection", Fixture: "contracts/ui-blocks.schema.json", Test: "ios/DerbyCoreTests/ConversationStateTests.swift", SwiftTest: "ios/DerbyCoreTests/ConversationStateTests.swift"},
+}
+
 var threatRows = []row{
 	{ID: "threat-auth-bearer-required", Category: "threat", Key: "auth.bearer_required_on_api", Fixture: contractmatrix.APITupleFixturePath, Test: "bridge/internal/contracts/matrix_test.go"},
 	{ID: "threat-network-loopback-only", Category: "threat", Key: "network.loopback_only_bind", Fixture: "contracts/config.schema.json", Test: "bridge/internal/contracts/matrix_test.go"},
@@ -297,6 +305,7 @@ func main() {
 	rows = append(rows, stage8BehaviorRows...)
 	rows = append(rows, stage9BehaviorRows...)
 	rows = append(rows, stage10BehaviorRows...)
+	rows = append(rows, stage11BehaviorRows...)
 	rows = append(rows, stateRows()...)
 	rows = append(rows, configRows()...)
 	rows = append(rows, idempotencyRows(idempotencyFixture)...)

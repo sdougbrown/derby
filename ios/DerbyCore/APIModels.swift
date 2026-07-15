@@ -583,6 +583,83 @@ public struct DerbyAttachmentSnapshot: Codable, Equatable, Sendable, Identifiabl
     }
 }
 
+public struct DerbyUploadView: Codable, Equatable, Sendable {
+    public let id: String
+    public let filename: String
+    public let mediaType: String
+    public let sizeBytes: Int64
+    public let state: String
+    public let createdAt: String
+    public let expiresAt: String
+    public let sha256: String?
+    public let mediaID: String?
+    public let claimedByJobID: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case filename
+        case mediaType = "media_type"
+        case sizeBytes = "size_bytes"
+        case state
+        case createdAt = "created_at"
+        case expiresAt = "expires_at"
+        case sha256
+        case mediaID = "media_id"
+        case claimedByJobID = "claimed_by_job_id"
+    }
+
+    public init(id: String, filename: String, mediaType: String, sizeBytes: Int64, state: String, createdAt: String, expiresAt: String, sha256: String? = nil, mediaID: String? = nil, claimedByJobID: String? = nil) {
+        self.id = id
+        self.filename = filename
+        self.mediaType = mediaType
+        self.sizeBytes = sizeBytes
+        self.state = state
+        self.createdAt = createdAt
+        self.expiresAt = expiresAt
+        self.sha256 = sha256
+        self.mediaID = mediaID
+        self.claimedByJobID = claimedByJobID
+    }
+
+    public init(from decoder: Decoder) throws {
+        let object = try DerbyWireObject(from: decoder, required: ["id", "filename", "media_type", "size_bytes", "state", "created_at", "expires_at"], optional: ["sha256", "media_id", "claimed_by_job_id"])
+        id = try object.required("id")
+        filename = try object.required("filename")
+        mediaType = try object.required("media_type")
+        sizeBytes = try object.required("size_bytes")
+        state = try object.required("state")
+        createdAt = try object.required("created_at")
+        expiresAt = try object.required("expires_at")
+        sha256 = try object.optional("sha256")
+        mediaID = try object.optional("media_id")
+        claimedByJobID = try object.optional("claimed_by_job_id")
+        guard DerbyWireValidation.matches(id, "^upl_[a-z0-9]{16,32}$"),
+              DerbyWireValidation.bounded(filename, min: 1, max: 255),
+              DerbyWireValidation.matches(mediaType, "^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+$"),
+              (0 ... 26_214_400).contains(sizeBytes),
+              ["reserved", "writing", "claimable", "claimed", "consumed", "write_failed", "expired", "swept"].contains(state),
+              DerbyWireValidation.timestamp(createdAt),
+              DerbyWireValidation.timestamp(expiresAt),
+              sha256.map({ DerbyWireValidation.matches($0, "^[a-f0-9]{64}$") }) ?? true,
+              mediaID.map({ DerbyWireValidation.matches($0, "^med_[a-z0-9]{16,32}$") }) ?? true,
+              claimedByJobID.map({ DerbyWireValidation.matches($0, "^job_[a-z0-9]{16,32}$") }) ?? true else {
+            throw DerbyTransportError.malformedResponse
+        }
+    }
+}
+
+struct DerbyCreateUploadRequestBody: Encodable, Sendable {
+    let filename: String
+    let mediaType: String
+    let sizeBytes: Int64
+
+    enum CodingKeys: String, CodingKey {
+        case filename
+        case mediaType = "media_type"
+        case sizeBytes = "size_bytes"
+    }
+}
+
 public struct DerbyMessageView: Codable, Equatable, Sendable, Identifiable {
     public let id: String
     public let conversationID: String

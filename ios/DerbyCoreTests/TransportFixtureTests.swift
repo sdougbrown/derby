@@ -168,7 +168,6 @@ private final class LoopbackHTTPFixtureServer {
         let parts = requestLine.split(separator: " ", omittingEmptySubsequences: true)
         guard parts.count >= 2 else { throw FixtureLoopbackServerError.invalidRequest }
         let method = String(parts[0])
-        guard method == "GET" else { throw FixtureLoopbackServerError.invalidRequest }
         let path = String(parts[1])
 
         var headers: [String: String] = [:]
@@ -341,6 +340,10 @@ final class TransportFixtureTests: XCTestCase {
         try DerbyEndpoint(url: baseRequestURL, allowingFixtureLoopback: true)
     }
 
+    private func temporaryFileURL(name: String) -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("\(name)-\(UUID().uuidString)")
+    }
+
     private func waitUntil(timeout: TimeInterval = 2, condition: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(timeout)
         while !condition() {
@@ -412,6 +415,10 @@ final class TransportFixtureTests: XCTestCase {
         root["stream_id"] = overrideStreamID
         root["event_id"] = eventID
         return try JSONDecoder().decode(DerbyEvent.self, from: try JSONSerialization.data(withJSONObject: root))
+    }
+
+    private func makeSuccessEnvelope(_ data: Any) -> Data {
+        try! JSONSerialization.data(withJSONObject: ["data": data])
     }
 
     private func makeErrorResponse(code: String, requestID: String, status: Int = 401, message: String = "test", details: [String: Any]? = nil, headers: [String: String]? = nil) -> FixtureResponse {
@@ -541,6 +548,313 @@ final class TransportFixtureTests: XCTestCase {
         XCTAssertEqual(events.count, 1)
         XCTAssertEqual(observedTokens.read(), ["\(token)A", "\(token)B", "\(token)B"])
         XCTAssertEqual(observedLastEventID.read(), ["\(streamID):7"])
+    }
+
+    func testReserveAndPutUploadUseCurrentTokenAndExactContracts() async throws {
+        let observedTokens = LockedValue<[String]>([])
+        let payload = Data("hello".utf8)
+        let uploadID = "upl_aaaaaaaaaaaaaaaaaaaa"
+        let sourceURL = temporaryFileURL(name: "upload-source")
+        try payload.write(to: sourceURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: sourceURL.path)
+
+        server.setHandler { request in
+            guard let authorization = request.header("authorization") else {
+                return self.makeErrorResponse(code: "unauthenticated", requestID: "req_missing_auth", status: 401, message: "missing")
+            }
+            observedTokens.update { $0.append(String(authorization.dropFirst(7))) }
+            switch request.method {
+            case "POST":
+                XCTAssertEqual(request.path, "/api/v1/uploads")
+                XCTAssertEqual(request.header("idempotency-key"), "idem_upload")
+                let body = try XCTUnwrap(JSONSerialization.jsonObject(with: request.body) as? [String: Any])
+                XCTAssertEqual(body["filename"] as? String, "hello.txt")
+                XCTAssertEqual(body["media_type"] as? String, "text/plain")
+                XCTAssertEqual((body["size_bytes"] as? NSNumber)?.intValue, payload.count)
+                return FixtureResponse(status: 201, headers: ["Content-Type": "application/json", "X-Request-ID": "req_reserve"], body: self.makeSuccessEnvelope([
+                    "id": uploadID,
+                    "filename": "hello.txt",
+                    "media_type": "text/plain",
+                    "size_bytes": payload.count,
+                    "state": "reserved",
+                    "created_at": "2026-01-01T00:00:00Z",
+                    "expires_at": "2026-01-02T00:00:00Z",
+                ]))
+            case "GET":
+                XCTAssertEqual(request.path, "/api/v1/uploads/\(uploadID)")
+                return FixtureResponse(status: 200, headers: ["Content-Type": "application/json", "X-Request-ID": "req_status"], body: self.makeSuccessEnvelope([
+                    "id": uploadID,
+                    "filename": "hello.txt",
+                    "media_type": "text/plain",
+                    "size_bytes": payload.count,
+                    "state": "reserved",
+                    "created_at": "2026-01-01T00:00:00Z",
+                    "expires_at": "2026-01-02T00:00:00Z",
+                ]))
+            case "PUT":
+                XCTAssertEqual(request.path, "/api/v1/uploads/\(uploadID)")
+                XCTAssertEqual(request.header("content-type"), "application/octet-stream")
+                XCTAssertNil(request.header("idempotency-key"))
+                XCTAssertEqual(request.body, payload)
+                return FixtureResponse(status: 201, headers: ["Content-Type": "application/json", "X-Request-ID": "req_put"], body: self.makeSuccessEnvelope([
+                    "id": uploadID,
+                    "filename": "hello.txt",
+                    "media_type": "text/plain",
+                    "size_bytes": payload.count,
+                    "state": "claimable",
+                    "created_at": "2026-01-01T00:00:00Z",
+                    "expires_at": "2026-01-02T00:00:00Z",
+                ]))
+            default:
+                return self.makeErrorResponse(code: "invalid_request", requestID: "req_method", status: 400, message: "bad method")
+            }
+        }
+
+        let store = InMemoryDerbyTokenStore(token: "\(token)A")
+        let client = try DerbyAPIClient(endpoint: try endpoint(), tokenStore: store)
+        let reserved = try await client.reserveUpload(filename: "hello.txt", mediaType: "text/plain", sizeBytes: Int64(payload.count), idempotencyKey: "idem_upload")
+        XCTAssertEqual(reserved.state, "reserved")
+        try store.write("\(token)B")
+        let status = try await client.getUpload(uploadID: uploadID)
+        XCTAssertEqual(status.state, "reserved")
+        try store.write("\(token)C")
+        let uploaded = try await client.putUploadContent(uploadID: uploadID, fileURL: sourceURL, expectedSizeBytes: Int64(payload.count))
+        XCTAssertEqual(uploaded.state, "claimable")
+        XCTAssertEqual(observedTokens.read(), ["\(token)A", "\(token)B", "\(token)C"])
+    }
+
+    func testBackgroundUploadTransportUsesCurrentTokenAndExactStatuses() async throws {
+        let payload = Data("background".utf8)
+        let uploadID = "upl_bbbbbbbbbbbbbbbbbbbb"
+        let sourceURL = temporaryFileURL(name: "background-upload")
+        try payload.write(to: sourceURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: sourceURL.path)
+        let observed = LockedValue<[(String, String)]>([])
+
+        server.setHandler { request in
+            let authorization = request.header("authorization") ?? ""
+            observed.update { $0.append((request.method, String(authorization.dropFirst(7)))) }
+            let state = request.method == "PUT" ? "claimable" : "reserved"
+            let status = request.method == "GET" ? 200 : 201
+            let requestID = "req_background_\(request.method.lowercased())"
+            if request.method == "POST" {
+                XCTAssertEqual(request.path, "/api/v1/uploads")
+                XCTAssertEqual(request.header("idempotency-key"), "idem_background")
+            } else {
+                XCTAssertEqual(request.path, "/api/v1/uploads/\(uploadID)")
+            }
+            if request.method == "PUT" { XCTAssertEqual(request.body, payload) }
+            return FixtureResponse(status: status, headers: ["Content-Type": "application/json", "X-Request-ID": requestID], body: self.makeSuccessEnvelope([
+                "id": uploadID,
+                "filename": "background.txt",
+                "media_type": "text/plain",
+                "size_bytes": payload.count,
+                "state": state,
+                "created_at": "2026-01-01T00:00:00Z",
+                "expires_at": "2026-01-02T00:00:00Z",
+            ]))
+        }
+
+        let tokenStore = InMemoryDerbyTokenStore(token: "\(token)A")
+        let transport = DerbyBackgroundUploadNetworkTransport(
+            endpoint: try endpoint(),
+            tokenStore: tokenStore,
+            backgroundSessionIdentifier: "com.sdougbrown.derby.tests.\(UUID().uuidString)"
+        )
+        defer { transport.destroy() }
+        let reserved = try await transport.reserveUpload(filename: "background.txt", mediaType: "text/plain", sizeBytes: Int64(payload.count), idempotencyKey: "idem_background")
+        XCTAssertEqual(reserved.state, "reserved")
+        try tokenStore.write("\(token)B")
+        let status = try await transport.getUpload(uploadID: uploadID)
+        XCTAssertEqual(status.state, "reserved")
+        try tokenStore.write("\(token)C")
+        let uploaded = try await transport.putUploadContent(uploadID: uploadID, fileURL: sourceURL, expectedSizeBytes: Int64(payload.count))
+        XCTAssertEqual(uploaded.state, "claimable")
+        XCTAssertEqual(observed.read().map(\.0), ["POST", "GET", "PUT"])
+        XCTAssertEqual(observed.read().map(\.1), ["\(token)A", "\(token)B", "\(token)C"])
+    }
+
+    func testMediaAndArtifactDownloadsStreamInlineContentWithSingleRangeAndTokenRotation() async throws {
+        let observedTokens = LockedValue<[String]>([])
+        let observedRanges = LockedValue<[String?]>([])
+        let mediaBody = Data([0x01, 0x02, 0x03, 0x04])
+        let artifactBody = Data([0x41, 0x42])
+        server.setHandler { request in
+            guard let authorization = request.header("authorization") else {
+                return self.makeErrorResponse(code: "unauthenticated", requestID: "req_missing_auth", status: 401, message: "missing")
+            }
+            observedTokens.update { $0.append(String(authorization.dropFirst(7))) }
+            observedRanges.update { $0.append(request.header("range")) }
+            switch request.path {
+            case "/api/v1/media/med_aaaaaaaaaaaaaaaaaaaa":
+                XCTAssertEqual(request.method, "GET")
+                return FixtureResponse(status: 200, headers: [
+                    "Content-Type": "image/jpeg",
+                    "Content-Disposition": "inline; filename=\"preview.jpg\"",
+                    "Accept-Ranges": "bytes",
+                    "ETag": "\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"",
+                    "X-Request-ID": "req_media",
+                ], body: mediaBody)
+            case "/api/v1/artifacts/art_aaaaaaaaaaaaaaaaaaaa":
+                XCTAssertEqual(request.method, "GET")
+                XCTAssertEqual(request.header("range"), "bytes=1-2")
+                return FixtureResponse(status: 206, headers: [
+                    "Content-Type": "application/pdf",
+                    "Content-Disposition": "inline; filename=\"artifact.pdf\"",
+                    "Accept-Ranges": "bytes",
+                    "Content-Range": "bytes 1-2/4",
+                    "ETag": "\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"",
+                    "X-Request-ID": "req_artifact",
+                ], body: artifactBody)
+            default:
+                return self.makeErrorResponse(code: "not_found", requestID: "req_missing", status: 404, message: "missing")
+            }
+        }
+
+        let store = InMemoryDerbyTokenStore(token: "\(token)A")
+        let client = try DerbyAPIClient(endpoint: try endpoint(), tokenStore: store)
+        let mediaURL = temporaryFileURL(name: "media.bin")
+        let artifactURL = temporaryFileURL(name: "artifact.bin")
+
+        let mediaResult = try await client.getMedia(mediaID: "med_aaaaaaaaaaaaaaaaaaaa", to: mediaURL)
+        XCTAssertEqual(mediaResult.statusCode, 200)
+        XCTAssertEqual(mediaResult.byteCount, Int64(mediaBody.count))
+        XCTAssertEqual(try Data(contentsOf: mediaURL), mediaBody)
+
+        try store.write("\(token)B")
+        let artifactResult = try await client.getArtifact(artifactID: "art_aaaaaaaaaaaaaaaaaaaa", range: "bytes=1-2", to: artifactURL)
+        XCTAssertEqual(artifactResult.statusCode, 206)
+        XCTAssertEqual(artifactResult.byteCount, Int64(artifactBody.count))
+        XCTAssertEqual(try Data(contentsOf: artifactURL), artifactBody)
+        XCTAssertEqual(observedTokens.read(), ["\(token)A", "\(token)B"])
+        XCTAssertEqual(observedRanges.read(), [nil, "bytes=1-2"])
+    }
+
+    func testMediaDownloadsRejectConfiguredOverflowAndContentRangeLengthMismatch() async throws {
+        let call = LockedValue(0)
+        server.setHandler { _ in
+            let index = call.update { value -> Int in defer { value += 1 }; return value }
+            if index == 0 {
+                return FixtureResponse(status: 200, headers: [
+                    "Content-Type": "image/jpeg",
+                    "Content-Disposition": "inline; filename=\"preview.jpg\"",
+                    "Accept-Ranges": "bytes",
+                    "ETag": "\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"",
+                    "X-Request-ID": "req_media_overflow",
+                ], body: Data([0x01, 0x02, 0x03, 0x04]))
+            }
+            return FixtureResponse(status: 206, headers: [
+                "Content-Type": "application/pdf",
+                "Content-Disposition": "inline; filename=\"partial.pdf\"",
+                "Accept-Ranges": "bytes",
+                "Content-Range": "bytes 1-2/4",
+                "ETag": "\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"",
+                "X-Request-ID": index == 1 ? "req_range_length_mismatch" : "req_range_request_mismatch",
+            ], body: index == 1 ? Data([0x41]) : Data([0x41, 0x42]))
+        }
+
+        let destination = temporaryFileURL(name: "bounded-media")
+        try Data("existing".utf8).write(to: destination)
+        let boundedClient = try DerbyAPIClient(
+            endpoint: try endpoint(),
+            tokenStore: InMemoryDerbyTokenStore(token: token),
+            maxMediaReadBytes: 3
+        )
+        do {
+            _ = try await boundedClient.getMedia(mediaID: "med_aaaaaaaaaaaaaaaaaaaa", to: destination)
+            XCTFail("expected configured media bound")
+        } catch let error as DerbyTransportError {
+            XCTAssertEqual(error, .responseTooLarge)
+        }
+        XCTAssertEqual(try Data(contentsOf: destination), Data("existing".utf8))
+
+        let client = try DerbyAPIClient(endpoint: try endpoint(), tokenStore: InMemoryDerbyTokenStore(token: token))
+        do {
+            _ = try await client.getArtifact(artifactID: "art_aaaaaaaaaaaaaaaaaaaa", range: "bytes=1-2", to: destination)
+            XCTFail("expected content range mismatch")
+        } catch let error as DerbyTransportError {
+            XCTAssertEqual(error, .malformedResponse)
+        }
+        XCTAssertEqual(try Data(contentsOf: destination), Data("existing".utf8))
+
+        do {
+            _ = try await client.getArtifact(artifactID: "art_aaaaaaaaaaaaaaaaaaaa", range: "bytes=2-3", to: destination)
+            XCTFail("expected response range mismatch")
+        } catch let error as DerbyTransportError {
+            XCTAssertEqual(error, .malformedResponse)
+        }
+        XCTAssertEqual(try Data(contentsOf: destination), Data("existing".utf8))
+    }
+
+    func testArtifactDownloadAcceptsFrozenOctetStreamContent() async throws {
+        let body = Data([0x00, 0x01, 0x02])
+        server.setHandler { _ in
+            FixtureResponse(status: 200, headers: [
+                "Content-Type": "application/octet-stream",
+                "Content-Disposition": "inline; filename=\"artifact.bin\"",
+                "Accept-Ranges": "bytes",
+                "ETag": "\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"",
+                "X-Request-ID": "req_octet_artifact",
+            ], body: body)
+        }
+        let client = try DerbyAPIClient(endpoint: try endpoint(), tokenStore: InMemoryDerbyTokenStore(token: token))
+        let destination = temporaryFileURL(name: "octet-artifact")
+        let result = try await client.getArtifact(artifactID: "art_aaaaaaaaaaaaaaaaaaaa", to: destination)
+        XCTAssertEqual(result.byteCount, 3)
+        XCTAssertEqual(try Data(contentsOf: destination), body)
+    }
+
+    func testMediaAndArtifactRejectUnsupportedInlineContentAndInvalidRanges() async throws {
+        let call = LockedValue(0)
+        server.setHandler { request in
+            let index = call.update { value -> Int in defer { value += 1 }; return value }
+            switch index {
+            case 0:
+                return FixtureResponse(status: 200, headers: [
+                    "Content-Type": "invalid content type",
+                    "Content-Disposition": "inline; filename=\"blob.bin\"",
+                    "Accept-Ranges": "bytes",
+                    "ETag": "\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"",
+                    "X-Request-ID": "req_octet",
+                ], body: Data([0x00]))
+            case 1:
+                return FixtureResponse(status: 200, headers: [
+                    "Content-Type": "image/jpeg",
+                    "Content-Disposition": "attachment; filename=\"blob.jpg\"",
+                    "Accept-Ranges": "bytes",
+                    "ETag": "\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"",
+                    "X-Request-ID": "req_attachment",
+                ], body: Data([0x00]))
+            default:
+                return self.makeErrorResponse(code: "invalid_request", requestID: "req_redirect_media", status: 302, message: "redirect", headers: ["Location": "/redirected"])
+            }
+        }
+
+        let client = try DerbyAPIClient(endpoint: try endpoint(), tokenStore: InMemoryDerbyTokenStore(token: token))
+        do {
+            _ = try await client.getMedia(mediaID: "med_aaaaaaaaaaaaaaaaaaaa", to: temporaryFileURL(name: "bad-media"))
+            XCTFail("expected invalid MIME rejection")
+        } catch let error as DerbyTransportError {
+            XCTAssertEqual(error, .invalidContentType)
+        }
+        do {
+            _ = try await client.getArtifact(artifactID: "art_aaaaaaaaaaaaaaaaaaaa", to: temporaryFileURL(name: "bad-artifact"))
+            XCTFail("expected inline disposition rejection")
+        } catch let error as DerbyTransportError {
+            XCTAssertEqual(error, .invalidContentType)
+        }
+        do {
+            _ = try await client.getMedia(mediaID: "med_aaaaaaaaaaaaaaaaaaaa", range: "bytes=0-1,3-4", to: temporaryFileURL(name: "bad-range"))
+            XCTFail("expected invalid range")
+        } catch let error as DerbyTransportError {
+            XCTAssertEqual(error, .invalidRequest)
+        }
+        do {
+            _ = try await client.getArtifact(artifactID: "art_aaaaaaaaaaaaaaaaaaaa", to: temporaryFileURL(name: "redirect-artifact"))
+            XCTFail("expected redirect refusal")
+        } catch let error as DerbyTransportError {
+            XCTAssertEqual(error, .malformedResponse)
+        }
     }
 
     func testErrorEnvelopeTypesAndRedactedDetails() async throws {

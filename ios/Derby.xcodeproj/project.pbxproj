@@ -30,6 +30,9 @@
 		000000000000000000000214 /* APIModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000114 /* APIModels.swift */; };
 		000000000000000000000215 /* ChatStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000115 /* ChatStore.swift */; };
 		000000000000000000000216 /* ConversationStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000116 /* ConversationStateTests.swift */; };
+		000000000000000000000217 /* AttachmentTransfers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000117 /* AttachmentTransfers.swift */; };
+		000000000000000000000218 /* AttachmentTransferTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000118 /* AttachmentTransferTests.swift */; };
+		000000000000000000000219 /* AttachmentSources.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000119 /* AttachmentSources.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -95,6 +98,9 @@
 		000000000000000000000114 /* APIModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIModels.swift; sourceTree = "<group>"; };
 		000000000000000000000115 /* ChatStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatStore.swift; sourceTree = "<group>"; };
 		000000000000000000000116 /* ConversationStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationStateTests.swift; sourceTree = "<group>"; };
+		000000000000000000000117 /* AttachmentTransfers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentTransfers.swift; sourceTree = "<group>"; };
+		000000000000000000000118 /* AttachmentTransferTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentTransferTests.swift; sourceTree = "<group>"; };
+		000000000000000000000119 /* AttachmentSources.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentSources.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -150,6 +156,7 @@
 			children = (
 				000000000000000000000011 /* DerbyApp.swift */,
 				000000000000000000000012 /* ContentView.swift */,
+				000000000000000000000119 /* AttachmentSources.swift */,
 			);
 			path = DerbyApp;
 			sourceTree = "<group>";
@@ -168,6 +175,7 @@
 				000000000000000000000112 /* Transport.swift */,
 				000000000000000000000114 /* APIModels.swift */,
 				000000000000000000000115 /* ChatStore.swift */,
+				000000000000000000000117 /* AttachmentTransfers.swift */,
 			);
 			path = DerbyCore;
 			sourceTree = "<group>";
@@ -182,6 +190,7 @@
 				000000000000000000000111 /* fixtures */,
 				000000000000000000000113 /* TransportFixtureTests.swift */,
 				000000000000000000000116 /* ConversationStateTests.swift */,
+				000000000000000000000118 /* AttachmentTransferTests.swift */,
 			);
 			path = DerbyCoreTests;
 			sourceTree = "<group>";
@@ -326,6 +335,7 @@
 			files = (
 				000000000000000000000021 /* DerbyApp.swift in Sources */,
 				000000000000000000000022 /* ContentView.swift in Sources */,
+				000000000000000000000219 /* AttachmentSources.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -344,6 +354,7 @@
 				000000000000000000000212 /* Transport.swift in Sources */,
 				000000000000000000000214 /* APIModels.swift in Sources */,
 				000000000000000000000215 /* ChatStore.swift in Sources */,
+				000000000000000000000217 /* AttachmentTransfers.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -357,6 +368,7 @@
 				000000000000000000000210 /* StoreFixtureTests.swift in Sources */,
 				000000000000000000000213 /* TransportFixtureTests.swift in Sources */,
 				000000000000000000000216 /* ConversationStateTests.swift in Sources */,
+				000000000000000000000218 /* AttachmentTransferTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -408,6 +420,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Derby;
+				INFOPLIST_KEY_NSCameraUsageDescription = "Capture photos and scanned documents for Derby conversations.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -435,6 +448,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Derby;
+				INFOPLIST_KEY_NSCameraUsageDescription = "Capture photos and scanned documents for Derby conversations.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;

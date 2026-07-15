@@ -64,6 +64,82 @@ private actor Gate<Value> {
     }
 }
 
+private extension NSLock {
+    func withLock<T>(_ body: () -> T) -> T {
+        lock()
+        defer { unlock() }
+        return body()
+    }
+}
+
+private final class ScriptedAttachmentManager: DerbyAttachmentManaging {
+    private let lock = NSLock()
+    private var recordsByID: [String: DerbyAttachmentTransferRecord] = [:]
+    private(set) var submittedLocalIDs: [String] = []
+    private(set) var resumeCalls = 0
+
+    func enqueue(source: DerbyAttachmentSource) async throws -> DerbyAttachmentTransferRecord {
+        let now = Date(timeIntervalSince1970: 1_000)
+        let prepared = DerbyPreparedAttachment(localID: source.localID, kind: source.kind, stagedFileURL: source.sourceFileURL, filename: source.filename, mediaType: source.mediaType, byteCount: source.byteCount, draftConversationID: source.draftConversationID)
+        let record = DerbyAttachmentTransferRecord(localID: source.localID, attachment: prepared, state: .claimable, uploadID: "upl_aaaaaaaaaaaaaaaaaaaa", serverUploadState: "claimable", createdAt: now, updatedAt: now)
+        lock.withLock { recordsByID[record.localID] = record }
+        return record
+    }
+
+    func list() async -> [DerbyAttachmentTransferRecord] {
+        lock.withLock { recordsByID.values.sorted { $0.localID < $1.localID } }
+    }
+
+    func cancel(localID: String) async throws {
+        lock.withLock { _ = recordsByID.removeValue(forKey: localID) }
+    }
+
+    func retry(localID: String) async throws {
+        lock.withLock {
+            if var record = recordsByID[localID] {
+                record.state = .claimable
+                record.updatedAt = Date(timeIntervalSince1970: 2_000)
+                recordsByID[localID] = record
+            }
+        }
+    }
+
+    func markSubmitted(localIDs: [String]) async throws {
+        lock.withLock {
+            for localID in localIDs {
+                submittedLocalIDs.append(localID)
+                if var record = recordsByID[localID] {
+                    record.state = .submitted
+                    record.updatedAt = Date(timeIntervalSince1970: 3_000)
+                    recordsByID[localID] = record
+                }
+            }
+        }
+    }
+
+    func reassignDraft(from sourceConversationID: String?, to destinationConversationID: String?) async throws {
+        lock.withLock {
+            for localID in recordsByID.keys.sorted() {
+                guard var record = recordsByID[localID], record.attachment.draftConversationID == sourceConversationID else { continue }
+                record.attachment = DerbyPreparedAttachment(
+                    localID: record.attachment.localID,
+                    kind: record.attachment.kind,
+                    stagedFileURL: record.attachment.stagedFileURL,
+                    filename: record.attachment.filename,
+                    mediaType: record.attachment.mediaType,
+                    byteCount: record.attachment.byteCount,
+                    draftConversationID: destinationConversationID
+                )
+                recordsByID[localID] = record
+            }
+        }
+    }
+
+    func resume() async throws {
+        lock.withLock { resumeCalls += 1 }
+    }
+}
+
 private final class ScriptedConversationTransport: DerbyConversationTransport {
     var capabilities: DerbyJSONValue
     var presets: DerbyJSONValue
@@ -746,6 +822,145 @@ final class ConversationStateTests: XCTestCase {
         await store.retryLatestJob()
         XCTAssertTrue(store.conversations.first?.hasActiveJob ?? false)
         XCTAssertEqual(store.conversations.first?.id, "conv_01hstage1demo0001")
+    }
+
+    func testStage11SendPromptSubmitsClaimableAttachmentsAndMarksSubmittedOn202() async throws {
+        let transport = try makeTransport()
+        let attachmentManager = ScriptedAttachmentManager()
+        var capturedPrompt: String?
+        var capturedAttachments: [String] = []
+        transport.createJobHandler = { _, prompt, attachments, _, _ in
+            capturedPrompt = prompt
+            capturedAttachments = attachments
+            return try self.dataValue("api/valid/create-job.json")
+        }
+
+        let store = DerbyChatStore(transport: transport, attachmentManager: attachmentManager, notifier: DerbyNoopCompletionNotifier())
+        await store.reload()
+        await store.selectConversation("conv_01hstage1demo0001")
+
+        let sourceURL = FileManager.default.temporaryDirectory.appendingPathComponent("stage11-attachment-\(UUID().uuidString)")
+        try Data("attachment".utf8).write(to: sourceURL)
+        await store.addAttachmentSource(DerbyAttachmentSource(localID: "local-stage11-1", kind: .document, sourceFileURL: sourceURL, filename: "attachment.txt", mediaType: "text/plain", byteCount: 10))
+        try await eventually { store.composerAttachments.first?.state == .claimable }
+
+        store.updatePrompt("Attach this")
+        await store.sendPrompt()
+
+        XCTAssertEqual(capturedPrompt, "Attach this")
+        XCTAssertEqual(capturedAttachments, ["upl_aaaaaaaaaaaaaaaaaaaa"])
+        XCTAssertEqual(attachmentManager.submittedLocalIDs, ["local-stage11-1"])
+        XCTAssertTrue(store.composerAttachments.isEmpty)
+    }
+
+    func testStage11AttachmentOnlySendDoesNotMarkSubmittedWhenJobCreationFails() async throws {
+        let transport = try makeTransport()
+        var capabilities = try XCTUnwrap(transport.capabilities.object)
+        var items = try XCTUnwrap(capabilities["items"]?.array)
+        var piCapability = try XCTUnwrap(items.first?.object)
+        var supports = try XCTUnwrap(piCapability["supports"]?.object)
+        supports["attachments"] = .bool(false)
+        piCapability["supports"] = .object(supports)
+        items[0] = .object(piCapability)
+        capabilities["items"] = .array(items)
+        transport.capabilities = .object(capabilities)
+        let attachmentManager = ScriptedAttachmentManager()
+        var capturedPrompt: String?
+        var capturedAttachments: [String] = []
+        transport.createJobHandler = { _, prompt, attachments, _, _ in
+            capturedPrompt = prompt
+            capturedAttachments = attachments
+            throw DerbyTransportError.api(status: 422, code: .capabilityUnavailable, requestID: "req_stage11", details: nil)
+        }
+
+        let store = DerbyChatStore(transport: transport, attachmentManager: attachmentManager, notifier: DerbyNoopCompletionNotifier())
+        await store.reload()
+        await store.selectConversation("conv_01hstage1demo0001")
+
+        let sourceURL = FileManager.default.temporaryDirectory.appendingPathComponent("stage11-attachment-fail-\(UUID().uuidString)")
+        try Data("attachment".utf8).write(to: sourceURL)
+        await store.addAttachmentSource(DerbyAttachmentSource(localID: "local-stage11-2", kind: .photo, sourceFileURL: sourceURL, filename: "photo.jpg", mediaType: "image/jpeg", byteCount: 10))
+        try await eventually { store.composerAttachments.first?.state == .claimable }
+        XCTAssertTrue(store.composer.canSend)
+        XCTAssertNotNil(store.attachmentRelayNotice)
+
+        await store.sendPrompt()
+
+        XCTAssertNil(capturedPrompt)
+        XCTAssertEqual(capturedAttachments, ["upl_aaaaaaaaaaaaaaaaaaaa"])
+        XCTAssertTrue(attachmentManager.submittedLocalIDs.isEmpty)
+        XCTAssertEqual(store.composerAttachments.first?.state, .claimable)
+        XCTAssertEqual(store.bannerError, "capability_unavailable")
+    }
+
+    func testStage11AuthoritativeHistoryProjectsAttachmentsAndMediaReferences() async throws {
+        let transport = try makeTransport()
+        var overdeepNode: [String: Any] = [
+            "kind": "image_ref",
+            "media_id": "med_cccccccccccccccc",
+            "alt_text": "Must not escape the projection depth bound",
+        ]
+        for _ in 0..<8 {
+            overdeepNode = ["kind": "vertical_stack", "children": [overdeepNode]]
+        }
+        transport.messagesHandler = { _, _, _ in
+            try self.makeMessageList([
+                [
+                    "id": "msg_aaaaaaaaaaaaaaaa",
+                    "conversation_id": "conv_01hstage1demo0001",
+                    "job_id": "job_01hstage1demo0001",
+                    "role": "user",
+                    "created_at": "2026-07-12T18:31:00Z",
+                    "attachments": [[
+                        "upload_id": "upl_aaaaaaaaaaaaaaaa",
+                        "filename": "diagram.png",
+                        "media_type": "image/png",
+                        "size_bytes": 128,
+                    ]],
+                ],
+                [
+                    "id": "msg_bbbbbbbbbbbbbbbb",
+                    "conversation_id": "conv_01hstage1demo0001",
+                    "job_id": "job_01hstage1demo0001",
+                    "role": "assistant",
+                    "created_at": "2026-07-12T18:32:00Z",
+                    "ui": [
+                        "schema_version": "derby.ui-blocks.v1",
+                        "root": [
+                            "kind": "vertical_stack",
+                            "children": [[
+                                "kind": "image_ref",
+                                "media_id": "med_aaaaaaaaaaaaaaaa",
+                                "alt_text": "Generated diagram",
+                            ], [
+                                "kind": "audio_ref",
+                                "media_id": "art_bbbbbbbbbbbbbbbb",
+                                "alt_text": "Spoken summary",
+                                "caption": "Summary audio",
+                            ]],
+                        ],
+                    ],
+                ],
+                [
+                    "id": "msg_cccccccccccccccc",
+                    "conversation_id": "conv_01hstage1demo0001",
+                    "job_id": "job_cccccccccccccccc",
+                    "role": "assistant",
+                    "created_at": "2026-07-12T18:33:00Z",
+                    "ui": ["schema_version": "derby.ui-blocks.v1", "root": overdeepNode],
+                ],
+            ])
+        }
+
+        let store = DerbyChatStore(transport: transport, notifier: DerbyNoopCompletionNotifier())
+        await store.reload()
+
+        let user = try XCTUnwrap(store.transcript.first { $0.role == .user })
+        XCTAssertEqual(user.attachments.map(\.filename), ["diagram.png"])
+        let assistant = try XCTUnwrap(store.transcript.first { $0.role == .assistant })
+        XCTAssertEqual(assistant.mediaReferences.map(\.mediaID), ["med_aaaaaaaaaaaaaaaa", "art_bbbbbbbbbbbbbbbb"])
+        XCTAssertEqual(assistant.mediaReferences.map(\.altText), ["Generated diagram", "Spoken summary"])
+        XCTAssertFalse(store.transcript.contains { $0.id == "msg_cccccccccccccccc" })
     }
 
     func testAnswerStartDoesNotCreateEmptyAssistantPlaceholder() async throws {

@@ -1,5 +1,6 @@
 import Combine
 import CryptoKit
+import Darwin
 import Foundation
 #if canImport(UserNotifications)
 import UserNotifications
@@ -117,6 +118,22 @@ public struct DerbyToolRenderState: Identifiable, Equatable, Sendable {
     }
 }
 
+public struct DerbyMediaRenderReference: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let kind: String
+    public let mediaID: String
+    public let altText: String
+    public let caption: String?
+
+    public init(kind: String, mediaID: String, altText: String, caption: String? = nil) {
+        self.id = "\(kind)-\(mediaID)"
+        self.kind = kind
+        self.mediaID = mediaID
+        self.altText = altText
+        self.caption = caption
+    }
+}
+
 public struct DerbyTranscriptItem: Identifiable, Equatable, Sendable {
     public enum Role: String, Sendable {
         case user
@@ -134,8 +151,10 @@ public struct DerbyTranscriptItem: Identifiable, Equatable, Sendable {
     public var reasoningExpanded: Bool
     public var toolCalls: [DerbyToolRenderState]
     public var statusCode: String?
+    public var attachments: [DerbyAttachmentSnapshot]
+    public var mediaReferences: [DerbyMediaRenderReference]
 
-    public init(id: String, conversationID: String, jobID: String?, role: Role, createdAt: String, markdownText: String? = nil, reasoningSummary: String? = nil, reasoningExpanded: Bool = false, toolCalls: [DerbyToolRenderState] = [], statusCode: String? = nil) {
+    public init(id: String, conversationID: String, jobID: String?, role: Role, createdAt: String, markdownText: String? = nil, reasoningSummary: String? = nil, reasoningExpanded: Bool = false, toolCalls: [DerbyToolRenderState] = [], statusCode: String? = nil, attachments: [DerbyAttachmentSnapshot] = [], mediaReferences: [DerbyMediaRenderReference] = []) {
         self.id = id
         self.conversationID = conversationID
         self.jobID = jobID
@@ -146,10 +165,12 @@ public struct DerbyTranscriptItem: Identifiable, Equatable, Sendable {
         self.reasoningExpanded = reasoningExpanded
         self.toolCalls = toolCalls
         self.statusCode = statusCode
+        self.attachments = attachments
+        self.mediaReferences = mediaReferences
     }
 
     var hasVisibleContent: Bool {
-        !(markdownText?.isEmpty ?? true) || !(reasoningSummary?.isEmpty ?? true) || !toolCalls.isEmpty || statusCode != nil
+        !(markdownText?.isEmpty ?? true) || !(reasoningSummary?.isEmpty ?? true) || !toolCalls.isEmpty || statusCode != nil || !attachments.isEmpty || !mediaReferences.isEmpty
     }
 }
 
@@ -250,6 +271,8 @@ public final class DerbyChatStore: ObservableObject {
     @Published public private(set) var composer = DerbyComposerState.empty
     @Published public private(set) var promotionPreview = DerbyPromotionPreviewState.empty
     @Published public private(set) var promotionPresetOptions: [DerbySelectorOption] = []
+    @Published public private(set) var composerAttachments: [DerbyAttachmentTransferRecord] = []
+    @Published public private(set) var loadedMediaURLs: [String: URL] = [:]
     @Published public var selectedTab: DerbyAppTab = .chat
     @Published public var selectedConversationID: String?
     @Published public var draftPrompt = "" {
@@ -263,6 +286,8 @@ public final class DerbyChatStore: ObservableObject {
     @Published public private(set) var chatBadgeCount = 0
 
     private let transport: DerbyConversationTransport
+    private let attachmentManager: DerbyAttachmentManaging?
+    private let mediaTransport: DerbyMediaTransport?
     private let notifier: DerbyCompletionNotifying
     private let idGenerator: () -> String
     private let now: () -> Date
@@ -274,6 +299,8 @@ public final class DerbyChatStore: ObservableObject {
     private var reconcilers: [String: DerbyJobReconciler] = [:]
     private var draftSelectionByConversationID: [String: DraftSelection] = [:]
     private var draftSelectionForNewChat: DraftSelection?
+    private var attachmentRecordsByLocalID: [String: DerbyAttachmentTransferRecord] = [:]
+    private var mediaLoadTasks: [String: Task<URL?, Never>] = [:]
     private var previousSelectionBeforeProvisional: String?
     private var isForeground = true
     private var pendingDeepLinkConversationID: String?
@@ -282,6 +309,8 @@ public final class DerbyChatStore: ObservableObject {
     private var historyGenerationByConversationID: [String: Int] = [:]
     private var pendingForegroundNotifications: [(String, String, String)] = []
     private var reachabilityMonitor: DerbyReachabilityMonitor? = nil
+    private var attachmentMonitorTask: Task<Void, Never>?
+    private var attachmentResumeTask: Task<Void, Never>?
 
 #if canImport(UserNotifications)
     public convenience init() {
@@ -295,19 +324,23 @@ public final class DerbyChatStore: ObservableObject {
 
     public convenience init(endpoint: DerbyEndpoint, tokenStore: DerbyTokenStore = KeychainDerbyTokenStore()) throws {
         let client = try DerbyAPIClient(endpoint: endpoint, tokenStore: tokenStore)
+        let attachmentCoordinator = try DerbyBackgroundUploadCoordinator(endpoint: endpoint, tokenStore: tokenStore, stateDirectory: Self.defaultAttachmentStateDirectory())
 #if canImport(UserNotifications)
-        self.init(transport: client, notifier: DerbyLocalCompletionNotifier.shared)
+        self.init(transport: client, attachmentManager: attachmentCoordinator, automaticallyMonitorAttachments: true, notifier: DerbyLocalCompletionNotifier.shared)
 #else
-        self.init(transport: client, notifier: DerbyNoopCompletionNotifier())
+        self.init(transport: client, attachmentManager: attachmentCoordinator, automaticallyMonitorAttachments: true, notifier: DerbyNoopCompletionNotifier())
 #endif
     }
 
-    init(transport: DerbyConversationTransport, notifier: DerbyCompletionNotifying, idGenerator: @escaping () -> String = { UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "") }, now: @escaping () -> Date = Date.init) {
+    init(transport: DerbyConversationTransport, attachmentManager: DerbyAttachmentManaging? = nil, automaticallyMonitorAttachments: Bool = false, notifier: DerbyCompletionNotifying, idGenerator: @escaping () -> String = { UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "") }, now: @escaping () -> Date = Date.init) {
         self.transport = transport
+        self.attachmentManager = attachmentManager
+        self.mediaTransport = transport as? DerbyMediaTransport
         self.notifier = notifier
         self.idGenerator = idGenerator
         self.now = now
         startReachabilityMonitoring()
+        if automaticallyMonitorAttachments { startAttachmentMonitoring() }
     }
 
     public func reload() async {
@@ -316,6 +349,7 @@ public final class DerbyChatStore: ObservableObject {
         phase = .loading
         detailPhase = .idle
         bannerError = nil
+        await refreshAttachmentTransfers(clearBanner: false)
         do {
             let capabilityResult = try await transport.listRuntimeCapabilities()
             let presetItems = try await fetchAllPages { pageSize, pageToken in
@@ -365,6 +399,14 @@ public final class DerbyChatStore: ObservableObject {
         }
         let provisionalID = "local_\(idGenerator())"
         previousSelectionBeforeProvisional = selectedConversationID
+        do {
+            try await attachmentManager?.reassignDraft(from: nil, to: provisionalID)
+            await refreshAttachmentTransfers(clearBanner: false)
+        } catch {
+            bannerError = Self.describe(error)
+            refreshPublishedState()
+            return
+        }
         let provisional = provisionalConversation(id: provisionalID, selection: selection)
         threads[provisionalID] = ThreadState(conversation: provisional, isProvisional: true)
         orderedConversationIDs.insert(provisionalID, at: 0)
@@ -386,6 +428,8 @@ public final class DerbyChatStore: ObservableObject {
                 threads[conversation.id] = ThreadState(conversation: conversation)
             }
             orderedConversationIDs.insert(conversation.id, at: min(insertionIndex, orderedConversationIDs.count))
+            try await attachmentManager?.reassignDraft(from: provisionalID, to: conversation.id)
+            await refreshAttachmentTransfers(clearBanner: false)
             if selectedConversationID == provisionalID {
                 selectedConversationID = conversation.id
             }
@@ -398,6 +442,12 @@ public final class DerbyChatStore: ObservableObject {
         } catch {
             threads.removeValue(forKey: provisionalID)
             orderedConversationIDs.removeAll { $0 == provisionalID }
+            do {
+                try await attachmentManager?.reassignDraft(from: provisionalID, to: nil)
+                await refreshAttachmentTransfers(clearBanner: false)
+            } catch {
+                bannerError = Self.describe(error)
+            }
             if selectedConversationID == provisionalID {
                 selectedConversationID = previousSelectionBeforeProvisional
             }
@@ -429,6 +479,124 @@ public final class DerbyChatStore: ObservableObject {
 
     public func updatePrompt(_ value: String) {
         draftPrompt = value
+    }
+
+    public var attachmentsAvailable: Bool {
+        attachmentManager != nil
+    }
+
+    public var attachmentRelayNotice: String? {
+        guard let preset = presets[composer.selectedPresetID],
+              let capability = capabilities[preset.backendKind],
+              !capability.supports.attachments else { return nil }
+        return "The selected runtime does not advertise attachment relay. Uploads can become claimable, but submission will return capability unavailable until the runtime exposes a versioned relay contract."
+    }
+
+    public func loadMedia(mediaID: String, range: String? = nil) async -> URL? {
+        guard mediaID.range(of: "^(?:med|art)_[a-z0-9]{16,32}$", options: .regularExpression) != nil else { return nil }
+        let loadKey = "\(mediaID)|\(range ?? "full")"
+        if let existing = mediaLoadTasks[loadKey] { return await existing.value }
+        let task = Task { [weak self] in
+            await self?.downloadMedia(mediaID: mediaID, range: range)
+        }
+        mediaLoadTasks[loadKey] = task
+        let result = await task.value
+        mediaLoadTasks.removeValue(forKey: loadKey)
+        return result
+    }
+
+    private func downloadMedia(mediaID: String, range: String?) async -> URL? {
+        guard let mediaTransport else { return nil }
+        let directory = Self.defaultAttachmentStateDirectory().appendingPathComponent("media-cache", isDirectory: true)
+        let cacheName = range == nil ? mediaID : "\(mediaID)-range-\(idGenerator())"
+        let destination = directory.appendingPathComponent(cacheName, isDirectory: false)
+        do {
+            try Self.ensurePrivateDirectory(directory)
+            if range == nil,
+               let cached = loadedMediaURLs[mediaID],
+               Self.isSafeCachedMedia(cached) {
+                return cached
+            }
+            let result: DerbyMediaDownloadResult
+            if mediaID.hasPrefix("med_") {
+                result = try await mediaTransport.getMedia(mediaID: mediaID, range: range, to: destination)
+            } else {
+                result = try await mediaTransport.getArtifact(artifactID: mediaID, range: range, to: destination)
+            }
+            guard Self.isRenderableMediaType(result.headers["content-type"]) else {
+                try? FileManager.default.removeItem(at: destination)
+                throw DerbyTransportError.invalidContentType
+            }
+            let finalURL = try Self.addMediaExtensionIfKnown(
+                to: destination,
+                contentType: result.headers["content-type"]
+            )
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: finalURL.path)
+            guard Self.isSafeCachedMedia(finalURL) else { throw DerbyTransportError.malformedResponse }
+            if range == nil { loadedMediaURLs[mediaID] = finalURL }
+            pruneMediaCache(in: directory, preserving: finalURL)
+            return finalURL
+        } catch {
+            if range == nil { loadedMediaURLs.removeValue(forKey: mediaID) }
+            return nil
+        }
+    }
+
+    public func addAttachmentSource(_ source: DerbyAttachmentSource) async {
+        await addAttachmentSource(source, draftConversationID: selectedConversationID)
+    }
+
+    public func addAttachmentSource(_ source: DerbyAttachmentSource, draftConversationID: String?) async {
+        guard let attachmentManager else {
+            bannerError = "Attachments are unavailable on this client."
+            refreshPublishedState()
+            return
+        }
+        defer { try? FileManager.default.removeItem(at: source.sourceFileURL) }
+        guard attachmentRecordsByLocalID.values.filter({
+            $0.attachment.draftConversationID == draftConversationID && $0.state != .submitted
+        }).count < 10 else {
+            bannerError = "A job can include at most 10 attachments."
+            refreshPublishedState()
+            return
+        }
+        let contextualSource = DerbyAttachmentSource(
+            localID: source.localID,
+            kind: source.kind,
+            sourceFileURL: source.sourceFileURL,
+            filename: source.filename,
+            mediaType: source.mediaType,
+            byteCount: source.byteCount,
+            draftConversationID: draftConversationID
+        )
+        do {
+            _ = try await attachmentManager.enqueue(source: contextualSource)
+            await refreshAttachmentTransfers(clearBanner: false)
+        } catch {
+            bannerError = Self.describe(error)
+            await refreshAttachmentTransfers(clearBanner: false)
+        }
+    }
+
+    public func removeAttachment(localID: String) async {
+        if let attachmentManager {
+            do {
+                try await attachmentManager.cancel(localID: localID)
+            } catch {
+                bannerError = Self.describe(error)
+            }
+        }
+        await refreshAttachmentTransfers(clearBanner: false)
+    }
+
+    public func retryAttachment(localID: String) async {
+        guard let attachmentManager else { return }
+        do {
+            try await attachmentManager.retry(localID: localID)
+        } catch {
+            bannerError = Self.describe(error)
+        }
+        await refreshAttachmentTransfers(clearBanner: false)
     }
 
     public func updatePreset(_ presetID: String) {
@@ -498,23 +666,38 @@ public final class DerbyChatStore: ObservableObject {
             return
         }
         let prompt = draftPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty else {
-            bannerError = "Prompt is required."
+        let claimableAttachments = currentAttachmentRecords(for: conversation).filter { $0.state == .claimable }
+        guard !prompt.isEmpty || !claimableAttachments.isEmpty else {
+            bannerError = "Prompt or at least one claimable attachment is required."
             return
         }
-        guard prompt.utf8.count <= 1_048_576 else {
+        if !prompt.isEmpty, prompt.utf8.count > 1_048_576 {
             bannerError = "Prompt exceeds the Derby v1 limit."
             return
         }
         let draft = normalizedDraftSelection(for: conversation)
+        let attachmentUploadIDs = claimableAttachments.compactMap(\.uploadID)
+        guard attachmentUploadIDs.count == claimableAttachments.count,
+              Set(attachmentUploadIDs).count == attachmentUploadIDs.count else {
+            bannerError = "Attachment state is unavailable."
+            return
+        }
         do {
             let currentSelection = conversation.selection
             let modelOverride = currentSelection.model == draft.model ? nil : draft.model
             let reasoningOverride = currentSelection.reasoningLevel == draft.reasoningLevel ? nil : draft.reasoningLevel
             let overrides = (modelOverride != nil || reasoningOverride != nil) ? DerbyCreateJobOverridesBody(model: modelOverride, reasoningLevel: reasoningOverride) : nil
-            let job = try await transport.createConversationJob(conversationID: conversation.id, prompt: prompt, attachments: [], overrides: overrides, idempotencyKey: nextIdempotencyKey(prefix: "job"))
+            let job = try await transport.createConversationJob(conversationID: conversation.id, prompt: prompt.isEmpty ? nil : prompt, attachments: attachmentUploadIDs, overrides: overrides, idempotencyKey: nextIdempotencyKey(prefix: "job"))
+            if let attachmentManager, !claimableAttachments.isEmpty {
+                do {
+                    try await attachmentManager.markSubmitted(localIDs: claimableAttachments.map(\.localID))
+                } catch {
+                    bannerError = "Job started, but Derby could not finish local attachment cleanup."
+                }
+            }
             draftPrompt = ""
             mergeJob(job, conversationID: conversation.id)
+            await refreshAttachmentTransfers(clearBanner: false)
             if selectedConversationID == conversation.id {
                 await loadConversationHistory(conversationID: conversation.id, markViewed: true)
             }
@@ -522,6 +705,7 @@ public final class DerbyChatStore: ObservableObject {
             refreshPublishedState()
         } catch {
             bannerError = Self.describe(error)
+            await refreshAttachmentTransfers(clearBanner: false)
             refreshPublishedState()
         }
     }
@@ -652,6 +836,19 @@ public final class DerbyChatStore: ObservableObject {
         reachabilityMonitor = monitor
     }
 
+    private func startAttachmentMonitoring() {
+        guard attachmentManager != nil, attachmentMonitorTask == nil else { return }
+        attachmentMonitorTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                guard !Task.isCancelled, let self else { return }
+                if self.isForeground {
+                    await self.refreshAttachmentTransfers(clearBanner: false)
+                }
+            }
+        }
+    }
+
     public func setForeground(_ foreground: Bool) {
         isForeground = foreground
         if foreground {
@@ -669,6 +866,7 @@ public final class DerbyChatStore: ObservableObject {
             for (title, jobID, state) in pending {
                 notifier.notifyCompletion(conversationTitle: title, jobID: jobID, state: state)
             }
+            Task { await self.refreshAttachmentTransfers(clearBanner: false) }
             refreshPublishedState()
         }
     }
@@ -807,6 +1005,14 @@ public final class DerbyChatStore: ObservableObject {
                     if let summary = event.payload["summary"]?.string { item.toolCalls[index].summary = summary }
                 }
             }
+        case "ui_block.created":
+            guard let ui = event.payload["ui"] else { return }
+            let itemID = event.payload["message_id"]?.string ?? thread.assistantMessageIDByJobID[event.jobID] ?? "assistant_\(event.jobID)"
+            thread.assistantMessageIDByJobID[event.jobID] = itemID
+            let references = Self.mediaReferences(in: ui)
+            mutateTranscriptItem(in: &thread, itemID: itemID, conversationID: conversationID, role: .assistant, createdAt: event.occurredAt, jobID: event.jobID) { item in
+                item.mediaReferences = references
+            }
         default:
             break
         }
@@ -916,8 +1122,9 @@ public final class DerbyChatStore: ObservableObject {
 
     private func mergeAuthoritativeMessage(_ message: DerbyMessageView, into thread: inout ThreadState) {
         let role = DerbyTranscriptItem.Role(rawValue: message.role) ?? .status
-        guard !(message.text?.isEmpty ?? true) || !(message.reasoningSummaryText?.isEmpty ?? true) || message.statusCode != nil else { return }
-        var item = DerbyTranscriptItem(id: message.id, conversationID: message.conversationID, jobID: message.jobID, role: role, createdAt: message.createdAt, markdownText: message.text, reasoningSummary: message.reasoningSummaryText, reasoningExpanded: false, statusCode: message.statusCode)
+        let mediaReferences = Self.mediaReferences(in: message.ui)
+        guard !(message.text?.isEmpty ?? true) || !(message.reasoningSummaryText?.isEmpty ?? true) || message.statusCode != nil || !message.attachments.isEmpty || !mediaReferences.isEmpty else { return }
+        var item = DerbyTranscriptItem(id: message.id, conversationID: message.conversationID, jobID: message.jobID, role: role, createdAt: message.createdAt, markdownText: message.text, reasoningSummary: message.reasoningSummaryText, reasoningExpanded: false, statusCode: message.statusCode, attachments: message.attachments, mediaReferences: mediaReferences)
         if role == .assistant, let jobID = message.jobID {
             thread.assistantMessageIDByJobID[jobID] = message.id
         }
@@ -926,12 +1133,14 @@ public final class DerbyChatStore: ObservableObject {
             item.reasoningSummary = current.reasoningSummary ?? message.reasoningSummaryText
             item.reasoningExpanded = current.reasoningExpanded
             item.toolCalls = current.toolCalls
+            if item.mediaReferences.isEmpty { item.mediaReferences = current.mediaReferences }
             thread.transcript[index] = item
         } else if let index = thread.transcript.firstIndex(where: { $0.jobID == message.jobID && $0.role == role && currentTextMatches($0.markdownText, message.text) }) {
             let current = thread.transcript[index]
             item.reasoningSummary = current.reasoningSummary ?? message.reasoningSummaryText
             item.reasoningExpanded = current.reasoningExpanded
             item.toolCalls = current.toolCalls
+            if item.mediaReferences.isEmpty { item.mediaReferences = current.mediaReferences }
             thread.transcript[index] = item
         } else {
             thread.transcript.append(item)
@@ -1063,7 +1272,7 @@ public final class DerbyChatStore: ObservableObject {
         if thread.assistantMessageIDByJobID[jobID] == nil || thread.assistantMessageIDByJobID[jobID]?.hasPrefix("assistant_") == true {
             thread.assistantMessageIDByJobID[jobID] = messageID
             if let index = thread.transcript.firstIndex(where: { $0.id == "assistant_\(jobID)" }) {
-                thread.transcript[index] = DerbyTranscriptItem(id: messageID, conversationID: thread.transcript[index].conversationID, jobID: thread.transcript[index].jobID ?? jobID, role: thread.transcript[index].role, createdAt: thread.transcript[index].createdAt, markdownText: thread.transcript[index].markdownText, reasoningSummary: thread.transcript[index].reasoningSummary, reasoningExpanded: thread.transcript[index].reasoningExpanded, toolCalls: thread.transcript[index].toolCalls, statusCode: thread.transcript[index].statusCode)
+                thread.transcript[index] = DerbyTranscriptItem(id: messageID, conversationID: thread.transcript[index].conversationID, jobID: thread.transcript[index].jobID ?? jobID, role: thread.transcript[index].role, createdAt: thread.transcript[index].createdAt, markdownText: thread.transcript[index].markdownText, reasoningSummary: thread.transcript[index].reasoningSummary, reasoningExpanded: thread.transcript[index].reasoningExpanded, toolCalls: thread.transcript[index].toolCalls, statusCode: thread.transcript[index].statusCode, attachments: thread.transcript[index].attachments, mediaReferences: thread.transcript[index].mediaReferences)
             }
         }
         return thread.assistantMessageIDByJobID[jobID] ?? messageID
@@ -1086,12 +1295,14 @@ public final class DerbyChatStore: ObservableObject {
         homeBadgeCount = conversations.filter(\.hasActiveJob).count
         if let selectedConversationID, let thread = threads[selectedConversationID] {
             transcript = thread.transcript
+            composerAttachments = currentAttachmentRecords(for: thread.conversation)
             composer = currentComposerState(for: thread.conversation)
             if phase == .loaded && detailPhase == .idle {
                 detailPhase = thread.transcript.isEmpty ? .empty : .loaded
             }
         } else {
             transcript = []
+            composerAttachments = currentAttachmentRecords(for: nil)
             composer = currentComposerState(for: nil)
             detailPhase = phase == .loading ? .loading : .empty
         }
@@ -1107,6 +1318,50 @@ public final class DerbyChatStore: ObservableObject {
             return ThreadState(conversation: provisionalConversation(id: "", selection: normalizedDraftSelection(for: nil)))
         }
         return thread
+    }
+
+    private func currentAttachmentRecords(for conversation: DerbyConversationView?) -> [DerbyAttachmentTransferRecord] {
+        let conversationID = conversation?.id ?? selectedConversationID
+        return attachmentRecordsByLocalID.values
+            .filter { $0.attachment.draftConversationID == conversationID && $0.state != .submitted }
+            .sorted { lhs, rhs in
+                if lhs.createdAt == rhs.createdAt { return lhs.localID < rhs.localID }
+                return lhs.createdAt < rhs.createdAt
+            }
+    }
+
+    private func refreshAttachmentTransfers(clearBanner: Bool) async {
+        guard let attachmentManager else {
+            attachmentRecordsByLocalID = [:]
+            if clearBanner { bannerError = nil }
+            refreshPublishedState()
+            return
+        }
+        let records = await attachmentManager.list()
+        attachmentRecordsByLocalID = records.reduce(into: [:]) { result, record in
+            result[record.localID] = record
+        }
+        if clearBanner { bannerError = nil }
+        refreshPublishedState()
+        startAttachmentResumeIfNeeded()
+    }
+
+    private func startAttachmentResumeIfNeeded() {
+        guard attachmentResumeTask == nil, attachmentManager != nil else { return }
+        attachmentResumeTask = Task { [weak self] in
+            guard let self, let attachmentManager = self.attachmentManager else { return }
+            do {
+                try await attachmentManager.resume()
+                let records = await attachmentManager.list()
+                self.attachmentRecordsByLocalID = records.reduce(into: [:]) { result, record in
+                    result[record.localID] = record
+                }
+            } catch {
+                self.bannerError = Self.describe(error)
+            }
+            self.attachmentResumeTask = nil
+            self.refreshPublishedState()
+        }
     }
 
     private func currentComposerState(for conversation: DerbyConversationView?) -> DerbyComposerState {
@@ -1140,12 +1395,26 @@ public final class DerbyChatStore: ObservableObject {
         let requiresFork = conversation.map { lockedConversationRequiresFork($0, draft: draft) } ?? false
         let hasForkContext = thread?.transcript.contains(where: { $0.id.hasPrefix("msg_") && $0.hasVisibleContent }) ?? false
         let lockDescriptionText = conversation.map { self.lockDescription(for: $0) }.flatMap { $0 }
+        let attachmentRecords = currentAttachmentRecords(for: conversation)
+        let hasClaimableAttachments = attachmentRecords.contains { $0.state == .claimable }
+        let hasPendingAttachments = attachmentRecords.contains { [.staged, .reserving, .reserved, .uploading, .retry_waiting].contains($0.state) }
+        let hasExpiredAttachments = attachmentRecords.contains { $0.state == .expired }
+        let hasFailedAttachments = attachmentRecords.contains { $0.state == .failed }
+        let hasCapabilityUnavailableAttachments = attachmentRecords.contains { $0.state == .capability_unavailable }
         let validationMessage: String? = if backendReason != nil {
             backendReason
         } else if requiresProject {
             "This preset requires a project ID."
         } else if invalidProject {
             "Project ID is invalid."
+        } else if hasCapabilityUnavailableAttachments {
+            "Retry or remove attachments that Derby could not continue after relaunch."
+        } else if hasExpiredAttachments {
+            "Retry or remove expired attachments."
+        } else if hasFailedAttachments {
+            "Retry or remove failed attachments."
+        } else if hasPendingAttachments {
+            "Wait for attachments to finish uploading."
         } else if requiresFork && !hasForkContext {
             "Reload authoritative history before forking with settings."
         } else if requiresFork {
@@ -1155,7 +1424,8 @@ public final class DerbyChatStore: ObservableObject {
         } else {
             nil
         }
-        let summary = [preset.name, preset.backendKind, draft.agentProfile, draft.model, draft.reasoningLevel].compactMap { $0 }.joined(separator: " • ")
+        let summaryParts = [preset.name, preset.backendKind, draft.agentProfile, draft.model, draft.reasoningLevel].compactMap { $0 }
+        let summary = summaryParts.joined(separator: " • ") + (hasClaimableAttachments ? " • attachments \(attachmentRecords.filter { $0.state == .claimable }.count)" : "")
         let latestJob = thread?.conversation.latestJobID.flatMap { thread?.jobs[$0] }
         return DerbyComposerState(
             presetOptions: presetOptions,
@@ -1171,7 +1441,7 @@ public final class DerbyChatStore: ObservableObject {
             projectID: draft.projectID ?? "",
             lockDescription: lockDescriptionText,
             summary: summary,
-            canSend: validationMessage == nil && !draftPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (!hasSelectionChanges || !requiresFork),
+            canSend: validationMessage == nil && (!draftPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasClaimableAttachments) && (!hasSelectionChanges || !requiresFork),
             requiresFork: requiresFork,
             canFork: conversation != nil && requiresFork && hasForkContext,
             canPromote: canPromote(conversation),
@@ -1375,6 +1645,38 @@ public final class DerbyChatStore: ObservableObject {
         return ("selected_messages", ids, ids.count, hash, excerpt)
     }
 
+    private static func mediaReferences(in value: DerbyJSONValue?) -> [DerbyMediaRenderReference] {
+        guard let value else { return [] }
+        var references: [DerbyMediaRenderReference] = []
+        var seen = Set<String>()
+        var pending: [(value: DerbyJSONValue, depth: Int)] = [(value, 1)]
+        var visitedNodes = 0
+
+        while let next = pending.popLast(), references.count < 50 {
+            guard next.depth <= 16 else { return [] }
+            visitedNodes += 1
+            guard visitedNodes <= 200 else { return [] }
+            if let object = next.value.object {
+                if let kind = object["kind"]?.string, ["image_ref", "audio_ref", "video_ref"].contains(kind),
+                   let mediaID = object["media_id"]?.string,
+                   mediaID.range(of: "^(?:med|art)_[a-z0-9]{16,32}$", options: .regularExpression) != nil,
+                   let altText = object["alt_text"]?.string,
+                   DerbyWireValidation.bounded(altText, min: 1, max: 8_192),
+                   object["caption"]?.string.map({ DerbyWireValidation.bounded($0, max: 8_192) }) ?? true {
+                    let reference = DerbyMediaRenderReference(kind: kind, mediaID: mediaID, altText: altText, caption: object["caption"]?.string)
+                    if seen.insert(reference.id).inserted { references.append(reference) }
+                }
+                pending.append(contentsOf: object.keys.sorted(by: >).compactMap { key in
+                    guard let child = object[key], child.object != nil || child.array != nil else { return nil }
+                    return (child, next.depth + 1)
+                })
+            } else if let array = next.value.array {
+                pending.append(contentsOf: array.reversed().map { ($0, next.depth + 1) })
+            }
+        }
+        return references
+    }
+
     private func nextIdempotencyKey(prefix: String) -> String {
         "idem_ios_\(prefix)_\(idGenerator())"
     }
@@ -1398,9 +1700,115 @@ public final class DerbyChatStore: ObservableObject {
         try JSONDecoder().decode(T.self, from: value.encoded())
     }
 
+    private static func defaultAttachmentStateDirectory(fileManager: FileManager = .default) -> URL {
+        let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? fileManager.temporaryDirectory
+        return base.appendingPathComponent("Derby/attachments", isDirectory: true)
+    }
+
+    private func pruneMediaCache(in directory: URL, preserving: URL) {
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey]
+        guard let urls = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys)) else { return }
+        var entries: [(url: URL, size: Int64, modified: Date)] = []
+        for url in urls {
+            if url.lastPathComponent.hasPrefix(".") {
+                if let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+                   values.isRegularFile == true || values.isSymbolicLink == true {
+                    try? FileManager.default.removeItem(at: url)
+                }
+                continue
+            }
+            guard Self.isSafeCachedMedia(url),
+                  let values = try? url.resourceValues(forKeys: keys),
+                  let size = values.fileSize else {
+                try? FileManager.default.removeItem(at: url)
+                continue
+            }
+            entries.append((url, Int64(size), values.contentModificationDate ?? .distantPast))
+        }
+        entries.sort { lhs, rhs in
+            if lhs.modified == rhs.modified { return lhs.url.lastPathComponent < rhs.url.lastPathComponent }
+            return lhs.modified < rhs.modified
+        }
+        var total = entries.reduce(Int64(0)) { partial, entry in partial + entry.size }
+        var count = entries.count
+        for entry in entries where count > 20 || total > 500 * 1_048_576 {
+            guard entry.url != preserving else { continue }
+            if (try? FileManager.default.removeItem(at: entry.url)) != nil {
+                total -= entry.size
+                count -= 1
+                loadedMediaURLs = loadedMediaURLs.filter { $0.value != entry.url }
+            }
+        }
+    }
+
+    private static func ensurePrivateDirectory(_ directory: URL) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let values = try directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        guard values.isDirectory == true, values.isSymbolicLink != true else { throw DerbyTransportError.invalidRequest }
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        let attributes = try FileManager.default.attributesOfItem(atPath: directory.path)
+        guard let permissions = attributes[.posixPermissions] as? NSNumber,
+              Int(truncating: permissions) & 0o777 == 0o700,
+              let owner = attributes[.ownerAccountID] as? NSNumber,
+              owner.uint32Value == getuid() else { throw DerbyTransportError.invalidRequest }
+    }
+
+    private static func isRenderableMediaType(_ contentType: String?) -> Bool {
+        guard let contentType,
+              let mime = contentType.split(separator: ";", maxSplits: 1).first?.lowercased() else { return false }
+        if mime == "application/pdf" || mime == "text/plain" { return true }
+        return mime.hasPrefix("image/") || mime.hasPrefix("audio/") || mime.hasPrefix("video/")
+    }
+
+    private static func addMediaExtensionIfKnown(to url: URL, contentType: String?) throws -> URL {
+        guard let contentType else { return url }
+        let mime = contentType.split(separator: ";", maxSplits: 1).first?.lowercased()
+        let fileExtension: String? = switch mime {
+        case "image/jpeg": "jpg"
+        case "image/png": "png"
+        case "image/heic", "image/heif": "heic"
+        case "image/gif": "gif"
+        case "audio/mpeg": "mp3"
+        case "audio/mp4", "audio/x-m4a": "m4a"
+        case "audio/wav", "audio/x-wav": "wav"
+        case "video/mp4": "mp4"
+        case "video/quicktime": "mov"
+        case "application/pdf": "pdf"
+        case "text/plain": "txt"
+        default: nil
+        }
+        guard let fileExtension else { return url }
+        let extended = url.appendingPathExtension(fileExtension)
+        if FileManager.default.fileExists(atPath: extended.path) {
+            let values = try extended.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            guard values.isRegularFile == true, values.isSymbolicLink != true else { throw DerbyTransportError.invalidRequest }
+            _ = try FileManager.default.replaceItem(at: extended, withItemAt: url, backupItemName: nil, options: [], resultingItemURL: nil)
+        } else {
+            try FileManager.default.moveItem(at: url, to: extended)
+        }
+        return extended
+    }
+
+    private static func isSafeCachedMedia(_ url: URL) -> Bool {
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+              values.isRegularFile == true,
+              values.isSymbolicLink != true,
+              let size = values.fileSize,
+              size >= 0,
+              size <= 50 * 1_048_576,
+              let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let permissions = attributes[.posixPermissions] as? NSNumber,
+              Int(truncating: permissions) & 0o777 == 0o600,
+              let owner = attributes[.ownerAccountID] as? NSNumber,
+              owner.uint32Value == getuid() else { return false }
+        return true
+    }
+
     private static func describe(_ error: Error) -> String {
         if let transport = error as? DerbyTransportError { return transport.description }
-        return String(describing: error)
+        if error is DerbyAttachmentTransferStoreError { return "Attachment state is unavailable." }
+        if error is DerbyAttachmentPrepareError { return "Attachment preparation failed." }
+        return "Request failed."
     }
 
     private func iso8601(_ date: Date) -> String {

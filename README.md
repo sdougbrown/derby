@@ -1,6 +1,6 @@
 # Derby
 
-Derby is a private AI engineering system with a Go bridge, frozen wire contracts, and a native SwiftUI client. The repository implements the Stage 2 bridge foundation, Stage 3 durable Avenor runtime, Stage 4 reconnectable event transport, the implementable Stage 5 content boundary, Stage 6 project memory, Stage 7 confined source inspection plus sanitized read-only Git, and Stage 8 optimistic source edits and approval-gated Git mutations. Installed Avenor attachment/artifact relay remains explicitly blocked pending a versioned upstream contract. The native Stage 10 conversation UI now sits on the Stage 9 transport; attachments, Work, approvals, and generated UI remain later stages.
+Derby is a private AI engineering system with a Go bridge, frozen wire contracts, and a native SwiftUI client. The repository implements the Stage 2 bridge foundation, Stage 3 durable Avenor runtime, Stage 4 reconnectable event transport, the implementable Stage 5 content boundary, Stage 6 project memory, Stage 7 confined source inspection plus sanitized read-only Git, and Stage 8 optimistic source edits and approval-gated Git mutations. Installed Avenor attachment/artifact relay remains explicitly blocked pending a versioned upstream contract. The native Stage 11 client now adds attachment staging/uploads plus authenticated media and artifact retrieval on top of the Stage 10 conversation UI; Work, approvals, and generated UI remain later stages.
 
 ## Repository layout
 
@@ -8,7 +8,7 @@ Derby is a private AI engineering system with a Go bridge, frozen wire contracts
 - `contracts/`: frozen OpenAPI, JSON Schemas, and shared Go/Swift fixtures.
 - `ios/`: checked-in native Xcode app, core, and test targets.
 - `docs/decisions/`: deployment and Avenor runtime boundaries.
-- `docs/operations/`: operator guidance — [Stage 4 SSE transport](docs/operations/stage4-sse.md), [Stage 5 uploads/artifacts/attachments](docs/operations/stage5-content.md), [Stage 6 projects and ledger](docs/operations/stage6-projects.md), [Stage 7 source and Git reads](docs/operations/stage7-source-git.md), [Stage 8 mutations and approvals](docs/operations/stage8-mutations-approvals.md), [Stage 9 iOS transport](docs/operations/stage9-ios-transport.md), [Stage 10 conversation state and Chat UI](docs/operations/stage10-ios-conversation-chat.md).
+- `docs/operations/`: operator guidance — [Stage 4 SSE transport](docs/operations/stage4-sse.md), [Stage 5 uploads/artifacts/attachments](docs/operations/stage5-content.md), [Stage 6 projects and ledger](docs/operations/stage6-projects.md), [Stage 7 source and Git reads](docs/operations/stage7-source-git.md), [Stage 8 mutations and approvals](docs/operations/stage8-mutations-approvals.md), [Stage 9 iOS transport](docs/operations/stage9-ios-transport.md), [Stage 10 conversation state and Chat UI](docs/operations/stage10-ios-conversation-chat.md), [Stage 11 iOS attachments and media](docs/operations/stage11-ios-attachments-media.md).
 - `docs/test-matrix.md`: generated contract and implementation traceability.
 
 ## Bridge commands

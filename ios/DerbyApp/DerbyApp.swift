@@ -1,6 +1,46 @@
 import Combine
 import DerbyCore
 import SwiftUI
+import UIKit
+
+@MainActor
+final class DerbyAppDelegate: NSObject, UIApplicationDelegate {
+    private var completionHandlers: [String: () -> Void] = [:]
+
+    override init() {
+        super.init()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(backgroundEventsDidFinish(_:)),
+            name: DerbyBackgroundUploadNetworkTransport.didFinishBackgroundEventsNotification,
+            object: nil
+        )
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    func application(
+        _ application: UIApplication,
+        handleEventsForBackgroundURLSession identifier: String,
+        completionHandler: @escaping () -> Void
+    ) {
+        guard identifier.hasPrefix("com.sdougbrown.derby.attachments.") else {
+            completionHandler()
+            return
+        }
+        if let previous = completionHandlers.updateValue(completionHandler, forKey: identifier) {
+            previous()
+        }
+    }
+
+    @objc private func backgroundEventsDidFinish(_ notification: Notification) {
+        guard let identifier = notification.object as? String,
+              identifier.hasPrefix("com.sdougbrown.derby.attachments.") else { return }
+        completionHandlers.removeValue(forKey: identifier)?()
+    }
+}
 
 @MainActor
 final class DerbySession: ObservableObject {
@@ -107,6 +147,8 @@ private struct DerbyEnrollmentView: View {
 @main
 @MainActor
 struct DerbyApp: App {
+    @UIApplicationDelegateAdaptor(DerbyAppDelegate.self) private var appDelegate
+
     var body: some Scene {
         WindowGroup {
             DerbyRootView()

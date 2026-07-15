@@ -2927,6 +2927,45 @@ Each object below is one traceability row. `key` is the frozen operation/status/
     "swift_test": "ios/DerbyCoreTests/ConversationStateTests.swift"
   },
   {
+    "id": "stage11-attachment-durability",
+    "category": "stage11_behavior",
+    "key": "ios.attachments.bounded-retry-relaunch-status-reconciliation-and-redacted-state",
+    "fixture": "docs/operations/stage5-content.md",
+    "test": "ios/DerbyCoreTests/AttachmentTransferTests.swift",
+    "swift_test": "ios/DerbyCoreTests/AttachmentTransferTests.swift"
+  },
+  {
+    "id": "stage11-attachment-sources",
+    "category": "stage11_behavior",
+    "key": "ios.attachments.document-photo-camera-scanner-file-backed-private-preparation",
+    "fixture": "contracts/openapi.yaml",
+    "test": "ios/DerbyApp/AttachmentSources.swift"
+  },
+  {
+    "id": "stage11-attachment-submit",
+    "category": "stage11_behavior",
+    "key": "ios.attachments.submit-existing-upload-ids-and-clean-persisted-batch-only-after-202",
+    "fixture": "contracts/fixtures/api/valid/create-job.json",
+    "test": "ios/DerbyCoreTests/ConversationStateTests.swift",
+    "swift_test": "ios/DerbyCoreTests/ConversationStateTests.swift"
+  },
+  {
+    "id": "stage11-media-artifact-download",
+    "category": "stage11_behavior",
+    "key": "ios.media-and-artifacts.authenticated-inline-bounded-single-range-download-and-redirect-refusal",
+    "fixture": "contracts/openapi.yaml",
+    "test": "ios/DerbyCoreTests/TransportFixtureTests.swift",
+    "swift_test": "ios/DerbyCoreTests/TransportFixtureTests.swift"
+  },
+  {
+    "id": "stage11-transcript-attachments-media",
+    "category": "stage11_behavior",
+    "key": "ios.chat.authoritative-attachment-chips-and-bounded-media-reference-projection",
+    "fixture": "contracts/ui-blocks.schema.json",
+    "test": "ios/DerbyCoreTests/ConversationStateTests.swift",
+    "swift_test": "ios/DerbyCoreTests/ConversationStateTests.swift"
+  },
+  {
     "id": "stage2-api-canceljob-200-success",
     "category": "stage2_api",
     "key": "cancelJob|200|success",

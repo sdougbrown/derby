@@ -1,10 +1,20 @@
+import AVKit
 import DerbyCore
+import ImageIO
+import PhotosUI
 import SwiftUI
+import UIKit
 
 @MainActor
 struct ContentView: View {
     @StateObject private var store: DerbyChatStore
     @Environment(\.scenePhase) private var scenePhase
+    @State private var isDocumentImporterPresented = false
+    @State private var selectedPhotoItem: PhotosPickerItem?
+    @State private var isCameraPresented = false
+    @State private var isScannerPresented = false
+    @State private var attachmentSourceError: String?
+    @State private var attachmentDraftBySourcePath: [String: String] = [:]
 
     @MainActor init() {
         _store = StateObject(wrappedValue: DerbyChatStore())
@@ -37,6 +47,19 @@ struct ContentView: View {
             store.setForeground(newValue == .active)
         }
         .onOpenURL { store.open(url: $0) }
+        .derbyFileImporterSource(isPresented: $isDocumentImporterPresented, destinationURL: { attachmentPreparationURL(for: .document) }) { result in
+            handleAttachmentSource(result)
+        }
+        .sheet(isPresented: $isCameraPresented) {
+            DerbyCameraPickerRepresentable(isPresented: $isCameraPresented, destinationURL: { attachmentPreparationURL(for: .camera) }) { result in
+                handleAttachmentSource(result)
+            }
+        }
+        .sheet(isPresented: $isScannerPresented) {
+            DerbyDocumentScannerRepresentable(isPresented: $isScannerPresented, destinationURL: { attachmentPreparationURL(for: .scanner) }) { result in
+                handleAttachmentSource(result)
+            }
+        }
     }
 
     private var homeView: some View {
@@ -168,9 +191,11 @@ struct ContentView: View {
                             ContentUnavailableView("No Messages", systemImage: "text.bubble", description: Text("Send a prompt after Derby finishes creating the conversation."))
                         case .loaded:
                             ForEach(store.transcript) { item in
-                                TranscriptRow(item: item) {
+                                TranscriptRow(item: item, toggleReasoning: {
                                     store.toggleReasoning(messageID: item.id)
-                                }
+                                }, loadMedia: { mediaID in
+                                    await store.loadMedia(mediaID: mediaID)
+                                })
                                 .id(item.id)
                             }
                         }
@@ -211,6 +236,13 @@ struct ContentView: View {
                     .foregroundStyle(.orange)
                     .accessibilityLabel(validation)
             }
+            if let attachmentSourceError {
+                Text(attachmentSourceError)
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+                    .accessibilityLabel(attachmentSourceError)
+            }
+            attachmentSection
             TextField("Message Derby", text: $store.draftPrompt, axis: .vertical)
                 .textFieldStyle(.roundedBorder)
                 .lineLimit(3 ... 8)
@@ -228,6 +260,86 @@ struct ContentView: View {
             }
             if store.composer.canPromote {
                 promoteSection
+            }
+        }
+    }
+
+    private var attachmentSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Button {
+                    attachmentSourceError = nil
+                    isDocumentImporterPresented = true
+                } label: {
+                    Label("Document", systemImage: "doc")
+                }
+                .buttonStyle(.bordered)
+                .disabled(!store.attachmentsAvailable)
+
+                Label("Photo", systemImage: "photo")
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor.opacity(store.attachmentsAvailable ? 1 : 0.4)))
+                    .foregroundStyle(store.attachmentsAvailable ? Color.accentColor : Color.secondary)
+                    .derbyPhotosPickerSource(selection: $selectedPhotoItem, destinationURL: { attachmentPreparationURL(for: .photo) }) { result in
+                        handleAttachmentSource(result)
+                    }
+                    .disabled(!store.attachmentsAvailable)
+
+                Button {
+                    attachmentSourceError = nil
+                    isCameraPresented = true
+                } label: {
+                    Label("Camera", systemImage: "camera")
+                }
+                .buttonStyle(.bordered)
+                .disabled(!store.attachmentsAvailable || !DerbyCameraPickerRepresentable.isSupported)
+
+                Button {
+                    attachmentSourceError = nil
+                    isScannerPresented = true
+                } label: {
+                    Label("Scan", systemImage: "doc.text.viewfinder")
+                }
+                .buttonStyle(.bordered)
+                .disabled(!store.attachmentsAvailable || !DerbyDocumentScannerRepresentable.isSupported)
+            }
+
+            if !store.composerAttachments.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(store.composerAttachments, id: \.localID) { record in
+                        HStack(alignment: .top, spacing: 10) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(record.attachment.filename)
+                                    .font(.footnote.weight(.semibold))
+                                Text("\(attachmentKindLabel(record.attachment.kind)) • \(attachmentStateLabel(record.state))")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 8)
+                            if [.expired, .failed, .capability_unavailable].contains(record.state) {
+                                Button("Retry") {
+                                    Task { await store.retryAttachment(localID: record.localID) }
+                                }
+                                .buttonStyle(.bordered)
+                                .font(.caption)
+                            }
+                            Button("Remove") {
+                                Task { await store.removeAttachment(localID: record.localID) }
+                            }
+                            .buttonStyle(.borderless)
+                            .font(.caption)
+                        }
+                        .padding(10)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.08)))
+                    }
+                }
+            }
+
+            if let relayNotice = store.attachmentRelayNotice {
+                Text(relayNotice)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -378,11 +490,96 @@ struct ContentView: View {
             .accessibilityLabel("Confirm promotion")
         }
     }
+
+    private func handleAttachmentSource(_ result: Result<DerbyFileBackedAttachmentSource, DerbyAttachmentSourceError>) {
+        switch result {
+        case .success(let prepared):
+            attachmentSourceError = nil
+            let draftKey = attachmentDraftBySourcePath.removeValue(forKey: prepared.sourceFileURL.path)
+            let draftConversationID: String? = if let draftKey {
+                draftKey.isEmpty ? nil : draftKey
+            } else {
+                store.selectedConversationID
+            }
+            Task { await store.addAttachmentSource(prepared.source, draftConversationID: draftConversationID) }
+        case .failure(let error):
+            attachmentSourceError = String(describing: error)
+        }
+    }
+
+    private func attachmentPreparationURL(for source: AttachmentPreparationKind) -> URL {
+        let root = (try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)) ?? FileManager.default.temporaryDirectory
+        let directory = root.appendingPathComponent("Derby/attachment-sources", isDirectory: true)
+        let filename = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+        let destination = directory.appendingPathComponent(filename).appendingPathExtension(source.fileExtension)
+        if attachmentDraftBySourcePath.count >= 20, let oldest = attachmentDraftBySourcePath.keys.sorted().first {
+            attachmentDraftBySourcePath.removeValue(forKey: oldest)
+        }
+        attachmentDraftBySourcePath[destination.path] = store.selectedConversationID ?? ""
+        return destination
+    }
+
+    private func attachmentStateLabel(_ state: DerbyAttachmentTransferState) -> String {
+        switch state {
+        case .staged:
+            return "staged"
+        case .reserving:
+            return "reserving"
+        case .reserved:
+            return "reserved"
+        case .uploading:
+            return "uploading"
+        case .retry_waiting:
+            return "waiting to retry"
+        case .claimable:
+            return "claimable"
+        case .expired:
+            return "expired"
+        case .failed:
+            return "failure"
+        case .capability_unavailable:
+            return "capability unavailable"
+        case .submitted:
+            return "submitted"
+        }
+    }
+
+    private func attachmentKindLabel(_ kind: DerbyAttachmentSourceKind) -> String {
+        switch kind {
+        case .document:
+            return "document"
+        case .photo:
+            return "photo"
+        case .camera:
+            return "camera"
+        case .scanner:
+            return "scanner"
+        }
+    }
+}
+
+private enum AttachmentPreparationKind {
+    case document
+    case photo
+    case camera
+    case scanner
+
+    var fileExtension: String {
+        switch self {
+        case .document:
+            return "bin"
+        case .photo, .camera:
+            return "jpg"
+        case .scanner:
+            return "pdf"
+        }
+    }
 }
 
 private struct TranscriptRow: View {
     let item: DerbyTranscriptItem
     let toggleReasoning: () -> Void
+    let loadMedia: (String) async -> URL?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -408,8 +605,25 @@ private struct TranscriptRow: View {
                     }
                 }
             }
+            if !item.attachments.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(item.attachments) { attachment in
+                        Label {
+                            Text("\(attachment.filename) • \(ByteCountFormatter.string(fromByteCount: attachment.sizeBytes, countStyle: .file))")
+                                .font(.caption)
+                        } icon: {
+                            Image(systemName: "paperclip")
+                        }
+                    }
+                }
+            }
             if let text = item.markdownText, !text.isEmpty {
                 MarkdownBlock(markdown: text)
+            }
+            if !item.mediaReferences.isEmpty {
+                ForEach(item.mediaReferences) { reference in
+                    MediaReferenceView(reference: reference, loadMedia: loadMedia)
+                }
             }
             if !item.toolCalls.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
@@ -448,6 +662,8 @@ private struct TranscriptRow: View {
             return value
         }
         parts.append(contentsOf: item.toolCalls.map { "Tool \($0.name), \($0.summary), status \($0.status)" })
+        parts.append(contentsOf: item.attachments.map { "Attachment \($0.filename)" })
+        parts.append(contentsOf: item.mediaReferences.map { $0.altText })
         return parts.joined(separator: ". ")
     }
 
@@ -465,6 +681,96 @@ private struct TranscriptRow: View {
         case .assistant: return .secondary.opacity(0.10)
         case .status: return .orange.opacity(0.10)
         }
+    }
+}
+
+private struct MediaReferenceView: View {
+    let reference: DerbyMediaRenderReference
+    let loadMedia: (String) async -> URL?
+    @State private var url: URL?
+    @State private var loadFailed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let url {
+                switch reference.kind {
+                case "image_ref":
+                    if let image = Self.thumbnail(at: url) {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxHeight: 320)
+                    } else {
+                        Text(reference.altText)
+                    }
+                case "video_ref":
+                    DerbyVideoPlaybackView(url: url)
+                case "audio_ref":
+                    Button {
+                        DerbyAudioPlayback.shared.play(url: url)
+                    } label: {
+                        Label("Play audio", systemImage: "play.circle")
+                    }
+                    .buttonStyle(.bordered)
+                default:
+                    Text(reference.altText)
+                }
+            } else if loadFailed {
+                Label("Media unavailable", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.secondary)
+            } else {
+                ProgressView("Loading media")
+            }
+            if let caption = reference.caption, !caption.isEmpty {
+                Text(caption)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .task {
+            guard url == nil, !loadFailed else { return }
+            url = await loadMedia(reference.mediaID)
+            loadFailed = url == nil
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(reference.altText)
+    }
+
+    private static func thumbnail(at url: URL) -> UIImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 1_280,
+            kCGImageSourceShouldCacheImmediately: false,
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return UIImage(cgImage: image)
+    }
+}
+
+private struct DerbyVideoPlaybackView: View {
+    @State private var player: AVPlayer
+
+    init(url: URL) {
+        _player = State(initialValue: AVPlayer(url: url))
+    }
+
+    var body: some View {
+        VideoPlayer(player: player)
+            .frame(minHeight: 220, maxHeight: 320)
+            .onDisappear { player.pause() }
+    }
+}
+
+private final class DerbyAudioPlayback: NSObject, AVAudioPlayerDelegate {
+    static let shared = DerbyAudioPlayback()
+    private var player: AVAudioPlayer?
+
+    func play(url: URL) {
+        player = try? AVAudioPlayer(contentsOf: url)
+        player?.delegate = self
+        player?.play()
     }
 }
 

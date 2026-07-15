@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Network
 import Security
@@ -48,7 +49,7 @@ public enum DerbyTransportError: Error, Equatable, Sendable, CustomStringConvert
         case .keychainFailure: return "keychain failure"
         case .invalidRequest: return "invalid request"
         case .unauthenticated: return "unauthenticated"
-        case .api: return "api error"
+        case let .api(_, code, _, _): return code.rawValue
         case .malformedResponse: return "malformed response"
         case .invalidContentType: return "invalid response content type"
         case .malformedEvent: return "malformed event"
@@ -708,16 +709,37 @@ private final class DerbyNoRedirectDelegate: NSObject, URLSessionTaskDelegate, @
     }
 }
 
+public struct DerbyMediaDownloadResult: Equatable, Sendable {
+    public let statusCode: Int
+    public let headers: [String: String]
+    public let byteCount: Int64
+
+    public init(statusCode: Int, headers: [String: String], byteCount: Int64) {
+        self.statusCode = statusCode
+        self.headers = headers
+        self.byteCount = byteCount
+    }
+}
+
+public protocol DerbyMediaTransport {
+    func getMedia(mediaID: String, range: String?, to fileURL: URL) async throws -> DerbyMediaDownloadResult
+    func getArtifact(artifactID: String, range: String?, to fileURL: URL) async throws -> DerbyMediaDownloadResult
+}
+
 public struct DerbyAPIClient {
     public let endpoint: DerbyEndpoint
     public let tokenStore: DerbyTokenStore
     private let session: URLSession
     private let maxResponseBytes: Int
     private let maxSSEBytes: Int
+    private let maxUploadBytes: Int64
+    private let maxMediaReadBytes: Int64
 
-    public init(endpoint: DerbyEndpoint, tokenStore: DerbyTokenStore = KeychainDerbyTokenStore(), session: URLSession? = nil, maxResponseBytes: Int = 4 * 1024 * 1024, maxSSEBytes: Int = 20 * 1024 * 1024) throws {
+    public init(endpoint: DerbyEndpoint, tokenStore: DerbyTokenStore = KeychainDerbyTokenStore(), session: URLSession? = nil, maxResponseBytes: Int = 4 * 1024 * 1024, maxSSEBytes: Int = 20 * 1024 * 1024, maxUploadBytes: Int64 = 25 * 1_048_576, maxMediaReadBytes: Int64 = 50 * 1_048_576) throws {
         guard maxResponseBytes > 0, maxResponseBytes <= 4 * 1024 * 1024,
-              maxSSEBytes > 0, maxSSEBytes <= 256 * 1024 * 1024 else { throw DerbyTransportError.invalidRequest }
+              maxSSEBytes > 0, maxSSEBytes <= 256 * 1024 * 1024,
+              maxUploadBytes > 0, maxUploadBytes <= 25 * 1_048_576,
+              maxMediaReadBytes > 0, maxMediaReadBytes <= 50 * 1_048_576 else { throw DerbyTransportError.invalidRequest }
         self.endpoint = endpoint
         self.tokenStore = tokenStore
         if let session {
@@ -732,6 +754,8 @@ public struct DerbyAPIClient {
         }
         self.maxResponseBytes = maxResponseBytes
         self.maxSSEBytes = maxSSEBytes
+        self.maxUploadBytes = maxUploadBytes
+        self.maxMediaReadBytes = maxMediaReadBytes
     }
 
     public func health() async throws -> DerbyJSONValue {
@@ -825,6 +849,18 @@ public struct DerbyAPIClient {
     }
 
     private func makeRequest(path: String, authenticated: Bool, accept: String, queryItems: [URLQueryItem] = [], lastEventID: String?) throws -> URLRequest {
+        try makeRequest(path: path, method: "GET", authenticated: authenticated, accept: accept, queryItems: queryItems, lastEventID: lastEventID, extraHeaders: [:])
+    }
+
+    private func makeRequest(
+        path: String,
+        method: String,
+        authenticated: Bool,
+        accept: String,
+        queryItems: [URLQueryItem] = [],
+        lastEventID: String? = nil,
+        extraHeaders: [String: String]
+    ) throws -> URLRequest {
         var url = try endpoint.appending(path: path)
         if !queryItems.isEmpty {
             guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { throw DerbyTransportError.invalidRequest }
@@ -833,7 +869,7 @@ public struct DerbyAPIClient {
             url = queryURL
         }
         var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 45)
-        r.httpMethod = "GET"
+        r.httpMethod = method
         r.setValue(accept, forHTTPHeaderField: "Accept")
         r.setValue("no-store", forHTTPHeaderField: "Cache-Control")
 
@@ -853,6 +889,10 @@ public struct DerbyAPIClient {
             throw DerbyTransportError.invalidRequest
         }
 
+        for (key, value) in extraHeaders {
+            r.setValue(value, forHTTPHeaderField: key)
+        }
+
         return r
     }
 
@@ -868,6 +908,28 @@ public struct DerbyAPIClient {
     private func hasContentType(_ response: HTTPURLResponse, expected: String) -> Bool {
         guard let value = response.value(forHTTPHeaderField: "Content-Type") else { return false }
         return value.split(separator: ";", maxSplits: 1).first?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == expected
+    }
+
+    private func isValidMIMEType(_ value: String) -> Bool {
+        guard let mime = normalizedMIMEType(from: value) else {
+            return false
+        }
+        return mime.range(of: "^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+$", options: .regularExpression) != nil
+    }
+
+    private func normalizedMIMEType(from value: String) -> String? {
+        guard let mime = value.split(separator: ";", maxSplits: 1).first?.trimmingCharacters(in: .whitespacesAndNewlines), !mime.isEmpty else {
+            return nil
+        }
+        return mime.lowercased()
+    }
+
+    private func isInlineDisposition(_ value: String?) -> Bool {
+        guard let value else { return true }
+        guard let disposition = value.split(separator: ";", maxSplits: 1).first?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else {
+            return false
+        }
+        return disposition == "inline"
     }
 
     private func decodeAPIError(status: Int, headerRequestID: String?, body: Data) -> DerbyTransportError {
@@ -970,6 +1032,74 @@ public struct DerbyAPIClient {
             throw DerbyTransportError.invalidRequest
         }
         return try await requestDecoded(path: "/api/v1/conversations/\(conversationID)/jobs", authenticated: true, queryItems: try buildQueryItems(pageSize: pageSize, pageToken: pageToken))
+    }
+
+    public func reserveUpload(filename: String, mediaType: String, sizeBytes: Int64, idempotencyKey: String) async throws -> DerbyUploadView {
+        guard DerbyWireValidation.bounded(filename, min: 1, max: 255),
+              DerbyWireValidation.matches(mediaType, "^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+$"),
+              (1 ... maxUploadBytes).contains(sizeBytes) else {
+            throw DerbyTransportError.invalidRequest
+        }
+        return try await postDecoded(
+            path: "/api/v1/uploads",
+            body: DerbyCreateUploadRequestBody(filename: filename, mediaType: mediaType, sizeBytes: sizeBytes),
+            headers: try requestHeaders(idempotencyKey: idempotencyKey),
+            expectedStatuses: [201]
+        )
+    }
+
+    public func getUpload(uploadID: String) async throws -> DerbyUploadView {
+        guard uploadID.range(of: "^upl_[a-z0-9]{16,32}$", options: .regularExpression) != nil else {
+            throw DerbyTransportError.invalidRequest
+        }
+        return try await requestDecoded(path: "/api/v1/uploads/\(uploadID)", authenticated: true)
+    }
+
+    public func putUploadContent(uploadID: String, fileURL: URL, expectedSizeBytes: Int64) async throws -> DerbyUploadView {
+        guard uploadID.range(of: "^upl_[a-z0-9]{16,32}$", options: .regularExpression) != nil else {
+            throw DerbyTransportError.invalidRequest
+        }
+        let fileSize = try localFileSize(fileURL)
+        guard fileSize == expectedSizeBytes,
+              fileSize <= maxUploadBytes else {
+            throw DerbyTransportError.invalidRequest
+        }
+        var request = try makeRequest(path: "/api/v1/uploads/\(uploadID)", method: "PUT", authenticated: true, accept: "application/json", extraHeaders: ["Content-Type": "application/octet-stream"])
+        guard let bodyStream = InputStream(url: fileURL) else { throw DerbyTransportError.invalidRequest }
+        request.httpBodyStream = bodyStream
+        request.setValue(String(fileSize), forHTTPHeaderField: "Content-Length")
+        do {
+            let (bytes, response) = try await session.bytes(for: request, delegate: DerbyNoRedirectDelegate.shared)
+            guard let http = response as? HTTPURLResponse, http.url == request.url else { throw DerbyTransportError.network }
+            let requestID = requestID(http)
+            guard hasContentType(http, expected: "application/json") else { throw DerbyTransportError.invalidContentType }
+            let body = try await readBounded(bytes, limit: maxResponseBytes)
+            guard http.statusCode == 201 else {
+                throw decodeAPIError(status: http.statusCode, headerRequestID: requestID, body: body)
+            }
+            guard requestID != nil else { throw DerbyTransportError.malformedResponse }
+            return try decodeStrictSuccess(body, as: DerbyUploadView.self)
+        } catch let e as DerbyTransportError {
+            throw e
+        } catch is CancellationError {
+            throw DerbyTransportError.cancelled
+        } catch {
+            throw DerbyTransportError.network
+        }
+    }
+
+    public func getMedia(mediaID: String, range: String? = nil, to fileURL: URL) async throws -> DerbyMediaDownloadResult {
+        guard mediaID.range(of: "^med_[a-z0-9]{16,32}$", options: .regularExpression) != nil else {
+            throw DerbyTransportError.invalidRequest
+        }
+        return try await downloadInlineContent(path: "/api/v1/media/\(mediaID)", range: range, to: fileURL)
+    }
+
+    public func getArtifact(artifactID: String, range: String? = nil, to fileURL: URL) async throws -> DerbyMediaDownloadResult {
+        guard artifactID.range(of: "^art_[a-z0-9]{16,32}$", options: .regularExpression) != nil else {
+            throw DerbyTransportError.invalidRequest
+        }
+        return try await downloadInlineContent(path: "/api/v1/artifacts/\(artifactID)", range: range, to: fileURL)
     }
 
     public func createConversationJob(
@@ -1134,6 +1264,256 @@ public struct DerbyAPIClient {
         return r
     }
 
+    private func downloadInlineContent(path: String, range: String?, to fileURL: URL) async throws -> DerbyMediaDownloadResult {
+        if let range {
+            try validateRangeHeader(range)
+        }
+
+        let directory = fileURL.deletingLastPathComponent()
+        if !FileManager.default.fileExists(atPath: directory.path) {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+
+        let request = try makeRequest(
+            path: path,
+            method: "GET",
+            authenticated: true,
+            accept: "application/octet-stream",
+            extraHeaders: range.map { ["Range": $0] } ?? [:]
+        )
+
+        do {
+            let (bytes, response) = try await session.bytes(for: request, delegate: DerbyNoRedirectDelegate.shared)
+            guard let http = response as? HTTPURLResponse, http.url == request.url else { throw DerbyTransportError.network }
+            guard let requestIDHeader = requestID(http) else { throw DerbyTransportError.malformedResponse }
+
+            let contentLength: Int64?
+            if let rawContentLength = http.value(forHTTPHeaderField: "Content-Length") {
+                guard let parsedContentLength = Int64(rawContentLength), parsedContentLength >= 0 else {
+                    throw DerbyTransportError.malformedResponse
+                }
+                guard parsedContentLength <= maxMediaReadBytes else { throw DerbyTransportError.responseTooLarge }
+                contentLength = parsedContentLength
+            } else {
+                contentLength = nil
+            }
+            var contentRangeLength: Int64?
+
+            switch http.statusCode {
+            case 200, 206:
+                guard let contentType = http.value(forHTTPHeaderField: "Content-Type"),
+                      isValidMIMEType(contentType) else {
+                    throw DerbyTransportError.invalidContentType
+                }
+                guard http.value(forHTTPHeaderField: "Accept-Ranges")?.lowercased() == "bytes" else {
+                    throw DerbyTransportError.malformedResponse
+                }
+                guard let etag = http.value(forHTTPHeaderField: "ETag"),
+                      etag.range(of: "^\"[a-f0-9]{64}\"$", options: .regularExpression) != nil else {
+                    throw DerbyTransportError.malformedResponse
+                }
+                guard isInlineDisposition(http.value(forHTTPHeaderField: "Content-Disposition")) else {
+                    throw DerbyTransportError.invalidContentType
+                }
+                switch http.statusCode {
+                case 200:
+                    if range != nil { throw DerbyTransportError.malformedResponse }
+                    if http.value(forHTTPHeaderField: "Content-Range") != nil {
+                        throw DerbyTransportError.malformedResponse
+                    }
+                case 206:
+                    guard let contentRange = http.value(forHTTPHeaderField: "Content-Range"),
+                          let parsedRangeLength = parsedContentRangeLength(contentRange, requestedRange: range) else {
+                        throw DerbyTransportError.malformedResponse
+                    }
+                    guard range != nil else { throw DerbyTransportError.malformedResponse }
+                    contentRangeLength = parsedRangeLength
+                default:
+                    break
+                }
+            default:
+                guard hasContentType(http, expected: "application/json") else { throw DerbyTransportError.invalidContentType }
+                let body = try await readBounded(bytes, limit: maxResponseBytes)
+                throw decodeAPIError(status: http.statusCode, headerRequestID: requestIDHeader, body: body)
+            }
+
+            if let contentLength, let contentRangeLength, contentLength != contentRangeLength {
+                throw DerbyTransportError.malformedResponse
+            }
+            let headers = responseHeaders(http)
+            let expectedByteCount = contentRangeLength ?? contentLength
+            let written = try await streamToFile(
+                bytes: bytes,
+                destination: fileURL,
+                maxBytes: maxMediaReadBytes,
+                expectedByteCount: expectedByteCount
+            )
+            return DerbyMediaDownloadResult(statusCode: http.statusCode, headers: headers, byteCount: written)
+        } catch let e as DerbyTransportError {
+            throw e
+        } catch is CancellationError {
+            throw DerbyTransportError.cancelled
+        } catch {
+            throw DerbyTransportError.network
+        }
+    }
+
+    private func streamToFile(bytes: URLSession.AsyncBytes, destination: URL, maxBytes: Int64, expectedByteCount: Int64?) async throws -> Int64 {
+        let fileManager = FileManager.default
+        let directory = destination.deletingLastPathComponent()
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        if fileManager.fileExists(atPath: destination.path) {
+            let values = try destination.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            guard values.isRegularFile == true, values.isSymbolicLink != true else {
+                throw DerbyTransportError.invalidRequest
+            }
+        }
+        let temporary = directory.appendingPathComponent(".\(UUID().uuidString).download", isDirectory: false)
+        guard fileManager.createFile(atPath: temporary.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
+            throw DerbyTransportError.invalidRequest
+        }
+
+        do {
+            let handle = try FileHandle(forWritingTo: temporary)
+            var buffer = Data()
+            buffer.reserveCapacity(32_768)
+            var count: Int64 = 0
+            do {
+                for try await byte in bytes {
+                    buffer.append(byte)
+                    if buffer.count < 32_768 { continue }
+                    guard count <= maxBytes - Int64(buffer.count) else { throw DerbyTransportError.responseTooLarge }
+                    try handle.write(contentsOf: buffer)
+                    count += Int64(buffer.count)
+                    buffer.removeAll(keepingCapacity: true)
+                }
+                if !buffer.isEmpty {
+                    guard count <= maxBytes - Int64(buffer.count) else { throw DerbyTransportError.responseTooLarge }
+                    try handle.write(contentsOf: buffer)
+                    count += Int64(buffer.count)
+                }
+                try handle.synchronize()
+                try handle.close()
+            } catch {
+                try? handle.close()
+                throw error
+            }
+
+            try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temporary.path)
+            let temporaryValues = try temporary.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+            let temporaryAttributes = try fileManager.attributesOfItem(atPath: temporary.path)
+            guard expectedByteCount.map({ $0 == count }) ?? true,
+                  temporaryValues.isRegularFile == true,
+                  temporaryValues.isSymbolicLink != true,
+                  Int64(temporaryValues.fileSize ?? -1) == count,
+                  let temporaryPermissions = temporaryAttributes[.posixPermissions] as? NSNumber,
+                  Int(truncating: temporaryPermissions) & 0o777 == 0o600,
+                  let temporaryOwner = temporaryAttributes[.ownerAccountID] as? NSNumber,
+                  temporaryOwner.uint32Value == getuid() else {
+                throw DerbyTransportError.malformedResponse
+            }
+            if fileManager.fileExists(atPath: destination.path) {
+                _ = try fileManager.replaceItem(at: destination, withItemAt: temporary, backupItemName: nil, options: [], resultingItemURL: nil)
+            } else {
+                try fileManager.moveItem(at: temporary, to: destination)
+            }
+            try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
+            let values = try destination.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+            let attributes = try fileManager.attributesOfItem(atPath: destination.path)
+            guard values.isRegularFile == true,
+                  values.isSymbolicLink != true,
+                  Int64(values.fileSize ?? -1) == count,
+                  let permissions = attributes[.posixPermissions] as? NSNumber,
+                  Int(truncating: permissions) & 0o777 == 0o600,
+                  let owner = attributes[.ownerAccountID] as? NSNumber,
+                  owner.uint32Value == getuid() else {
+                try? fileManager.removeItem(at: destination)
+                throw DerbyTransportError.invalidRequest
+            }
+            return count
+        } catch let error as DerbyTransportError {
+            try? fileManager.removeItem(at: temporary)
+            throw error
+        } catch is CancellationError {
+            try? fileManager.removeItem(at: temporary)
+            throw DerbyTransportError.cancelled
+        } catch {
+            try? fileManager.removeItem(at: temporary)
+            throw DerbyTransportError.network
+        }
+    }
+
+    private func responseHeaders(_ response: HTTPURLResponse) -> [String: String] {
+        var output: [String: String] = [:]
+        for (key, value) in response.allHeaderFields {
+            if let keyString = key as? String, let valueString = value as? String {
+                output[keyString.lowercased()] = valueString
+            }
+        }
+        return output
+    }
+
+    private func localFileSize(_ fileURL: URL) throws -> Int64 {
+        guard fileURL.isFileURL else { throw DerbyTransportError.invalidRequest }
+        var info = stat()
+        let status = fileURL.standardizedFileURL.path.withCString { Darwin.lstat($0, &info) }
+        guard status == 0,
+              info.st_mode & S_IFMT == S_IFREG,
+              info.st_uid == getuid(),
+              info.st_mode & 0o777 == 0o600,
+              info.st_size > 0 else {
+            throw DerbyTransportError.invalidRequest
+        }
+        return Int64(info.st_size)
+    }
+
+    private func parsedContentRangeLength(_ value: String, requestedRange: String?) -> Int64? {
+        guard value.range(of: "^bytes [0-9]+-[0-9]+/[0-9]+$", options: .regularExpression) != nil,
+              let requestedRange else { return nil }
+        let components = value.dropFirst(6).split(whereSeparator: { $0 == "-" || $0 == "/" })
+        guard components.count == 3,
+              let start = Int64(components[0]),
+              let end = Int64(components[1]),
+              let total = Int64(components[2]),
+              start >= 0, end >= start, total > end else { return nil }
+
+        let requestParts = requestedRange.dropFirst(6).split(separator: "-", omittingEmptySubsequences: false)
+        guard requestParts.count == 2 else { return nil }
+        if requestParts[0].isEmpty {
+            guard let suffixLength = Int64(requestParts[1]), suffixLength > 0,
+                  end == total - 1,
+                  end - start + 1 == min(suffixLength, total) else { return nil }
+        } else {
+            guard let requestedStart = Int64(requestParts[0]), requestedStart == start else { return nil }
+            if requestParts[1].isEmpty {
+                guard end == total - 1 else { return nil }
+            } else {
+                guard let requestedEnd = Int64(requestParts[1]),
+                      end == min(requestedEnd, total - 1) else { return nil }
+            }
+        }
+        return end - start + 1
+    }
+
+    private func validateRangeHeader(_ value: String) throws {
+        guard value.count <= 128 else { throw DerbyTransportError.invalidRequest }
+        guard value.hasPrefix("bytes=") else { throw DerbyTransportError.invalidRequest }
+        let spec = String(value.dropFirst(6))
+        guard !spec.isEmpty,
+              spec == spec.trimmingCharacters(in: .whitespacesAndNewlines) else { throw DerbyTransportError.invalidRequest }
+        guard !spec.contains(",") else { throw DerbyTransportError.invalidRequest }
+        let parts = spec.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 2, !(parts[0].isEmpty && parts[1].isEmpty) else { throw DerbyTransportError.invalidRequest }
+        if parts[0].isEmpty {
+            guard let suffix = Int64(parts[1]), suffix > 0 else { throw DerbyTransportError.invalidRequest }
+        } else {
+            guard let start = Int64(parts[0]), start >= 0 else { throw DerbyTransportError.invalidRequest }
+            if !parts[1].isEmpty {
+                guard let end = Int64(parts[1]), end >= start else { throw DerbyTransportError.invalidRequest }
+            }
+        }
+    }
+
     private func requestHeaders(idempotencyKey: String?) throws -> [String: String] {
         guard let idempotencyKey,
               idempotencyKey.range(of: "^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$", options: .regularExpression) != nil else {
@@ -1206,6 +1586,7 @@ public protocol DerbyJobTransport {
     func streamJobEvents(jobID: String, lastEventID: String?) -> AsyncThrowingStream<DerbyEvent, Error>
 }
 extension DerbyAPIClient: DerbyJobTransport { public func fetchJobSnapshot(jobID: String) async throws -> AuthoritativeJobSnapshot { try await getJob(jobID: jobID) } }
+extension DerbyAPIClient: DerbyMediaTransport {}
 
 public enum DerbyReconciliationUpdate: Equatable, Sendable {
     case snapshot(AuthoritativeJobSnapshot)
