@@ -3080,6 +3080,113 @@ Each object below is one traceability row. `key` is the frozen operation/status/
     "test": "bridge/cmd/derbyd/service_commands_test.go"
   },
   {
+    "id": "stage14-backup-cli-dry-apply",
+    "category": "stage14_behavior",
+    "key": "backup.dry-run-nonmutation-and-verified-private-apply",
+    "fixture": "docs/operations/stage14-backup-restore.md",
+    "test": "bridge/cmd/derbyd/backup_restore_commands_test.go"
+  },
+  {
+    "id": "stage14-backup-quiesce-timeout",
+    "category": "stage14_behavior",
+    "key": "backup.noisy-job-upload-artifact-timeout-aborts-and-reopens-admission",
+    "fixture": "docs/operations/stage14-backup-restore.md",
+    "test": "bridge/internal/store/safety_stage14_test.go"
+  },
+  {
+    "id": "stage14-failure-clock-pressure",
+    "category": "stage14_failure",
+    "key": "failure.clock-rollback-and-bounded-stream-subscriber-pressure-remain-fail-closed",
+    "fixture": "docs/operations/stage14-backup-restore.md",
+    "test": "bridge/internal/store/safety_stage14_test.go",
+    "swift_test": "ios/DerbyCoreTests/AttachmentTransferTests.swift"
+  },
+  {
+    "id": "stage14-failure-disk-runtime",
+    "category": "stage14_failure",
+    "key": "failure.disk-full-read-only-and-ownership-persistence-errors-do-not-publish-partial-state",
+    "fixture": "docs/operations/stage14-backup-restore.md",
+    "test": "bridge/internal/store/safety_stage14_test.go"
+  },
+  {
+    "id": "stage14-failure-job-recovery",
+    "category": "stage14_failure",
+    "key": "failure.bridge-kill-job-launch-working-cancelling-reconciles-without-replay",
+    "fixture": "contracts/fixtures/state-machines/v1/job.json",
+    "test": "bridge/internal/api/runtime_jobs_test.go"
+  },
+  {
+    "id": "stage14-failure-journal-compaction",
+    "category": "stage14_failure",
+    "key": "failure.journal-compaction-rotation-limits-and-corruption-remain-recoverable",
+    "fixture": "contracts/events.schema.json",
+    "test": "bridge/internal/events/types_test.go"
+  },
+  {
+    "id": "stage14-failure-network-avenor",
+    "category": "stage14_failure",
+    "key": "failure.network-flap-and-avenor-exit-converge-through-authoritative-recovery",
+    "fixture": "docs/decisions/0002-avenor-runtime-boundary.md",
+    "test": "bridge/internal/api/runtime_jobs_test.go",
+    "swift_test": "ios/DerbyCoreTests/TransportFixtureTests.swift"
+  },
+  {
+    "id": "stage14-failure-store-atomic",
+    "category": "stage14_failure",
+    "key": "failure.atomic-store-and-ndjson-refuse-partial-or-interior-corrupt-state",
+    "fixture": "contracts/fixtures/stores/v1/version.valid.json",
+    "test": "bridge/internal/store/primitives_test.go"
+  },
+  {
+    "id": "stage14-failure-upload-recovery",
+    "category": "stage14_failure",
+    "key": "failure.upload-short-long-interrupted-published-and-sweep-transitions-recover",
+    "fixture": "contracts/fixtures/state-machines/v1/upload.json",
+    "test": "bridge/internal/api/uploads_test.go"
+  },
+  {
+    "id": "stage14-restore-approval-ownership",
+    "category": "stage14_behavior",
+    "key": "restore.activation-invalidates-unconsumed-approvals-and-source-process-ownership",
+    "fixture": "contracts/fixtures/stores/v1/approvals.valid.json",
+    "test": "bridge/internal/store/safety_stage14_test.go"
+  },
+  {
+    "id": "stage14-restore-atomic-activation",
+    "category": "stage14_behavior",
+    "key": "restore.verified-sibling-atomic-root-rename-and-epoch-increment",
+    "fixture": "docs/operations/stage14-backup-restore.md",
+    "test": "bridge/internal/store/safety_stage14_test.go"
+  },
+  {
+    "id": "stage14-restore-bootstrap",
+    "category": "stage14_behavior",
+    "key": "restore.activated-target-is-valid-runtime-state-and-serves-api",
+    "fixture": "contracts/fixtures/stores/v1/version.valid.json",
+    "test": "bridge/internal/api/stage14_restore_test.go"
+  },
+  {
+    "id": "stage14-restore-corruption-bounds",
+    "category": "stage14_behavior",
+    "key": "restore.hash-catalog-ndjson-wal-mode-symlink-and-resource-bounds-fail-before-target",
+    "fixture": "docs/operations/stage14-backup-restore.md",
+    "test": "bridge/internal/store/safety_stage14_test.go"
+  },
+  {
+    "id": "stage14-restore-fencing",
+    "category": "stage14_behavior",
+    "key": "restore.tailscale-source-default-https-port-backend-unavailable-absent-target-and-concurrent-publication-refusal",
+    "fixture": "docs/operations/stage14-backup-restore.md",
+    "test": "bridge/cmd/derbyd/backup_restore_commands_test.go"
+  },
+  {
+    "id": "stage14-restore-rollback",
+    "category": "stage14_behavior",
+    "key": "restore.copy-activation-and-cleanup-failures-rollback-or-return-restore-rollback",
+    "fixture": "docs/operations/stage14-backup-restore.md",
+    "test": "bridge/internal/store/safety_stage14_test.go"
+  },
+  {
     "id": "stage2-api-canceljob-200-success",
     "category": "stage2_api",
     "key": "cancelJob|200|success",

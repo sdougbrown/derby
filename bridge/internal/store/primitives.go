@@ -73,14 +73,42 @@ func AcquireStateRootLock(stateRoot string) (*StateRootLock, error) {
 	if err := os.MkdirAll(stateRoot, 0o700); err != nil {
 		return nil, err
 	}
-	path := filepath.Join(stateRoot, ".derby.lock")
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	rootInfo, err := os.Lstat(stateRoot)
 	if err != nil {
 		return nil, err
 	}
+	if rootInfo.Mode()&os.ModeSymlink != 0 || !rootInfo.IsDir() {
+		return nil, fmt.Errorf("state root must be a non-symlink directory: %s", stateRoot)
+	}
+	if !platform.OwnedByCurrentUser(rootInfo) {
+		return nil, fmt.Errorf("state root must be owned by the current user: %s", stateRoot)
+	}
+	path := filepath.Join(stateRoot, ".derby.lock")
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	closeWithError := func(err error) (*StateRootLock, error) {
+		_ = file.Close()
+		return nil, err
+	}
+	fileInfo, err := file.Stat()
+	if err != nil {
+		return closeWithError(err)
+	}
+	if !fileInfo.Mode().IsRegular() || fileInfo.Mode().Perm() != 0o600 || !platform.OwnedByCurrentUser(fileInfo) {
+		return closeWithError(fmt.Errorf("state root lock must be a current-user-owned private regular file: %s", path))
+	}
 	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		file.Close()
-		return nil, fmt.Errorf("%w: %v", ErrLockHeld, err)
+		return closeWithError(fmt.Errorf("%w: %v", ErrLockHeld, err))
+	}
+	pathInfo, err := os.Lstat(path)
+	if err != nil || pathInfo.Mode()&os.ModeSymlink != 0 || !os.SameFile(fileInfo, pathInfo) {
+		_ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
+		if err == nil {
+			err = fmt.Errorf("state root lock identity changed while acquiring: %s", path)
+		}
+		return closeWithError(err)
 	}
 	return &StateRootLock{path: path, file: file}, nil
 }

@@ -130,6 +130,28 @@ func TestReadNDJSONFailsClosedOnCorruption(t *testing.T) {
 	}
 }
 
+func TestAcquireStateRootLockRejectsSymlinkedLockFile(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join(t.TempDir(), "state")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatalf("Mkdir returned error: %v", err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside-lock")
+	if err := os.WriteFile(outside, []byte("outside"), 0o600); err != nil {
+		t.Fatalf("WriteFile returned error: %v", err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, ".derby.lock")); err != nil {
+		t.Fatalf("Symlink returned error: %v", err)
+	}
+	if _, err := AcquireStateRootLock(root); err == nil {
+		t.Fatal("AcquireStateRootLock accepted a symlinked lock file")
+	}
+	data, err := os.ReadFile(outside)
+	if err != nil || string(data) != "outside" {
+		t.Fatalf("outside lock was changed: data=%q err=%v", data, err)
+	}
+}
+
 func TestAcquireStateRootLockRejectsSecondLock(t *testing.T) {
 	t.Parallel()
 

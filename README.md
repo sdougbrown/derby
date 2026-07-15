@@ -1,6 +1,6 @@
 # Derby
 
-Derby is a private AI engineering system with a Go bridge, frozen wire contracts, and a native SwiftUI client. The repository implements the Stage 2 bridge foundation, Stage 3 durable Avenor runtime, Stage 4 reconnectable event transport, the implementable Stage 5 content boundary, Stage 6 project memory, Stage 7 confined source inspection plus sanitized read-only Git, and Stage 8 optimistic source edits and approval-gated Git mutations. Installed Avenor attachment/artifact relay remains explicitly blocked pending a versioned upstream contract. The native Stage 11 client now adds attachment staging/uploads plus authenticated media and artifact retrieval on top of the Stage 10 conversation UI, while Stage 12 implements native iOS Work, approval review, and inert generated UI. Stage 13 adds digest-backed owner-token rotation, per-user launchd/systemd packaging, atomic update rollback, and fail-closed Tailscale Serve inspection.
+Derby is a private AI engineering system with a Go bridge, frozen wire contracts, and a native SwiftUI client. The repository implements the Stage 2 bridge foundation, Stage 3 durable Avenor runtime, Stage 4 reconnectable event transport, the implementable Stage 5 content boundary, Stage 6 project memory, Stage 7 confined source inspection plus sanitized read-only Git, and Stage 8 optimistic source edits and approval-gated Git mutations. Installed Avenor attachment/artifact relay remains explicitly blocked pending a versioned upstream contract. The native Stage 11 client now adds attachment staging/uploads plus authenticated media and artifact retrieval on top of the Stage 10 conversation UI, while Stage 12 implements native iOS Work, approval review, and inert generated UI. Stage 13 adds digest-backed owner-token rotation, per-user launchd/systemd packaging, atomic update rollback, and fail-closed Tailscale Serve inspection. Stage 14 adds bounded quiesced snapshots, verified atomic restore activation, epoch fencing, approval/process-ownership invalidation, and failure-injection coverage.
 
 ## Repository layout
 
@@ -8,7 +8,7 @@ Derby is a private AI engineering system with a Go bridge, frozen wire contracts
 - `contracts/`: frozen OpenAPI, JSON Schemas, and shared Go/Swift fixtures.
 - `ios/`: checked-in native Xcode app, core, and test targets.
 - `docs/decisions/`: deployment and Avenor runtime boundaries.
-- `docs/operations/`: operator guidance — [Stage 4 SSE transport](docs/operations/stage4-sse.md), [Stage 5 uploads/artifacts/attachments](docs/operations/stage5-content.md), [Stage 6 projects and ledger](docs/operations/stage6-projects.md), [Stage 7 source and Git reads](docs/operations/stage7-source-git.md), [Stage 8 mutations and approvals](docs/operations/stage8-mutations-approvals.md), [Stage 9 iOS transport](docs/operations/stage9-ios-transport.md), [Stage 10 conversation state and Chat UI](docs/operations/stage10-ios-conversation-chat.md), [Stage 11 iOS attachments and media](docs/operations/stage11-ios-attachments-media.md), [Stage 12 iOS Work, approval review, and generated UI](docs/operations/stage12-ios-work.md), [Stage 13 packaging and private-network operations](docs/operations/stage13-packaging-network.md).
+- `docs/operations/`: operator guidance — [Stage 4 SSE transport](docs/operations/stage4-sse.md), [Stage 5 uploads/artifacts/attachments](docs/operations/stage5-content.md), [Stage 6 projects and ledger](docs/operations/stage6-projects.md), [Stage 7 source and Git reads](docs/operations/stage7-source-git.md), [Stage 8 mutations and approvals](docs/operations/stage8-mutations-approvals.md), [Stage 9 iOS transport](docs/operations/stage9-ios-transport.md), [Stage 10 conversation state and Chat UI](docs/operations/stage10-ios-conversation-chat.md), [Stage 11 iOS attachments and media](docs/operations/stage11-ios-attachments-media.md), [Stage 12 iOS Work, approval review, and generated UI](docs/operations/stage12-ios-work.md), [Stage 13 packaging and private-network operations](docs/operations/stage13-packaging-network.md), [Stage 14 backup and restore](docs/operations/stage14-backup-restore.md).
 - `docs/test-matrix.md`: generated contract and implementation traceability.
 
 ## Bridge commands
@@ -58,6 +58,24 @@ Service packaging writes a Derby-managed binary/config bundle plus a per-user la
 go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json repair-permissions --dry-run
 go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json repair-permissions --apply
 ```
+
+Backup and restore are also explicit dry-run/apply operations. Stop the source service before backup. Restore accepts only an absent target and requires the old deployment's HTTPS `/health` endpoint on the default port (`443`, explicit or implicit) to be unavailable before it atomically activates an epoch-fenced root. Only the exact bounded `502 Bad Gateway` shape emitted by Tailscale Serve for an unavailable backend is accepted; alternate ports, generic `502`/`504` responses, redirects, timeouts, TLS failures, non-`.ts.net` origins, and other responses fail closed:
+
+```sh
+go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json backup \
+  --dry-run --source-root /absolute/path/to/state --backup-root /absolute/path/to/backups
+go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json backup \
+  --apply --source-root /absolute/path/to/state --backup-root /absolute/path/to/backups
+
+go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json restore \
+  --dry-run --snapshot-root /absolute/path/to/snapshot --target-root /absolute/path/to/fresh-state \
+  --source-endpoint https://old-host.example.ts.net
+go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json restore \
+  --apply --snapshot-root /absolute/path/to/snapshot --target-root /absolute/path/to/fresh-state \
+  --source-endpoint https://old-host.example.ts.net
+```
+
+Restore verifies modes, schemas, complete NDJSON, bounded hashes, and the absence of a pending catalog transaction before target mutation. Activation increments `activation_epoch`, invalidates unconsumed approvals, removes source process-ownership records, and atomically renames a verified locked sibling root into place. See `docs/operations/stage14-backup-restore.md` for limits, report fields, rollback behavior, and evidence boundaries.
 
 ```sh
 go build -o /absolute/path/to/derbyd ./bridge/cmd/derbyd
@@ -194,4 +212,4 @@ python3 scripts/validate_contract_schemas.py
 ./scripts/durability-smoke.py .
 ```
 
-The Xcode build defaults to an unsigned generic iOS device build. iOS tests require an installed compatible simulator runtime; the currently frozen destination is iOS 18.2 and remains unavailable on this development host. Physical-device launch, Linux service-manager lifecycle, Tailscale reachability, and the unresolved Pi lifecycle behavior are not claimed by the current implementation.
+The Xcode build defaults to an unsigned generic iOS device build. iOS tests require an installed compatible simulator runtime; the currently frozen destination is iOS 18.2 and remains unavailable on this development host. Physical-device launch, Linux service-manager lifecycle, Tailscale reachability, live cross-host restore drills, and the unresolved Pi lifecycle behavior are not claimed by the current implementation.

@@ -280,6 +280,24 @@ var stage13BehaviorRows = []row{
 	{ID: "stage13-token-child-environment", Category: "stage13_behavior", Key: "auth.owner-token-removed-from-service-avenor-and-opencode-child-environments", Fixture: "docs/operations/stage13-packaging-network.md", Test: "bridge/internal/platform/environment_test.go"},
 }
 
+var stage14BehaviorRows = []row{
+	{ID: "stage14-backup-cli-dry-apply", Category: "stage14_behavior", Key: "backup.dry-run-nonmutation-and-verified-private-apply", Fixture: "docs/operations/stage14-backup-restore.md", Test: "bridge/cmd/derbyd/backup_restore_commands_test.go"},
+	{ID: "stage14-backup-quiesce-timeout", Category: "stage14_behavior", Key: "backup.noisy-job-upload-artifact-timeout-aborts-and-reopens-admission", Fixture: "docs/operations/stage14-backup-restore.md", Test: "bridge/internal/store/safety_stage14_test.go"},
+	{ID: "stage14-restore-atomic-activation", Category: "stage14_behavior", Key: "restore.verified-sibling-atomic-root-rename-and-epoch-increment", Fixture: "docs/operations/stage14-backup-restore.md", Test: "bridge/internal/store/safety_stage14_test.go"},
+	{ID: "stage14-restore-bootstrap", Category: "stage14_behavior", Key: "restore.activated-target-is-valid-runtime-state-and-serves-api", Fixture: "contracts/fixtures/stores/v1/version.valid.json", Test: "bridge/internal/api/stage14_restore_test.go"},
+	{ID: "stage14-restore-fencing", Category: "stage14_behavior", Key: "restore.tailscale-source-default-https-port-backend-unavailable-absent-target-and-concurrent-publication-refusal", Fixture: "docs/operations/stage14-backup-restore.md", Test: "bridge/cmd/derbyd/backup_restore_commands_test.go"},
+	{ID: "stage14-restore-approval-ownership", Category: "stage14_behavior", Key: "restore.activation-invalidates-unconsumed-approvals-and-source-process-ownership", Fixture: "contracts/fixtures/stores/v1/approvals.valid.json", Test: "bridge/internal/store/safety_stage14_test.go"},
+	{ID: "stage14-restore-corruption-bounds", Category: "stage14_behavior", Key: "restore.hash-catalog-ndjson-wal-mode-symlink-and-resource-bounds-fail-before-target", Fixture: "docs/operations/stage14-backup-restore.md", Test: "bridge/internal/store/safety_stage14_test.go"},
+	{ID: "stage14-restore-rollback", Category: "stage14_behavior", Key: "restore.copy-activation-and-cleanup-failures-rollback-or-return-restore-rollback", Fixture: "docs/operations/stage14-backup-restore.md", Test: "bridge/internal/store/safety_stage14_test.go"},
+	{ID: "stage14-failure-job-recovery", Category: "stage14_failure", Key: "failure.bridge-kill-job-launch-working-cancelling-reconciles-without-replay", Fixture: "contracts/fixtures/state-machines/v1/job.json", Test: "bridge/internal/api/runtime_jobs_test.go"},
+	{ID: "stage14-failure-upload-recovery", Category: "stage14_failure", Key: "failure.upload-short-long-interrupted-published-and-sweep-transitions-recover", Fixture: "contracts/fixtures/state-machines/v1/upload.json", Test: "bridge/internal/api/uploads_test.go"},
+	{ID: "stage14-failure-store-atomic", Category: "stage14_failure", Key: "failure.atomic-store-and-ndjson-refuse-partial-or-interior-corrupt-state", Fixture: "contracts/fixtures/stores/v1/version.valid.json", Test: "bridge/internal/store/primitives_test.go"},
+	{ID: "stage14-failure-journal-compaction", Category: "stage14_failure", Key: "failure.journal-compaction-rotation-limits-and-corruption-remain-recoverable", Fixture: "contracts/events.schema.json", Test: "bridge/internal/events/types_test.go"},
+	{ID: "stage14-failure-disk-runtime", Category: "stage14_failure", Key: "failure.disk-full-read-only-and-ownership-persistence-errors-do-not-publish-partial-state", Fixture: "docs/operations/stage14-backup-restore.md", Test: "bridge/internal/store/safety_stage14_test.go"},
+	{ID: "stage14-failure-network-avenor", Category: "stage14_failure", Key: "failure.network-flap-and-avenor-exit-converge-through-authoritative-recovery", Fixture: "docs/decisions/0002-avenor-runtime-boundary.md", Test: "bridge/internal/api/runtime_jobs_test.go", SwiftTest: "ios/DerbyCoreTests/TransportFixtureTests.swift"},
+	{ID: "stage14-failure-clock-pressure", Category: "stage14_failure", Key: "failure.clock-rollback-and-bounded-stream-subscriber-pressure-remain-fail-closed", Fixture: "docs/operations/stage14-backup-restore.md", Test: "bridge/internal/store/safety_stage14_test.go", SwiftTest: "ios/DerbyCoreTests/AttachmentTransferTests.swift"},
+}
+
 var threatRows = []row{
 	{ID: "threat-auth-bearer-required", Category: "threat", Key: "auth.bearer_required_on_api", Fixture: contractmatrix.APITupleFixturePath, Test: "bridge/internal/contracts/matrix_test.go"},
 	{ID: "threat-network-loopback-only", Category: "threat", Key: "network.loopback_only_bind", Fixture: "contracts/config.schema.json", Test: "bridge/internal/contracts/matrix_test.go"},
@@ -329,6 +347,7 @@ func main() {
 	rows = append(rows, stage11BehaviorRows...)
 	rows = append(rows, stage12BehaviorRows...)
 	rows = append(rows, stage13BehaviorRows...)
+	rows = append(rows, stage14BehaviorRows...)
 	rows = append(rows, stateRows()...)
 	rows = append(rows, configRows()...)
 	rows = append(rows, idempotencyRows(idempotencyFixture)...)

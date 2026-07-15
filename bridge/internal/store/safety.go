@@ -13,14 +13,20 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/sdougbrown/derby/bridge/internal/platform"
 )
 
 const (
-	SnapshotManifestSchema = "derby.snapshot-manifest.v1"
-	PermissionReportSchema = "derby.permission-repair-report.v1"
+	SnapshotManifestSchema     = "derby.snapshot-manifest.v1"
+	PermissionReportSchema     = "derby.permission-repair-report.v1"
+	messagesCatalogSchema      = "derby.messages.v1"
+	idempotencyCatalogSchema   = "derby.idempotency.v1"
+	approvalPayloadSchema      = "derby.approval-payloads.v1"
+	ownerCredentialSchema      = "derby.owner-credential.v1"
+	pendingCatalogTxnErrorText = "pending catalog transaction requires recovery"
 )
 
 var (
@@ -78,12 +84,18 @@ type SnapshotManifest struct {
 }
 
 type SnapshotOptions struct {
-	StateRoot    string
-	BackupRoot   string
-	SnapshotRoot string
-	Timeout      time.Duration
-	Flush        func() error
-	Coordinator  *StateCoordinator
+	StateRoot        string
+	BackupRoot       string
+	SnapshotRoot     string
+	Timeout          time.Duration
+	Flush            func() error
+	Coordinator      *StateCoordinator
+	MaxFiles         int
+	MaxBytes         int64
+	MaxFileBytes     int64
+	MaxManifestBytes int64
+	MaxJSONBytes     int64
+	FailureInjector  func(string) error
 }
 
 type SnapshotResult struct {
@@ -93,10 +105,18 @@ type SnapshotResult struct {
 }
 
 type RestoreOptions struct {
-	SnapshotRoot string
-	TargetRoot   string
-	Timeout      time.Duration
-	Coordinator  *StateCoordinator
+	SnapshotRoot     string
+	TargetRoot       string
+	Timeout          time.Duration
+	Coordinator      *StateCoordinator
+	MaxFiles         int
+	MaxBytes         int64
+	MaxFileBytes     int64
+	MaxManifestBytes int64
+	MaxJSONBytes     int64
+	FailureInjector  func(string) error
+	ActivationCheck  func() error
+	Now              func() time.Time
 }
 
 type PermissionChange struct {
@@ -330,33 +350,12 @@ func RepairPermissions(opts PermissionRepairOptions) (PermissionReport, error) {
 	return verified, nil
 }
 
+func PlanSnapshot(opts SnapshotOptions) (SnapshotResult, error) {
+	return stage14PlanSnapshot(opts)
+}
+
 func SnapshotState(opts SnapshotOptions) (SnapshotResult, error) {
-	root := cleanPath(opts.StateRoot)
-	if err := rejectSymlinkComponents(root, "state root"); err != nil {
-		return SnapshotResult{}, err
-	}
-	if strings.TrimSpace(opts.BackupRoot) != "" {
-		if err := rejectSymlinkComponents(cleanPath(opts.BackupRoot), "backup root"); err != nil {
-			return SnapshotResult{}, err
-		}
-	}
-	if strings.TrimSpace(opts.SnapshotRoot) != "" {
-		if err := rejectSymlinkComponents(cleanPath(opts.SnapshotRoot), "snapshot root"); err != nil {
-			return SnapshotResult{}, err
-		}
-	}
-	if err := ensureDirectoryOrAbsent(root, "state root"); err != nil {
-		return SnapshotResult{}, err
-	}
-	lock, err := AcquireStateRootLock(root)
-	if err != nil {
-		if errorsIsLockHeld(err) {
-			return SnapshotResult{}, ErrStateActive
-		}
-		return SnapshotResult{}, err
-	}
-	defer lock.Close()
-	return snapshotStateLocked(opts.Coordinator, lock, opts)
+	return stage14SnapshotState(opts)
 }
 
 func snapshotStateLocked(coordinator *StateCoordinator, lock *StateRootLock, opts SnapshotOptions) (SnapshotResult, error) {
@@ -447,170 +446,16 @@ func snapshotStateLocked(coordinator *StateCoordinator, lock *StateRootLock, opt
 }
 
 func VerifySnapshot(snapshotRoot string) (SnapshotManifest, error) {
-	root := cleanPath(snapshotRoot)
-	if err := verifyPrivateDirectory(root, filepath.Base(root)); err != nil {
-		return SnapshotManifest{}, err
-	}
-	manifestPath := filepath.Join(root, "manifest.json")
-	manifest, err := ReadJSON[SnapshotManifest](manifestPath)
-	if err != nil {
-		return SnapshotManifest{}, err
-	}
-	if err := manifest.Validate(); err != nil {
-		return SnapshotManifest{}, err
-	}
-	if err := verifyPrivateRegularFile(manifestPath, "manifest.json"); err != nil {
-		return SnapshotManifest{}, err
-	}
-	allowedDirs := map[string]struct{}{}
-	allowedFiles := map[string]string{"manifest.json": ""}
-	for _, dir := range manifest.Directories {
-		path := filepath.Join(root, filepath.FromSlash(dir.Path))
-		if err := verifyPrivateDirectory(path, dir.Path); err != nil {
-			return SnapshotManifest{}, err
-		}
-		allowedDirs[dir.Path] = struct{}{}
-	}
-	for _, file := range manifest.Files {
-		path := filepath.Join(root, filepath.FromSlash(file.Path))
-		if err := verifyPrivateRegularFile(path, file.Path); err != nil {
-			return SnapshotManifest{}, err
-		}
-		hash, err := hashFile(path)
-		if err != nil {
-			return SnapshotManifest{}, err
-		}
-		if hash != file.SHA256 {
-			return SnapshotManifest{}, fmt.Errorf("%w: %s", ErrHashMismatch, file.Path)
-		}
-		allowedFiles[file.Path] = file.SHA256
-	}
-	if err := filepath.WalkDir(root, func(current string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if current == root {
-			return nil
-		}
-		info, err := os.Lstat(current)
-		if err != nil {
-			return err
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("%w: %s", ErrSymlinkEncountered, current)
-		}
-		rel, err := filepath.Rel(root, current)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
-		if info.IsDir() {
-			if _, ok := allowedDirs[rel]; ok {
-				return nil
-			}
-			return fmt.Errorf("%w: extra directory %q", ErrInvalidSnapshot, rel)
-		}
-		if info.Mode().IsRegular() {
-			if _, ok := allowedFiles[rel]; ok {
-				return nil
-			}
-			return fmt.Errorf("%w: extra file %q", ErrInvalidSnapshot, rel)
-		}
-		return fmt.Errorf("%w: unsupported entry %q", ErrInvalidSnapshot, rel)
-	}); err != nil {
-		return SnapshotManifest{}, err
-	}
-	version, err := ReadJSON[VersionStore](filepath.Join(root, "version.json"))
-	if err != nil {
-		return SnapshotManifest{}, err
-	}
-	if err := version.Validate(); err != nil {
-		return SnapshotManifest{}, err
-	}
-	if version.DeploymentID != manifest.DeploymentID || version.ActivationEpoch != manifest.ActivationEpoch {
-		return SnapshotManifest{}, fmt.Errorf("%w: manifest deployment identity does not match version.json", ErrInvalidSnapshot)
-	}
-	return manifest, nil
+	return stage14VerifySnapshotWithLimits(cleanPath(snapshotRoot), stage14SnapshotLimitsFromOptions(0, 0, 0, 0, 0))
+}
+
+func PlanRestoreSnapshot(opts RestoreOptions) (SnapshotManifest, error) {
+	return stage14PlanRestoreSnapshot(opts)
 }
 
 func RestoreSnapshot(opts RestoreOptions) error {
-	snapshotRoot := cleanPath(opts.SnapshotRoot)
-	targetRoot := cleanPath(opts.TargetRoot)
-	if snapshotRoot == "" || targetRoot == "" {
-		return fmt.Errorf("snapshot_root and target_root are required")
-	}
-	if err := rejectSymlinkComponents(snapshotRoot, "snapshot root"); err != nil {
-		return err
-	}
-	if err := rejectSymlinkComponents(targetRoot, "target root"); err != nil {
-		return err
-	}
-	if samePath(snapshotRoot, targetRoot) || pathWithin(snapshotRoot, targetRoot) || pathWithin(targetRoot, snapshotRoot) {
-		return fmt.Errorf("snapshot_root and target_root must not overlap")
-	}
-	sourceLock, err := acquireExistingStateRootLock(snapshotRoot)
-	if err != nil {
-		if errorsIsLockHeld(err) {
-			return ErrStateActive
-		}
-		return err
-	}
-	if sourceLock != nil {
-		defer sourceLock.Close()
-	}
-	manifest, err := VerifySnapshot(snapshotRoot)
-	if err != nil {
-		return err
-	}
-	if err := ensureDirectoryOrAbsent(targetRoot, "target root"); err != nil {
-		return err
-	}
-	targetLock, err := AcquireStateRootLock(targetRoot)
-	if err != nil {
-		if errorsIsLockHeld(err) {
-			return ErrStateActive
-		}
-		return err
-	}
-	defer targetLock.Close()
-	if err := verifyPrivateDirectory(targetRoot, "target root"); err != nil {
-		return err
-	}
-	if err := ensureRestoreTargetEmpty(targetRoot); err != nil {
-		return err
-	}
-	lease, err := quiesceCoordinator(opts.Coordinator, opts.Timeout)
-	if err != nil {
-		return err
-	}
-	defer lease.Close()
-	for _, dir := range manifest.Directories {
-		if err := os.MkdirAll(filepath.Join(targetRoot, filepath.FromSlash(dir.Path)), 0o700); err != nil {
-			return err
-		}
-	}
-	for _, file := range manifest.Files {
-		if err := copyRegularFileAtomic(filepath.Join(snapshotRoot, filepath.FromSlash(file.Path)), filepath.Join(targetRoot, filepath.FromSlash(file.Path))); err != nil {
-			return err
-		}
-	}
-	entries, err := scanManagedState(targetRoot)
-	if err != nil {
-		return err
-	}
-	if err := applyManagedModes(entries); err != nil {
-		return err
-	}
-	for _, file := range manifest.Files {
-		hash, err := hashFile(filepath.Join(targetRoot, filepath.FromSlash(file.Path)))
-		if err != nil {
-			return err
-		}
-		if hash != file.SHA256 {
-			return fmt.Errorf("%w: restored %s", ErrHashMismatch, file.Path)
-		}
-	}
-	return platform.SyncDir(targetRoot)
+	_, err := stage14RestoreSnapshotWithResult(opts)
+	return err
 }
 
 func quiesceCoordinator(c *StateCoordinator, timeout time.Duration) (*quiesceLease, error) {
@@ -772,61 +617,80 @@ func ensureDirectoryOrAbsent(path, label string) error {
 }
 
 func prepareSnapshotRoot(stateRoot, backupRoot, snapshotRoot string) (string, error) {
+	root, _, err := prepareSnapshotRootDetailed(stateRoot, backupRoot, snapshotRoot)
+	return root, err
+}
+
+func prepareSnapshotRootDetailed(stateRoot, backupRoot, snapshotRoot string) (string, bool, error) {
 	if snapshotRoot != "" {
 		cleaned := filepath.Clean(snapshotRoot)
 		if samePath(cleaned, stateRoot) || (pathWithin(cleaned, stateRoot) && !pathWithin(cleaned, backupRoot)) {
-			return "", fmt.Errorf("snapshot root inside state root must remain under the configured backup root")
+			return "", false, fmt.Errorf("snapshot root inside state root must remain under the configured backup root")
+		}
+		existed := true
+		if _, err := os.Stat(cleaned); os.IsNotExist(err) {
+			existed = false
+		} else if err != nil {
+			return "", false, err
 		}
 		if err := ensureDirectoryOrAbsent(cleaned, "snapshot root"); err != nil {
-			return "", err
+			return "", false, err
 		}
 		if err := os.MkdirAll(cleaned, 0o700); err != nil {
-			return "", err
+			return "", false, err
 		}
 		if err := rejectSymlinkComponents(cleaned, "snapshot root"); err != nil {
-			return "", err
+			return "", false, err
 		}
 		if err := verifyPrivateDirectory(cleaned, "snapshot root"); err != nil {
-			return "", err
+			return "", false, err
 		}
 		entries, err := os.ReadDir(cleaned)
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 		if len(entries) > 0 {
-			return "", fmt.Errorf("snapshot root must be empty: %s", cleaned)
+			return "", false, fmt.Errorf("snapshot root must be empty: %s", cleaned)
 		}
-		return cleaned, platform.SyncDir(filepath.Dir(cleaned))
+		if err := platform.SyncDir(filepath.Dir(cleaned)); err != nil {
+			return "", false, err
+		}
+		return cleaned, !existed, nil
 	}
 	if samePath(backupRoot, stateRoot) {
-		return "", fmt.Errorf("backup root must differ from state root")
+		return "", false, fmt.Errorf("backup root must differ from state root")
 	}
 	if pathWithin(backupRoot, stateRoot) {
 		rel, err := filepath.Rel(stateRoot, backupRoot)
 		if err != nil || rel != "backups" {
-			return "", fmt.Errorf("backup root inside state root must be the managed backups directory")
+			return "", false, fmt.Errorf("backup root inside state root must be the managed backups directory")
 		}
 	}
 	if err := ensureDirectoryOrAbsent(backupRoot, "backup root"); err != nil {
-		return "", err
+		return "", false, err
 	}
 	if err := os.MkdirAll(backupRoot, 0o700); err != nil {
-		return "", err
+		return "", false, err
 	}
 	if err := rejectSymlinkComponents(backupRoot, "backup root"); err != nil {
-		return "", err
+		return "", false, err
 	}
 	if err := verifyPrivateDirectory(backupRoot, "backup root"); err != nil {
-		return "", err
+		return "", false, err
 	}
 	root, err := os.MkdirTemp(backupRoot, "snapshot-")
 	if err != nil {
-		return "", err
+		return "", false, err
+	}
+	if err := os.Chmod(root, 0o700); err != nil {
+		_ = os.RemoveAll(root)
+		return "", false, err
 	}
 	if err := platform.SyncDir(backupRoot); err != nil {
-		return "", err
+		_ = os.RemoveAll(root)
+		return "", false, err
 	}
-	return root, nil
+	return root, true, nil
 }
 
 func snapshotDirectories(entries []managedEntry) []string {
@@ -1049,7 +913,7 @@ func openVerifiedEntry(path string, wantDirectory bool) (*os.File, fs.FileInfo, 
 	if before.IsDir() != wantDirectory || (!wantDirectory && !before.Mode().IsRegular()) {
 		return nil, nil, fmt.Errorf("managed state entry changed type: %s", path)
 	}
-	file, err := os.Open(path)
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1076,6 +940,9 @@ func verifyPrivateDirectory(path, name string) error {
 	if !info.IsDir() {
 		return fmt.Errorf("%w: %s is not a directory", ErrInvalidSnapshot, name)
 	}
+	if !platform.OwnedByCurrentUser(info) {
+		return fmt.Errorf("%w: %s is not owned by the current user", ErrInvalidSnapshot, name)
+	}
 	if got := info.Mode().Perm(); got != 0o700 {
 		return fmt.Errorf("%w: %s mode %04o, want 0700", ErrInvalidSnapshot, name, got)
 	}
@@ -1092,6 +959,9 @@ func verifyPrivateRegularFile(path, name string) error {
 	}
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("%w: %s is not a regular file", ErrInvalidSnapshot, name)
+	}
+	if !platform.OwnedByCurrentUser(info) {
+		return fmt.Errorf("%w: %s is not owned by the current user", ErrInvalidSnapshot, name)
 	}
 	if got := info.Mode().Perm(); got != 0o600 {
 		return fmt.Errorf("%w: %s mode %04o, want 0600", ErrInvalidSnapshot, name, got)
@@ -1116,6 +986,9 @@ func ensureRestoreTargetEmpty(root string) error {
 	}
 	for _, entry := range entries {
 		if entry.Name() == ".derby.lock" {
+			if err := verifyPrivateRegularFile(filepath.Join(root, entry.Name()), "target lock"); err != nil {
+				return err
+			}
 			continue
 		}
 		return fmt.Errorf("restore target must be empty: %s", root)

@@ -68,6 +68,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, lookupEnv
 		return runToken(ctx, cfg, *version, *home, remaining[1:], stdout, stderr, lookupEnv)
 	case "repair-permissions":
 		return runRepairPermissions(cfg, remaining[1:], stdout, stderr)
+	case "backup":
+		return runBackup(cfg, remaining[1:], stdout, stderr)
+	case "restore":
+		return runRestoreProduction(cfg, remaining[1:], stdout, stderr)
 	default:
 		printUsage(stderr)
 		return 2
@@ -276,7 +280,7 @@ func writeJSON(w io.Writer, value any) int {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: derbyd [--home DIR] [--config FILE] [--version VERSION] <serve|presets|projects|ledger|tasks|service|token|repair-permissions> ...")
+	fmt.Fprintln(w, "usage: derbyd [--home DIR] [--config FILE] [--version VERSION] <serve|presets|projects|ledger|tasks|service|token|repair-permissions|backup|restore> ...")
 }
 
 func printPresetUsage(w io.Writer) {
