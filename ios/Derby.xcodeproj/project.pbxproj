@@ -27,6 +27,9 @@
 		000000000000000000000211 /* fixtures in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000111 /* fixtures */; };
 		000000000000000000000212 /* Transport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000112 /* Transport.swift */; };
 		000000000000000000000213 /* TransportFixtureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000113 /* TransportFixtureTests.swift */; };
+		000000000000000000000214 /* APIModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000114 /* APIModels.swift */; };
+		000000000000000000000215 /* ChatStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000115 /* ChatStore.swift */; };
+		000000000000000000000216 /* ConversationStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000116 /* ConversationStateTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -89,6 +92,9 @@
 		000000000000000000000111 /* fixtures */ = {isa = PBXFileReference; lastKnownFileType = folder; name = fixtures; path = ../contracts/fixtures; sourceTree = SOURCE_ROOT; };
 		000000000000000000000112 /* Transport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Transport.swift; sourceTree = "<group>"; };
 		000000000000000000000113 /* TransportFixtureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransportFixtureTests.swift; sourceTree = "<group>"; };
+		000000000000000000000114 /* APIModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIModels.swift; sourceTree = "<group>"; };
+		000000000000000000000115 /* ChatStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatStore.swift; sourceTree = "<group>"; };
+		000000000000000000000116 /* ConversationStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationStateTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -160,6 +166,8 @@
 				000000000000000000000106 /* ApprovalStateMachine.swift */,
 				000000000000000000000107 /* StoreCatalogs.swift */,
 				000000000000000000000112 /* Transport.swift */,
+				000000000000000000000114 /* APIModels.swift */,
+				000000000000000000000115 /* ChatStore.swift */,
 			);
 			path = DerbyCore;
 			sourceTree = "<group>";
@@ -173,6 +181,7 @@
 				000000000000000000000110 /* StoreFixtureTests.swift */,
 				000000000000000000000111 /* fixtures */,
 				000000000000000000000113 /* TransportFixtureTests.swift */,
+				000000000000000000000116 /* ConversationStateTests.swift */,
 			);
 			path = DerbyCoreTests;
 			sourceTree = "<group>";
@@ -333,6 +342,8 @@
 				000000000000000000000206 /* ApprovalStateMachine.swift in Sources */,
 				000000000000000000000207 /* StoreCatalogs.swift in Sources */,
 				000000000000000000000212 /* Transport.swift in Sources */,
+				000000000000000000000214 /* APIModels.swift in Sources */,
+				000000000000000000000215 /* ChatStore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -345,6 +356,7 @@
 				000000000000000000000209 /* StateMachineFixtureTests.swift in Sources */,
 				000000000000000000000210 /* StoreFixtureTests.swift in Sources */,
 				000000000000000000000213 /* TransportFixtureTests.swift in Sources */,
+				000000000000000000000216 /* ConversationStateTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

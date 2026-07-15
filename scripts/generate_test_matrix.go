@@ -237,6 +237,20 @@ var stage9BehaviorRows = []row{
 	{ID: "stage9-backoff-cancellation", Category: "stage9_behavior", Key: "ios.bounded-backoff-and-cancellation", Fixture: "contracts/openapi.yaml", Test: "ios/DerbyCoreTests/TransportFixtureTests.swift", SwiftTest: "ios/DerbyCoreTests/TransportFixtureTests.swift"},
 }
 
+var stage10BehaviorRows = []row{
+	{ID: "stage10-conversation-active-unread", Category: "stage10_behavior", Key: "ios.conversation.per-conversation-active-and-unread-state", Fixture: "contracts/fixtures/api/valid/pagination-conversations.json", Test: "ios/DerbyCoreTests/ConversationStateTests.swift", SwiftTest: "ios/DerbyCoreTests/ConversationStateTests.swift"},
+	{ID: "stage10-conversation-create-rollback", Category: "stage10_behavior", Key: "ios.conversation.provisional-create-success-and-rollback", Fixture: "contracts/fixtures/api/valid/create-conversation.json", Test: "ios/DerbyCoreTests/ConversationStateTests.swift", SwiftTest: "ios/DerbyCoreTests/ConversationStateTests.swift"},
+	{ID: "stage10-conversation-selectors-fork", Category: "stage10_behavior", Key: "ios.conversation.capability-selectors-locked-settings-and-fork", Fixture: "contracts/fixtures/api/valid/runtime-capabilities.json", Test: "ios/DerbyCoreTests/ConversationStateTests.swift", SwiftTest: "ios/DerbyCoreTests/ConversationStateTests.swift"},
+	{ID: "stage10-conversation-promotion-context", Category: "stage10_behavior", Key: "ios.conversation.pi-promotion-preview-and-confirmation-context", Fixture: "contracts/fixtures/api/valid/promotion-preview.json", Test: "ios/DerbyCoreTests/ConversationStateTests.swift", SwiftTest: "ios/DerbyCoreTests/ConversationStateTests.swift"},
+	{ID: "stage10-conversation-selection-guard", Category: "stage10_behavior", Key: "ios.conversation.authoritative-history-selection-generation-guard", Fixture: "contracts/fixtures/api/valid/pagination-conversations.json", Test: "ios/DerbyCoreTests/ConversationStateTests.swift", SwiftTest: "ios/DerbyCoreTests/ConversationStateTests.swift"},
+	{ID: "stage10-conversation-stream-poll", Category: "stage10_behavior", Key: "ios.conversation.stream-poll-convergence-no-duplicate-assistant", Fixture: "contracts/fixtures/events/valid/answer_delta.json", Test: "ios/DerbyCoreTests/ConversationStateTests.swift", SwiftTest: "ios/DerbyCoreTests/ConversationStateTests.swift"},
+	{ID: "stage10-conversation-job-controls", Category: "stage10_behavior", Key: "ios.conversation.submit-cancel-retry-lane-state", Fixture: "contracts/fixtures/api/valid/create-job.json", Test: "ios/DerbyCoreTests/ConversationStateTests.swift", SwiftTest: "ios/DerbyCoreTests/ConversationStateTests.swift"},
+	{ID: "stage10-conversation-empty-assistant", Category: "stage10_behavior", Key: "ios.conversation.answer-start-no-empty-assistant-bubble", Fixture: "contracts/fixtures/events/valid/answer_start.json", Test: "ios/DerbyCoreTests/ConversationStateTests.swift", SwiftTest: "ios/DerbyCoreTests/ConversationStateTests.swift"},
+	{ID: "stage10-conversation-notification-long-message", Category: "stage10_behavior", Key: "ios.conversation.foreground-notification-deferral-terminal-transition-and-long-markdown", Fixture: "contracts/fixtures/api/valid/get-job.json", Test: "ios/DerbyCoreTests/ConversationStateTests.swift", SwiftTest: "ios/DerbyCoreTests/ConversationStateTests.swift"},
+	{ID: "stage10-conversation-model-compatibility", Category: "stage10_behavior", Key: "ios.api.additive-response-fields-strict-enums-and-hidden-reasoning-refusal", Fixture: "contracts/fixtures/api/valid/create-conversation.json", Test: "ios/DerbyCoreTests/ConversationStateTests.swift", SwiftTest: "ios/DerbyCoreTests/ConversationStateTests.swift"},
+	{ID: "stage10-conversation-post-boundaries", Category: "stage10_behavior", Key: "ios.api.auth-idempotency-body-exact-status-and-bounded-post-response", Fixture: "contracts/fixtures/api/valid/create-job.json", Test: "ios/DerbyCoreTests/ConversationStateTests.swift", SwiftTest: "ios/DerbyCoreTests/ConversationStateTests.swift"},
+}
+
 var threatRows = []row{
 	{ID: "threat-auth-bearer-required", Category: "threat", Key: "auth.bearer_required_on_api", Fixture: contractmatrix.APITupleFixturePath, Test: "bridge/internal/contracts/matrix_test.go"},
 	{ID: "threat-network-loopback-only", Category: "threat", Key: "network.loopback_only_bind", Fixture: "contracts/config.schema.json", Test: "bridge/internal/contracts/matrix_test.go"},
@@ -282,6 +296,7 @@ func main() {
 	rows = append(rows, stage8APIRows(spec)...)
 	rows = append(rows, stage8BehaviorRows...)
 	rows = append(rows, stage9BehaviorRows...)
+	rows = append(rows, stage10BehaviorRows...)
 	rows = append(rows, stateRows()...)
 	rows = append(rows, configRows()...)
 	rows = append(rows, idempotencyRows(idempotencyFixture)...)

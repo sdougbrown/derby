@@ -790,8 +790,8 @@ public struct DerbyAPIClient {
         }
     }
 
-    private func request(path: String, authenticated: Bool) async throws -> DerbyJSONValue {
-        let request = try makeRequest(path: path, authenticated: authenticated, accept: "application/json", lastEventID: nil)
+    private func request(path: String, authenticated: Bool, queryItems: [URLQueryItem] = []) async throws -> DerbyJSONValue {
+        let request = try makeRequest(path: path, authenticated: authenticated, accept: "application/json", queryItems: queryItems, lastEventID: nil)
         do {
             let (bytes, response) = try await session.bytes(for: request, delegate: DerbyNoRedirectDelegate.shared)
             guard let http = response as? HTTPURLResponse, http.url == request.url else {
@@ -824,8 +824,15 @@ public struct DerbyAPIClient {
         }
     }
 
-    private func makeRequest(path: String, authenticated: Bool, accept: String, lastEventID: String?) throws -> URLRequest {
-        var r = URLRequest(url: try endpoint.appending(path: path), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 45)
+    private func makeRequest(path: String, authenticated: Bool, accept: String, queryItems: [URLQueryItem] = [], lastEventID: String?) throws -> URLRequest {
+        var url = try endpoint.appending(path: path)
+        if !queryItems.isEmpty {
+            guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { throw DerbyTransportError.invalidRequest }
+            components.queryItems = queryItems
+            guard let queryURL = components.url else { throw DerbyTransportError.invalidRequest }
+            url = queryURL
+        }
+        var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 45)
         r.httpMethod = "GET"
         r.setValue(accept, forHTTPHeaderField: "Accept")
         r.setValue("no-store", forHTTPHeaderField: "Cache-Control")
@@ -864,7 +871,14 @@ public struct DerbyAPIClient {
     }
 
     private func decodeAPIError(status: Int, headerRequestID: String?, body: Data) -> DerbyTransportError {
-        guard let headerRequestID, let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any], object.count == 1, let errorObject = object["error"] as? [String: Any], (3 ... 4).contains(errorObject.count), errorObject.keys.allSatisfy({ ["code", "message", "details", "request_id"].contains($0) }), let requestID = errorObject["request_id"] as? String, !requestID.isEmpty, requestID.utf8.count <= 128, requestID == headerRequestID, let codeValue = errorObject["code"] as? String, let code = DerbyAPIErrorCode(rawValue: codeValue), let message = errorObject["message"] as? String, !message.isEmpty, message.utf8.count <= 8192 else {
+        guard let headerRequestID,
+              let root = try? JSONDecoder().decode(DerbyJSONValue.self, from: body),
+              DerbyWireValidation.noForbiddenReasoning(root),
+              let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+              let errorObject = object["error"] as? [String: Any],
+              let requestID = errorObject["request_id"] as? String, !requestID.isEmpty, requestID.utf8.count <= 128, requestID == headerRequestID,
+              let codeValue = errorObject["code"] as? String, let code = DerbyAPIErrorCode(rawValue: codeValue),
+              let message = errorObject["message"] as? String, !message.isEmpty, message.utf8.count <= 8192 else {
             return .malformedResponse
         }
         guard Self.matchesFrozenStatus(status, code: code) else { return .malformedResponse }
@@ -912,6 +926,257 @@ public struct DerbyAPIClient {
             throw DerbyTransportError.network
         }
         return data
+    }
+
+    // MARK: - Stage 10 Typed API Calls
+
+    public func listRuntimeCapabilities() async throws -> DerbyItemsView<DerbyRuntimeCapabilityView> {
+        try await requestDecoded(path: "/api/v1/runtime-capabilities", authenticated: true)
+    }
+
+    public func listRunPresets(pageSize: Int? = nil, pageToken: String? = nil) async throws -> DerbyListView<DerbyRunPresetView> {
+        try await requestDecoded(path: "/api/v1/run-presets", authenticated: true, queryItems: try buildQueryItems(pageSize: pageSize, pageToken: pageToken))
+    }
+
+    public func listConversations(pageSize: Int? = nil, pageToken: String? = nil) async throws -> DerbyListView<DerbyConversationView> {
+        try await requestDecoded(path: "/api/v1/conversations", authenticated: true, queryItems: try buildQueryItems(pageSize: pageSize, pageToken: pageToken))
+    }
+
+    public func createConversation(title: String? = nil, selection: DerbyConversationSelectionView, idempotencyKey: String? = nil) async throws -> DerbyConversationView {
+        guard valid(selection: selection), title.map({ !$0.isEmpty && $0.count <= 256 }) ?? true else { throw DerbyTransportError.invalidRequest }
+        return try await postDecoded(path: "/api/v1/conversations", body: DerbyCreateConversationRequestBody(title: title, selection: selection), headers: try requestHeaders(idempotencyKey: idempotencyKey), expectedStatuses: [201])
+    }
+
+    public func getConversation(conversationID: String) async throws -> DerbyConversationView {
+        guard conversationID.range(of: "^conv_[a-z0-9]{16,32}$", options: .regularExpression) != nil else {
+            throw DerbyTransportError.invalidRequest
+        }
+        return try await requestDecoded(path: "/api/v1/conversations/\(conversationID)", authenticated: true)
+    }
+
+    public func listConversationMessages(conversationID: String, pageSize: Int? = nil, pageToken: String? = nil) async throws -> DerbyListView<DerbyMessageView> {
+        guard conversationID.range(of: "^conv_[a-z0-9]{16,32}$", options: .regularExpression) != nil else {
+            throw DerbyTransportError.invalidRequest
+        }
+        return try await requestDecoded(path: "/api/v1/conversations/\(conversationID)/messages", authenticated: true, queryItems: try buildQueryItems(pageSize: pageSize, pageToken: pageToken))
+    }
+
+    public func listJobs(pageSize: Int? = nil, pageToken: String? = nil) async throws -> DerbyListView<DerbyJobView> {
+        try await requestDecoded(path: "/api/v1/jobs", authenticated: true, queryItems: try buildQueryItems(pageSize: pageSize, pageToken: pageToken))
+    }
+
+    public func listConversationJobs(conversationID: String, pageSize: Int? = nil, pageToken: String? = nil) async throws -> DerbyListView<DerbyJobView> {
+        guard conversationID.range(of: "^conv_[a-z0-9]{16,32}$", options: .regularExpression) != nil else {
+            throw DerbyTransportError.invalidRequest
+        }
+        return try await requestDecoded(path: "/api/v1/conversations/\(conversationID)/jobs", authenticated: true, queryItems: try buildQueryItems(pageSize: pageSize, pageToken: pageToken))
+    }
+
+    public func createConversationJob(
+        conversationID: String,
+        prompt: String? = nil,
+        attachments: [String] = [],
+        overrides: DerbyCreateJobOverridesBody? = nil,
+        idempotencyKey: String? = nil
+    ) async throws -> DerbyJobView {
+        guard conversationID.range(of: "^conv_[a-z0-9]{16,32}$", options: .regularExpression) != nil,
+              (prompt.map { !$0.isEmpty && $0.utf8.count <= 1_048_576 } ?? false) || !attachments.isEmpty,
+              attachments.count <= 10, Set(attachments).count == attachments.count,
+              attachments.allSatisfy({ $0.range(of: "^upl_[a-z0-9]{16,32}$", options: .regularExpression) != nil }),
+              overrides.map(valid(overrides:)) ?? true else {
+            throw DerbyTransportError.invalidRequest
+        }
+        return try await postDecoded(
+            path: "/api/v1/conversations/\(conversationID)/jobs",
+            body: DerbyCreateJobRequestBody(prompt: prompt, attachments: attachments, overrides: overrides),
+            headers: try requestHeaders(idempotencyKey: idempotencyKey),
+            expectedStatuses: [202]
+        )
+    }
+
+    public func cancelJob(jobID: String, idempotencyKey: String? = nil) async throws -> DerbyJobView {
+        guard jobID.range(of: "^job_[a-z0-9]{16,32}$", options: .regularExpression) != nil else {
+            throw DerbyTransportError.invalidRequest
+        }
+        return try await postDecoded(path: "/api/v1/jobs/\(jobID)/cancel", body: Optional<DerbyJSONValue>.none, headers: try requestHeaders(idempotencyKey: idempotencyKey), expectedStatuses: [200, 202])
+    }
+
+    public func retryJob(jobID: String, idempotencyKey: String? = nil) async throws -> DerbyJobView {
+        guard jobID.range(of: "^job_[a-z0-9]{16,32}$", options: .regularExpression) != nil else {
+            throw DerbyTransportError.invalidRequest
+        }
+        return try await postDecoded(path: "/api/v1/jobs/\(jobID)/retry", body: Optional<DerbyJSONValue>.none, headers: try requestHeaders(idempotencyKey: idempotencyKey), expectedStatuses: [202])
+    }
+
+    public func createConversationFork(conversationID: String, request: DerbyCreateForkRequestBody, idempotencyKey: String? = nil) async throws -> DerbyForkResultView {
+        let context = request.context
+        guard conversationID.range(of: "^conv_[a-z0-9]{16,32}$", options: .regularExpression) != nil,
+              valid(selection: request.selection), ["last_messages", "selected_messages", "summary"].contains(context.mode),
+              (0 ... 100).contains(context.messageCount), context.messageIDs.count <= 100,
+              Set(context.messageIDs).count == context.messageIDs.count,
+              context.messageIDs.allSatisfy({ $0.range(of: "^msg_[a-z0-9]{16,32}$", options: .regularExpression) != nil }),
+              context.contextSHA256.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
+              (context.excerptMarkdown?.utf8.count ?? 0) <= 65_536 else {
+            throw DerbyTransportError.invalidRequest
+        }
+        return try await postDecoded(path: "/api/v1/conversations/\(conversationID)/forks", body: request, headers: try requestHeaders(idempotencyKey: idempotencyKey), expectedStatuses: [201])
+    }
+
+    public func previewConversationPromotion(
+        conversationID: String,
+        objective: String,
+        selection: DerbyConversationSelectionView,
+        messageIDs: [String]? = nil
+    ) async throws -> DerbyPromotionPreviewView {
+        guard conversationID.range(of: "^conv_[a-z0-9]{16,32}$", options: .regularExpression) != nil,
+              !objective.isEmpty, objective.count <= 8_192, valid(selection: selection),
+              messageIDs.map({ Set($0).count == $0.count && $0.allSatisfy { $0.range(of: "^msg_[a-z0-9]{16,32}$", options: .regularExpression) != nil } }) ?? true else {
+            throw DerbyTransportError.invalidRequest
+        }
+        return try await postDecoded(
+            path: "/api/v1/conversations/\(conversationID)/promotions/preview",
+            body: DerbyPromotionPreviewRequestBody(selection: selection, objective: objective, messageIDs: messageIDs),
+            headers: [:],
+            expectedStatuses: [200]
+        )
+    }
+
+    public func createConversationPromotion(
+        conversationID: String,
+        objective: String,
+        selection: DerbyConversationSelectionView,
+        contextSHA256: String,
+        idempotencyKey: String? = nil
+    ) async throws -> DerbyPromotionResultView {
+        guard conversationID.range(of: "^conv_[a-z0-9]{16,32}$", options: .regularExpression) != nil,
+              !objective.isEmpty, objective.count <= 8_192, valid(selection: selection),
+              contextSHA256.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil else {
+            throw DerbyTransportError.invalidRequest
+        }
+        return try await postDecoded(
+            path: "/api/v1/conversations/\(conversationID)/promotions",
+            body: DerbyCreatePromotionRequestBody(selection: selection, objective: objective, contextSHA256: contextSHA256),
+            headers: try requestHeaders(idempotencyKey: idempotencyKey),
+            expectedStatuses: [201]
+        )
+    }
+
+    private func requestDecoded<T: Decodable & Sendable>(path: String, authenticated: Bool, queryItems: [URLQueryItem] = []) async throws -> T {
+        let request = try makeRequest(path: path, authenticated: authenticated, accept: "application/json", queryItems: queryItems, lastEventID: nil)
+        do {
+            let (bytes, response) = try await session.bytes(for: request, delegate: DerbyNoRedirectDelegate.shared)
+            guard let http = response as? HTTPURLResponse, http.url == request.url else {
+                throw DerbyTransportError.network
+            }
+            let requestID = requestID(http)
+            guard hasContentType(http, expected: "application/json") else {
+                throw DerbyTransportError.invalidContentType
+            }
+            let body = try await readBounded(bytes, limit: maxResponseBytes)
+            guard http.statusCode == 200 else {
+                throw decodeAPIError(status: http.statusCode, headerRequestID: requestID, body: body)
+            }
+            guard requestID != nil else {
+                throw DerbyTransportError.malformedResponse
+            }
+            return try decodeStrictSuccess(body, as: T.self)
+        } catch let e as DerbyTransportError {
+            throw e
+        } catch is DecodingError {
+            throw DerbyTransportError.malformedResponse
+        } catch is CancellationError {
+            throw DerbyTransportError.cancelled
+        } catch {
+            throw DerbyTransportError.network
+        }
+    }
+
+    private func postDecoded<RequestBody: Encodable, ResponseBody: Decodable & Sendable>(path: String, body: RequestBody?, headers: [String: String], expectedStatuses: Set<Int>) async throws -> ResponseBody {
+        let request = try makePostRequest(path: path, body: body, headers: headers)
+        do {
+            let (bytes, response) = try await session.bytes(for: request, delegate: DerbyNoRedirectDelegate.shared)
+            guard let http = response as? HTTPURLResponse, http.url == request.url else { throw DerbyTransportError.network }
+            let requestID = requestID(http)
+            guard hasContentType(http, expected: "application/json") else { throw DerbyTransportError.invalidContentType }
+            let responseBody = try await readBounded(bytes, limit: maxResponseBytes)
+            guard expectedStatuses.contains(http.statusCode) else {
+                if (200 ... 299).contains(http.statusCode) { throw DerbyTransportError.malformedResponse }
+                throw decodeAPIError(status: http.statusCode, headerRequestID: requestID, body: responseBody)
+            }
+            guard requestID != nil else { throw DerbyTransportError.malformedResponse }
+            return try decodeStrictSuccess(responseBody, as: ResponseBody.self)
+        } catch let e as DerbyTransportError {
+            throw e
+        } catch is DecodingError {
+            throw DerbyTransportError.malformedResponse
+        } catch is CancellationError {
+            throw DerbyTransportError.cancelled
+        } catch {
+            throw DerbyTransportError.network
+        }
+    }
+
+    private func makePostRequest<RequestBody: Encodable>(path: String, body: RequestBody?, headers: [String: String]) throws -> URLRequest {
+        var r = URLRequest(url: try endpoint.appending(path: path), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 45)
+        r.httpMethod = "POST"
+        r.setValue("application/json", forHTTPHeaderField: "Accept")
+        r.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        guard let token = try tokenStore.read() else { throw DerbyTransportError.missingToken }
+        guard DerbyTokenValidation.isValid(token) else { throw DerbyTransportError.invalidToken }
+        r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        for (key, value) in headers { r.setValue(value, forHTTPHeaderField: key) }
+        if let body {
+            let encoded = try JSONEncoder().encode(body)
+            guard encoded.count <= 1_048_576 else { throw DerbyTransportError.invalidRequest }
+            r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            r.httpBody = encoded
+        }
+        return r
+    }
+
+    private func requestHeaders(idempotencyKey: String?) throws -> [String: String] {
+        guard let idempotencyKey,
+              idempotencyKey.range(of: "^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$", options: .regularExpression) != nil else {
+            throw DerbyTransportError.invalidRequest
+        }
+        return ["Idempotency-Key": idempotencyKey]
+    }
+
+    private func buildQueryItems(pageSize: Int? = nil, pageToken: String? = nil) throws -> [URLQueryItem] {
+        var items: [URLQueryItem] = []
+        if let pageSize {
+            guard (1 ... 100).contains(pageSize) else { throw DerbyTransportError.invalidRequest }
+            items.append(URLQueryItem(name: "page_size", value: String(pageSize)))
+        }
+        if let pageToken {
+            guard !pageToken.isEmpty, pageToken.utf8.count <= 512 else { throw DerbyTransportError.invalidRequest }
+            items.append(URLQueryItem(name: "page_token", value: pageToken))
+        }
+        return items
+    }
+
+    private func valid(selection: DerbyConversationSelectionView) -> Bool {
+        guard selection.presetID.range(of: "^preset_[a-z0-9]{16,32}$", options: .regularExpression) != nil,
+              selection.projectID.map({ $0.range(of: "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$", options: .regularExpression) != nil }) ?? true,
+              selection.agentProfile.map({ $0.range(of: "^profile_[a-z0-9]{16,32}$", options: .regularExpression) != nil }) ?? true,
+              selection.model.map({ !$0.isEmpty && $0.count <= 256 }) ?? true,
+              selection.reasoningLevel.map({ ["minimal", "standard", "deep"].contains($0) }) ?? true else { return false }
+        return true
+    }
+
+    private func valid(overrides: DerbyCreateJobOverridesBody) -> Bool {
+        (overrides.model.map { !$0.isEmpty && $0.count <= 256 } ?? true)
+            && (overrides.reasoningLevel.map { ["minimal", "standard", "deep"].contains($0) } ?? true)
+            && (overrides.model != nil || overrides.reasoningLevel != nil)
+    }
+
+    private func decodeStrictSuccess<T: Decodable>(_ body: Data, as type: T.Type) throws -> T {
+        let root = try JSONDecoder().decode(DerbyJSONValue.self, from: body)
+        guard let object = root.object, let data = object["data"],
+              DerbyWireValidation.noForbiddenReasoning(root) else {
+            throw DerbyTransportError.malformedResponse
+        }
+        return try JSONDecoder().decode(T.self, from: data.encoded())
     }
 }
 

@@ -2839,6 +2839,94 @@ Each object below is one traceability row. `key` is the frozen operation/status/
     "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
   },
   {
+    "id": "stage10-conversation-active-unread",
+    "category": "stage10_behavior",
+    "key": "ios.conversation.per-conversation-active-and-unread-state",
+    "fixture": "contracts/fixtures/api/valid/pagination-conversations.json",
+    "test": "ios/DerbyCoreTests/ConversationStateTests.swift",
+    "swift_test": "ios/DerbyCoreTests/ConversationStateTests.swift"
+  },
+  {
+    "id": "stage10-conversation-create-rollback",
+    "category": "stage10_behavior",
+    "key": "ios.conversation.provisional-create-success-and-rollback",
+    "fixture": "contracts/fixtures/api/valid/create-conversation.json",
+    "test": "ios/DerbyCoreTests/ConversationStateTests.swift",
+    "swift_test": "ios/DerbyCoreTests/ConversationStateTests.swift"
+  },
+  {
+    "id": "stage10-conversation-empty-assistant",
+    "category": "stage10_behavior",
+    "key": "ios.conversation.answer-start-no-empty-assistant-bubble",
+    "fixture": "contracts/fixtures/events/valid/answer_start.json",
+    "test": "ios/DerbyCoreTests/ConversationStateTests.swift",
+    "swift_test": "ios/DerbyCoreTests/ConversationStateTests.swift"
+  },
+  {
+    "id": "stage10-conversation-job-controls",
+    "category": "stage10_behavior",
+    "key": "ios.conversation.submit-cancel-retry-lane-state",
+    "fixture": "contracts/fixtures/api/valid/create-job.json",
+    "test": "ios/DerbyCoreTests/ConversationStateTests.swift",
+    "swift_test": "ios/DerbyCoreTests/ConversationStateTests.swift"
+  },
+  {
+    "id": "stage10-conversation-model-compatibility",
+    "category": "stage10_behavior",
+    "key": "ios.api.additive-response-fields-strict-enums-and-hidden-reasoning-refusal",
+    "fixture": "contracts/fixtures/api/valid/create-conversation.json",
+    "test": "ios/DerbyCoreTests/ConversationStateTests.swift",
+    "swift_test": "ios/DerbyCoreTests/ConversationStateTests.swift"
+  },
+  {
+    "id": "stage10-conversation-notification-long-message",
+    "category": "stage10_behavior",
+    "key": "ios.conversation.foreground-notification-deferral-terminal-transition-and-long-markdown",
+    "fixture": "contracts/fixtures/api/valid/get-job.json",
+    "test": "ios/DerbyCoreTests/ConversationStateTests.swift",
+    "swift_test": "ios/DerbyCoreTests/ConversationStateTests.swift"
+  },
+  {
+    "id": "stage10-conversation-post-boundaries",
+    "category": "stage10_behavior",
+    "key": "ios.api.auth-idempotency-body-exact-status-and-bounded-post-response",
+    "fixture": "contracts/fixtures/api/valid/create-job.json",
+    "test": "ios/DerbyCoreTests/ConversationStateTests.swift",
+    "swift_test": "ios/DerbyCoreTests/ConversationStateTests.swift"
+  },
+  {
+    "id": "stage10-conversation-promotion-context",
+    "category": "stage10_behavior",
+    "key": "ios.conversation.pi-promotion-preview-and-confirmation-context",
+    "fixture": "contracts/fixtures/api/valid/promotion-preview.json",
+    "test": "ios/DerbyCoreTests/ConversationStateTests.swift",
+    "swift_test": "ios/DerbyCoreTests/ConversationStateTests.swift"
+  },
+  {
+    "id": "stage10-conversation-selection-guard",
+    "category": "stage10_behavior",
+    "key": "ios.conversation.authoritative-history-selection-generation-guard",
+    "fixture": "contracts/fixtures/api/valid/pagination-conversations.json",
+    "test": "ios/DerbyCoreTests/ConversationStateTests.swift",
+    "swift_test": "ios/DerbyCoreTests/ConversationStateTests.swift"
+  },
+  {
+    "id": "stage10-conversation-selectors-fork",
+    "category": "stage10_behavior",
+    "key": "ios.conversation.capability-selectors-locked-settings-and-fork",
+    "fixture": "contracts/fixtures/api/valid/runtime-capabilities.json",
+    "test": "ios/DerbyCoreTests/ConversationStateTests.swift",
+    "swift_test": "ios/DerbyCoreTests/ConversationStateTests.swift"
+  },
+  {
+    "id": "stage10-conversation-stream-poll",
+    "category": "stage10_behavior",
+    "key": "ios.conversation.stream-poll-convergence-no-duplicate-assistant",
+    "fixture": "contracts/fixtures/events/valid/answer_delta.json",
+    "test": "ios/DerbyCoreTests/ConversationStateTests.swift",
+    "swift_test": "ios/DerbyCoreTests/ConversationStateTests.swift"
+  },
+  {
     "id": "stage2-api-canceljob-200-success",
     "category": "stage2_api",
     "key": "cancelJob|200|success",

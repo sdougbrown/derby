@@ -129,6 +129,7 @@ struct WorkCatalog: Decodable, Equatable, Validatable {
 }
 
 enum TaskState: String, Decodable {
+    case queued
     case open
     case inProgress = "in_progress"
     case blocked
@@ -142,6 +143,7 @@ enum TaskPriority: String, Decodable {
 }
 
 enum AutomationMode: String, Decodable {
+    case running
     case enabled
     case disabled
     case paused
@@ -201,6 +203,9 @@ struct TaskRecord: Decodable, Equatable, Validatable {
         guard !title.isEmpty else {
             throw ValidationError.issue(field: "title", code: "invalid_value", message: "required")
         }
+        guard state != .queued else {
+            throw ValidationError.issue(field: "state", code: "invalid_value", message: "queued is not a task state")
+        }
         try Validators.validateTimestamp(field: "created_at", value: createdAt)
         try Validators.validateTimestamp(field: "updated_at", value: updatedAt)
     }
@@ -228,6 +233,9 @@ struct AutomationRecord: Decodable, Equatable, Validatable {
         try Validators.validateProjectID(field: "project_id", value: projectID)
         guard !name.isEmpty else {
             throw ValidationError.issue(field: "name", code: "invalid_value", message: "required")
+        }
+        guard mode != .running else {
+            throw ValidationError.issue(field: "mode", code: "invalid_value", message: "running is not a display-only automation mode")
         }
         try Validators.validateTimestamp(field: "created_at", value: createdAt)
         try Validators.validateTimestamp(field: "updated_at", value: updatedAt)

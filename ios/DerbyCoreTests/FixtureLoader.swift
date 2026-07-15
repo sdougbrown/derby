@@ -7,7 +7,11 @@ enum FixtureLoader {
     }
 
     static func data(_ relativePath: String, file: StaticString = #filePath, line: UInt = #line) throws -> Data {
+        #if SWIFT_PACKAGE
+        let bundle = Bundle.module
+        #else
         let bundle = Bundle(for: FixtureSentinel.self)
+        #endif
         guard let rootURL = bundle.url(forResource: "fixtures", withExtension: nil) else {
             XCTFail("Missing fixtures resource bundle", file: file, line: line)
             throw NSError(domain: "FixtureLoader", code: 1)
@@ -21,7 +25,11 @@ enum FixtureLoader {
     }
 
     static func jsonPaths(under relativeDirectory: String, file: StaticString = #filePath, line: UInt = #line) throws -> [String] {
+        #if SWIFT_PACKAGE
+        let bundle = Bundle.module
+        #else
         let bundle = Bundle(for: FixtureSentinel.self)
+        #endif
         guard let rootURL = bundle.url(forResource: "fixtures", withExtension: nil) else {
             XCTFail("Missing fixtures resource bundle", file: file, line: line)
             throw NSError(domain: "FixtureLoader", code: 1)

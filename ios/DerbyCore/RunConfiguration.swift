@@ -27,6 +27,7 @@ enum SwitchPolicy: String, Decodable {
 
 enum FallbackPolicy: String, Decodable {
     case forbidden
+    case automatic
 }
 
 enum ProfileStatus: String, Decodable {
@@ -251,6 +252,9 @@ struct ResolvedRunConfig: Decodable, Equatable, Validatable {
         }
         try Validators.validateHex64(field: "project_root_hash", value: projectRootHash)
         try capabilitySnapshot.validate()
+        guard fallbackPolicy == .forbidden else {
+            throw ValidationError.issue(field: "fallback_policy", code: "invalid_value", message: "fallback is forbidden")
+        }
         try Validators.validatePositiveInt(field: "config_revision", value: configRevision)
         if workflowKind == .execute && projectID == nil {
             throw ValidationError.issue(field: "project_id", code: "invalid_value", message: "execute workflows require a project")
@@ -299,6 +303,9 @@ struct RunPresetRecord: Decodable, Equatable, Validatable {
             throw ValidationError.issue(field: "timeout_seconds", code: "invalid_value", message: "must not exceed 3600")
         }
         try Validators.validatePermissionMode(field: "permission_mode", value: permissionMode)
+        guard fallbackPolicy == .forbidden else {
+            throw ValidationError.issue(field: "fallback_policy", code: "invalid_value", message: "fallback is forbidden")
+        }
         if workflowKind == .execute && !projectRequired {
             throw ValidationError.issue(field: "project_required", code: "invalid_value", message: "execute preset must require a project")
         }

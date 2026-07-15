@@ -250,6 +250,10 @@ private func validateConfigFixture(_ value: Any) throws {
           int(generatedUI, "max_total_json_bytes") >= 1024 else {
         throw ValidationError.issue(field: "generated_ui", code: "invalid_value", message: "bounds")
     }
+    let events = try expectObject(limits["events"], context: "limits.events")
+    guard int(events, "max_journal_bytes") >= 5242880, int(events, "max_stdout_bytes") >= 1024, int(events, "max_stderr_bytes") >= 1024 else {
+        throw ValidationError.issue(field: "limits.events", code: "invalid_value", message: "bounds")
+    }
     let http = try expectObject(limits["http"], context: "limits.http")
     guard int(http, "max_request_header_bytes") == 32768 else {
         throw ValidationError.issue(field: "max_request_header_bytes", code: "invalid_value", message: "unexpected default")
