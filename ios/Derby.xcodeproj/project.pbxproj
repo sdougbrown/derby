@@ -14,6 +14,7 @@
 		000000000000000000000025 /* DerbyCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000000000017 /* DerbyCore.framework */; };
 		000000000000000000000026 /* DerbyCore.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000000000017 /* DerbyCore.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		000000000000000000000027 /* DerbyCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000000000017 /* DerbyCore.framework */; };
+		000000000000000000000028 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000019 /* Assets.xcassets */; };
 		000000000000000000000201 /* Validation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000101 /* Validation.swift */; };
 		000000000000000000000202 /* RunConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000102 /* RunConfiguration.swift */; };
 		000000000000000000000203 /* JobStateMachine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000103 /* JobStateMachine.swift */; };
@@ -88,6 +89,7 @@
 		000000000000000000000016 /* DerbyApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DerbyApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000017 /* DerbyCore.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = DerbyCore.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000018 /* DerbyCoreTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DerbyCoreTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		000000000000000000000019 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		000000000000000000000101 /* Validation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Validation.swift; sourceTree = "<group>"; };
 		000000000000000000000231 /* WorkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkTests.swift; sourceTree = "<group>"; };
 		000000000000000000000251 /* WorkView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkView.swift; sourceTree = "<group>"; };
@@ -166,6 +168,7 @@
 		000000000000000000000004 /* DerbyApp */ = {
 			isa = PBXGroup;
 			children = (
+				000000000000000000000019 /* Assets.xcassets */,
 				000000000000000000000011 /* DerbyApp.swift */,
 				000000000000000000000012 /* ContentView.swift */,
 				000000000000000000000119 /* AttachmentSources.swift */,
@@ -326,6 +329,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				000000000000000000000028 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -439,6 +443,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				"CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]" = NO;
 				CURRENT_PROJECT_VERSION = 1;
@@ -467,6 +472,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				"CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]" = NO;
 				CURRENT_PROJECT_VERSION = 1;
