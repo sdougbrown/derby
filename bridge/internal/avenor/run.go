@@ -83,7 +83,7 @@ func (r *agentRun) monitor() {
 	tailDone := make(chan struct{})
 	go func() {
 		defer close(tailDone)
-		tailRawEvents(r.context, r.eventPipe, r.request.ResolvedConfig.Model, r.adapter.rawEventLimit, r.events, terminal, tailError)
+		tailRawEvents(r.context, r.eventPipe, r.runtimeID, r.request.ResolvedConfig.Model, r.adapter.rawEventLimit, r.events, terminal, tailError)
 	}()
 	ticker := time.NewTicker(r.adapter.pollInterval)
 	defer ticker.Stop()
@@ -246,8 +246,9 @@ func (r *agentRun) finishWithoutProcess(result derbyruntime.Result, tailDone <-c
 	})
 }
 
-func tailRawEvents(ctx context.Context, source io.Reader, requestedModel *string, maxBytes int64, output chan<- derbyruntime.Event, terminal chan<- terminalSignal, fail chan<- error) {
+func tailRawEvents(ctx context.Context, source io.Reader, expectedRuntimeID string, requestedModel *string, maxBytes int64, output chan<- derbyruntime.Event, terminal chan<- terminalSignal, fail chan<- error) {
 	reader := bufio.NewReaderSize(source, 64*1024)
+	stream := rawEventStream{expectedRuntimeID: expectedRuntimeID}
 	var total int64
 	for {
 		line, readErr := readFollowLine(ctx, reader)
@@ -257,7 +258,7 @@ func tailRawEvents(ctx context.Context, source io.Reader, requestedModel *string
 				fail <- fmt.Errorf("raw event stream exceeds %d bytes", maxBytes)
 				return
 			}
-			event, signal, parseErr := translateRawEvent(line, requestedModel)
+			event, signal, parseErr := stream.translate(line, requestedModel)
 			if parseErr != nil {
 				fail <- parseErr
 				return
@@ -316,6 +317,9 @@ func readFollowLine(ctx context.Context, reader *bufio.Reader) ([]byte, error) {
 type rawEnvelope struct {
 	Event                 string          `json:"event"`
 	SessionID             string          `json:"session_id"`
+	RuntimeID             string          `json:"runtime_id"`
+	Seq                   *int64          `json:"seq"`
+	Timestamp             *int64          `json:"ts"`
 	Phase                 string          `json:"phase"`
 	StopReason            string          `json:"stop_reason"`
 	Content               json.RawMessage `json:"content"`
@@ -324,20 +328,90 @@ type rawEnvelope struct {
 	Delta                 json.RawMessage `json:"delta"`
 }
 
-func translateRawEvent(line []byte, requestedModel *string) (*derbyruntime.Event, *terminalSignal, error) {
+type rawEventStream struct {
+	expectedRuntimeID string
+	canonical         bool
+	latestSeq         int64
+}
+
+func (s *rawEventStream) translate(line []byte, requestedModel *string) (*derbyruntime.Event, *terminalSignal, error) {
+	raw, err := decodeRawEvent(line)
+	if err != nil {
+		return nil, nil, err
+	}
+	skip, err := s.accept(raw)
+	if err != nil || skip {
+		return nil, nil, err
+	}
+	if s.canonical && compatibilityAlias(raw.Event) {
+		return nil, nil, nil
+	}
+	return translateRawEnvelope(raw, requestedModel)
+}
+
+func (s *rawEventStream) accept(raw rawEnvelope) (bool, error) {
+	if raw.RuntimeID != "" && s.expectedRuntimeID != "" && raw.RuntimeID != s.expectedRuntimeID {
+		return false, fmt.Errorf("Avenor event runtime identity mismatch")
+	}
+	if raw.Seq == nil {
+		if s.canonical {
+			return false, fmt.Errorf("canonical Avenor event sequence is missing")
+		}
+		return false, nil
+	}
+	if *raw.Seq <= 0 {
+		return false, fmt.Errorf("Avenor event sequence must be positive")
+	}
+	if s.expectedRuntimeID != "" && raw.RuntimeID == "" {
+		return false, fmt.Errorf("canonical Avenor event runtime identity is missing")
+	}
+	if !s.canonical {
+		s.canonical = true
+		s.latestSeq = *raw.Seq
+		return false, nil
+	}
+	if *raw.Seq <= s.latestSeq {
+		return true, nil
+	}
+	s.latestSeq = *raw.Seq
+	return false, nil
+}
+
+func compatibilityAlias(event string) bool {
+	switch event {
+	case "avenor.message.delta", "avenor.message.update", "avenor.tool.start", "avenor.tool.update", "avenor.tool.end":
+		return true
+	default:
+		return false
+	}
+}
+
+func decodeRawEvent(line []byte) (rawEnvelope, error) {
 	if !utf8.Valid(line) {
-		return nil, nil, fmt.Errorf("Avenor event is not UTF-8")
+		return rawEnvelope{}, fmt.Errorf("Avenor event is not UTF-8")
 	}
 	var raw rawEnvelope
 	if err := json.Unmarshal(line, &raw); err != nil {
-		return nil, nil, fmt.Errorf("decode Avenor event: %w", err)
+		return rawEnvelope{}, fmt.Errorf("decode Avenor event: %w", err)
 	}
 	if raw.Event == "" {
-		return nil, nil, fmt.Errorf("Avenor event type is missing")
+		return rawEnvelope{}, fmt.Errorf("Avenor event type is missing")
 	}
 	if len(raw.SessionID) > 256 {
-		return nil, nil, fmt.Errorf("Avenor session identity is too long")
+		return rawEnvelope{}, fmt.Errorf("Avenor session identity is too long")
 	}
+	return raw, nil
+}
+
+func translateRawEvent(line []byte, requestedModel *string) (*derbyruntime.Event, *terminalSignal, error) {
+	raw, err := decodeRawEvent(line)
+	if err != nil {
+		return nil, nil, err
+	}
+	return translateRawEnvelope(raw, requestedModel)
+}
+
+func translateRawEnvelope(raw rawEnvelope, requestedModel *string) (*derbyruntime.Event, *terminalSignal, error) {
 	switch raw.Event {
 	case "session.start":
 		return &derbyruntime.Event{Kind: derbyruntime.EventSessionStarted, SessionID: raw.SessionID}, nil, nil
@@ -375,14 +449,19 @@ func translateRawEvent(line []byte, requestedModel *string) (*derbyruntime.Event
 		var update struct {
 			Type  string `json:"type"`
 			Delta string `json:"delta"`
+			Text  string `json:"text"`
 		}
-		if len(raw.AssistantMessageEvent) > 0 && json.Unmarshal(raw.AssistantMessageEvent, &update) == nil && update.Type == "text_delta" {
-			if !utf8.ValidString(update.Delta) {
-				return nil, nil, fmt.Errorf("answer delta is not UTF-8")
-			}
-			return &derbyruntime.Event{Kind: derbyruntime.EventAnswerDelta, SessionID: raw.SessionID, Text: update.Delta}, nil, nil
+		if len(raw.AssistantMessageEvent) == 0 || json.Unmarshal(raw.AssistantMessageEvent, &update) != nil || update.Type != "text_delta" {
+			return nil, nil, nil
 		}
-		return nil, nil, nil
+		text := update.Delta
+		if text == "" {
+			text = update.Text
+		}
+		if !utf8.ValidString(text) {
+			return nil, nil, fmt.Errorf("answer delta is not UTF-8")
+		}
+		return &derbyruntime.Event{Kind: derbyruntime.EventAnswerDelta, SessionID: raw.SessionID, Text: text}, nil, nil
 	case "session.end":
 		if raw.StopReason == "" {
 			return nil, nil, nil

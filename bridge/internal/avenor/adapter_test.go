@@ -268,7 +268,7 @@ func TestPrivateEventPipeTranslatesWithoutPersistingRawRecords(t *testing.T) {
 	terminal := make(chan terminalSignal, 1)
 	failed := make(chan error, 1)
 	done := make(chan struct{})
-	go func() { defer close(done); tailRawEvents(ctx, pipe, nil, 1<<20, output, terminal, failed) }()
+	go func() { defer close(done); tailRawEvents(ctx, pipe, "", nil, 1<<20, output, terminal, failed) }()
 	writer, err := os.OpenFile(path, os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -315,6 +315,83 @@ func TestTranslateRawEventsAllowsOnlySanitizedFields(t *testing.T) {
 	_, terminal, err = translateRawEvent([]byte(`{"event":"avenor.extension.error","error":"sensitive path"}`), nil)
 	if err != nil || terminal == nil || terminal.result.FailureCode != "backend_extension_error" {
 		t.Fatalf("terminal=%#v err=%v", terminal, err)
+	}
+}
+
+func TestCanonicalRawEventStreamUsesCanonicalEventsAndTerminatesWithFinalOutput(t *testing.T) {
+	stream := rawEventStream{expectedRuntimeID: "rt_1"}
+	event, terminal, err := stream.translate([]byte(`{"event":"agent.message_chunk","runtime_id":"rt_1","session_id":"ses_1","seq":1,"ts":1720000000000,"content":{"type":"text","text":"hello"}}`), nil)
+	if err != nil || terminal != nil || event == nil || event.Kind != derbyruntime.EventAnswerDelta || event.Text != "hello" {
+		t.Fatalf("event=%#v terminal=%#v err=%v", event, terminal, err)
+	}
+	event, terminal, err = stream.translate([]byte(`{"event":"avenor.message.update","runtime_id":"rt_1","session_id":"ses_1","seq":2,"ts":1720000000001,"assistantMessageEvent":{"type":"text_delta","delta":"hello"}}`), nil)
+	if err != nil || event != nil || terminal != nil {
+		t.Fatalf("canonical compatibility alias crossed boundary: event=%#v terminal=%#v err=%v", event, terminal, err)
+	}
+	event, terminal, err = stream.translate([]byte(`{"event":"session.end","runtime_id":"rt_1","session_id":"ses_1","seq":3,"ts":1720000000002,"stop_reason":"end_turn","final_output":"hello"}`), nil)
+	if err != nil || event != nil || terminal == nil || terminal.result.Reason != derbyruntime.FinishEndTurn {
+		t.Fatalf("event=%#v terminal=%#v err=%v", event, terminal, err)
+	}
+}
+
+func TestCanonicalRawEventStreamValidatesIdentityAndSequence(t *testing.T) {
+	t.Run("runtime mismatch", func(t *testing.T) {
+		stream := rawEventStream{expectedRuntimeID: "rt_1"}
+		_, _, err := stream.translate([]byte(`{"event":"agent.status","runtime_id":"rt_2","seq":1,"ts":1720000000000,"phase":"working"}`), nil)
+		if err == nil {
+			t.Fatal("expected runtime identity mismatch")
+		}
+	})
+	t.Run("missing runtime", func(t *testing.T) {
+		stream := rawEventStream{expectedRuntimeID: "rt_1"}
+		_, _, err := stream.translate([]byte(`{"event":"agent.status","seq":1,"ts":1720000000000,"phase":"working"}`), nil)
+		if err == nil {
+			t.Fatal("expected missing runtime identity refusal")
+		}
+	})
+	t.Run("non-contiguous monotonic sequence", func(t *testing.T) {
+		stream := rawEventStream{expectedRuntimeID: "rt_1"}
+		if _, _, err := stream.translate([]byte(`{"event":"agent.status","runtime_id":"rt_1","seq":5,"ts":1720000000000,"phase":"working"}`), nil); err != nil {
+			t.Fatal(err)
+		}
+		event, _, err := stream.translate([]byte(`{"event":"agent.status","runtime_id":"rt_1","seq":7,"ts":1720000000001,"phase":"done"}`), nil)
+		if err != nil || event == nil || event.Phase != "done" {
+			t.Fatalf("event=%#v err=%v", event, err)
+		}
+	})
+	t.Run("duplicate replay", func(t *testing.T) {
+		stream := rawEventStream{expectedRuntimeID: "rt_1"}
+		line := []byte(`{"event":"agent.status","runtime_id":"rt_1","seq":5,"ts":1720000000000,"phase":"working"}`)
+		if event, _, err := stream.translate(line, nil); err != nil || event == nil {
+			t.Fatalf("first event=%#v err=%v", event, err)
+		}
+		if event, terminal, err := stream.translate(line, nil); err != nil || event != nil || terminal != nil {
+			t.Fatalf("duplicate event=%#v terminal=%#v err=%v", event, terminal, err)
+		}
+	})
+	t.Run("missing sequence after canonical event", func(t *testing.T) {
+		stream := rawEventStream{expectedRuntimeID: "rt_1"}
+		if _, _, err := stream.translate([]byte(`{"event":"agent.status","runtime_id":"rt_1","seq":1,"ts":1720000000000,"phase":"working"}`), nil); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := stream.translate([]byte(`{"event":"agent.status","runtime_id":"rt_1","ts":1720000000001,"phase":"done"}`), nil)
+		if err == nil {
+			t.Fatal("expected missing sequence refusal")
+		}
+	})
+	t.Run("invalid sequence", func(t *testing.T) {
+		stream := rawEventStream{expectedRuntimeID: "rt_1"}
+		if _, _, err := stream.translate([]byte(`{"event":"agent.status","runtime_id":"rt_1","seq":0,"ts":1720000000000,"phase":"working"}`), nil); err == nil {
+			t.Fatal("expected zero sequence refusal")
+		}
+	})
+}
+
+func TestLegacyRawEventStreamKeepsCompatibilityMessageUpdates(t *testing.T) {
+	stream := rawEventStream{expectedRuntimeID: "rt_1"}
+	event, terminal, err := stream.translate([]byte(`{"event":"avenor.message.update","session_id":"ses_1","assistantMessageEvent":{"type":"text_delta","text":"legacy"}}`), nil)
+	if err != nil || terminal != nil || event == nil || event.Kind != derbyruntime.EventAnswerDelta || event.Text != "legacy" {
+		t.Fatalf("event=%#v terminal=%#v err=%v", event, terminal, err)
 	}
 }
 
