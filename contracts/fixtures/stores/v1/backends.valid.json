@@ -3,7 +3,7 @@
   "deployment_id": "dep_20260712aa01bbcc",
   "activation_epoch": 7,
   "updated_at": "2026-07-12T22:01:00Z",
-  "capability_revision": 12,
+  "capability_revision": 13,
   "backends": [
     {
       "backend_kind": "pi",
@@ -74,6 +74,37 @@
           {
             "model_id": "openai/gpt-5.4-mini",
             "label": "GPT 5.4 mini",
+            "validation_state": "validated"
+          }
+        ]
+      }
+    },
+    {
+      "backend_kind": "direct",
+      "availability": "available",
+      "refresh_state": "fresh",
+      "checked_at": "2026-07-12T22:00:44Z",
+      "capabilities": {
+        "session_resume": false,
+        "attachments": false,
+        "supports_agent_profiles": false,
+        "safe_in_session_model_switch": false,
+        "safe_in_session_reasoning_switch": false,
+        "permission_relay": false,
+        "supported_workflows": [
+          "chat",
+          "explore"
+        ],
+        "available_agent_profiles": [],
+        "model_choices": [
+          {
+            "model_id": "runtime-default",
+            "label": "Runtime default",
+            "validation_state": "implicit-default"
+          },
+          {
+            "model_id": "anthropic/claude-sonnet-4",
+            "label": "Claude Sonnet 4",
             "validation_state": "validated"
           }
         ]

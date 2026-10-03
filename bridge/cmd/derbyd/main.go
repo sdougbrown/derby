@@ -19,6 +19,8 @@ import (
 	"github.com/sdougbrown/derby/bridge/internal/api"
 	"github.com/sdougbrown/derby/bridge/internal/avenor"
 	"github.com/sdougbrown/derby/bridge/internal/config"
+	"github.com/sdougbrown/derby/bridge/internal/runconfig"
+	derbyruntime "github.com/sdougbrown/derby/bridge/internal/runtime"
 	"github.com/sdougbrown/derby/bridge/internal/store"
 )
 
@@ -101,7 +103,19 @@ func runServe(ctx context.Context, cfg config.Config, version string, args []str
 		fmt.Fprintf(stderr, "runtime: %v\n", err)
 		return 1
 	}
-	server, _, err := api.NewCatalogServer(api.CatalogServerOptions{Config: cfg, Version: version, Token: token, UsePersistedCredential: strings.TrimSpace(token) == "", Logger: logger, Runtime: api.RuntimeOptions{Agent: runtimeAdapter}, OpenCodeBinary: opencodeBinary})
+	var directClient derbyruntime.ChatClient
+	baseURL, hasBaseURL := lookupEnv("DERBY_DIRECT_BASE_URL")
+	apiKey, hasAPIKey := lookupEnv("DERBY_DIRECT_API_KEY")
+	if hasBaseURL && hasAPIKey && baseURL != "" && apiKey != "" {
+		defaultModel, _ := lookupEnv("DERBY_DIRECT_MODEL")
+		directClient = &derbyruntime.OpenAIChatClient{BaseURL: baseURL, APIKey: apiKey, DefaultModel: defaultModel}
+	}
+	runtimeAgent := derbyruntime.NewRoutedRuntime(map[runconfig.BackendKind]derbyruntime.AgentRuntime{
+		runconfig.BackendPi:           runtimeAdapter,
+		runconfig.BackendOpenCodeHTTP: runtimeAdapter,
+		runconfig.BackendDirect:       derbyruntime.NewDirectRuntime(directClient),
+	})
+	server, _, err := api.NewCatalogServer(api.CatalogServerOptions{Config: cfg, Version: version, Token: token, UsePersistedCredential: strings.TrimSpace(token) == "", Logger: logger, Runtime: api.RuntimeOptions{Agent: runtimeAgent}, OpenCodeBinary: opencodeBinary})
 	if err != nil {
 		fmt.Fprintf(stderr, "bootstrap server: %v\n", err)
 		return 1

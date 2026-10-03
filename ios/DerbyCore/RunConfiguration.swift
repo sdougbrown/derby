@@ -9,6 +9,7 @@ enum WorkflowKind: String, Decodable {
 enum BackendKind: String, Decodable {
     case pi
     case opencodeHTTP = "opencode-http"
+    case direct
 }
 
 enum Availability: String, Decodable {

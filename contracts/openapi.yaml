@@ -2845,7 +2845,7 @@ components:
       enum: [chat, explore, execute]
     BackendKind:
       type: string
-      enum: [pi, opencode-http]
+      enum: [pi, opencode-http, direct]
     ReasoningLevel:
       type: string
       enum: [minimal, standard, deep]

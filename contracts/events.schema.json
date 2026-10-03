@@ -145,7 +145,8 @@
       "type": "string",
       "enum": [
         "pi",
-        "opencode-http"
+        "opencode-http",
+        "direct"
       ]
     },
     "reasoningLevel": {

@@ -24,6 +24,12 @@ type DirectChatRequest struct {
 	Prompt string
 }
 
+// directEventBuffer holds the maximum number of events one bounded answer can
+// produce (1 MiB answer / 4 KiB chunks) plus the session-start event, so a
+// large answer never overflows the buffer while the supervisor prepares the
+// journal.
+const directEventBuffer = 260
+
 // DirectRuntime answers chat and explore turns with a single model call. It
 // launches no process, owns no process group, and never persists process
 // ownership: an interrupted direct turn is simply recovered by the scheduler.
@@ -77,7 +83,7 @@ func (d *DirectRuntime) Launch(ctx context.Context, request LaunchRequest, persi
 		return nil, LaunchError{Code: LaunchCodeOwnershipConflict, Message: "job already launched"}
 	}
 	runCtx, cancel := context.WithCancel(context.Background())
-	run := &directRun{request: request, events: make(chan Event, 8), done: make(chan struct{}), cancel: cancel}
+	run := &directRun{request: request, events: make(chan Event, directEventBuffer), done: make(chan struct{}), cancel: cancel, owner: d}
 	d.runs[request.JobID] = run
 	d.mu.Unlock()
 	go run.serve(runCtx, d.client)
@@ -107,15 +113,15 @@ func (d *DirectRuntime) Shutdown(ctx context.Context) error {
 	return nil
 }
 
-func (d *DirectRuntime) run(jobID string) (*directRun, bool) {
+func (d *DirectRuntime) remove(jobID string) {
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	run, ok := d.runs[jobID]
-	return run, ok
+	delete(d.runs, jobID)
+	d.mu.Unlock()
 }
 
 type directRun struct {
 	request LaunchRequest
+	owner   *DirectRuntime
 	events  chan Event
 	done    chan struct{}
 
@@ -157,6 +163,7 @@ func (r *directRun) finish(result Result) {
 	close(r.events)
 	close(r.done)
 	r.mu.Unlock()
+	r.owner.remove(r.request.JobID)
 }
 
 func (r *directRun) serve(ctx context.Context, client ChatClient) {

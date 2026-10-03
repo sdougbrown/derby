@@ -1144,7 +1144,7 @@ private struct DerbyWireObject {
 enum DerbyWireValidation {
     static let jobStates: Set<String> = ["queued", "working", "cancelling", "completed", "failed", "cancelled", "recovered"]
     static let workflows: Set<String> = ["chat", "explore", "execute"]
-    static let backends: Set<String> = ["pi", "opencode-http"]
+    static let backends: Set<String> = ["pi", "opencode-http", "direct"]
     static let reasoningLevels: Set<String> = ["minimal", "standard", "deep"]
 
     static func matches(_ value: String, _ pattern: String) -> Bool {

@@ -1565,9 +1565,9 @@ func mapRuntimeCapability(backend runconfig.BackendAvailabilityRecord, maxConcur
 		Available:     backend.Availability == runconfig.AvailabilityAvailable,
 		WorkflowKinds: workflowStrings(backend.Capabilities.SupportedWorkflows),
 		Supports: runtimeSupportsView{
-			AgentProfileSelection:    backend.Capabilities.SupportsAgentProfiles,
-			ModelOverride:            true,
-			ReasoningOverride:        true,
+			AgentProfileSelection: backend.Capabilities.SupportsAgentProfiles,
+			ModelOverride:         true,
+			ReasoningOverride:     backend.BackendKind != runconfig.BackendDirect,
 			InSessionModelSwitch:     backend.Capabilities.SafeInSessionModelSwitch,
 			InSessionReasoningSwitch: backend.Capabilities.SafeInSessionReasoningSwitch,
 			SessionResume:            backend.Capabilities.SessionResume,
@@ -1631,7 +1631,9 @@ func mapRunPreset(backends []runconfig.BackendAvailabilityRecord, preset runconf
 		TimeoutSeconds:     preset.TimeoutSeconds,
 		PermissionMode:     preset.PermissionMode,
 		AttachmentsAllowed: backend.Capabilities.Attachments,
-		ReasoningChoices:   []string{"minimal", "standard", "deep"},
+	}
+	if backend.BackendKind != runconfig.BackendDirect {
+		view.ReasoningChoices = []string{"minimal", "standard", "deep"}
 	}
 	if preset.AgentProfile != nil {
 		view.AllowedAgentProfiles = []string{*preset.AgentProfile}

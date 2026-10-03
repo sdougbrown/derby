@@ -462,6 +462,17 @@ func (s *jobSupervisor) launchRequest(ctx context.Context, job jobs.Record, prom
 		request.WorkingDirectory = work
 		return request, nil, nil
 	}
+	if job.ResolvedRunConfig.BackendKind == runconfig.BackendDirect {
+		aggregated, aggregateErr := s.service.aggregateRuntimePrompt(job, prompt)
+		if aggregateErr != nil {
+			return request, nil, aggregateErr
+		}
+		request.Prompt = aggregated
+		return request, nil, nil
+	}
+	if job.ResolvedRunConfig.BackendKind != runconfig.BackendOpenCodeHTTP {
+		return request, nil, derbyruntime.LaunchError{Code: derbyruntime.LaunchCodeBackendUnavailable, Message: "backend kind is not launchable"}
+	}
 	if s.instances == nil {
 		return request, nil, fmt.Errorf("managed OpenCode runtime is unavailable")
 	}
