@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"os/signal"
@@ -41,6 +42,8 @@ func TestAvenorAdapterHelperProcess(t *testing.T) {
 		os.Exit(3)
 	}
 	defer listener.Close()
+	onEvent := ""
+	turn := 0
 	for {
 		connection, err := listener.Accept()
 		if err != nil {
@@ -54,20 +57,61 @@ func TestAvenorAdapterHelperProcess(t *testing.T) {
 				break
 			}
 			var result any
-			switch request.Method {
-			case "status":
-				result = map[string]any{"run_id": "run_0123456789abcdef"}
-			case "spawn":
+			if request.Method == "spawn" {
+				var params struct {
+					OnEvent string `json:"on_event"`
+					Resume  string `json:"resume"`
+				}
+				if raw, marshalErr := json.Marshal(request.Params); marshalErr == nil {
+					_ = json.Unmarshal(raw, &params)
+				}
+				onEvent = params.OnEvent
+				turn++
+				text := fmt.Sprintf("turn %d", turn)
+				if params.Resume != "" {
+					text = "resumed " + params.Resume
+				}
+				go writeFakeTurn(onEvent, turn, text)
 				result = map[string]any{"runtime_id": "rt_1", "session_id": "session-1"}
-			case "list":
-				result = []map[string]any{{"runtime_id": "rt_1", "status": "working"}}
-			case "cancel", "shutdown":
-				result = map[string]any{"ok": true}
-			default:
-				result = map[string]any{}
+			} else if request.Method == "prompt" {
+				if os.Getenv("DERBY_AVENOR_FAIL_PROMPT") == "1" {
+					_ = encoder.Encode(rpcResponse{JSONRPC: "2.0", ID: request.ID, Error: &rpcErrorInfo{Code: -32000, Message: "runtime has ended"}})
+					continue
+				}
+				turn++
+				go writeFakeTurn(onEvent, turn, fmt.Sprintf("turn %d", turn))
+				result = map[string]any{"accepted": true}
+			} else {
+				switch request.Method {
+				case "status":
+					result = map[string]any{"run_id": "run_0123456789abcdef"}
+				case "list":
+					result = []map[string]any{{"runtime_id": "rt_1", "status": "working"}}
+				case "cancel", "shutdown":
+					result = map[string]any{"ok": true}
+				default:
+					result = map[string]any{}
+				}
 			}
 			_ = encoder.Encode(rpcResponse{JSONRPC: "2.0", ID: request.ID, Result: mustRawJSON(result)})
 		}
+	}
+}
+
+func writeFakeTurn(path string, turn int, text string) {
+	file, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		return
+	}
+	defer file.Close()
+	base := int64(turn-1) * 10
+	lines := []string{
+		fmt.Sprintf(`{"event":"session.start","session_id":"session-1","runtime_id":"rt_1","seq":%d,"ts":1720000000000}`, base+1),
+		fmt.Sprintf(`{"event":"agent.message_chunk","runtime_id":"rt_1","session_id":"session-1","seq":%d,"ts":1720000000001,"content":{"type":"text","text":%q}}`, base+2, text),
+		fmt.Sprintf(`{"event":"session.end","runtime_id":"rt_1","session_id":"session-1","seq":%d,"ts":1720000000002,"stop_reason":"end_turn","final_output":%q}`, base+3, text),
+	}
+	for _, line := range lines {
+		_, _ = file.WriteString(line + "\n")
 	}
 }
 
@@ -264,11 +308,10 @@ func TestPrivateEventPipeTranslatesWithoutPersistingRawRecords(t *testing.T) {
 		t.Fatalf("event path is not a FIFO: %v %v", info, err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	output := make(chan derbyruntime.Event, 2)
-	terminal := make(chan terminalSignal, 1)
+	output := make(chan sessionEvent, 2)
 	failed := make(chan error, 1)
 	done := make(chan struct{})
-	go func() { defer close(done); tailRawEvents(ctx, pipe, "", nil, 1<<20, output, terminal, failed) }()
+	go func() { defer close(done); tailRawEvents(ctx, pipe, "", nil, 1<<20, output, failed) }()
 	writer, err := os.OpenFile(path, os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -277,9 +320,9 @@ func TestPrivateEventPipeTranslatesWithoutPersistingRawRecords(t *testing.T) {
 	_, _ = writer.WriteString("{\"event\":\"agent.message_chunk\",\"session_id\":\"ses_1\",\"content\":{\"type\":\"text\",\"text\":\"safe\"}}\n")
 	_ = writer.Close()
 	select {
-	case event := <-output:
-		if event.Text != "safe" {
-			t.Fatalf("event=%#v", event)
+	case item := <-output:
+		if item.event == nil || item.event.Text != "safe" {
+			t.Fatalf("event=%#v", item)
 		}
 	case err := <-failed:
 		t.Fatal(err)
@@ -287,8 +330,8 @@ func TestPrivateEventPipeTranslatesWithoutPersistingRawRecords(t *testing.T) {
 		t.Fatal("timed out waiting for sanitized event")
 	}
 	select {
-	case event := <-output:
-		t.Fatalf("unexpected hidden event: %#v", event)
+	case item := <-output:
+		t.Fatalf("unexpected hidden event: %#v", item)
 	default:
 	}
 	cancel()
@@ -524,4 +567,194 @@ func runtimeRequest(kind runconfig.BackendKind) derbyruntime.LaunchRequest {
 		request.BackendGeneration = strings.Repeat("b", 64)
 	}
 	return request
+}
+
+func warmTestRequest(jobID string, conversationID string, eventPath string, controlSocket string) derbyruntime.LaunchRequest {
+	request := runtimeRequest(runconfig.BackendPi)
+	request.JobID = jobID
+	request.ConversationID = conversationID
+	request.EventPath = eventPath
+	request.ControlSocket = controlSocket
+	return request
+}
+
+func collectRunEvents(t *testing.T, run derbyruntime.Run) []derbyruntime.Event {
+	t.Helper()
+	var collected []derbyruntime.Event
+	for event := range run.Events() {
+		collected = append(collected, event)
+	}
+	return collected
+}
+
+func TestWarmSessionReusesSupervisorAcrossTurns(t *testing.T) {
+	binary := filepath.Join(t.TempDir(), "avenor")
+	script := "#!/bin/sh\nDERBY_AVENOR_ADAPTER_HELPER=1 exec " + strconv.Quote(os.Args[0]) + " -test.run=TestAvenorAdapterHelperProcess -- \"$@\"\n"
+	if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	adapter, err := NewAdapter(AdapterOptions{AvenorBinary: binary, SocketWait: 5 * time.Second, WarmSessionTTL: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.MkdirTemp("/tmp", "derby-warm-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	conversationID := "conv_20260712aa01bbcc"
+	persistCalls := 0
+	first, err := adapter.Launch(context.Background(), warmTestRequest("job_20260712aa01bb01", conversationID, filepath.Join(root, "one.pipe"), filepath.Join(root, "ctl")), func(ownership derbyruntime.ProcessOwnership) error {
+		persistCalls++
+		return ownership.Validate()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstResult := first.Wait(context.Background())
+	if firstResult.Reason != derbyruntime.FinishEndTurn || firstResult.ProcessExited {
+		t.Fatalf("first result=%+v", firstResult)
+	}
+	supervisorPID := first.Ownership().PID
+	if !processExists(supervisorPID) {
+		t.Fatal("warm session supervisor exited after the first turn")
+	}
+	events := collectRunEvents(t, first)
+	var firstAnswer strings.Builder
+	for _, event := range events {
+		if event.Kind == derbyruntime.EventAnswerDelta {
+			firstAnswer.WriteString(event.Text)
+		}
+	}
+	if firstAnswer.String() != "turn 1" {
+		t.Fatalf("first answer = %q", firstAnswer.String())
+	}
+
+	second, err := adapter.Launch(context.Background(), warmTestRequest("job_20260712aa01bb02", conversationID, filepath.Join(root, "two.pipe"), filepath.Join(root, "ctl")), func(derbyruntime.ProcessOwnership) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondResult := second.Wait(context.Background())
+	if secondResult.Reason != derbyruntime.FinishEndTurn || secondResult.ProcessExited {
+		t.Fatalf("second result=%+v", secondResult)
+	}
+	if ownership := second.Ownership(); ownership.JobID != "" || ownership.PID != 0 {
+		t.Fatalf("warm turn must not persist ownership: %+v", ownership)
+	}
+	var secondAnswer strings.Builder
+	for _, event := range collectRunEvents(t, second) {
+		if event.Kind == derbyruntime.EventAnswerDelta {
+			secondAnswer.WriteString(event.Text)
+		}
+	}
+	if secondAnswer.String() != "turn 2" {
+		t.Fatalf("second answer = %q", secondAnswer.String())
+	}
+	if !processExists(supervisorPID) {
+		t.Fatal("second turn spawned a new supervisor")
+	}
+	if persistCalls != 1 {
+		t.Fatalf("persist calls = %d, want 1", persistCalls)
+	}
+	if host := adapter.lookupSession(conversationID); host == nil || host.idle() == false {
+		t.Fatal("session is not retained and idle after the second turn")
+	}
+
+	if err := adapter.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if processExists(supervisorPID) {
+		t.Fatal("shutdown left the warm supervisor running")
+	}
+	if host := adapter.lookupSession(conversationID); host != nil {
+		t.Fatal("shutdown left the session registered")
+	}
+}
+
+func TestWarmSessionFallsBackToResumedSpawnWhenPromptFails(t *testing.T) {
+	t.Setenv("DERBY_AVENOR_FAIL_PROMPT", "1")
+	binary := filepath.Join(t.TempDir(), "avenor")
+	script := "#!/bin/sh\nDERBY_AVENOR_ADAPTER_HELPER=1 exec " + strconv.Quote(os.Args[0]) + " -test.run=TestAvenorAdapterHelperProcess -- \"$@\"\n"
+	if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	adapter, err := NewAdapter(AdapterOptions{AvenorBinary: binary, SocketWait: 5 * time.Second, WarmSessionTTL: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.MkdirTemp("/tmp", "derby-warm-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	conversationID := "conv_20260712aa01bbcd"
+	first, err := adapter.Launch(context.Background(), warmTestRequest("job_20260712aa01bb03", conversationID, filepath.Join(root, "one.pipe"), filepath.Join(root, "ctl")), func(derbyruntime.ProcessOwnership) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := first.Wait(context.Background()); result.Reason != derbyruntime.FinishEndTurn {
+		t.Fatalf("first result=%+v", result)
+	}
+	second, err := adapter.Launch(context.Background(), warmTestRequest("job_20260712aa01bb04", conversationID, filepath.Join(root, "two.pipe"), filepath.Join(root, "ctl")), func(derbyruntime.ProcessOwnership) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := second.Wait(context.Background())
+	if result.Reason != derbyruntime.FinishEndTurn {
+		t.Fatalf("fallback result=%+v", result)
+	}
+	var answer strings.Builder
+	for _, event := range collectRunEvents(t, second) {
+		if event.Kind == derbyruntime.EventAnswerDelta {
+			answer.WriteString(event.Text)
+		}
+	}
+	if answer.String() != "resumed session-1" {
+		t.Fatalf("fallback answer = %q", answer.String())
+	}
+	if second.Ownership().JobID == "" {
+		t.Fatal("fallback spawn must persist ownership")
+	}
+	if host := adapter.lookupSession(conversationID); host == nil {
+		t.Fatal("fallback spawn must register a new session")
+	}
+}
+
+func TestWarmSessionIdleReaperTearsDownExpiredSession(t *testing.T) {
+	binary := filepath.Join(t.TempDir(), "avenor")
+	script := "#!/bin/sh\nDERBY_AVENOR_ADAPTER_HELPER=1 exec " + strconv.Quote(os.Args[0]) + " -test.run=TestAvenorAdapterHelperProcess -- \"$@\"\n"
+	if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	adapter, err := NewAdapter(AdapterOptions{AvenorBinary: binary, SocketWait: 5 * time.Second, WarmSessionTTL: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.MkdirTemp("/tmp", "derby-warm-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	conversationID := "conv_20260712aa01bbe0"
+	first, err := adapter.Launch(context.Background(), warmTestRequest("job_20260712aa01bb05", conversationID, filepath.Join(root, "one.pipe"), filepath.Join(root, "ctl")), func(derbyruntime.ProcessOwnership) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := first.Wait(context.Background()); result.Reason != derbyruntime.FinishEndTurn {
+		t.Fatalf("first result=%+v", result)
+	}
+	supervisorPID := first.Ownership().PID
+	host := adapter.lookupSession(conversationID)
+	if host == nil {
+		t.Fatal("session not registered after first turn")
+	}
+	// Force the TTL window instead of waiting for the reaper tick.
+	host.lastUsed = adapter.now().Add(-2 * adapter.warmTTL)
+	host.teardown()
+	if processExists(supervisorPID) {
+		t.Fatal("expired session supervisor still running")
+	}
+	if adapter.lookupSession(conversationID) != nil {
+		t.Fatal("expired session still registered")
+	}
 }

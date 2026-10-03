@@ -108,6 +108,10 @@ Jobs are persisted to the work catalog before they enter the scheduler. `StartRu
 
 The scheduler maintains one FIFO lane per conversation and dispatches across lanes using fair round-robin under a global concurrency limit (`MaxConcurrentJobs`). Exactly one job from a conversation may be active at a time. The scheduler supports `Cancel` (queued removal or active context cancellation), `Stop` (refuse new work, discard queue, cancel active handlers), and `WaitIdle`.
 
+### Warm session reuse
+
+After a successful turn, the adapter retains the live Avenor supervisor and its parked runtime for the conversation instead of tearing it down. The next job in the same conversation continues the backend session with a control-socket `prompt` on the parked runtime — no new supervisor process, no new backend child, no context rebuild. Follow-up turns enforce the resolved timeout Derby-side and are journaled like any other job; they never persist process ownership, because the resident supervisor's ownership record from its spawn turn stays authoritative until the session ends. Warm sessions are torn down on turn failure or cancellation, on the adapter idle TTL (default 10 minutes, always under Avenor's own 30-minute parked-runtime reap), on process exit, and on shutdown. If a prompt fails because the parked runtime was already reaped, the adapter falls back to a cold spawn resumed on the same backend session.
+
 ### Structured Avenor interface
 
 Derby consumes two Avenor surfaces:

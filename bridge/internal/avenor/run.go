@@ -8,8 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"os/exec"
 	"strings"
 	"sync"
 	"syscall"
@@ -26,22 +24,37 @@ type agentRun struct {
 	adapter       *Adapter
 	request       derbyruntime.LaunchRequest
 	ownership     derbyruntime.ProcessOwnership
-	cmd           *exec.Cmd
-	client        *rpcClient
-	runtimeID     string
+	host          *sessionHost
 	events        chan derbyruntime.Event
+	pump          chan sessionEvent
+	terminal      chan terminalSignal
 	resultMu      sync.Mutex
 	result        derbyruntime.Result
 	resultDone    chan struct{}
 	finishOnce    sync.Once
 	cancelOnce    sync.Once
 	cancelRequest chan cancelSpec
-	processDone   <-chan error
-	drains        <-chan error
-	eventPipe     *os.File
-	eventPath     string
 	context       context.Context
 	cancelContext context.CancelFunc
+	pumpDone      chan struct{}
+}
+
+func newAgentRun(adapter *Adapter, request derbyruntime.LaunchRequest, ownership derbyruntime.ProcessOwnership, host *sessionHost) *agentRun {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &agentRun{
+		adapter:       adapter,
+		request:       request,
+		ownership:     ownership,
+		host:          host,
+		events:        make(chan derbyruntime.Event, 128),
+		pump:          make(chan sessionEvent),
+		terminal:      make(chan terminalSignal, 2),
+		resultDone:    make(chan struct{}),
+		cancelRequest: make(chan cancelSpec, 1),
+		context:       ctx,
+		cancelContext: cancel,
+		pumpDone:      make(chan struct{}),
+	}
 }
 
 func (r *agentRun) Ownership() derbyruntime.ProcessOwnership { return r.ownership }
@@ -77,46 +90,64 @@ func (r *agentRun) Cancel(ctx context.Context, grace time.Duration) error {
 	}
 }
 
+func (r *agentRun) pumpEvents() {
+	defer close(r.pumpDone)
+	for {
+		select {
+		case ev, ok := <-r.pump:
+			if !ok {
+				return
+			}
+			if ev.event != nil {
+				select {
+				case r.events <- *ev.event:
+				case <-r.context.Done():
+					return
+				}
+				continue
+			}
+			if ev.signal == nil {
+				continue
+			}
+			select {
+			case r.terminal <- *ev.signal:
+			case <-r.context.Done():
+			}
+			return
+		case <-r.context.Done():
+			return
+		}
+	}
+}
+
 func (r *agentRun) monitor() {
-	terminal := make(chan terminalSignal, 2)
-	tailError := make(chan error, 1)
-	tailDone := make(chan struct{})
-	go func() {
-		defer close(tailDone)
-		tailRawEvents(r.context, r.eventPipe, r.runtimeID, r.request.ResolvedConfig.Model, r.adapter.rawEventLimit, r.events, terminal, tailError)
-	}()
 	ticker := time.NewTicker(r.adapter.pollInterval)
 	defer ticker.Stop()
+	var timeout <-chan time.Time
+	if seconds := r.request.ResolvedConfig.TimeoutSeconds; seconds > 0 {
+		timer := time.NewTimer(time.Duration(seconds) * time.Second)
+		defer timer.Stop()
+		timeout = timer.C
+	}
 	missingPolls := 0
 	pollErrors := 0
 	for {
 		select {
 		case spec := <-r.cancelRequest:
-			r.stopAndFinish(derbyruntime.Result{Reason: derbyruntime.FinishCancelled, StopReason: "cancelled"}, spec.grace, true, tailDone)
+			r.cancelTurn(spec.grace)
 			return
-		case signal := <-terminal:
-			r.stopAndFinish(signal.result, time.Second, false, tailDone)
+		case signal := <-r.terminal:
+			r.finishTurn(signal.result)
 			return
-		case err := <-tailError:
-			r.stopAndFinish(derbyruntime.Result{Reason: derbyruntime.FinishFailed, FailureCode: "invalid_runtime_event", Err: err}, time.Second, true, tailDone)
-			return
-		case err := <-r.processDone:
-			select {
-			case signal := <-terminal:
-				signal.result.ProcessExited = true
-				r.finishWithoutProcess(signal.result, tailDone)
-			case tailErr := <-tailError:
-				r.finishWithoutProcess(derbyruntime.Result{Reason: derbyruntime.FinishFailed, FailureCode: "invalid_runtime_event", ProcessExited: true, Err: tailErr}, tailDone)
-			case <-time.After(2 * time.Second):
-				r.finishWithoutProcess(derbyruntime.Result{Reason: derbyruntime.FinishFailed, FailureCode: "runtime_exit", ProcessExited: true, Err: err}, tailDone)
-			}
+		case <-timeout:
+			r.failTurn(derbyruntime.Result{Reason: derbyruntime.FinishTimeout, StopReason: "timeout", FailureCode: "runtime_timeout"})
 			return
 		case <-ticker.C:
 			found, status, err := r.pollRuntime()
 			if err != nil {
 				pollErrors++
 				if pollErrors >= 3 {
-					r.stopAndFinish(derbyruntime.Result{Reason: derbyruntime.FinishFailed, FailureCode: "control_socket_unavailable", Err: err}, time.Second, true, tailDone)
+					r.failTurn(derbyruntime.Result{Reason: derbyruntime.FinishFailed, FailureCode: "control_socket_unavailable", Err: err})
 					return
 				}
 				continue
@@ -125,17 +156,17 @@ func (r *agentRun) monitor() {
 			if !found {
 				missingPolls++
 				if missingPolls >= 3 {
-					r.stopAndFinish(derbyruntime.Result{Reason: derbyruntime.FinishFailed, FailureCode: "runtime_disappeared"}, time.Second, false, tailDone)
+					r.failTurn(derbyruntime.Result{Reason: derbyruntime.FinishFailed, FailureCode: "runtime_disappeared"})
 					return
 				}
 			} else {
 				missingPolls = 0
 				switch status {
 				case "failed", "error":
-					r.stopAndFinish(derbyruntime.Result{Reason: derbyruntime.FinishFailed, FailureCode: "runtime_failed"}, time.Second, false, tailDone)
+					r.failTurn(derbyruntime.Result{Reason: derbyruntime.FinishFailed, FailureCode: "runtime_failed"})
 					return
 				case "cancelled":
-					r.stopAndFinish(derbyruntime.Result{Reason: derbyruntime.FinishCancelled, StopReason: "cancelled"}, time.Second, false, tailDone)
+					r.failTurn(derbyruntime.Result{Reason: derbyruntime.FinishCancelled, StopReason: "cancelled"})
 					return
 				}
 			}
@@ -147,106 +178,72 @@ func (r *agentRun) pollRuntime() (bool, string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	var listed []listedRuntime
-	if err := r.client.Call(ctx, "list", nil, &listed); err != nil {
+	if err := r.host.client.Call(ctx, "list", nil, &listed); err != nil {
 		return false, "", err
 	}
 	for _, item := range listed {
-		if item.RuntimeID == r.runtimeID {
+		if item.RuntimeID == r.host.runtimeID {
 			return true, item.Status, nil
 		}
 	}
 	return false, "", nil
 }
 
-func (r *agentRun) stopAndFinish(result derbyruntime.Result, grace time.Duration, cancelRuntime bool, tailDone <-chan struct{}) {
-	if cancelRuntime {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		var ignored json.RawMessage
-		_ = r.client.Call(ctx, "cancel", map[string]string{"runtime_id": r.runtimeID}, &ignored)
-		cancel()
+// finishTurn ends a turn whose terminal signal arrived. Successful turns keep
+// the session parked for the conversation's next prompt; every other outcome
+// tears the session down.
+func (r *agentRun) finishTurn(result derbyruntime.Result) {
+	if result.Reason == derbyruntime.FinishEndTurn {
+		r.host.unbind()
+		r.finish(result)
+		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	var ignored json.RawMessage
-	_ = r.client.Call(ctx, "shutdown", nil, &ignored)
-	cancel()
-	_ = r.client.Close()
+	r.failTurn(result)
+}
+
+func (r *agentRun) failTurn(result derbyruntime.Result) {
+	r.host.teardown()
+	result.ProcessExited = true
+	if err := r.host.exitError(); err != nil && result.Err == nil {
+		result.Err = err
+	}
+	r.finish(result)
+}
+
+func (r *agentRun) cancelTurn(grace time.Duration) {
 	if grace <= 0 {
 		grace = 100 * time.Millisecond
 	}
-	select {
-	case err := <-r.processDone:
-		result.ProcessExited = true
-		if result.Err == nil && err != nil && result.Reason == derbyruntime.FinishEndTurn {
-			result.Err = err
-			result.Reason = derbyruntime.FinishFailed
-			result.FailureCode = "runtime_exit"
-		}
-		r.finishWithoutProcess(result, tailDone)
-		return
-	case <-time.After(grace):
-	}
-	_ = terminateProcessGroup(r.ownership.PGID)
-	select {
-	case <-r.processDone:
-		result.ProcessExited = true
-		r.finishWithoutProcess(result, tailDone)
-		return
-	case <-time.After(grace):
-	}
-	_ = killProcessGroup(r.ownership.PGID)
-	select {
-	case <-r.processDone:
-		result.ProcessExited = true
-	case <-time.After(2 * time.Second):
-		result.Reason = derbyruntime.FinishFailed
-		result.FailureCode = "process_reap_timeout"
-		result.Err = fmt.Errorf("Avenor process did not exit after SIGKILL")
-	}
-	r.finishWithoutProcess(result, tailDone)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	var ignored json.RawMessage
+	_ = r.host.client.Call(ctx, "cancel", map[string]string{"runtime_id": r.host.runtimeID}, &ignored)
+	cancel()
+	r.host.teardown()
+	r.finish(derbyruntime.Result{Reason: derbyruntime.FinishCancelled, StopReason: "cancelled", ProcessExited: true})
 }
 
-func (r *agentRun) finishWithoutProcess(result derbyruntime.Result, tailDone <-chan struct{}) {
+func (r *agentRun) finish(result derbyruntime.Result) {
 	r.finishOnce.Do(func() {
 		r.cancelContext()
-		_ = r.eventPipe.Close()
 		select {
-		case <-tailDone:
+		case <-r.pumpDone:
 		case <-time.After(time.Second):
-			if result.Err == nil {
-				result.Err = fmt.Errorf("runtime event drain did not stop")
-				result.Reason = derbyruntime.FinishFailed
-				result.FailureCode = "event_drain_timeout"
-			}
 		}
-		for i := 0; i < 2; i++ {
-			select {
-			case err := <-r.drains:
-				if err != nil && result.Err == nil {
-					result.Err = err
-					result.Reason = derbyruntime.FinishFailed
-					result.FailureCode = "output_drain_failed"
-				}
-			case <-time.After(time.Second):
-				if result.Err == nil {
-					result.Err = fmt.Errorf("runtime output drain did not stop")
-					result.Reason = derbyruntime.FinishFailed
-					result.FailureCode = "output_drain_timeout"
-				}
-			}
-		}
-		_ = os.Remove(r.eventPath)
 		close(r.events)
 		r.resultMu.Lock()
 		r.result = result
 		r.resultMu.Unlock()
+		close(r.resultDone)
 		r.adapter.mu.Lock()
 		delete(r.adapter.runs, r.request.JobID)
 		r.adapter.mu.Unlock()
-		close(r.resultDone)
 	})
 }
 
-func tailRawEvents(ctx context.Context, source io.Reader, expectedRuntimeID string, requestedModel *string, maxBytes int64, output chan<- derbyruntime.Event, terminal chan<- terminalSignal, fail chan<- error) {
+// tailRawEvents translates the raw event stream into ordered session items on
+// a single channel: splitting events and terminal signals across channels
+// would let a select reorder a turn's terminal ahead of its own events.
+func tailRawEvents(ctx context.Context, source io.Reader, expectedRuntimeID string, requestedModel *string, maxBytes int64, output chan<- sessionEvent, fail chan<- error) {
 	reader := bufio.NewReaderSize(source, 64*1024)
 	stream := rawEventStream{expectedRuntimeID: expectedRuntimeID}
 	var total int64
@@ -263,19 +260,21 @@ func tailRawEvents(ctx context.Context, source io.Reader, expectedRuntimeID stri
 				fail <- parseErr
 				return
 			}
-			if event != nil {
-				select {
-				case output <- *event:
-				case <-ctx.Done():
+			if event == nil && signal == nil {
+				if readErr != nil {
+					if readErr == context.Canceled || readErr == context.DeadlineExceeded {
+						return
+					}
+					fail <- readErr
 					return
 				}
+				continue
 			}
-			if signal != nil {
-				select {
-				case terminal <- *signal:
-				case <-ctx.Done():
-					return
-				}
+			item := sessionEvent{event: event, signal: signal}
+			select {
+			case output <- item:
+			case <-ctx.Done():
+				return
 			}
 		}
 		if readErr != nil {

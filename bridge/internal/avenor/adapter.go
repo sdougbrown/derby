@@ -31,6 +31,8 @@ type AdapterOptions struct {
 	MaxRawEventBytes int
 	SocketWait       time.Duration
 	PollInterval     time.Duration
+	WarmSessionTTL   time.Duration
+	MaxWarmSessions  int
 	Now              func() time.Time
 }
 
@@ -46,6 +48,9 @@ type Adapter struct {
 	now           func() time.Time
 	mu            sync.Mutex
 	runs          map[string]*agentRun
+	sessions      map[string]*sessionHost
+	warmTTL       time.Duration
+	maxSessions   int
 }
 
 func NewAdapter(options AdapterOptions) (*Adapter, error) {
@@ -92,7 +97,98 @@ func NewAdapter(options AdapterOptions) (*Adapter, error) {
 	if options.Now == nil {
 		options.Now = func() time.Time { return time.Now().UTC() }
 	}
-	return &Adapter{binary: binary, binarySHA256: digest, logger: options.Logger, stdoutLimit: options.MaxStdoutBytes, stderrLimit: options.MaxStderrBytes, rawEventLimit: int64(options.MaxRawEventBytes), socketWait: options.SocketWait, pollInterval: options.PollInterval, now: options.Now, runs: make(map[string]*agentRun)}, nil
+	if options.WarmSessionTTL <= 0 {
+		options.WarmSessionTTL = 10 * time.Minute
+	}
+	if options.MaxWarmSessions <= 0 {
+		options.MaxWarmSessions = 8
+	}
+	adapter := &Adapter{binary: binary, binarySHA256: digest, logger: options.Logger, stdoutLimit: options.MaxStdoutBytes, stderrLimit: options.MaxStderrBytes, rawEventLimit: int64(options.MaxRawEventBytes), socketWait: options.SocketWait, pollInterval: options.PollInterval, now: options.Now, runs: make(map[string]*agentRun), sessions: make(map[string]*sessionHost), warmTTL: options.WarmSessionTTL, maxSessions: options.MaxWarmSessions}
+	go adapter.reapSessions()
+	return adapter, nil
+}
+
+// reapSessions tears down warm sessions idle beyond the retention TTL. Busy
+// sessions keep running; their turn finishes first.
+func (a *Adapter) reapSessions() {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for range ticker.C {
+		a.mu.Lock()
+		var expired []*sessionHost
+		for _, host := range a.sessions {
+			if host.idle() && a.now().Sub(host.lastUsed) > a.warmTTL {
+				expired = append(expired, host)
+			}
+		}
+		a.mu.Unlock()
+		for _, host := range expired {
+			host.teardown()
+		}
+	}
+}
+
+func (a *Adapter) lookupSession(conversationID string) *sessionHost {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.sessions[conversationID]
+}
+
+func (a *Adapter) registerSession(host *sessionHost) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if existing, ok := a.sessions[host.conversationID]; ok && existing != host {
+		// A superseded session for the same conversation is not promptable.
+		go existing.teardown()
+	}
+	for len(a.sessions) >= a.maxSessions {
+		var oldest *sessionHost
+		for _, candidate := range a.sessions {
+			if oldest == nil || candidate.lastUsed.Before(oldest.lastUsed) {
+				oldest = candidate
+			}
+		}
+		if oldest == nil {
+			break
+		}
+		delete(a.sessions, oldest.conversationID)
+		go oldest.teardown()
+	}
+	a.sessions[host.conversationID] = host
+	host.lastUsed = a.now()
+}
+
+func (a *Adapter) removeSession(conversationID string, host *sessionHost) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.sessions[conversationID] == host {
+		delete(a.sessions, conversationID)
+	}
+}
+
+// launchWarm continues the conversation's parked session with a follow-up
+// prompt. On failure the session is torn down and the cold spawn path resumes
+// the same backend session.
+func (a *Adapter) launchWarm(ctx context.Context, request derbyruntime.LaunchRequest, host *sessionHost) (derbyruntime.Run, string, error) {
+	run := newAgentRun(a, request, derbyruntime.ProcessOwnership{}, host)
+	if !host.bind(run.pump) {
+		return nil, "", fmt.Errorf("warm session is busy")
+	}
+	if err := host.prompt(ctx, request.Prompt); err != nil {
+		host.unbind()
+		resumeID := host.sessionID
+		host.teardown()
+		return nil, resumeID, err
+	}
+	if host.sessionID != "" {
+		run.events <- derbyruntime.Event{Kind: derbyruntime.EventSessionStarted, SessionID: host.sessionID}
+	}
+	a.mu.Lock()
+	a.runs[request.JobID] = run
+	a.mu.Unlock()
+	go run.pumpEvents()
+	go run.monitor()
+	return run, "", nil
 }
 
 func (a *Adapter) ValidateConfig(config runconfig.ResolvedRunConfig) error {
@@ -130,6 +226,15 @@ func (a *Adapter) Launch(ctx context.Context, request derbyruntime.LaunchRequest
 	}
 	if len(request.AttachmentPaths) != 0 {
 		return nil, derbyruntime.LaunchError{Code: derbyruntime.LaunchCodeBackendUnavailable, Message: "runtime attachment relay is not enabled"}
+	}
+	if host := a.lookupSession(request.ConversationID); host != nil {
+		run, resumeID, warmErr := a.launchWarm(ctx, request, host)
+		if warmErr == nil {
+			return run, nil
+		}
+		if resumeID != "" {
+			request.ResumeSessionID = resumeID
+		}
 	}
 	nonce, err := randomNonce()
 	if err != nil {
@@ -242,14 +347,24 @@ func (a *Adapter) Launch(ctx context.Context, request derbyruntime.LaunchRequest
 		cleanupFailed(client)
 		return nil, derbyruntime.LaunchError{Code: derbyruntime.LaunchCodeLaunchFailed, Message: "Avenor returned an invalid session identity"}
 	}
-	runCtx, runCancel := context.WithCancel(context.Background())
-	run := &agentRun{adapter: a, request: request, ownership: ownership, cmd: cmd, client: client, runtimeID: spawn.RuntimeID, events: make(chan derbyruntime.Event, 128), resultDone: make(chan struct{}), cancelRequest: make(chan cancelSpec, 1), processDone: processDone, drains: drains, context: runCtx, cancelContext: runCancel, eventPipe: eventPipe, eventPath: request.EventPath}
+	host := newSessionHost(a, request.ConversationID, cmd, client, eventPipe, request.EventPath, processDone, drains, request.ResolvedConfig.Model)
+	host.runtimeID = spawn.RuntimeID
+	host.sessionID = spawn.SessionID
+	run := newAgentRun(a, request, ownership, host)
+	if !host.bind(run.pump) {
+		host.teardown()
+		return nil, derbyruntime.LaunchError{Code: derbyruntime.LaunchCodeLaunchFailed, Message: "bind session event stream"}
+	}
 	if spawn.SessionID != "" {
 		run.events <- derbyruntime.Event{Kind: derbyruntime.EventSessionStarted, SessionID: spawn.SessionID}
 	}
+	a.registerSession(host)
 	a.mu.Lock()
 	a.runs[request.JobID] = run
 	a.mu.Unlock()
+	go host.serve()
+	go host.watch()
+	go run.pumpEvents()
 	go run.monitor()
 	return run, nil
 }
@@ -371,6 +486,15 @@ func (a *Adapter) Shutdown(ctx context.Context) error {
 		if err := run.Cancel(ctx, time.Second); err != nil && first == nil {
 			first = err
 		}
+	}
+	a.mu.Lock()
+	hosts := make([]*sessionHost, 0, len(a.sessions))
+	for _, host := range a.sessions {
+		hosts = append(hosts, host)
+	}
+	a.mu.Unlock()
+	for _, host := range hosts {
+		host.teardown()
 	}
 	return first
 }
