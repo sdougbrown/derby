@@ -164,6 +164,16 @@ func (r LaunchRequest) Validate() error {
 		if r.ResolvedConfig.ProjectID == nil || r.ResolvedConfig.ProjectRootHash == nil || r.ResolvedConfig.BackendInstanceID == nil {
 			return domain.ValidationError{Field: "resolved_run_config", Code: "invalid_value", Message: "opencode-http requires a project-bound backend instance"}
 		}
+	case runconfig.BackendDirect:
+		if r.WorkingDirectory != "" {
+			return domain.ValidationError{Field: "working_directory", Code: "invalid_value", Message: "direct runs have no project working directory"}
+		}
+		if r.ServerURL != "" {
+			return domain.ValidationError{Field: "server_url", Code: "invalid_value", Message: "direct runs cannot select an HTTP server"}
+		}
+		if r.BackendGeneration != "" {
+			return domain.ValidationError{Field: "backend_generation", Code: "invalid_value", Message: "direct runs do not use managed backend generations"}
+		}
 	default:
 		return domain.ValidationError{Field: "backend_kind", Code: "invalid_enum", Message: string(r.ResolvedConfig.BackendKind)}
 	}

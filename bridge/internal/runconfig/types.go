@@ -29,11 +29,12 @@ type BackendKind string
 const (
 	BackendPi           BackendKind = "pi"
 	BackendOpenCodeHTTP BackendKind = "opencode-http"
+	BackendDirect       BackendKind = "direct"
 )
 
 func (b BackendKind) Validate(field string) error {
 	switch b {
-	case BackendPi, BackendOpenCodeHTTP:
+	case BackendPi, BackendOpenCodeHTTP, BackendDirect:
 		return nil
 	default:
 		return domain.ValidationError{Field: field, Code: "invalid_enum", Message: string(b)}
