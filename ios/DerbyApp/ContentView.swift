@@ -128,37 +128,41 @@ struct ContentView: View {
     }
 
     private var sidebar: some View {
-        List {
+        List(selection: Binding(
+            get: { store.selectedConversationID },
+            set: { selection in
+                if let conversationID = selection {
+                    Task { await store.selectConversation(conversationID) }
+                }
+            }
+        )) {
             ForEach(store.conversations) { conversation in
-                Button {
-                    Task { await store.selectConversation(conversation.id) }
-                } label: {
-                    HStack(alignment: .top, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(conversation.title)
-                                .font(.headline)
-                                .lineLimit(1)
-                            Text(conversation.subtitle)
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(conversation.title)
+                            .font(.headline)
+                            .lineLimit(1)
+                        Text(conversation.subtitle)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 8)
+                    VStack(alignment: .trailing, spacing: 6) {
+                        if conversation.hasActiveJob {
+                            ProgressView()
+                                .controlSize(.small)
                         }
-                        Spacer(minLength: 8)
-                        VStack(alignment: .trailing, spacing: 6) {
-                            if conversation.hasActiveJob {
-                                ProgressView()
-                                    .controlSize(.small)
-                            }
-                            if conversation.unreadCount > 0 {
-                                Text("\(conversation.unreadCount)")
-                                    .font(.caption.weight(.semibold))
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .background(Capsule().fill(Color.accentColor.opacity(0.15)))
-                            }
+                        if conversation.unreadCount > 0 {
+                            Text("\(conversation.unreadCount)")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(Color.accentColor.opacity(0.15)))
                         }
                     }
                 }
+                .tag(conversation.id)
                 .accessibilityLabel(conversation.accessibilityLabel)
             }
         }
