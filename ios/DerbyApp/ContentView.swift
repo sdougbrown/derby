@@ -18,6 +18,7 @@ struct ContentView: View {
     @State private var attachmentSourceError: String?
     @State private var attachmentDraftBySourcePath: [String: String] = [:]
     @State private var showsSettingsSheet = false
+    @State private var isPhotoLibraryPresented = false
 
     @MainActor init() {
         _store = StateObject(wrappedValue: DerbyChatStore())
@@ -320,6 +321,7 @@ struct ContentView: View {
             ("unauthenticated", "Not connected — reconnect to your bridge."),
             ("state_conflict", "That action conflicts with the current state. Reload and try again."),
             ("invalid_request", "That input wasn't accepted. Check the message and attachments."),
+            ("capability_unavailable", "Attachment relay isn't available for this backend."),
         ]
         for (code, text) in known where message.contains(code) {
             return text
@@ -460,9 +462,9 @@ struct ContentView: View {
             Menu {
                 Button {
                     attachmentSourceError = nil
-                    isDocumentImporterPresented = true
+                    isPhotoLibraryPresented = true
                 } label: {
-                    Label("Document", systemImage: "doc")
+                    Label("Photo Library", systemImage: "photo.on.rectangle.angled")
                 }
                 .disabled(!store.attachmentsAvailable)
                 Button {
@@ -476,28 +478,27 @@ struct ContentView: View {
                     attachmentSourceError = nil
                     isScannerPresented = true
                 } label: {
-                    Label("Scan", systemImage: "doc.text.viewfinder")
+                    Label("Scan Document", systemImage: "doc.text.viewfinder")
                 }
                 .disabled(!store.attachmentsAvailable || !DerbyDocumentScannerRepresentable.isSupported)
+                Button {
+                    attachmentSourceError = nil
+                    isDocumentImporterPresented = true
+                } label: {
+                    Label("File…", systemImage: "folder")
+                }
+                .disabled(!store.attachmentsAvailable)
             } label: {
                 Image(systemName: "plus.circle.fill")
-                    .font(.title3)
+                    .font(.title2)
+                    .padding(.bottom, 8)
             }
             .accessibilityLabel("Add attachment")
-            PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-                Image(systemName: "photo.on.rectangle.angled")
-                    .font(.title3)
-            }
-            .disabled(!store.attachmentsAvailable)
-            .derbyPhotosPickerSource(selection: $selectedPhotoItem, destinationURL: { attachmentPreparationURL(for: .photo) }) { result in
-                handleAttachmentSource(result)
-            }
-            .accessibilityLabel("Add photo")
 
             TextField("Message", text: $store.draftPrompt, axis: .vertical)
-                .lineLimit(1 ... 5)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
+                .lineLimit(1 ... 6)
+                .padding(.horizontal, 13)
+                .padding(.vertical, 10)
                 .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
                 .accessibilityLabel("Prompt")
 
@@ -512,6 +513,13 @@ struct ContentView: View {
             }
             .disabled(!store.composer.canSend)
             .accessibilityLabel("Send prompt")
+        }
+        .derbyProgrammaticPhotosPickerSource(
+            isPresented: $isPhotoLibraryPresented,
+            selection: $selectedPhotoItem,
+            destinationURL: { attachmentPreparationURL(for: .photo) }
+        ) { result in
+            handleAttachmentSource(result)
         }
     }
 
@@ -816,8 +824,8 @@ private struct TranscriptRow: View {
 
     private var bubbleColor: Color {
         switch item.role {
-        case .user: return Color.accentColor.opacity(0.16)
-        case .assistant: return Color(.secondarySystemBackground)
+        case .user: return Color.accentColor.opacity(0.18)
+        case .assistant: return Color(.systemBackground)
         case .status: return Color.orange.opacity(0.10)
         }
     }

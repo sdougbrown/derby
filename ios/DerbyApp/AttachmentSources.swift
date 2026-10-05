@@ -189,6 +189,61 @@ public struct DerbyPhotosPickerModifier: ViewModifier {
     }
 }
 
+public struct DerbyProgrammaticPhotosPickerModifier: ViewModifier {
+    @Binding private var isPresented: Bool
+    @Binding private var selection: PhotosPickerItem?
+    private let destinationURL: () -> URL
+    private let matching: PHPickerFilter
+    private let onResult: DerbyAttachmentSourceHandler
+
+    public init(
+        isPresented: Binding<Bool>,
+        selection: Binding<PhotosPickerItem?>,
+        destinationURL: @escaping () -> URL,
+        matching: PHPickerFilter = DerbyAttachmentSourcePresets.photosPickerContentFilter,
+        onResult: @escaping DerbyAttachmentSourceHandler
+    ) {
+        _isPresented = isPresented
+        _selection = selection
+        self.destinationURL = destinationURL
+        self.matching = matching
+        self.onResult = onResult
+    }
+
+    public func body(content: Content) -> some View {
+        content
+            .photosPicker(isPresented: $isPresented, selection: $selection, matching: matching)
+            .onChange(of: selection) { _, newValue in
+                guard let item = newValue else { return }
+                let destination = destinationURL()
+                Task {
+                    onResult(await preparePhotosPickerSourceOffMain(from: item, destinationURL: destination))
+                }
+                selection = nil
+            }
+    }
+}
+
+extension View {
+    public func derbyProgrammaticPhotosPickerSource(
+        isPresented: Binding<Bool>,
+        selection: Binding<PhotosPickerItem?>,
+        destinationURL: @escaping () -> URL,
+        matching: PHPickerFilter = DerbyAttachmentSourcePresets.photosPickerContentFilter,
+        onResult: @escaping DerbyAttachmentSourceHandler
+    ) -> some View {
+        modifier(
+            DerbyProgrammaticPhotosPickerModifier(
+                isPresented: isPresented,
+                selection: selection,
+                destinationURL: destinationURL,
+                matching: matching,
+                onResult: onResult
+            )
+        )
+    }
+}
+
 private struct DerbyCameraCapture: @unchecked Sendable {
     let image: UIImage
 }
