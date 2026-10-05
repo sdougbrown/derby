@@ -10,6 +10,7 @@ struct ContentView: View {
     @StateObject private var store: DerbyChatStore
     @StateObject private var workStore: DerbyWorkStore
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var isDocumentImporterPresented = false
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var isCameraPresented = false
@@ -239,6 +240,14 @@ struct ContentView: View {
         }
         .navigationTitle("Conversation")
         .navigationBarTitleDisplayMode(.inline)
+        .onDisappear {
+            // Popping back to the sidebar on compact width must clear the List
+            // selection, otherwise re-tapping the same row never pushes the
+            // detail column again.
+            if horizontalSizeClass == .compact {
+                store.clearSelection()
+            }
+        }
     }
 
     private var composerSection: some View {
@@ -390,8 +399,10 @@ struct ContentView: View {
         .accessibilityLabel("Retry latest job")
     }
 
+    @State private var settingsExpanded = false
+
     private var selectorSection: some View {
-        GroupBox("Settings") {
+        DisclosureGroup("Settings", isExpanded: $settingsExpanded) {
             VStack(alignment: .leading, spacing: 12) {
                 Picker("Preset", selection: Binding(get: { store.composer.selectedPresetID }, set: { store.updatePreset($0) })) {
                     ForEach(store.composer.presetOptions) { option in

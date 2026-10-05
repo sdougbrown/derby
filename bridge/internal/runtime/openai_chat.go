@@ -44,7 +44,7 @@ type openAIChatResponse struct {
 }
 
 func (c *OpenAIChatClient) Complete(ctx context.Context, request DirectChatRequest) (string, error) {
-	if c == nil || c.BaseURL == "" || c.APIKey == "" {
+	if c == nil || c.BaseURL == "" {
 		return "", fmt.Errorf("direct backend provider is not configured")
 	}
 	model := request.Model
@@ -64,7 +64,9 @@ func (c *OpenAIChatClient) Complete(ctx context.Context, request DirectChatReque
 		return "", fmt.Errorf("build direct chat request: %w", err)
 	}
 	httpRequest.Header.Set("Content-Type", "application/json")
-	httpRequest.Header.Set("Authorization", "Bearer "+c.APIKey)
+	if c.APIKey != "" {
+		httpRequest.Header.Set("Authorization", "Bearer "+c.APIKey)
+	}
 	httpResponse, err := c.http().Do(httpRequest)
 	if err != nil {
 		return "", fmt.Errorf("direct chat request: %w", err)

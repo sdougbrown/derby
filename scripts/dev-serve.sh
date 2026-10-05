@@ -137,8 +137,8 @@ fi
 
 echo "==> owner token (paste into the app's connect sheet):"
 echo "    $TOKEN"
-if [[ -z "${DERBY_DIRECT_BASE_URL:-}" || -z "${DERBY_DIRECT_API_KEY:-}" ]]; then
-  echo "==> DERBY_DIRECT_BASE_URL/DERBY_DIRECT_API_KEY not set; direct turns will fail closed"
+if [[ -z "${DERBY_DIRECT_BASE_URL:-}" ]]; then
+  echo "==> DERBY_DIRECT_BASE_URL not set; direct turns will fail closed"
 else
   echo "==> direct provider: ${DERBY_DIRECT_BASE_URL} (model: ${DERBY_DIRECT_MODEL:-<unset>})"
 fi

@@ -482,6 +482,17 @@ public final class DerbyChatStore: ObservableObject {
         await loadConversationHistory(conversationID: conversationID, markViewed: true, requestGeneration: requestGeneration)
     }
 
+    /// Clears the active selection so a compact-width split view can push the
+    /// detail column again when the same row is tapped after navigating back.
+    public func clearSelection() {
+        selectionGeneration &+= 1
+        selectedConversationID = nil
+        transcript = []
+        promotionPreview = .empty
+        detailPhase = .empty
+        refreshPublishedState()
+    }
+
     public func updatePrompt(_ value: String) {
         draftPrompt = value
     }

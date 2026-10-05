@@ -105,8 +105,8 @@ func runServe(ctx context.Context, cfg config.Config, version string, args []str
 	}
 	var directClient derbyruntime.ChatClient
 	baseURL, hasBaseURL := lookupEnv("DERBY_DIRECT_BASE_URL")
-	apiKey, hasAPIKey := lookupEnv("DERBY_DIRECT_API_KEY")
-	if hasBaseURL && hasAPIKey && baseURL != "" && apiKey != "" {
+	if hasBaseURL && baseURL != "" {
+		apiKey, _ := lookupEnv("DERBY_DIRECT_API_KEY")
 		defaultModel, _ := lookupEnv("DERBY_DIRECT_MODEL")
 		directClient = &derbyruntime.OpenAIChatClient{BaseURL: baseURL, APIKey: apiKey, DefaultModel: defaultModel}
 	}

@@ -76,3 +76,20 @@ func TestOpenAIChatClientSurfacesProviderFailure(t *testing.T) {
 		t.Fatalf("err=%v", err)
 	}
 }
+
+func TestOpenAIChatClientAllowsEmptyAPIKeyForLocalProviders(t *testing.T) {
+	var sawAuth bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sawAuth = r.Header.Get("Authorization") != ""
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"local answer"}}]}`))
+	}))
+	defer server.Close()
+	client := &OpenAIChatClient{BaseURL: server.URL, HTTP: server.Client()}
+	answer, err := client.Complete(context.Background(), DirectChatRequest{Model: "gemma4", Prompt: "hi"})
+	if err != nil || answer != "local answer" {
+		t.Fatalf("answer=%q err=%v", answer, err)
+	}
+	if sawAuth {
+		t.Fatal("empty API key must not send an Authorization header")
+	}
+}
