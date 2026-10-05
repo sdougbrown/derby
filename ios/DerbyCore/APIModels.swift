@@ -902,6 +902,14 @@ public struct DerbyListView<Item: Codable & Equatable & Sendable>: Codable, Equa
     }
 }
 
+public struct DerbyRenameConversationRequestBody: Encodable, Equatable, Sendable {
+    public let title: String
+
+    public init(title: String) {
+        self.title = title
+    }
+}
+
 struct DerbyCreateConversationRequestBody: Encodable, Equatable, Sendable {
     let title: String?
     let selection: DerbyConversationSelectionView

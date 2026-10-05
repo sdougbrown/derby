@@ -19,6 +19,9 @@ struct ContentView: View {
     @State private var attachmentDraftBySourcePath: [String: String] = [:]
     @State private var showsSettingsSheet = false
     @State private var isPhotoLibraryPresented = false
+    @State private var renameTarget: DerbyConversationRow?
+    @State private var renameText = ""
+    @State private var deleteTarget: DerbyConversationRow?
 
     @MainActor init() {
         _store = StateObject(wrappedValue: DerbyChatStore())
@@ -166,8 +169,54 @@ struct ContentView: View {
                     }
                 }
                 .tag(conversation.id)
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    Button(role: .destructive) {
+                        deleteTarget = conversation
+                    } label: {
+                        Label("Delete", systemImage: "trash")
+                    }
+                    Button {
+                        renameTarget = conversation
+                        renameText = conversation.title
+                    } label: {
+                        Label("Rename", systemImage: "pencil")
+                    }
+                    .tint(Color.accentColor)
+                }
                 .accessibilityLabel(conversation.accessibilityLabel)
             }
+        }
+        .alert("Rename Chat", isPresented: Binding(
+            get: { renameTarget != nil },
+            set: { if !$0 { renameTarget = nil } }
+        ), presenting: renameTarget) { _ in
+            TextField("Chat name", text: $renameText)
+            Button("Rename") {
+                if let target = renameTarget {
+                    Task { await store.renameConversation(target.id, title: renameText) }
+                }
+                renameTarget = nil
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { target in
+            Text("Rename \(target.title).")
+        }
+        .confirmationDialog(
+            deleteTarget.map { "Delete \($0.title)?" } ?? "",
+            isPresented: Binding(
+                get: { deleteTarget != nil },
+                set: { if !$0 { deleteTarget = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: deleteTarget
+        ) { target in
+            Button("Delete Chat", role: .destructive) {
+                Task { await store.deleteConversation(target.id) }
+                deleteTarget = nil
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { target in
+            Text("The conversation is removed from Derby. History journals stay on the bridge.")
         }
         .overlay {
             if store.conversations.isEmpty, store.phase == .empty {
@@ -1189,8 +1238,15 @@ private final class DerbyAudioPlayback: NSObject, AVAudioPlayerDelegate {
 private struct MarkdownBlock: View {
     let markdown: String
 
+    // Model output frequently omits the space between sentences; restore one
+    // so markdown rendering does not fuse paragraphs together.
+    private static func normalizingSentenceSpacing(_ markdown: String) -> String {
+        markdown.replacingOccurrences(of: #"([a-z\)])\.([A-Z])"#, with: "$1. $2", options: .regularExpression)
+    }
+
     var body: some View {
-        if let attributed = try? AttributedString(markdown: markdown) {
+        let normalized = Self.normalizingSentenceSpacing(markdown)
+        if let attributed = try? AttributedString(markdown: normalized) {
             Text(attributed)
                 .textSelection(.enabled)
         } else {

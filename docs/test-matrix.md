@@ -519,6 +519,38 @@ Each object below is one traceability row. `key` is the frozen operation/status/
     "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
   },
   {
+    "id": "api-deleteconversation-204-success",
+    "category": "api",
+    "key": "deleteConversation|204|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-deleteconversation-401-unauthenticated",
+    "category": "api",
+    "key": "deleteConversation|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-deleteconversation-404-not-found",
+    "category": "api",
+    "key": "deleteConversation|404|not_found",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-deleteconversation-409-state-conflict",
+    "category": "api",
+    "key": "deleteConversation|409|state_conflict",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
     "id": "api-executeapproval-200-success",
     "category": "api",
     "key": "executeApproval|200|success",
@@ -1930,6 +1962,38 @@ Each object below is one traceability row. `key` is the frozen operation/status/
     "id": "api-rejectapproval-422-approval-stale",
     "category": "api",
     "key": "rejectApproval|422|approval_stale",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-renameconversation-200-success",
+    "category": "api",
+    "key": "renameConversation|200|success",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-renameconversation-400-invalid-request",
+    "category": "api",
+    "key": "renameConversation|400|invalid_request",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-renameconversation-401-unauthenticated",
+    "category": "api",
+    "key": "renameConversation|401|unauthenticated",
+    "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
+    "test": "bridge/internal/contracts/matrix_test.go",
+    "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"
+  },
+  {
+    "id": "api-renameconversation-404-not-found",
+    "category": "api",
+    "key": "renameConversation|404|not_found",
     "fixture": "contracts/fixtures/api/shared/operation-status-error-matrix.json",
     "test": "bridge/internal/contracts/matrix_test.go",
     "swift_test": "ios/DerbyCoreTests/StoreFixtureTests.swift"

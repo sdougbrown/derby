@@ -322,6 +322,26 @@
       "outcome": "incompatible_selection"
     },
     {
+      "operation_id": "deleteConversation",
+      "status": 204,
+      "outcome": "success"
+    },
+    {
+      "operation_id": "deleteConversation",
+      "status": 401,
+      "outcome": "unauthenticated"
+    },
+    {
+      "operation_id": "deleteConversation",
+      "status": 404,
+      "outcome": "not_found"
+    },
+    {
+      "operation_id": "deleteConversation",
+      "status": 409,
+      "outcome": "state_conflict"
+    },
+    {
       "operation_id": "executeApproval",
       "status": 200,
       "outcome": "success"
@@ -1205,6 +1225,26 @@
       "operation_id": "rejectApproval",
       "status": 422,
       "outcome": "approval_stale"
+    },
+    {
+      "operation_id": "renameConversation",
+      "status": 200,
+      "outcome": "success"
+    },
+    {
+      "operation_id": "renameConversation",
+      "status": 400,
+      "outcome": "invalid_request"
+    },
+    {
+      "operation_id": "renameConversation",
+      "status": 401,
+      "outcome": "unauthenticated"
+    },
+    {
+      "operation_id": "renameConversation",
+      "status": 404,
+      "outcome": "not_found"
     },
     {
       "operation_id": "reserveUpload",

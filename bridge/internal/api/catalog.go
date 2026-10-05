@@ -145,6 +145,10 @@ type idempotencyRecord struct {
 	StoredAt      string          `json:"stored_at"`
 }
 
+type renameConversationRequest struct {
+	Title string `json:"title"`
+}
+
 type createConversationRequest struct {
 	Title     *string                   `json:"title,omitempty"`
 	Selection conversationSelectionBody `json:"selection"`
@@ -429,6 +433,8 @@ func (s *CatalogService) BindRoutes(_ *http.ServeMux, authenticated *http.ServeM
 	authenticated.HandleFunc("GET /api/v1/conversations", s.handleListConversations)
 	authenticated.HandleFunc("POST /api/v1/conversations", s.handleCreateConversation)
 	authenticated.HandleFunc("GET /api/v1/conversations/{conversationId}", s.handleGetConversation)
+	authenticated.HandleFunc("PATCH /api/v1/conversations/{conversationId}", s.handleRenameConversation)
+	authenticated.HandleFunc("DELETE /api/v1/conversations/{conversationId}", s.handleDeleteConversation)
 	authenticated.HandleFunc("GET /api/v1/conversations/{conversationId}/messages", s.handleListConversationMessages)
 	authenticated.HandleFunc("GET /api/v1/conversations/{conversationId}/jobs", s.handleListConversationJobs)
 	authenticated.HandleFunc("POST /api/v1/conversations/{conversationId}/jobs", s.handleCreateConversationJob)
@@ -626,12 +632,89 @@ func (s *CatalogService) handleListConversations(w http.ResponseWriter, r *http.
 		WriteError(w, r, apiErr)
 		return
 	}
-	items, next := slicePage(snapshot.Conversations.Conversations, start, pageSize)
+	active := make([]conversations.Record, 0, len(snapshot.Conversations.Conversations))
+	for _, record := range snapshot.Conversations.Conversations {
+		if record.DeletedAt == nil {
+			active = append(active, record)
+		}
+	}
+	items, next := slicePage(active, start, pageSize)
 	views := make([]conversationView, 0, len(items))
 	for _, item := range items {
 		views = append(views, mapConversation(item, snapshot.Work.Jobs))
 	}
 	WriteData(w, r, http.StatusOK, listView[conversationView]{Items: views, Page: pageMetaView{PageSize: pageSize, NextPageToken: next}})
+}
+
+func (s *CatalogService) handleRenameConversation(w http.ResponseWriter, r *http.Request) {
+	snapshot, apiErr := s.requireSnapshot(w, r)
+	if apiErr != nil {
+		WriteError(w, r, apiErr)
+		return
+	}
+	conversationID := r.PathValue("conversationId")
+	if err := domain.ValidatePrefixedID("conversation_id", conversationID, "conv"); err != nil {
+		WriteError(w, r, notFoundError("conversation not found"))
+		return
+	}
+	var req renameConversationRequest
+	if apiErr := decodeCatalogJSONBody(w, r, int64(s.config.Limits.HTTP.MaxJSONBodyBytes), &req, "invalid_request"); apiErr != nil {
+		WriteError(w, r, apiErr)
+		return
+	}
+	title := strings.TrimSpace(req.Title)
+	if title == "" || len(title) > 256 {
+		WriteError(w, r, &APIError{Status: http.StatusBadRequest, Code: "invalid_request", Message: "title must be 1-256 characters"})
+		return
+	}
+	conversation, conversationIndex := findConversationIndex(snapshot.Conversations.Conversations, conversationID)
+	if conversationIndex < 0 || conversation.DeletedAt != nil {
+		WriteError(w, r, notFoundError("conversation not found"))
+		return
+	}
+	conversation.Title = title
+	conversation.UpdatedAt = s.nowRFC3339()
+	snapshot.Conversations.Conversations[conversationIndex] = conversation
+	if err := s.writeConversationsAndIdempotency(snapshot); err != nil {
+		WriteError(w, r, serviceUnavailableError(err))
+		return
+	}
+	WriteData(w, r, http.StatusOK, mapConversation(conversation, snapshot.Work.Jobs))
+}
+
+func (s *CatalogService) handleDeleteConversation(w http.ResponseWriter, r *http.Request) {
+	snapshot, apiErr := s.requireSnapshot(w, r)
+	if apiErr != nil {
+		WriteError(w, r, apiErr)
+		return
+	}
+	conversationID := r.PathValue("conversationId")
+	if err := domain.ValidatePrefixedID("conversation_id", conversationID, "conv"); err != nil {
+		WriteError(w, r, notFoundError("conversation not found"))
+		return
+	}
+	conversation, conversationIndex := findConversationIndex(snapshot.Conversations.Conversations, conversationID)
+	if conversationIndex < 0 || conversation.DeletedAt != nil {
+		WriteError(w, r, notFoundError("conversation not found"))
+		return
+	}
+	for _, job := range snapshot.Work.Jobs {
+		if job.ConversationID != conversationID {
+			continue
+		}
+		if !job.State.Terminal() {
+			WriteError(w, r, &APIError{Status: http.StatusConflict, Code: "state_conflict", Message: "conversation has an active job"})
+			return
+		}
+	}
+	deletedAt := s.nowRFC3339()
+	conversation.DeletedAt = &deletedAt
+	snapshot.Conversations.Conversations[conversationIndex] = conversation
+	if err := s.writeConversationsAndIdempotency(snapshot); err != nil {
+		WriteError(w, r, serviceUnavailableError(err))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *CatalogService) handleCreateConversation(w http.ResponseWriter, r *http.Request) {
@@ -684,6 +767,10 @@ func (s *CatalogService) handleCreateConversation(w http.ResponseWriter, r *http
 	conversationID := deterministicID("conv", "createConversation", key)
 	existing, existingIndex := findConversationIndex(snapshot.Conversations.Conversations, conversationID)
 	if existingIndex >= 0 {
+		if existing.DeletedAt != nil {
+			WriteError(w, r, notFoundError("conversation not found"))
+			return
+		}
 		candidate := buildConversationRecord(conversationID, s.nowRFC3339(), req, resolved)
 		if !sameConversationSeed(existing, candidate) {
 			WriteError(w, r, idempotencyConflictError())
@@ -830,7 +917,7 @@ func (s *CatalogService) handleCreateConversationJob(w http.ResponseWriter, r *h
 		return
 	}
 	conversation, conversationIndex := findConversationIndex(snapshot.Conversations.Conversations, conversationID)
-	if conversationIndex < 0 {
+	if conversationIndex < 0 || conversation.DeletedAt != nil {
 		WriteError(w, r, notFoundError("conversation not found"))
 		return
 	}
@@ -1196,6 +1283,10 @@ func (s *CatalogService) handleRetryJob(w http.ResponseWriter, r *http.Request) 
 			WriteError(w, r, &APIError{Status: http.StatusConflict, Code: "state_conflict", Message: "conversation already has an active job"})
 			return
 		}
+	}
+	if _, ok := findConversation(snapshot.Conversations.Conversations, sourceJob.ConversationID); !ok {
+		WriteError(w, r, notFoundError("conversation not found"))
+		return
 	}
 	sourcePreset, ok := findPreset(snapshot.RunPresets.Presets, sourceJob.ResolvedRunConfig.PresetID)
 	if !ok || sourcePreset.ConfigRevision != sourceJob.ResolvedRunConfig.ConfigRevision {
@@ -2242,6 +2333,16 @@ func (s *CatalogService) writeConversationState(snapshot stateSnapshot) error {
 	)
 }
 
+func (s *CatalogService) writeConversationsAndIdempotency(snapshot stateSnapshot) error {
+	now := s.nowRFC3339()
+	snapshot.Conversations.UpdatedAt = now
+	snapshot.Idempotency.UpdatedAt = now
+	return s.writeCatalogTransaction(
+		transactionTarget{path: s.paths.Conversations, value: snapshot.Conversations},
+		transactionTarget{path: s.paths.Idempotency, value: snapshot.Idempotency},
+	)
+}
+
 func (s *CatalogService) writeWorkAndIdempotency(snapshot stateSnapshot) error {
 	now := s.nowRFC3339()
 	snapshot.Work.UpdatedAt = now
@@ -2301,9 +2402,11 @@ func findBackendInstance(instances []runconfig.BackendInstanceRecord, id string)
 	return runconfig.BackendInstanceRecord{}, false
 }
 
+// findConversation resolves an active (non-deleted) conversation. Deleted
+// conversations are tombstones: every route behaves as if the record is gone.
 func findConversation(records []conversations.Record, conversationID string) (conversations.Record, bool) {
 	for _, record := range records {
-		if record.ConversationID == conversationID {
+		if record.ConversationID == conversationID && record.DeletedAt == nil {
 			return record, true
 		}
 	}
@@ -2311,6 +2414,9 @@ func findConversation(records []conversations.Record, conversationID string) (co
 }
 
 func findConversationIndex(records []conversations.Record, conversationID string) (conversations.Record, int) {
+	// The index variant is only used by handlers that already resolved an
+	// active conversation; deleted records stay unreachable here as well.
+	// Deleted records are managed exclusively by the delete handler below.
 	for index, record := range records {
 		if record.ConversationID == conversationID {
 			return record, index

@@ -216,6 +216,7 @@ type Record struct {
 	Lock                   Lock                   `json:"lock"`
 	ForkedFrom             *ForkLink              `json:"forked_from"`
 	Promotion              *PromotionLink         `json:"promotion"`
+	DeletedAt              *string                `json:"deleted_at,omitempty"`
 }
 
 func (r Record) Validate() error {
@@ -227,6 +228,11 @@ func (r Record) Validate() error {
 	}
 	if err := domain.ValidateTimestamp("updated_at", r.UpdatedAt); err != nil {
 		return err
+	}
+	if r.DeletedAt != nil {
+		if err := domain.ValidateTimestamp("deleted_at", *r.DeletedAt); err != nil {
+			return err
+		}
 	}
 	if err := r.WorkflowKind.Validate("workflow_kind"); err != nil {
 		return err

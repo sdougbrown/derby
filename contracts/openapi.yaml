@@ -403,6 +403,95 @@ paths:
           x-derby-error-codes: [backend_unavailable, service_unavailable]
 
   /api/v1/conversations/{conversationId}:
+    patch:
+      tags: [Conversations]
+      operationId: renameConversation
+      summary: Rename a conversation
+      parameters:
+        - $ref: '#/components/parameters/X-Request-ID'
+        - $ref: '#/components/parameters/ConversationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RenameConversationRequest'
+      responses:
+        '200':
+          description: Renamed conversation
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/ConversationView'
+        '400':
+          description: Typed Derby error response; exact codes are declared by x-derby-error-codes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          x-derby-error-codes: [invalid_request]
+        '401':
+          description: Typed Derby error response; exact codes are declared by x-derby-error-codes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          x-derby-error-codes: [unauthenticated]
+        '404':
+          description: Typed Derby error response; exact codes are declared by x-derby-error-codes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          x-derby-error-codes: [not_found]
+      x-derby-idempotency: naturally-idempotent
+    delete:
+      tags: [Conversations]
+      operationId: deleteConversation
+      summary: Delete a conversation with no active jobs
+      description: |
+        Tombstones the conversation. History journals are retained on disk; the
+        conversation disappears from listings and all per-conversation routes.
+        Deletion is refused while any queued, working, or cancelling job remains.
+      parameters:
+        - $ref: '#/components/parameters/X-Request-ID'
+        - $ref: '#/components/parameters/ConversationId'
+      responses:
+        '204':
+          description: Deleted
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+        '401':
+          description: Typed Derby error response; exact codes are declared by x-derby-error-codes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          x-derby-error-codes: [unauthenticated]
+        '404':
+          description: Typed Derby error response; exact codes are declared by x-derby-error-codes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          x-derby-error-codes: [not_found]
+        '409':
+          description: Typed Derby error response; exact codes are declared by x-derby-error-codes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          x-derby-error-codes: [state_conflict]
+      x-derby-idempotency: naturally-idempotent
     get:
       tags: [Conversations]
       operationId: getConversation
@@ -3161,6 +3250,15 @@ components:
               $ref: '#/components/schemas/ConversationId'
             context_sha256:
               $ref: '#/components/schemas/Sha256'
+    RenameConversationRequest:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 256
     CreateConversationRequest:
       type: object
       additionalProperties: false

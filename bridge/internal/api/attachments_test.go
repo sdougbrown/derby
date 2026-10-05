@@ -300,3 +300,113 @@ func TestDirectBackendAcceptsAttachmentsWithoutRelay(t *testing.T) {
 		t.Fatalf("create job status=%d body=%s", jobResponse.Code, jobResponse.Body.String())
 	}
 }
+
+func TestRenameAndDeleteConversationLifecycle(t *testing.T) {
+	t.Parallel()
+
+	server, _ := newCatalogTestServer(t, seedCatalogState(t, seedOptions{}), nil)
+	create := func(key string) string {
+		response := authedJSONRequest(t, server, http.MethodPost, "/api/v1/conversations", map[string]any{
+			"selection": map[string]any{"preset_id": presetPiChat},
+		}, map[string]string{"Idempotency-Key": key})
+		if response.Code != http.StatusCreated {
+			t.Fatalf("create status=%d body=%s", response.Code, response.Body.String())
+		}
+		var envelope struct {
+			Data struct {
+				ID string `json:"id"`
+			} `json:"data"`
+		}
+		decodeJSONResponse(t, response, &envelope)
+		return envelope.Data.ID
+	}
+	first := create("key-rename-delete-first")
+	second := create("key-rename-delete-second")
+
+	renameResponse := authedJSONRequest(t, server, http.MethodPatch, "/api/v1/conversations/"+first, map[string]any{
+		"title": "Renamed chat",
+	}, nil)
+	if renameResponse.Code != http.StatusOK {
+		t.Fatalf("rename status=%d body=%s", renameResponse.Code, renameResponse.Body.String())
+	}
+	var renamed struct {
+		Data struct {
+			Title string `json:"title"`
+		} `json:"data"`
+	}
+	decodeJSONResponse(t, renameResponse, &renamed)
+	if renamed.Data.Title != "Renamed chat" {
+		t.Fatalf("title=%q", renamed.Data.Title)
+	}
+
+	listResponse := authedJSONRequest(t, server, http.MethodGet, "/api/v1/conversations", nil, nil)
+	var listEnvelope struct {
+		Data struct {
+			Items []struct {
+				ID string `json:"id"`
+			} `json:"items"`
+		} `json:"data"`
+	}
+	decodeJSONResponse(t, listResponse, &listEnvelope)
+	if len(listEnvelope.Data.Items) != 2 {
+		t.Fatalf("list count=%d", len(listEnvelope.Data.Items))
+	}
+
+	// The first conversation has a queued job-less state; deleting is allowed
+	// only when no jobs reference it. First conversation: no jobs yet.
+	deleteResponse := authedJSONRequest(t, server, http.MethodDelete, "/api/v1/conversations/"+first, nil, map[string]string{})
+	if deleteResponse.Code != http.StatusNoContent {
+		t.Fatalf("delete status=%d body=%s", deleteResponse.Code, deleteResponse.Body.String())
+	}
+	if again := authedJSONRequest(t, server, http.MethodDelete, "/api/v1/conversations/"+first, nil, map[string]string{}); again.Code != http.StatusNotFound {
+		t.Fatalf("repeat delete status=%d", again.Code)
+	}
+	if got := authedJSONRequest(t, server, http.MethodGet, "/api/v1/conversations/"+first, nil, nil); got.Code != http.StatusNotFound {
+		t.Fatalf("get deleted status=%d", got.Code)
+	}
+	if got := authedJSONRequest(t, server, http.MethodGet, "/api/v1/conversations/"+first+"/jobs", nil, nil); got.Code != http.StatusNotFound {
+		t.Fatalf("jobs of deleted status=%d", got.Code)
+	}
+	if got := authedJSONRequest(t, server, http.MethodPatch, "/api/v1/conversations/"+first, map[string]any{"title": "x"}, nil); got.Code != http.StatusNotFound {
+		t.Fatalf("rename deleted status=%d", got.Code)
+	}
+	listResponse = authedJSONRequest(t, server, http.MethodGet, "/api/v1/conversations", nil, nil)
+	decodeJSONResponse(t, listResponse, &listEnvelope)
+	if len(listEnvelope.Data.Items) != 1 || listEnvelope.Data.Items[0].ID != second {
+		t.Fatalf("list after delete=%v", listEnvelope.Data.Items)
+	}
+
+	// A rename that would blank the title is a typed invalid request.
+	if blank := authedJSONRequest(t, server, http.MethodPatch, "/api/v1/conversations/"+second, map[string]any{"title": "  "}, nil); blank.Code != http.StatusBadRequest {
+		t.Fatalf("blank rename status=%d", blank.Code)
+	}
+}
+
+func TestDeleteConversationRefusesWhileJobActive(t *testing.T) {
+	t.Parallel()
+
+	server, service := newCatalogTestServer(t, seedCatalogState(t, seedOptions{}), nil)
+	_ = service
+	conversationResponse := authedJSONRequest(t, server, http.MethodPost, "/api/v1/conversations", map[string]any{
+		"selection": map[string]any{"preset_id": presetPiChat},
+	}, map[string]string{"Idempotency-Key": "key-delete-active-conversation"})
+	if conversationResponse.Code != http.StatusCreated {
+		t.Fatalf("create conversation status=%d", conversationResponse.Code)
+	}
+	var conversationEnvelope struct {
+		Data struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	decodeJSONResponse(t, conversationResponse, &conversationEnvelope)
+	jobResponse := authedJSONRequest(t, server, http.MethodPost, "/api/v1/conversations/"+conversationEnvelope.Data.ID+"/jobs", map[string]any{
+		"prompt": "queued forever without a runtime",
+	}, map[string]string{"Idempotency-Key": "key-delete-active-job"})
+	if jobResponse.Code != http.StatusAccepted {
+		t.Fatalf("create job status=%d body=%s", jobResponse.Code, jobResponse.Body.String())
+	}
+	deleteResponse := authedJSONRequest(t, server, http.MethodDelete, "/api/v1/conversations/"+conversationEnvelope.Data.ID, nil, map[string]string{})
+	if deleteResponse.Code != http.StatusConflict {
+		t.Fatalf("delete status=%d body=%s", deleteResponse.Code, deleteResponse.Body.String())
+	}
+}

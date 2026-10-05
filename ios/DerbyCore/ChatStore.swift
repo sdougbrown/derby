@@ -11,6 +11,8 @@ protocol DerbyConversationTransport: DerbyJobTransport {
     func listRunPresets(pageSize: Int?, pageToken: String?) async throws -> DerbyListView<DerbyRunPresetView>
     func listConversations(pageSize: Int?, pageToken: String?) async throws -> DerbyListView<DerbyConversationView>
     func createConversation(title: String?, selection: DerbyConversationSelectionView, idempotencyKey: String?) async throws -> DerbyConversationView
+    func renameConversation(conversationID: String, title: String) async throws -> DerbyConversationView
+    func deleteConversation(conversationID: String) async throws
     func getConversation(conversationID: String) async throws -> DerbyConversationView
     func listConversationMessages(conversationID: String, pageSize: Int?, pageToken: String?) async throws -> DerbyListView<DerbyMessageView>
     func listConversationJobs(conversationID: String, pageSize: Int?, pageToken: String?) async throws -> DerbyListView<DerbyJobView>
@@ -254,6 +256,8 @@ private struct UnavailableConversationTransport: DerbyConversationTransport {
     func listRunPresets(pageSize: Int?, pageToken: String?) async throws -> DerbyListView<DerbyRunPresetView> { throw DerbyTransportError.invalidEndpoint }
     func listConversations(pageSize: Int?, pageToken: String?) async throws -> DerbyListView<DerbyConversationView> { throw DerbyTransportError.invalidEndpoint }
     func createConversation(title: String?, selection: DerbyConversationSelectionView, idempotencyKey: String?) async throws -> DerbyConversationView { throw DerbyTransportError.invalidEndpoint }
+    func renameConversation(conversationID: String, title: String) async throws -> DerbyConversationView { throw DerbyTransportError.invalidEndpoint }
+    func deleteConversation(conversationID: String) async throws { throw DerbyTransportError.invalidEndpoint }
     func getConversation(conversationID: String) async throws -> DerbyConversationView { throw DerbyTransportError.invalidEndpoint }
     func listConversationMessages(conversationID: String, pageSize: Int?, pageToken: String?) async throws -> DerbyListView<DerbyMessageView> { throw DerbyTransportError.invalidEndpoint }
     func listConversationJobs(conversationID: String, pageSize: Int?, pageToken: String?) async throws -> DerbyListView<DerbyJobView> { throw DerbyTransportError.invalidEndpoint }
@@ -491,6 +495,37 @@ public final class DerbyChatStore: ObservableObject {
         promotionPreview = .empty
         detailPhase = .empty
         refreshPublishedState()
+    }
+
+    public func renameConversation(_ conversationID: String, title: String) async {
+        do {
+            let conversation = try await transport.renameConversation(conversationID: conversationID, title: title)
+            if var thread = threads[conversationID] {
+                thread.conversation = conversation
+                threads[conversationID] = thread
+            }
+            refreshPublishedState()
+        } catch {
+            bannerError = Self.describe(error)
+            refreshPublishedState()
+        }
+    }
+
+    public func deleteConversation(_ conversationID: String) async {
+        do {
+            try await transport.deleteConversation(conversationID: conversationID)
+            threads.removeValue(forKey: conversationID)
+            orderedConversationIDs.removeAll { $0 == conversationID }
+            if selectedConversationID == conversationID {
+                selectedConversationID = nil
+                transcript = []
+                detailPhase = .empty
+            }
+            refreshPublishedState()
+        } catch {
+            bannerError = Self.describe(error)
+            refreshPublishedState()
+        }
     }
 
     public func updatePrompt(_ value: String) {

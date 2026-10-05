@@ -1009,6 +1009,20 @@ public struct DerbyAPIClient {
         return try await postDecoded(path: "/api/v1/conversations", body: DerbyCreateConversationRequestBody(title: title, selection: selection), headers: try requestHeaders(idempotencyKey: idempotencyKey), expectedStatuses: [201])
     }
 
+    public func renameConversation(conversationID: String, title: String) async throws -> DerbyConversationView {
+        guard conversationID.range(of: "^conv_[a-z0-9]{16,32}$", options: .regularExpression) != nil else {
+            throw DerbyTransportError.invalidRequest
+        }
+        return try await patchDecoded(path: "/api/v1/conversations/\(conversationID)", body: DerbyRenameConversationRequestBody(title: title), expectedStatuses: [200])
+    }
+
+    public func deleteConversation(conversationID: String) async throws {
+        guard conversationID.range(of: "^conv_[a-z0-9]{16,32}$", options: .regularExpression) != nil else {
+            throw DerbyTransportError.invalidRequest
+        }
+        try await deleteNoContent(path: "/api/v1/conversations/\(conversationID)", expectedStatuses: [204])
+    }
+
     public func getConversation(conversationID: String) async throws -> DerbyConversationView {
         guard conversationID.range(of: "^conv_[a-z0-9]{16,32}$", options: .regularExpression) != nil else {
             throw DerbyTransportError.invalidRequest
@@ -1216,6 +1230,47 @@ public struct DerbyAPIClient {
             throw DerbyTransportError.malformedResponse
         } catch is CancellationError {
             throw DerbyTransportError.cancelled
+        } catch {
+            throw DerbyTransportError.network
+        }
+    }
+
+    internal func patchDecoded<RequestBody: Encodable, ResponseBody: Decodable & Sendable>(path: String, body: RequestBody, expectedStatuses: Set<Int>) async throws -> ResponseBody {
+        var request = try makePostRequest(path: path, body: body, headers: try requestHeaders(idempotencyKey: nil))
+        request.httpMethod = "PATCH"
+        do {
+            let (bytes, response) = try await session.bytes(for: request, delegate: DerbyNoRedirectDelegate.shared)
+            guard let http = response as? HTTPURLResponse, http.url == request.url else { throw DerbyTransportError.network }
+            let requestID = requestID(http)
+            guard hasContentType(http, expected: "application/json") else { throw DerbyTransportError.invalidContentType }
+            let responseBody = try await readBounded(bytes, limit: maxResponseBytes)
+            guard expectedStatuses.contains(http.statusCode) else {
+                if (200 ... 299).contains(http.statusCode) { throw DerbyTransportError.malformedResponse }
+                throw decodeAPIError(status: http.statusCode, headerRequestID: requestID, body: responseBody)
+            }
+            guard requestID != nil else { throw DerbyTransportError.malformedResponse }
+            return try decodeStrictSuccess(responseBody, as: ResponseBody.self)
+        } catch let error as DerbyTransportError {
+            throw error
+        } catch {
+            throw DerbyTransportError.network
+        }
+    }
+
+    internal func deleteNoContent(path: String, expectedStatuses: Set<Int>) async throws {
+        var request = try makeRequest(path: path, authenticated: true, accept: "application/json", queryItems: [], lastEventID: nil)
+        request.httpMethod = "DELETE"
+        do {
+            let (bytes, response) = try await session.bytes(for: request, delegate: DerbyNoRedirectDelegate.shared)
+            guard let http = response as? HTTPURLResponse, http.url == request.url else { throw DerbyTransportError.network }
+            let requestID = requestID(http)
+            guard expectedStatuses.contains(http.statusCode) else {
+                let responseBody = try await readBounded(bytes, limit: maxResponseBytes)
+                if (200 ... 299).contains(http.statusCode) { throw DerbyTransportError.malformedResponse }
+                throw decodeAPIError(status: http.statusCode, headerRequestID: requestID, body: responseBody)
+            }
+        } catch let error as DerbyTransportError {
+            throw error
         } catch {
             throw DerbyTransportError.network
         }

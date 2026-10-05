@@ -172,6 +172,12 @@ private final class ScriptedConversationTransport: DerbyConversationTransport {
     func listRuntimeCapabilities() async throws -> DerbyItemsView<DerbyRuntimeCapabilityView> { try decode(capabilities, as: DerbyItemsView<DerbyRuntimeCapabilityView>.self) }
     func listRunPresets(pageSize: Int?, pageToken: String?) async throws -> DerbyListView<DerbyRunPresetView> { try decode(presets, as: DerbyListView<DerbyRunPresetView>.self) }
     func listConversations(pageSize: Int?, pageToken: String?) async throws -> DerbyListView<DerbyConversationView> { try decode(conversations, as: DerbyListView<DerbyConversationView>.self) }
+    func renameConversation(conversationID: String, title: String) async throws -> DerbyConversationView {
+        throw DerbyTransportError.invalidEndpoint
+    }
+    func deleteConversation(conversationID: String) async throws {
+        throw DerbyTransportError.invalidEndpoint
+    }
     func createConversation(title: String?, selection: DerbyConversationSelectionView, idempotencyKey: String?) async throws -> DerbyConversationView {
         if let createConversationHandler { return try decode(try await createConversationHandler(title, selection, idempotencyKey), as: DerbyConversationView.self) }
         throw DerbyTransportError.network
