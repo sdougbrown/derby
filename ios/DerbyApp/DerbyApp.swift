@@ -44,20 +44,30 @@ final class DerbyAppDelegate: NSObject, UIApplicationDelegate {
 
 @MainActor
 final class DerbySession: ObservableObject {
+    /// Derby's bridge binds plain HTTP to the loopback interface; the simulator
+    /// shares the host's loopback, so this default is directly reachable in
+    /// local development. Tailscale Serve terminates TLS in front of it.
+    static let defaultEndpointText = "http://127.0.0.1:47821"
+
     @Published var store: DerbyChatStore?
     @Published var workStore: DerbyWorkStore
     @Published var endpointText: String
     @Published var tokenText = ""
     @Published var errorMessage: String?
     @Published var isEnrolling = false
+    @Published var showsEnrollment = false
+    @Published private(set) var needsEnrollment = true
+    @Published private(set) var storeGeneration = 0
 
     private let tokenStore: KeychainDerbyTokenStore
     private let endpointDefaultsKey = "derby.endpoint"
+    private var configuredEndpointText: String?
 
     init(tokenStore: KeychainDerbyTokenStore = KeychainDerbyTokenStore()) {
         self.tokenStore = tokenStore
         self.workStore = DerbyWorkStore()
-        self.endpointText = UserDefaults.standard.string(forKey: endpointDefaultsKey) ?? ""
+        self.endpointText = UserDefaults.standard.string(forKey: endpointDefaultsKey) ?? Self.defaultEndpointText
+        refreshEnrollmentState()
         restore()
     }
 
@@ -65,16 +75,22 @@ final class DerbySession: ObservableObject {
         do {
             store = try DerbyChatStore(endpoint: endpoint, tokenStore: tokenStore)
             workStore = try DerbyWorkStore(endpoint: endpoint, tokenStore: tokenStore)
+            configuredEndpointText = endpoint.url.absoluteString
+            storeGeneration += 1
         } catch {
             store = nil
             workStore = DerbyWorkStore()
+            configuredEndpointText = nil
         }
+    }
+
+    private func refreshEnrollmentState() {
+        needsEnrollment = ((try? tokenStore.read()) ?? nil) == nil
     }
 
     func restore() {
         guard let url = URL(string: endpointText),
-              let endpoint = try? DerbyEndpoint(url: url),
-              let _ = try? tokenStore.read() else {
+              let endpoint = try? DerbyEndpoint(url: url, allowingFixtureLoopback: true) else {
             store = nil
             workStore = DerbyWorkStore()
             return
@@ -86,8 +102,8 @@ final class DerbySession: ObservableObject {
         errorMessage = nil
         let trimmedEndpoint = endpointText.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedToken = tokenText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmedEndpoint), let endpoint = try? DerbyEndpoint(url: url) else {
-            errorMessage = "Enter a valid HTTPS endpoint."
+        guard let url = URL(string: trimmedEndpoint), let endpoint = try? DerbyEndpoint(url: url, allowingFixtureLoopback: true) else {
+            errorMessage = "Enter a valid bridge endpoint."
             return
         }
         guard !trimmedToken.isEmpty else {
@@ -101,11 +117,13 @@ final class DerbySession: ObservableObject {
             UserDefaults.standard.set(trimmedEndpoint, forKey: endpointDefaultsKey)
             endpointText = trimmedEndpoint
             tokenText = ""
-            configureStores(endpoint: endpoint)
+            if configuredEndpointText != endpoint.url.absoluteString {
+                configureStores(endpoint: endpoint)
+            }
+            refreshEnrollmentState()
+            showsEnrollment = false
         } catch {
             errorMessage = "Enrollment failed: \(String(describing: error))"
-            store = nil
-            workStore = DerbyWorkStore()
         }
     }
 }
@@ -118,10 +136,36 @@ struct DerbyRootView: View {
         Group {
             if let store = session.store {
                 ContentView(store: store, workStore: session.workStore)
+                    .id(session.storeGeneration)
+                    .overlay(alignment: .top) {
+                        if session.needsEnrollment {
+                            DerbyConnectionBanner { session.showsEnrollment = true }
+                                .padding(.top, 4)
+                        }
+                    }
+                    .sheet(isPresented: $session.showsEnrollment) {
+                        DerbyEnrollmentView(session: session)
+                    }
             } else {
                 DerbyEnrollmentView(session: session)
             }
         }
+    }
+}
+
+@MainActor
+private struct DerbyConnectionBanner: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label("Not connected to a bridge — tap to connect", systemImage: "antenna.radiowaves.left.and.right.slash")
+                .font(.footnote.weight(.medium))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(.thinMaterial, in: Capsule())
+        }
+        .accessibilityLabel("Connect to a Derby bridge")
     }
 }
 
