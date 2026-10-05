@@ -17,6 +17,7 @@ struct ContentView: View {
     @State private var isScannerPresented = false
     @State private var attachmentSourceError: String?
     @State private var attachmentDraftBySourcePath: [String: String] = [:]
+    @State private var showsSettingsSheet = false
 
     @MainActor init() {
         _store = StateObject(wrappedValue: DerbyChatStore())
@@ -194,17 +195,11 @@ struct ContentView: View {
     private var detail: some View {
         VStack(spacing: 0) {
             if let message = store.bannerError {
-                Text(message)
-                    .font(.footnote)
-                    .foregroundStyle(.red)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal)
-                    .padding(.top, 8)
-                    .accessibilityLabel("Error: \(message)")
+                errorBanner(message)
             }
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
+                    LazyVStack(alignment: .leading, spacing: 10) {
                         switch store.detailPhase {
                         case .idle, .loading:
                             ProgressView("Loading conversation")
@@ -212,7 +207,7 @@ struct ContentView: View {
                         case .failed(let message):
                             ContentUnavailableView("Unable to Load", systemImage: "exclamationmark.triangle", description: Text(message))
                         case .empty:
-                            ContentUnavailableView("No Messages", systemImage: "text.bubble", description: Text("Send a prompt after Derby finishes creating the conversation."))
+                            ContentUnavailableView("No Messages", systemImage: "text.bubble", description: Text("Send a prompt to get started."))
                         case .loaded:
                             ForEach(store.transcript) { item in
                                 TranscriptRow(item: item, workStore: workStore, toggleReasoning: {
@@ -224,8 +219,11 @@ struct ContentView: View {
                             }
                         }
                     }
-                    .padding()
+                    .padding(.horizontal, 12)
+                    .padding(.top, 12)
+                    .padding(.bottom, 4)
                 }
+                .background(Color(.systemGroupedBackground))
                 .onChange(of: store.transcript.count) { _, _ in
                     if let last = store.transcript.last?.id {
                         withAnimation(.easeOut(duration: 0.2)) {
@@ -233,10 +231,13 @@ struct ContentView: View {
                         }
                     }
                 }
+                .onChange(of: store.detailPhase) { _, _ in
+                    if let last = store.transcript.last?.id {
+                        proxy.scrollTo(last, anchor: .bottom)
+                    }
+                }
             }
-            Divider()
             composerSection
-                .padding()
         }
         .navigationTitle("Conversation")
         .navigationBarTitleDisplayMode(.inline)
@@ -248,220 +249,335 @@ struct ContentView: View {
                 store.clearSelection()
             }
         }
+        .sheet(isPresented: $showsSettingsSheet) {
+            settingsSheet
+        }
+    }
+
+    private func errorBanner(_ message: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.footnote)
+            Text(Self.friendlyError(message))
+                .font(.footnote)
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color.orange, in: RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, 10)
+        .padding(.top, 8)
+        .accessibilityLabel("Error: \(Self.friendlyError(message))")
+    }
+
+    private var settingsSheet: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(store.composer.summary)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        if let lockDescription = store.composer.lockDescription {
+                            Label(lockDescription, systemImage: "lock.fill")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                Section("Conversation settings") {
+                    selectorSection
+                }
+                if store.composer.canPromote {
+                    Section("Promote to work") {
+                        promoteSection
+                    }
+                }
+                if store.composer.canFork {
+                    Section {
+                        Button("Fork with current settings") {
+                            Task { await store.forkWithSettings() }
+                            showsSettingsSheet = false
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { showsSettingsSheet = false }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private static func friendlyError(_ message: String) -> String {
+        let known: [(String, String)] = [
+            ("incompatible_selection", "These settings don't allow that. Reload the conversation or fork it with new settings."),
+            ("unauthenticated", "Not connected — reconnect to your bridge."),
+            ("state_conflict", "That action conflicts with the current state. Reload and try again."),
+            ("invalid_request", "That input wasn't accepted. Check the message and attachments."),
+        ]
+        for (code, text) in known where message.contains(code) {
+            return text
+        }
+        return message
     }
 
     private var composerSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            selectorSection
-            Text(store.composer.summary)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .accessibilityLabel("Resolved settings \(store.composer.summary)")
-            if let lockDescription = store.composer.lockDescription {
-                Label(lockDescription, systemImage: "lock.fill")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 8) {
+            summaryChipRow
+            if !store.composerAttachments.isEmpty {
+                attachmentChips
             }
             if let validation = store.composer.validationMessage {
                 Text(validation)
-                    .font(.footnote)
+                    .font(.caption)
                     .foregroundStyle(.orange)
                     .accessibilityLabel(validation)
             }
             if let attachmentSourceError {
                 Text(attachmentSourceError)
-                    .font(.footnote)
+                    .font(.caption)
                     .foregroundStyle(.orange)
                     .accessibilityLabel(attachmentSourceError)
             }
-            attachmentSection
-            TextField("Message Derby", text: $store.draftPrompt, axis: .vertical)
-                .textFieldStyle(.roundedBorder)
-                .lineLimit(3 ... 8)
-                .accessibilityLabel("Prompt")
-            ViewThatFits(in: .horizontal) {
-                HStack { composerActionButtons }
-                VStack(alignment: .leading) { composerActionButtons }
-            }
-            if store.composer.canFork {
-                Button("Fork with settings") {
-                    Task { await store.forkWithSettings() }
-                }
-                .buttonStyle(.bordered)
-                .accessibilityLabel("Fork conversation with current settings")
-            }
+            promptBar
             if store.composer.canPromote {
-                promoteSection
+                summaryLink("Promote to work…") { showsSettingsSheet = true }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 8)
+        .padding(.bottom, 6)
+        .background(.bar)
+    }
+
+    private var summaryChipRow: some View {
+        HStack(spacing: 8) {
+            Button {
+                showsSettingsSheet = true
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.caption2)
+                    Text(store.composer.summary)
+                        .font(.caption)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                }
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(.thinMaterial, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Conversation settings: \(store.composer.summary)")
+            if let lockDescription = store.composer.lockDescription {
+                Image(systemName: "lock.fill")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .accessibilityLabel(lockDescription)
+            }
+            Spacer(minLength: 8)
+            if store.composer.canRetryLatestJob {
+                Button("Retry") {
+                    Task { await store.retryLatestJob() }
+                }
+                .font(.caption.weight(.medium))
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+                .accessibilityLabel("Retry latest job")
+            }
+            if store.composer.canCancelActiveJob {
+                Button("Stop") {
+                    Task { await store.cancelActiveJob() }
+                }
+                .font(.caption.weight(.medium))
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+                .tint(.red)
+                .accessibilityLabel("Cancel active job")
             }
         }
     }
 
-    private var attachmentSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
+    private func summaryLink(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .font(.caption)
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+    }
+
+    private var attachmentChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(store.composerAttachments, id: \.localID) { record in
+                    HStack(spacing: 6) {
+                        Image(systemName: attachmentIcon(record.attachment.kind))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text(record.attachment.filename)
+                            .font(.caption)
+                            .lineLimit(1)
+                        if [.expired, .failed, .capability_unavailable].contains(record.state) {
+                            Button {
+                                Task { await store.retryAttachment(localID: record.localID) }
+                            } label: {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.caption2)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Retry upload \(record.attachment.filename)")
+                        }
+                        Button {
+                            Task { await store.removeAttachment(localID: record.localID) }
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Remove attachment \(record.attachment.filename)")
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(.thinMaterial, in: Capsule())
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    private var promptBar: some View {
+        HStack(alignment: .bottom, spacing: 10) {
+            Menu {
                 Button {
                     attachmentSourceError = nil
                     isDocumentImporterPresented = true
                 } label: {
                     Label("Document", systemImage: "doc")
                 }
-                .buttonStyle(.bordered)
                 .disabled(!store.attachmentsAvailable)
-
-                Label("Photo", systemImage: "photo")
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor.opacity(store.attachmentsAvailable ? 1 : 0.4)))
-                    .foregroundStyle(store.attachmentsAvailable ? Color.accentColor : Color.secondary)
-                    .derbyPhotosPickerSource(selection: $selectedPhotoItem, destinationURL: { attachmentPreparationURL(for: .photo) }) { result in
-                        handleAttachmentSource(result)
-                    }
-                    .disabled(!store.attachmentsAvailable)
-
                 Button {
                     attachmentSourceError = nil
                     isCameraPresented = true
                 } label: {
                     Label("Camera", systemImage: "camera")
                 }
-                .buttonStyle(.bordered)
                 .disabled(!store.attachmentsAvailable || !DerbyCameraPickerRepresentable.isSupported)
-
                 Button {
                     attachmentSourceError = nil
                     isScannerPresented = true
                 } label: {
                     Label("Scan", systemImage: "doc.text.viewfinder")
                 }
-                .buttonStyle(.bordered)
                 .disabled(!store.attachmentsAvailable || !DerbyDocumentScannerRepresentable.isSupported)
+            } label: {
+                Image(systemName: "plus.circle.fill")
+                    .font(.title3)
             }
+            .accessibilityLabel("Add attachment")
+            PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                Image(systemName: "photo.on.rectangle.angled")
+                    .font(.title3)
+            }
+            .disabled(!store.attachmentsAvailable)
+            .derbyPhotosPickerSource(selection: $selectedPhotoItem, destinationURL: { attachmentPreparationURL(for: .photo) }) { result in
+                handleAttachmentSource(result)
+            }
+            .accessibilityLabel("Add photo")
 
-            if !store.composerAttachments.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(store.composerAttachments, id: \.localID) { record in
-                        HStack(alignment: .top, spacing: 10) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(record.attachment.filename)
-                                    .font(.footnote.weight(.semibold))
-                                Text("\(attachmentKindLabel(record.attachment.kind)) • \(attachmentStateLabel(record.state))")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: 8)
-                            if [.expired, .failed, .capability_unavailable].contains(record.state) {
-                                Button("Retry") {
-                                    Task { await store.retryAttachment(localID: record.localID) }
-                                }
-                                .buttonStyle(.bordered)
-                                .font(.caption)
-                            }
-                            Button("Remove") {
-                                Task { await store.removeAttachment(localID: record.localID) }
-                            }
-                            .buttonStyle(.borderless)
-                            .font(.caption)
-                        }
-                        .padding(10)
-                        .background(RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.08)))
-                    }
-                }
-            }
+            TextField("Message", text: $store.draftPrompt, axis: .vertical)
+                .lineLimit(1 ... 5)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
+                .accessibilityLabel("Prompt")
 
-            if let relayNotice = store.attachmentRelayNotice {
-                Text(relayNotice)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            Button {
+                Task { await store.sendPrompt() }
+            } label: {
+                Image(systemName: "arrow.up")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(9)
+                    .background(Circle().fill(store.composer.canSend ? Color.accentColor : Color.secondary.opacity(0.4)))
             }
+            .disabled(!store.composer.canSend)
+            .accessibilityLabel("Send prompt")
         }
     }
 
-    @ViewBuilder private var composerActionButtons: some View {
-        Button("Send") {
-            Task { await store.sendPrompt() }
+    private func attachmentIcon(_ kind: DerbyAttachmentSourceKind) -> String {
+        switch kind {
+        case .photo: return "photo"
+        case .document: return "doc"
+        case .scanner: return "doc.text.viewfinder"
+        case .camera: return "camera"
         }
-        .buttonStyle(.borderedProminent)
-        .disabled(!store.composer.canSend)
-        .accessibilityLabel("Send prompt")
-
-        Button("Cancel Job") {
-            Task { await store.cancelActiveJob() }
-        }
-        .buttonStyle(.bordered)
-        .disabled(!store.composer.canCancelActiveJob)
-        .accessibilityLabel("Cancel active job")
-
-        Button("Retry") {
-            Task { await store.retryLatestJob() }
-        }
-        .buttonStyle(.bordered)
-        .disabled(!store.composer.canRetryLatestJob)
-        .accessibilityLabel("Retry latest job")
     }
-
-    @State private var settingsExpanded = false
 
     private var selectorSection: some View {
-        DisclosureGroup("Settings", isExpanded: $settingsExpanded) {
-            VStack(alignment: .leading, spacing: 12) {
-                Picker("Preset", selection: Binding(get: { store.composer.selectedPresetID }, set: { store.updatePreset($0) })) {
-                    ForEach(store.composer.presetOptions) { option in
-                        Text(option.title).tag(option.id)
-                            .disabled(option.disabledReason != nil)
-                    }
+        VStack(alignment: .leading, spacing: 12) {
+            Picker("Preset", selection: Binding(get: { store.composer.selectedPresetID }, set: { store.updatePreset($0) })) {
+                ForEach(store.composer.presetOptions) { option in
+                    Text(option.title).tag(option.id)
+                        .disabled(option.disabledReason != nil)
                 }
-                .pickerStyle(.menu)
-                .accessibilityLabel("Preset; changes to a locked conversation require a fork")
-
-                Picker("Backend", selection: Binding(get: { store.composer.selectedBackendID }, set: { store.updateBackend($0) })) {
-                    ForEach(store.composer.backendOptions) { option in
-                        Text(option.title).tag(option.id)
-                            .disabled(option.disabledReason != nil)
-                    }
-                }
-                .pickerStyle(.menu)
-                .accessibilityLabel("Backend; changes to a locked conversation require a fork")
-
-                if !store.composer.profileOptions.isEmpty {
-                    Picker("Profile", selection: Binding(get: { store.composer.selectedProfileID ?? "" }, set: { store.updateProfile($0.isEmpty ? nil : $0) })) {
-                        Text("None").tag("")
-                        ForEach(store.composer.profileOptions) { option in
-                            Text(option.title).tag(option.id)
-                            .disabled(option.disabledReason != nil)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .accessibilityLabel("Agent profile; changes to a locked conversation require a fork")
-                }
-
-                if !store.composer.modelOptions.isEmpty {
-                    Picker("Model", selection: Binding(get: { store.composer.selectedModelID ?? "" }, set: { store.updateModel($0.isEmpty ? nil : $0) })) {
-                        Text("Default").tag("")
-                        ForEach(store.composer.modelOptions) { option in
-                            Text(option.title).tag(option.id)
-                            .disabled(option.disabledReason != nil)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .accessibilityLabel("Model")
-                }
-
-                if !store.composer.reasoningOptions.isEmpty {
-                    Picker("Reasoning", selection: Binding(get: { store.composer.selectedReasoningLevel ?? "" }, set: { store.updateReasoning($0.isEmpty ? nil : $0) })) {
-                        Text("Default").tag("")
-                        ForEach(store.composer.reasoningOptions) { option in
-                            Text(option.title).tag(option.id)
-                            .disabled(option.disabledReason != nil)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .accessibilityLabel("Reasoning level")
-                }
-
-                TextField("Project ID", text: Binding(get: { store.composer.projectID }, set: { store.updateProjectID($0) }))
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityLabel("Project ID; changes to a locked conversation require a fork")
             }
+            .accessibilityLabel("Preset; changes to a locked conversation require a fork")
+
+            Picker("Backend", selection: Binding(get: { store.composer.selectedBackendID }, set: { store.updateBackend($0) })) {
+                ForEach(store.composer.backendOptions) { option in
+                    Text(option.title).tag(option.id)
+                        .disabled(option.disabledReason != nil)
+                }
+            }
+            .accessibilityLabel("Backend; changes to a locked conversation require a fork")
+
+            if !store.composer.profileOptions.isEmpty {
+                Picker("Profile", selection: Binding(get: { store.composer.selectedProfileID ?? "" }, set: { store.updateProfile($0.isEmpty ? nil : $0) })) {
+                    Text("None").tag("")
+                    ForEach(store.composer.profileOptions) { option in
+                        Text(option.title).tag(option.id)
+                        .disabled(option.disabledReason != nil)
+                    }
+                }
+                .accessibilityLabel("Agent profile; changes to a locked conversation require a fork")
+            }
+
+            if !store.composer.modelOptions.isEmpty {
+                Picker("Model", selection: Binding(get: { store.composer.selectedModelID ?? "" }, set: { store.updateModel($0.isEmpty ? nil : $0) })) {
+                    Text("Default").tag("")
+                    ForEach(store.composer.modelOptions) { option in
+                        Text(option.title).tag(option.id)
+                        .disabled(option.disabledReason != nil)
+                    }
+                }
+                .accessibilityLabel("Model")
+            }
+
+            if !store.composer.reasoningOptions.isEmpty {
+                Picker("Reasoning", selection: Binding(get: { store.composer.selectedReasoningLevel ?? "" }, set: { store.updateReasoning($0.isEmpty ? nil : $0) })) {
+                    Text("Default").tag("")
+                    ForEach(store.composer.reasoningOptions) { option in
+                        Text(option.title).tag(option.id)
+                        .disabled(option.disabledReason != nil)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityLabel("Reasoning level")
+            }
+
+            TextField("Project ID", text: Binding(get: { store.composer.projectID }, set: { store.updateProjectID($0) }))
+                .accessibilityLabel("Project ID; changes to a locked conversation require a fork")
         }
     }
 
@@ -553,43 +669,6 @@ struct ContentView: View {
         return destination
     }
 
-    private func attachmentStateLabel(_ state: DerbyAttachmentTransferState) -> String {
-        switch state {
-        case .staged:
-            return "staged"
-        case .reserving:
-            return "reserving"
-        case .reserved:
-            return "reserved"
-        case .uploading:
-            return "uploading"
-        case .retry_waiting:
-            return "waiting to retry"
-        case .claimable:
-            return "claimable"
-        case .expired:
-            return "expired"
-        case .failed:
-            return "failure"
-        case .capability_unavailable:
-            return "capability unavailable"
-        case .submitted:
-            return "submitted"
-        }
-    }
-
-    private func attachmentKindLabel(_ kind: DerbyAttachmentSourceKind) -> String {
-        switch kind {
-        case .document:
-            return "document"
-        case .photo:
-            return "photo"
-        case .camera:
-            return "camera"
-        case .scanner:
-            return "scanner"
-        }
-    }
 }
 
 private enum AttachmentPreparationKind {
@@ -617,17 +696,10 @@ private struct TranscriptRow: View {
     let loadMedia: (String) async -> URL?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(roleTitle)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text(item.createdAt)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            if let reasoning = item.reasoningSummary, !reasoning.isEmpty {
+        HStack(alignment: .bottom, spacing: 0) {
+            if item.role == .user { Spacer(minLength: 56) }
+            VStack(alignment: .leading, spacing: 8) {
+                if let reasoning = item.reasoningSummary, !reasoning.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Button(item.reasoningExpanded ? "Hide reasoning summary" : "Show reasoning summary") {
                         toggleReasoning()
@@ -685,12 +757,24 @@ private struct TranscriptRow: View {
                     .font(.footnote)
                     .foregroundStyle(.orange)
             }
+            Text(shortTime(item.createdAt))
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
         }
-        .padding()
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 18).fill(backgroundColor))
+        .padding(.horizontal, 13)
+        .padding(.vertical, 9)
+        .background(RoundedRectangle(cornerRadius: 18).fill(bubbleColor), alignment: item.role == .user ? .bottomTrailing : .bottomLeading)
+        .frame(maxWidth: .infinity, alignment: item.role == .user ? .trailing : .leading)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(roleTitle). \(accessibilitySummary)")
+        }
+    }
+
+    private func shortTime(_ value: String) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        guard let date = formatter.date(from: value) else { return value }
+        return DateFormatter.localizedString(from: date, dateStyle: .none, timeStyle: .short)
     }
 
     private var accessibilitySummary: String {
@@ -730,11 +814,11 @@ private struct TranscriptRow: View {
         }
     }
 
-    private var backgroundColor: Color {
+    private var bubbleColor: Color {
         switch item.role {
-        case .user: return .accentColor.opacity(0.12)
-        case .assistant: return .secondary.opacity(0.10)
-        case .status: return .orange.opacity(0.10)
+        case .user: return Color.accentColor.opacity(0.16)
+        case .assistant: return Color(.secondarySystemBackground)
+        case .status: return Color.orange.opacity(0.10)
         }
     }
 }

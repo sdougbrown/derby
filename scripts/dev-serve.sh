@@ -17,8 +17,13 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 DEV_ROOT="${DERBY_DEV_ROOT:-/tmp/derby-dev}"
 if [[ "${1:-}" == "--fresh" ]]; then
+  # Keep the persisted owner token so the app's enrollment survives a reseed.
+  mkdir -p /tmp/derby-dev-token-keep && rm -f /tmp/derby-dev-token-keep/owner-token
+  [[ -f "$DEV_ROOT/owner-token" ]] && cp "$DEV_ROOT/owner-token" /tmp/derby-dev-token-keep/
   rm -rf "$DEV_ROOT"
-  echo "==> wiped $DEV_ROOT"
+  mkdir -p "$DEV_ROOT"
+  [[ -f /tmp/derby-dev-token-keep/owner-token ]] && cp /tmp/derby-dev-token-keep/owner-token "$DEV_ROOT/" && rm -rf /tmp/derby-dev-token-keep
+  echo "==> wiped $DEV_ROOT (owner token preserved)"
 fi
 mkdir -p "$DEV_ROOT"
 
