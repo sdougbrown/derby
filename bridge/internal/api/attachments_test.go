@@ -270,3 +270,33 @@ func assertUploadState(t *testing.T, service *CatalogService, uploadID string, w
 	}
 	t.Fatal("upload not found")
 }
+
+func TestDirectBackendAcceptsAttachmentsWithoutRelay(t *testing.T) {
+	t.Parallel()
+
+	server, service := newRuntimeCatalogServer(t, seedCatalogState(t, seedOptions{}), derbyruntime.NewFakeRuntime(), 1)
+	conversationResponse := authedJSONRequest(t, server, http.MethodPost, "/api/v1/conversations", map[string]any{
+		"selection": map[string]any{"preset_id": "preset_20260712aa01c004"},
+	}, map[string]string{"Idempotency-Key": "key-direct-attach-conversation"})
+	if conversationResponse.Code != http.StatusCreated {
+		t.Fatalf("create conversation status=%d body=%s", conversationResponse.Code, conversationResponse.Body.String())
+	}
+	var conversationEnvelope struct {
+		Data struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	decodeJSONResponse(t, conversationResponse, &conversationEnvelope)
+	png := append([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}, []byte("pixels")...)
+	uploadID := reserveUploadForTest(t, server, service, "shot.png", "image/png", int64(len(png)), "key-direct-attach-upload")
+	if response := putUploadContentForTest(t, server, uploadID, png); response.Code != http.StatusCreated {
+		t.Fatalf("PUT status=%d body=%s", response.Code, response.Body.String())
+	}
+	jobResponse := authedJSONRequest(t, server, http.MethodPost, "/api/v1/conversations/"+conversationEnvelope.Data.ID+"/jobs", map[string]any{
+		"prompt":      "what is this",
+		"attachments": []string{uploadID},
+	}, map[string]string{"Idempotency-Key": "key-direct-attach-job"})
+	if jobResponse.Code != http.StatusAccepted {
+		t.Fatalf("create job status=%d body=%s", jobResponse.Code, jobResponse.Body.String())
+	}
+}

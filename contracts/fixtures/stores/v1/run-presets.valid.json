@@ -45,6 +45,20 @@
       "permission_mode": "approval_required",
       "project_required": true,
       "fallback_policy": "forbidden"
+    },
+    {
+      "preset_id": "preset_20260712aa01c004",
+      "name": "Direct Chat",
+      "config_revision": 7,
+      "workflow_kind": "chat",
+      "backend_kind": "direct",
+      "agent_profile": null,
+      "model": "runtime-default",
+      "reasoning_level": null,
+      "timeout_seconds": 1800,
+      "permission_mode": "read_only",
+      "project_required": false,
+      "fallback_policy": "forbidden"
     }
   ]
 }

@@ -893,7 +893,7 @@ func (s *CatalogService) handleCreateConversationJob(w http.ResponseWriter, r *h
 		WriteError(w, r, &APIError{Status: http.StatusUnprocessableEntity, Code: "incompatible_selection", Message: "selected backend does not support attachments"})
 		return
 	}
-	if len(req.Attachments) > 0 && s.supervisor != nil {
+	if len(req.Attachments) > 0 && s.supervisor != nil && backend.BackendKind != runconfig.BackendDirect {
 		WriteError(w, r, &APIError{Status: http.StatusUnprocessableEntity, Code: "capability_unavailable", Message: "runtime attachment relay is not enabled"})
 		return
 	}
@@ -1252,7 +1252,7 @@ func (s *CatalogService) handleRetryJob(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	promptSource := jobPrompt(snapshot.Messages.Messages, sourceJob.JobID)
-	if len(promptSource.Attachments) > 0 && s.supervisor != nil {
+	if len(promptSource.Attachments) > 0 && s.supervisor != nil && sourceJob.ResolvedRunConfig.BackendKind != runconfig.BackendDirect {
 		WriteError(w, r, &APIError{Status: http.StatusUnprocessableEntity, Code: "capability_unavailable", Message: "runtime attachment relay is not enabled"})
 		return
 	}
