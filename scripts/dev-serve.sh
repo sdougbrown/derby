@@ -115,9 +115,17 @@ for path in ("version.json", "backends.json", "run-presets.json"):
 PY
 fi
 
+TOKEN_FILE="$DEV_ROOT/owner-token"
 TOKEN="${DERBY_OWNER_TOKEN:-}"
 if [[ -z "$TOKEN" ]]; then
-  TOKEN="$(openssl rand 32 | base64 | tr '+/' '-_' | tr -d '=\n')"
+  # A stable token across restarts keeps the app's enrollment valid; a fresh
+  # random token on every run would invalidate the keychain entry each time.
+  if [[ -s "$TOKEN_FILE" ]]; then
+    TOKEN="$(cat "$TOKEN_FILE")"
+  else
+    TOKEN="$(openssl rand 32 | base64 | tr '+/' '-_' | tr -d '="\n')"
+    umask 077; printf '%s\n' "$TOKEN" > "$TOKEN_FILE"; umask 022
+  fi
 fi
 
 if ! command -v avenor >/dev/null 2>&1 && [[ -z "${DERBY_AVENOR_BINARY:-}" ]]; then
