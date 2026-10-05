@@ -1605,6 +1605,25 @@ public final class DerbyTokenEnrollment {
         let healthClient = try DerbyAPIClient(endpoint: endpoint, tokenStore: store, session: session)
         _ = try await healthClient.health()
         try store.write(token)
+        do {
+            // The unauthenticated health check cannot detect a rejected token;
+            // make one authenticated call so enrollment fails here instead of
+            // stranding the app with an invalid keychain entry.
+            _ = try await healthClient.listConversations(pageSize: 1)
+        } catch let error as DerbyTransportError {
+            if isUnauthenticated(error) {
+                try? store.delete()
+            }
+            throw error
+        }
+    }
+
+    private func isUnauthenticated(_ error: DerbyTransportError) -> Bool {
+        switch error {
+        case .unauthenticated: return true
+        case .api(_, let code, _, _) where code == .unauthenticated: return true
+        default: return false
+        }
     }
 
     public func remove() throws {

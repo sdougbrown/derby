@@ -88,6 +88,29 @@ final class DerbySession: ObservableObject {
         needsEnrollment = ((try? tokenStore.read()) ?? nil) == nil
     }
 
+    // A present-but-rejected token (bridge token rotated, stale dev server)
+    // fails every authenticated call while the keychain still holds a value,
+    // so the banner would never appear. Probe once per foreground; a 401
+    // flips the state back to needs-enrollment and offers the fix.
+    func probeConnection() async {
+        refreshEnrollmentState()
+        guard !needsEnrollment, !endpointText.isEmpty,
+              let url = URL(string: endpointText),
+              let endpoint = try? DerbyEndpoint(url: url, allowingFixtureLoopback: true) else { return }
+        do {
+            let client = try DerbyAPIClient(endpoint: endpoint, tokenStore: tokenStore)
+            _ = try await client.listConversations(pageSize: 1)
+            needsEnrollment = false
+        } catch let error as DerbyTransportError {
+            switch error {
+            case .unauthenticated, .api(_, .unauthenticated, _, _):
+                needsEnrollment = true
+            default:
+                break
+            }
+        } catch {}
+    }
+
     func restore() {
         guard let url = URL(string: endpointText),
               let endpoint = try? DerbyEndpoint(url: url, allowingFixtureLoopback: true) else {
@@ -131,6 +154,7 @@ final class DerbySession: ObservableObject {
 @MainActor
 struct DerbyRootView: View {
     @StateObject private var session = DerbySession()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Group {
@@ -148,6 +172,12 @@ struct DerbyRootView: View {
                     }
             } else {
                 DerbyEnrollmentView(session: session)
+            }
+        }
+        .task { await session.probeConnection() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                Task { await session.probeConnection() }
             }
         }
     }

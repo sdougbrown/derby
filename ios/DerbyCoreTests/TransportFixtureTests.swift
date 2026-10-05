@@ -462,8 +462,15 @@ final class TransportFixtureTests: XCTestCase {
         let sawAuth = LockedValue(false)
 
         server.setHandler { request in
-            XCTAssertEqual(request.path, "/health")
-            sawAuth.update { $0 = request.header("authorization") != nil }
+            if request.path == "/health" {
+                sawAuth.update { $0 = request.header("authorization") != nil }
+                return try! self.makeResponse("api/valid/health.json")
+            }
+            if request.path.hasPrefix("/api/v1/conversations") {
+                XCTAssertTrue(request.header("authorization") != nil)
+                return try! self.makeResponse("api/valid/pagination-conversations.json")
+            }
+            XCTFail("unexpected request path \(request.path)")
             return try! self.makeResponse("api/valid/health.json")
         }
 
@@ -476,6 +483,32 @@ final class TransportFixtureTests: XCTestCase {
         try store.write(rotatedToken)
         XCTAssertEqual(try store.read(), rotatedToken)
         XCTAssertFalse(sawAuth.read())
+    }
+
+    func testEnrollmentRejectsRejectedTokenAndClearsKeychain() async throws {
+        let service = "com.sdougbrown.derby.transport.test.\(UUID().uuidString)"
+        let store = KeychainDerbyTokenStore(service: service, account: "owner")
+        defer { try? store.delete() }
+
+        server.setHandler { request in
+            if request.path == "/health" {
+                return try! self.makeResponse("api/valid/health.json")
+            }
+            return self.makeErrorResponse(code: "unauthenticated", requestID: "req_unauth_test0001")
+        }
+
+        let enrollment = DerbyTokenEnrollment(store: store)
+        let endpoint = try self.endpoint()
+        do {
+            try await enrollment.enroll(endpoint: endpoint, token: endpointToken, session: .shared)
+            XCTFail("expected rejected token")
+        } catch let error as DerbyTransportError {
+            guard case .unauthenticated = error else {
+                XCTFail("unexpected error \(error)")
+                return
+            }
+        }
+        XCTAssertNil(try store.read())
     }
 
     func testLoopbackExceptionProducesNetworkError() async throws {
