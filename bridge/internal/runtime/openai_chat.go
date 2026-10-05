@@ -31,8 +31,21 @@ type openAIChatRequest struct {
 }
 
 type openAIChatMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role    string          `json:"role"`
+	Content json.RawMessage `json:"content"`
+}
+
+func openAIChatContent(prompt string, images []string) (json.RawMessage, error) {
+	if len(images) == 0 {
+		encoded, err := json.Marshal(prompt)
+		return encoded, err
+	}
+	parts := make([]map[string]any, 0, len(images)+1)
+	for _, image := range images {
+		parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]string{"url": image}})
+	}
+	parts = append(parts, map[string]any{"type": "text", "text": prompt})
+	return json.Marshal(parts)
 }
 
 type openAIChatResponse struct {
@@ -55,7 +68,11 @@ func (c *OpenAIChatClient) Complete(ctx context.Context, request DirectChatReque
 		model = c.DefaultModel
 	}
 	endpoint := strings.TrimSuffix(c.BaseURL, "/") + "/chat/completions"
-	body, err := json.Marshal(openAIChatRequest{Model: model, Messages: []openAIChatMessage{{Role: "user", Content: request.Prompt}}})
+	content, err := openAIChatContent(request.Prompt, request.Images)
+	if err != nil {
+		return "", fmt.Errorf("encode direct chat content: %w", err)
+	}
+	body, err := json.Marshal(openAIChatRequest{Model: model, Messages: []openAIChatMessage{{Role: "user", Content: content}}})
 	if err != nil {
 		return "", fmt.Errorf("encode direct chat request: %w", err)
 	}

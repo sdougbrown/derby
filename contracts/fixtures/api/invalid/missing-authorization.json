@@ -23,7 +23,7 @@
             "attachments": true,
             "checked_at": "2026-07-12T18:30:55Z",
             "permission_relay": false,
-            "revision": 13,
+            "revision": 14,
             "safe_in_session_model_switch": false,
             "safe_in_session_reasoning_switch": false,
             "session_resume": true,

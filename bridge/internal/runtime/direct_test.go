@@ -3,6 +3,8 @@ package runtime
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +19,16 @@ type fakeChatClient struct {
 	text    string
 	err     error
 	block   chan struct{}
+}
+
+func (c *fakeChatClient) images() [][]string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([][]string, 0, len(c.request))
+	for _, request := range c.request {
+		out = append(out, request.Images)
+	}
+	return out
 }
 
 func (c *fakeChatClient) Complete(ctx context.Context, request DirectChatRequest) (string, error) {
@@ -104,12 +116,38 @@ func TestDirectValidateConfigAcceptsChatAndExploreAndRejectsUnsupportedOptions(t
 	}
 }
 
-func TestDirectLaunchRefusesAttachmentsAndResume(t *testing.T) {
-	backend := NewDirectRuntime(&fakeChatClient{})
+func TestDirectLaunchInlinesImageAttachments(t *testing.T) {
+	client := &fakeChatClient{text: "seen it"}
+	backend := NewDirectRuntime(client)
+	png := filepath.Join(t.TempDir(), "shot.png")
+	if err := os.WriteFile(png, append([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}, []byte("pixels")...), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	request := directLaunchRequest("job_20260712aa01bb01")
-	request.AttachmentPaths = []string{"/tmp/attachment.txt"}
+	request.AttachmentPaths = []string{png}
+	run, err := backend.Launch(context.Background(), request, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := run.Wait(context.Background()); result.Reason != FinishEndTurn {
+		t.Fatalf("result=%+v", result)
+	}
+	images := client.images()
+	if len(images) != 1 || len(images[0]) != 1 || !strings.HasPrefix(images[0][0], "data:image/png;base64,") {
+		t.Fatalf("images=%v", images)
+	}
+}
+
+func TestDirectLaunchRefusesNonImageAttachmentsAndResume(t *testing.T) {
+	backend := NewDirectRuntime(&fakeChatClient{})
+	text := filepath.Join(t.TempDir(), "notes.txt")
+	if err := os.WriteFile(text, []byte("not an image"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	request := directLaunchRequest("job_20260712aa01bb01")
+	request.AttachmentPaths = []string{text}
 	if _, err := backend.Launch(context.Background(), request, nil); err == nil {
-		t.Fatal("expected attachments refusal")
+		t.Fatal("expected non-image attachment refusal")
 	}
 	resume := directLaunchRequest("job_20260712aa01bb02")
 	resume.ResumeSessionID = "ses_1"

@@ -3,8 +3,12 @@ package runtime
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -22,6 +26,9 @@ type ChatClient interface {
 type DirectChatRequest struct {
 	Model  string
 	Prompt string
+	// Images are data URLs inlined at the bridge-provider boundary; the
+	// frozen wire contract still carries staged attachment references only.
+	Images []string
 }
 
 // directEventBuffer holds the maximum number of events one bounded answer can
@@ -71,8 +78,9 @@ func (d *DirectRuntime) Launch(ctx context.Context, request LaunchRequest, persi
 	if err := request.Validate(); err != nil {
 		return nil, err
 	}
-	if len(request.AttachmentPaths) > 0 {
-		return nil, LaunchError{Code: LaunchCodeBackendUnavailable, Message: "direct backend does not support attachments"}
+	images, err := directAttachmentImages(request.AttachmentPaths)
+	if err != nil {
+		return nil, LaunchError{Code: LaunchCodeBackendUnavailable, Message: err.Error(), Err: err}
 	}
 	if request.ResumeSessionID != "" {
 		return nil, LaunchError{Code: LaunchCodeBackendUnavailable, Message: "direct backend does not support session resume"}
@@ -83,7 +91,7 @@ func (d *DirectRuntime) Launch(ctx context.Context, request LaunchRequest, persi
 		return nil, LaunchError{Code: LaunchCodeOwnershipConflict, Message: "job already launched"}
 	}
 	runCtx, cancel := context.WithCancel(context.Background())
-	run := &directRun{request: request, events: make(chan Event, directEventBuffer), done: make(chan struct{}), cancel: cancel, owner: d}
+	run := &directRun{request: request, images: images, events: make(chan Event, directEventBuffer), done: make(chan struct{}), cancel: cancel, owner: d}
 	d.runs[request.JobID] = run
 	d.mu.Unlock()
 	go run.serve(runCtx, d.client)
@@ -121,6 +129,7 @@ func (d *DirectRuntime) remove(jobID string) {
 
 type directRun struct {
 	request LaunchRequest
+	images  []string
 	owner   *DirectRuntime
 	events  chan Event
 	done    chan struct{}
@@ -175,7 +184,7 @@ func (r *directRun) serve(ctx context.Context, client ChatClient) {
 	if r.request.ResolvedConfig.Model != nil && *r.request.ResolvedConfig.Model != "" {
 		model = *r.request.ResolvedConfig.Model
 	}
-	text, err := client.Complete(ctx, DirectChatRequest{Model: model, Prompt: r.request.Prompt})
+	text, err := client.Complete(ctx, DirectChatRequest{Model: model, Prompt: r.request.Prompt, Images: r.images})
 	if ctx.Err() != nil {
 		r.finish(Result{Reason: FinishCancelled, StopReason: "cancelled", Err: ctx.Err()})
 		return
@@ -202,6 +211,43 @@ func (r *directRun) emit(event Event) bool {
 		// error. Drop the remainder and fail the turn.
 		r.finish(Result{Reason: FinishFailed, FailureCode: "event_overflow", Err: errDirectEventOverflow})
 		return false
+	}
+}
+
+// directAttachmentImages reads staged attachment files and encodes supported
+// image types as data URLs for the model call. Non-image attachments are a
+// hard error rather than a silent drop.
+func directAttachmentImages(paths []string) ([]string, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	images := make([]string, 0, len(paths))
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("read attachment %s: %w", filepath.Base(path), err)
+		}
+		mimeType := sniffImageMIME(data)
+		if mimeType == "" {
+			return nil, fmt.Errorf("attachment %s is not a supported image type", filepath.Base(path))
+		}
+		images = append(images, fmt.Sprintf("data:%s;base64,%s", mimeType, base64.StdEncoding.EncodeToString(data)))
+	}
+	return images, nil
+}
+
+func sniffImageMIME(data []byte) string {
+	switch {
+	case len(data) >= 3 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF:
+		return "image/jpeg"
+	case len(data) >= 8 && string(data[:8]) == "\x89PNG\r\n\x1a\n":
+		return "image/png"
+	case len(data) >= 6 && (string(data[:6]) == "GIF87a" || string(data[:6]) == "GIF89a"):
+		return "image/gif"
+	case len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP":
+		return "image/webp"
+	default:
+		return ""
 	}
 }
 

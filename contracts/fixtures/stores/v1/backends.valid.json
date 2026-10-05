@@ -3,7 +3,7 @@
   "deployment_id": "dep_20260712aa01bbcc",
   "activation_epoch": 7,
   "updated_at": "2026-07-12T22:01:00Z",
-  "capability_revision": 13,
+  "capability_revision": 14,
   "backends": [
     {
       "backend_kind": "pi",
@@ -86,7 +86,7 @@
       "checked_at": "2026-07-12T22:00:44Z",
       "capabilities": {
         "session_resume": false,
-        "attachments": false,
+        "attachments": true,
         "supports_agent_profiles": false,
         "safe_in_session_model_switch": false,
         "safe_in_session_reasoning_switch": false,

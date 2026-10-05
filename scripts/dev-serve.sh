@@ -43,7 +43,7 @@ header = {"deployment_id": dep, "activation_epoch": 1, "updated_at": now}
 def capabilities(model_choices):
     return {
         "session_resume": False,
-        "attachments": False,
+        "attachments": True,
         "supports_agent_profiles": False,
         "safe_in_session_model_switch": False,
         "safe_in_session_reasoning_switch": False,

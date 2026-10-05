@@ -24,7 +24,7 @@
         "project_id": null,
         "project_root_hash": null,
         "capability_snapshot": {
-          "revision": 13,
+          "revision": 14,
           "checked_at": "2026-07-12T22:00:40Z",
           "session_resume": true,
           "attachments": true,
@@ -61,7 +61,7 @@
         "project_id": "demo-app",
         "project_root_hash": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
         "capability_snapshot": {
-          "revision": 13,
+          "revision": 14,
           "checked_at": "2026-07-12T22:00:42Z",
           "session_resume": true,
           "attachments": true,

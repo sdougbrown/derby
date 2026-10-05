@@ -16,19 +16,12 @@ func TestOpenAIChatClientCompletesAndSendsAuthorization(t *testing.T) {
 			t.Errorf("path = %q", r.URL.Path)
 		}
 		auth = r.Header.Get("Authorization")
-		var body struct {
-			Model    string `json:"model"`
-			Messages []struct {
-				Role    string `json:"role"`
-				Content string `json:"content"`
-			} `json:"messages"`
-		}
-		_ = body
 		var payload openAIChatRequest
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 			t.Errorf("decode request: %v", err)
 		}
-		model, prompt = payload.Model, payload.Messages[0].Content
+		model = payload.Model
+		prompt = strings.Trim(string(payload.Messages[0].Content), `"`)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"hello answer"}}]}`))
 	}))
