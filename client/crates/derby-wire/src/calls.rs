@@ -76,6 +76,7 @@ methods! {
     "session/configure" => SessionConfigure(ConfigureResult),
     "session/create" => SessionCreate(SessionInfo),
     "session/detach" => SessionDetach(EmptyObject),
+    "session/event_attachments" => SessionEventAttachments(EventAttachmentsResult),
     "session/focus" => SessionFocus(FocusResult),
     "session/fork" => SessionFork(SessionInfo),
     "session/get" => SessionGet(GetResult),

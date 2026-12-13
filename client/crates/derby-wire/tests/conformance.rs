@@ -142,5 +142,5 @@ fn routes_recorded_replies_to_their_requests() {
         }
     }
     assert!(capture.is_empty(), "requests without replies: {capture:?}");
-    assert_eq!(paired, 330);
+    assert_eq!(paired, 332);
 }

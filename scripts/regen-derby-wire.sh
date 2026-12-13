@@ -77,6 +77,13 @@ def box_settle_detail(match):
 
 text = replace_one(text, r"^pub struct RunSettledEvent \{\n[^}]*^\}",
                    box_settle_detail, "RunSettledEvent struct")
+
+def box_recovery(match):
+    return replace_one(match[0], r"^    pub recovery: ::std::option::Option<AttachRecovery>,$",
+                       "    pub recovery: ::std::option::Option<Box<AttachRecovery>>,", "ErrorData recovery")
+
+text = replace_one(text, r"^pub struct ErrorData \{\n[^}]*^\}",
+                   box_recovery, "ErrorData struct")
 sys.stdout.write(text)
 PY
 hash="$(shasum -a 256 <"$schema")"

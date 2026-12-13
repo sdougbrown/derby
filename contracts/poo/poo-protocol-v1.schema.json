@@ -73,6 +73,34 @@
       ],
       "type": "object"
     },
+    "AttachRecovery": {
+      "additionalProperties": false,
+      "properties": {
+        "after_seq": {
+          "type": "integer"
+        },
+        "cause": {
+          "type": "string"
+        },
+        "history_before_seq": {
+          "type": "integer"
+        },
+        "opening": {
+          "type": "integer"
+        },
+        "retained_after_seq": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "after_seq",
+        "cause",
+        "history_before_seq",
+        "opening",
+        "retained_after_seq"
+      ],
+      "type": "object"
+    },
     "AttachResult": {
       "additionalProperties": false,
       "properties": {
@@ -694,6 +722,13 @@
         },
         "detail": {
           "type": "string"
+        },
+        "recovery": {
+          "$ref": "#/$defs/AttachRecovery",
+          "type": [
+            "object",
+            "null"
+          ]
         }
       },
       "required": [
@@ -785,6 +820,47 @@
           "$ref": "#/$defs/UsageEvent"
         }
       ]
+    },
+    "EventAttachmentsParams": {
+      "additionalProperties": false,
+      "properties": {
+        "input_id": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer"
+        },
+        "seq": {
+          "type": "integer"
+        },
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "input_id",
+        "seq",
+        "session_id"
+      ],
+      "type": "object"
+    },
+    "EventAttachmentsResult": {
+      "additionalProperties": false,
+      "properties": {
+        "attachments": {
+          "items": {
+            "$ref": "#/$defs/AttachmentMeta"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "next_offset": {
+          "type": "integer"
+        }
+      },
+      "type": "object"
     },
     "EventNotification": {
       "additionalProperties": false,
@@ -1385,6 +1461,9 @@
         "at": {
           "type": "string"
         },
+        "attachment_count": {
+          "type": "integer"
+        },
         "attachments": {
           "items": {
             "$ref": "#/$defs/AttachmentMeta"
@@ -1505,6 +1584,9 @@
       "properties": {
         "at": {
           "type": "string"
+        },
+        "attachment_count": {
+          "type": "integer"
         },
         "attachments": {
           "items": {
@@ -3721,6 +3803,27 @@
       ],
       "type": "object"
     },
+    "SessionEventAttachmentsRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "session/event_attachments"
+        },
+        "params": {
+          "$ref": "#/$defs/EventAttachmentsParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
     "SessionFocusRequest": {
       "additionalProperties": false,
       "properties": {
@@ -5367,6 +5470,14 @@
           "type": "object"
         }
       },
+      "session/event_attachments": {
+        "params": {
+          "$ref": "#/$defs/EventAttachmentsParams"
+        },
+        "result": {
+          "$ref": "#/$defs/EventAttachmentsResult"
+        }
+      },
       "session/focus": {
         "params": {
           "$ref": "#/$defs/FocusParams"
@@ -5565,6 +5676,9 @@
     },
     {
       "$ref": "#/$defs/SessionDetachRequest"
+    },
+    {
+      "$ref": "#/$defs/SessionEventAttachmentsRequest"
     },
     {
       "$ref": "#/$defs/SessionFocusRequest"

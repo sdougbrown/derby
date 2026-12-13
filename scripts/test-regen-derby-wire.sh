@@ -48,6 +48,9 @@ pub struct OtherSettledEvent {
 pub struct RunSettledEvent {
     pub detail: SettleDetail,
 }
+pub struct ErrorData {
+    pub recovery: ::std::option::Option<AttachRecovery>,
+}
 EOF
   "$tmp/scripts/regen-derby-wire.sh"
   if grep -n 'deny_unknown_fields' "$output"; then
@@ -60,6 +63,7 @@ EOF
   grep -A 2 -Fx 'pub enum LiveState {' "$output" | grep -Fx '    Summary(Box<LiveStateSummary>),'
   grep -A 1 -Fx 'pub struct OtherSettledEvent {' "$output" | grep -Fx '    pub detail: SettleDetail,'
   grep -A 1 -Fx 'pub struct RunSettledEvent {' "$output" | grep -Fx '    pub detail: Box<SettleDetail>,'
+  grep -A 1 -Fx 'pub struct ErrorData {' "$output" | grep -Fx '    pub recovery: ::std::option::Option<Box<AttachRecovery>>,'
 }
 
 rejects_missing_live_state_variant() {
