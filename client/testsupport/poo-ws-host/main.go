@@ -12,7 +12,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,8 +38,9 @@ type report struct {
 type control struct {
 	mu sync.Mutex
 	report
-	release chan struct{}
-	armed   bool
+	release    chan struct{}
+	heldSignal chan struct{}
+	armed      bool
 }
 
 func (c *control) serve(w http.ResponseWriter, r *http.Request) {
@@ -69,7 +69,7 @@ func (c *control) serve(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "gate occupied", 409)
 			return
 		}
-		c.release, c.armed = make(chan struct{}), true
+		c.release, c.heldSignal, c.armed = make(chan struct{}), make(chan struct{}), true
 	case "/release":
 		if !c.Held || c.release == nil {
 			http.Error(w, "not held", 409)
@@ -82,6 +82,22 @@ func (c *control) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (c *control) awaitHeld(ctx context.Context, w http.ResponseWriter, r *http.Request) {
+	c.mu.Lock()
+	held := c.heldSignal
+	c.mu.Unlock()
+	if held == nil {
+		http.Error(w, "gate not armed", http.StatusConflict)
+		return
+	}
+	select {
+	case <-held:
+		w.WriteHeader(http.StatusNoContent)
+	case <-ctx.Done():
+	case <-r.Context().Done():
+	}
 }
 
 type frames struct {
@@ -152,7 +168,7 @@ func (c *control) observe(id int, text []byte) {
 	}
 }
 
-func run(ctx context.Context, root, header, value, ready string) error {
+func run(ctx context.Context, root, header, value string) error {
 	c := &control{report: report{Alive: make(map[int]*websocket.Conn), Attaches: make(map[int][]int64), Prompts: make(map[int]int), Clients: make(map[int]json.RawMessage)}}
 	factory, closeModel, err := fixture(ctx, root, c)
 	if err != nil {
@@ -164,6 +180,7 @@ func run(ctx context.Context, root, header, value, ready string) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /status", c.serve)
 	mux.HandleFunc("POST /hold", c.serve)
+	mux.HandleFunc("GET /held", func(w http.ResponseWriter, r *http.Request) { c.awaitHeld(ctx, w, r) })
 	mux.HandleFunc("POST /release", c.serve)
 	mux.HandleFunc("POST /drop", c.serve)
 	mux.HandleFunc("GET /ws", func(w http.ResponseWriter, r *http.Request) {
@@ -198,10 +215,7 @@ func run(ctx context.Context, root, header, value, ready string) error {
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	stop := context.AfterFunc(ctx, func() { _ = srv.Close() })
 	defer stop()
-	if err := os.WriteFile(ready+".tmp", []byte(ln.Addr().String()), 0600); err != nil {
-		return err
-	}
-	if err := os.Rename(ready+".tmp", ready); err != nil {
+	if _, err := fmt.Println(ln.Addr().String()); err != nil {
 		return err
 	}
 	err = srv.Serve(ln)
@@ -213,18 +227,17 @@ func run(ctx context.Context, root, header, value, ready string) error {
 
 func main() {
 	root := flag.String("root", "", "disposable directory for the SQLite store and fixture")
-	ready := flag.String("ready", "", "write the loopback address to this file when ready")
 	require := flag.String("require-header", "", "require X-Test-Owner:<value> for upgrades")
 	lifetime := flag.Duration("lifetime", time.Minute, "maximum host lifetime")
 	flag.Parse()
 	header, value, ok := strings.Cut(*require, ":")
-	if *root == "" || *ready == "" || *lifetime <= 0 || (*require != "" && (!ok || !strings.EqualFold(header, "X-Test-Owner") || value == "")) {
+	if *root == "" || *lifetime <= 0 || (*require != "" && (!ok || !strings.EqualFold(header, "X-Test-Owner") || value == "")) {
 		flag.Usage()
 		os.Exit(2)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *lifetime)
 	defer cancel()
-	if err := run(ctx, filepath.Clean(*root), header, value, *ready); err != nil {
+	if err := run(ctx, *root, header, value); err != nil {
 		log.Fatal(fmt.Errorf("test host: %w", err))
 	}
 }

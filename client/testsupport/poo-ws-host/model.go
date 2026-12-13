@@ -50,6 +50,7 @@ func fixture(ctx context.Context, root string, c *control) (*server.Server, func
 		if c.armed {
 			c.Held, c.armed = true, false
 			release = c.release
+			close(c.heldSignal)
 		}
 		c.mu.Unlock()
 		if release != nil {

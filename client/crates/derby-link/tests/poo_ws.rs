@@ -7,16 +7,17 @@ use serde_json::{Value, json};
 use std::{
     cell::Cell,
     fs,
-    io::{self, Read, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     net::TcpStream,
     num::NonZeroUsize,
     path::Path,
-    process::{Child, Command, ExitStatus},
+    process::{Child, ChildStdout, Command, ExitStatus, Stdio},
+    sync::mpsc::{self, Receiver, SyncSender},
     thread,
     time::{Duration, Instant},
 };
 
-const LIMIT: Duration = Duration::from_secs(20);
+const BUDGET: Duration = Duration::from_secs(360);
 const CAPACITY: NonZeroUsize = NonZeroUsize::new(128).unwrap();
 
 struct Process(Child);
@@ -32,27 +33,76 @@ impl Drop for Process {
 
 impl Process {
     fn start(command: &mut Command) -> io::Result<Self> {
-        let child = command.spawn()?;
+        let child = command.stdout(Stdio::piped()).spawn()?;
         eprintln!("poo WS e2e started PID {}", child.id());
         Ok(Self(child))
     }
-}
 
-fn until<T>(limit: Duration, condition: &str, mut ready: impl FnMut() -> Option<T>) -> T {
-    let deadline = Instant::now() + limit;
-    loop {
-        if let Some(value) = ready() {
-            return value;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "deadline waiting for {condition}"
-        );
-        thread::sleep(Duration::from_millis(2));
+    fn output<T: Send + 'static>(
+        &mut self,
+        wait: &Wait,
+        condition: &str,
+        read: impl FnOnce(ChildStdout) -> io::Result<T> + Send + 'static,
+    ) -> T {
+        let stdout = self.0.stdout.take().unwrap();
+        let (send, result) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = send.send(read(stdout));
+        });
+        result
+            .recv_timeout(wait.remaining(condition))
+            .unwrap_or_else(|error| panic!("{condition}: {error}"))
+            .unwrap_or_else(|error| panic!("{condition}: {error}"))
     }
 }
 
-fn build_host(module: &Path, binary: &Path) -> Option<ExitStatus> {
+struct Wait {
+    end: Instant,
+    wake: Receiver<()>,
+}
+
+impl Wait {
+    fn remaining(&self, condition: &str) -> Duration {
+        let remaining = self.end.saturating_duration_since(Instant::now());
+        assert!(
+            !remaining.is_zero(),
+            "overall deadline waiting for {condition}"
+        );
+        remaining
+    }
+
+    fn until<T>(&self, condition: &str, mut ready: impl FnMut() -> Option<T>) -> T {
+        loop {
+            if let Some(value) = ready() {
+                return value;
+            }
+            self.wake
+                .recv_timeout(self.remaining(condition))
+                .unwrap_or_else(|error| panic!("waiting for {condition}: {error}"));
+        }
+    }
+}
+
+#[test]
+fn event_wait_consumes_signal_before_rechecking() {
+    let (signal, wake) = mpsc::sync_channel(1);
+    let wait = Wait {
+        end: Instant::now() + Duration::from_secs(5),
+        wake,
+    };
+    let mut first = true;
+    wait.until("fixture readiness signal", || {
+        if std::mem::take(&mut first) {
+            signal.try_send(()).unwrap();
+            None
+        } else {
+            assert_eq!(wait.wake.try_recv(), Err(mpsc::TryRecvError::Empty));
+            Some(())
+        }
+    });
+}
+
+fn build_host(wait: &Wait, module: &Path, binary: &Path) -> Option<ExitStatus> {
     let mut go = match Process::start(
         Command::new("go")
             .current_dir(module)
@@ -70,22 +120,33 @@ fn build_host(module: &Path, binary: &Path) -> Option<ExitStatus> {
         }
         Err(e) => panic!("cannot start Go build: {e}"),
     };
-    Some(until(Duration::from_secs(300), "Go host build", || {
-        go.0.try_wait().unwrap()
-    }))
+    go.output(wait, "Go host build", |mut stdout| {
+        io::copy(&mut stdout, &mut io::sink())
+    });
+    Some(go.0.wait().unwrap())
 }
 
-fn control(addr: &str, method: &str, path: &str) -> Value {
-    let mut tcp = TcpStream::connect_timeout(&addr.parse().unwrap(), LIMIT).unwrap();
-    tcp.set_read_timeout(Some(LIMIT)).unwrap();
-    tcp.set_write_timeout(Some(LIMIT)).unwrap();
+fn control(wait: &Wait, addr: &str, method: &str, path: &str) -> Value {
+    let mut tcp = TcpStream::connect_timeout(&addr.parse().unwrap(), wait.remaining(path)).unwrap();
+    tcp.set_write_timeout(Some(wait.remaining(path))).unwrap();
     write!(
         tcp,
         "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
     )
     .unwrap();
-    let mut response = String::new();
-    tcp.read_to_string(&mut response).unwrap();
+    let mut response = Vec::new();
+    loop {
+        tcp.set_read_timeout(Some(wait.remaining(path))).unwrap();
+        let mut chunk = [0; 2048];
+        let read = tcp
+            .read(&mut chunk)
+            .unwrap_or_else(|error| panic!("{method} {path}: {error}"));
+        if read == 0 {
+            break;
+        }
+        response.extend_from_slice(&chunk[..read]);
+    }
+    let response = String::from_utf8(response).unwrap();
     let (head, body) = response.split_once("\r\n\r\n").unwrap();
     assert!(
         head.starts_with("HTTP/1.1 200 ") || head.starts_with("HTTP/1.1 204 "),
@@ -102,24 +163,28 @@ fn client<'a>(
     addr: &str,
     owner: Option<&str>,
     now: &'a Cell<Duration>,
+    waker: &SyncSender<()>,
 ) -> Driver<NativeLink, impl Fn() -> Duration + 'a, fn() -> u64> {
     let link = NativeLink::for_loopback_test(&format!("ws://{addr}/ws"), CAPACITY, owner).unwrap();
-    Driver::new(
+    let mut driver = Driver::new(
         link,
         Store::default(),
         Timing::default(),
         CAPACITY,
         || now.get(),
-        || u64::MAX,
-    )
+        (|| u64::MAX) as fn() -> u64,
+    );
+    driver.set_waker(waker.clone());
+    driver
 }
 
 fn call<C: Fn() -> Duration, R: FnMut() -> u64>(
+    wait: &Wait,
     driver: &mut Driver<NativeLink, C, R>,
     method: Method,
     params: Value,
 ) -> CallResult {
-    let Ticket { result, .. } = until(LIMIT, method.name(), || {
+    let Ticket { result, .. } = wait.until(method.name(), || {
         driver.pump();
         match driver.request(method, params.clone()) {
             Ok(ticket) => Some(ticket),
@@ -127,7 +192,7 @@ fn call<C: Fn() -> Duration, R: FnMut() -> u64>(
             Err(error) => panic!("{}: {error:?}; state={:?}", method.name(), driver.state()),
         }
     });
-    until(LIMIT, method.name(), || {
+    wait.until(method.name(), || {
         driver.pump();
         result.try_recv().ok()
     })
@@ -164,6 +229,11 @@ fn settled(store: &Store, session: &str, run: &str) -> Option<i64> {
 
 #[test]
 fn durable_run_replays_after_server_drop_and_owner_refusal_stops() {
+    let (signal, wake) = mpsc::sync_channel(1);
+    let wait = Wait {
+        end: Instant::now() + BUDGET,
+        wake,
+    };
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let scratch = workspace.join("../.cache");
     fs::create_dir_all(&scratch).unwrap();
@@ -176,11 +246,11 @@ fn durable_run_replays_after_server_drop_and_owner_refusal_stops() {
     } else {
         "poo-ws-host"
     });
-    let Some(status) = build_host(&workspace.join("testsupport/poo-ws-host"), &binary) else {
+    let Some(status) = build_host(&wait, &workspace.join("testsupport/poo-ws-host"), &binary)
+    else {
         return;
     };
     assert!(status.success(), "Go host build: {status}");
-    let ready = root.path().join("ready");
     let data = root.path().join("data");
     let mut host = Process::start(
         Command::new(binary)
@@ -188,31 +258,34 @@ fn durable_run_replays_after_server_drop_and_owner_refusal_stops() {
                 "--require-header",
                 "X-Test-Owner:fixture",
                 "--lifetime",
-                "3m",
+                "8m",
                 "--root",
             ])
             .arg(&data)
-            .arg("--ready")
-            .arg(&ready)
             .env("HOME", root.path())
             .env("XDG_CONFIG_HOME", root.path()),
     )
     .unwrap();
-    let addr = until(LIMIT, "host readiness", || {
-        assert!(
-            host.0.try_wait().unwrap().is_none(),
-            "Go host exited before ready"
-        );
-        fs::read_to_string(&ready).ok()
-    });
+    let addr = host
+        .output(&wait, "host readiness", |stdout| {
+            let mut address = String::new();
+            BufReader::new(stdout).read_line(&mut address)?;
+            address
+                .trim()
+                .parse::<std::net::SocketAddr>()
+                .map_err(io::Error::other)
+        })
+        .to_string();
+    let control = |method, path| control(&wait, &addr, method, path);
     let now = Cell::new(Duration::ZERO);
-    let mut main = client(&addr, Some("fixture"), &now);
-    until(LIMIT, "initialize", || {
+    let mut main = client(&addr, Some("fixture"), &now, &signal);
+    wait.until("initialize", || {
         main.pump();
         attached(main.state()).then_some(())
     });
     let orig = main.connection().unwrap();
     let CallResult::SessionCreate(info) = call(
+        &wait,
         &mut main,
         Method::SessionCreate,
         json!({"mode":"durable", "working_dir":data}),
@@ -223,13 +296,14 @@ fn durable_run_replays_after_server_drop_and_owner_refusal_stops() {
     assert!(data.join("sessions.db").is_file());
     let id = &info.session_id;
     let CallResult::RunPrompt(run) = call(
+        &wait,
         &mut main,
         Method::RunPrompt,
         json!({"session_id":id,"text":"permission turn"}),
     ) else {
         panic!("prompt result")
     };
-    let (ask, opaque) = until(LIMIT, "permission ask", || {
+    let (ask, opaque) = wait.until("permission ask", || {
         main.pump();
         main.store()
             .session(id)
@@ -243,7 +317,7 @@ fn durable_run_replays_after_server_drop_and_owner_refusal_stops() {
         opaque.is_string(),
         "expected opaque server request ID: {opaque}"
     );
-    until(LIMIT, "answer admission", || {
+    wait.until("answer admission", || {
         match main.dispatch(|store, connection| {
             (
                 (),
@@ -271,7 +345,7 @@ fn durable_run_replays_after_server_drop_and_owner_refusal_stops() {
             Err(error) => panic!("{error:?}"),
         }
     });
-    until(LIMIT, "permission turn settled", || {
+    wait.until("permission turn settled", || {
         main.pump();
         settled(main.store(), id, &run.run_id)
     });
@@ -279,15 +353,15 @@ fn durable_run_replays_after_server_drop_and_owner_refusal_stops() {
 
     // Independent witness stays attached; it supplies the authoritative event
     // range and proves the model turn settled before the original client dials.
-    let mut witness = client(&addr, Some("fixture"), &now);
-    until(LIMIT, "witness initialize", || {
+    let mut witness = client(&addr, Some("fixture"), &now, &signal);
+    wait.until("witness initialize", || {
         witness.pump();
         attached(witness.state()).then_some(())
     });
     witness
         .dispatch(|store, _| ((), vec![store.attach(id).unwrap()]))
         .unwrap();
-    until(LIMIT, "witness attach", || {
+    wait.until("witness attach", || {
         witness.pump();
         witness
             .store()
@@ -295,23 +369,18 @@ fn durable_run_replays_after_server_drop_and_owner_refusal_stops() {
             .is_some_and(|s| s.subscribed())
             .then_some(())
     });
-    control(&addr, "POST", "/hold");
+    control("POST", "/hold");
     let CallResult::RunPrompt(held) = call(
+        &wait,
         &mut main,
         Method::RunPrompt,
         json!({"session_id":id,"text":"hold this turn"}),
     ) else {
         panic!("held prompt result")
     };
-    until(LIMIT, "model request held", || {
-        main.pump();
-        control(&addr, "GET", "/status")["held"]
-            .as_bool()
-            .unwrap()
-            .then_some(())
-    });
-    control(&addr, "POST", "/drop?id=1");
-    let retry = until(LIMIT, "server-side loss", || {
+    control("GET", "/held");
+    control("POST", "/drop?id=1");
+    let retry = wait.until("server-side loss", || {
         main.pump();
         match main.state() {
             State::BackingOff { timer, .. } => Some(*timer),
@@ -322,12 +391,12 @@ fn durable_run_replays_after_server_drop_and_owner_refusal_stops() {
     let cursor = main.store().session(id).unwrap().seq();
     assert!(cursor > 0);
     assert!(!main.store().session(id).unwrap().subscribed());
-    control(&addr, "POST", "/release");
-    let last = until(LIMIT, "run settled while client was disconnected", || {
+    control("POST", "/release");
+    let last = wait.until("run settled while client was disconnected", || {
         witness.pump();
         settled(witness.store(), id, &held.run_id)
     });
-    assert_eq!(control(&addr, "GET", "/status")["accepted"], 2);
+    assert_eq!(control("GET", "/status")["accepted"], 2);
     now.set(retry.due);
     let mut wire_events = Vec::new();
     let mut observe = |connection, text: &str| {
@@ -337,13 +406,13 @@ fn durable_run_replays_after_server_drop_and_owner_refusal_stops() {
             wire_events.push(frame["params"]["seq"].as_i64().unwrap());
         }
     };
-    until(LIMIT, "reconnect and replay", || {
+    wait.until("reconnect and replay", || {
         main.pump_observed(&mut observe);
         (attached(main.state()) && main.store().session(id).unwrap().seq() >= last).then_some(())
     });
     // Read through a later reply on this socket to catch duplicate frames even
     // if they follow the attach reply and the reducer has already settled.
-    let barrier = until(LIMIT, "replay observation barrier admission", || {
+    let barrier = wait.until("replay observation barrier admission", || {
         main.pump_observed(&mut observe);
         match main.request(Method::SessionGet, json!({"session_id":id})) {
             Ok(ticket) => Some(ticket),
@@ -351,7 +420,7 @@ fn durable_run_replays_after_server_drop_and_owner_refusal_stops() {
             Err(error) => panic!("barrier: {error:?}"),
         }
     });
-    until(LIMIT, "replay observation barrier reply", || {
+    wait.until("replay observation barrier reply", || {
         main.pump_observed(&mut observe);
         barrier.result.try_recv().ok()
     })
@@ -383,8 +452,8 @@ fn durable_run_replays_after_server_drop_and_owner_refusal_stops() {
     assert!(!actual.is_empty());
     assert_eq!(settled(main.store(), id, &held.run_id), Some(last));
 
-    let mut refused = client(&addr, None, &now);
-    until(LIMIT, "terminal refused upgrade", || {
+    let mut refused = client(&addr, None, &now, &signal);
+    wait.until("terminal refused upgrade", || {
         refused.pump();
         matches!(
             refused.state(),
@@ -398,7 +467,7 @@ fn durable_run_replays_after_server_drop_and_owner_refusal_stops() {
         now.set(now.get() + Duration::from_secs(60));
         refused.pump();
     }
-    let stats = control(&addr, "GET", "/status");
+    let stats = control("GET", "/status");
     assert_eq!(stats["accepted"], 3);
     assert_eq!(stats["refused"], 1);
     assert_eq!(stats["attaches"]["3"], json!([cursor]));

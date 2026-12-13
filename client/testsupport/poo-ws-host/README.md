@@ -8,4 +8,4 @@ The Rust integration test builds the host with Go, starts it with a lifetime lim
 DERBY_REQUIRE_GO=1 cargo test --locked -p derby-link --test poo_ws -- --nocapture
 ```
 
-The host writes its chosen address to `--ready`. `--require-header X-Test-Owner:<value>` returns HTTP 403 on a missing or wrong value. The `/ws` route connects each WebSocket to `wire.Serve` on a shared hub. Use `POST /hold` to hold the next fake model request, `POST /release` to release it, and `POST /drop?id=N` to drop an upgrade by its one-based connection number. `GET /status` reports the gate, upgrade counts, observed attach cursors, and prompt counts.
+The host prints its chosen address to stdout once the listener is ready. `--require-header X-Test-Owner:<value>` returns HTTP 403 on a missing or wrong value. The `/ws` route connects each WebSocket to `wire.Serve` on a shared hub. Use `POST /hold` to hold the next fake model request, `GET /held` to wait for that request to reach the gate, `POST /release` to release it, and `POST /drop?id=N` to drop an upgrade by its one-based connection number. `GET /status` reports the gate, upgrade counts, observed attach cursors, and prompt counts.
