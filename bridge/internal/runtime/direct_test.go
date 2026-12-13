@@ -231,13 +231,17 @@ func TestDirectCancelCancelsInFlightModelCall(t *testing.T) {
 }
 
 func TestDirectLaunchIsIdempotentPerJob(t *testing.T) {
-	client := &fakeChatClient{text: "hi"}
+	// Hold the first run open: a run that has finished releases its job.
+	client := &fakeChatClient{text: "hi", block: make(chan struct{})}
 	backend := NewDirectRuntime(client)
 	request := directLaunchRequest("job_20260712aa01bb06")
-	if _, err := backend.Launch(context.Background(), request, nil); err != nil {
+	run, err := backend.Launch(context.Background(), request, nil)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := backend.Launch(context.Background(), request, nil); err == nil {
 		t.Fatal("expected duplicate launch refusal")
 	}
+	close(client.block)
+	run.Wait(context.Background())
 }

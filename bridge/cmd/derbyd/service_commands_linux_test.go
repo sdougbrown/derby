@@ -215,6 +215,9 @@ func TestUninstallManagedServiceAllowsAbsentSystemdUnit(t *testing.T) {
 	defer func() { resolveFixedServiceCommand = previous }()
 
 	runner := fakeRunner{run: func(path string, args []string) ([]byte, []byte, error) {
+		if path == loginctlPath {
+			return []byte("yes\n"), nil, nil
+		}
 		if len(args) >= 2 && args[1] == "show" {
 			return []byte("LoadState=not-found\nUnitFileState=not-found\n"), nil, nil
 		}
@@ -234,6 +237,9 @@ func TestUninstallManagedServiceFailsClosedOnSystemdErrors(t *testing.T) {
 	defer func() { resolveFixedServiceCommand = previous }()
 
 	runner := fakeRunner{run: func(path string, args []string) ([]byte, []byte, error) {
+		if path == loginctlPath {
+			return []byte("yes\n"), nil, nil
+		}
 		if len(args) >= 2 && args[1] == "show" {
 			return nil, []byte("boom"), errors.New("boom")
 		}

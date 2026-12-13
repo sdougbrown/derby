@@ -30,36 +30,37 @@ private actor Counter {
     func read() -> Int { value }
 }
 
+/// A latch: every waiter, before or after it opens, receives the same outcome.
+/// Transport handlers a store re-invokes (a stream reconnecting after its test
+/// ends) can wait on one gate more than once.
 private actor Gate<Value> {
-    private var continuation: CheckedContinuation<Value, Error>?
-    private var pending: Result<Value, Error>?
+    private var waiters: [CheckedContinuation<Value, Error>] = []
+    private var outcome: Result<Value, Error>?
 
     func wait() async throws -> Value {
-        if let pending {
-            self.pending = nil
-            return try pending.get()
+        if let outcome {
+            return try outcome.get()
         }
         return try await withCheckedThrowingContinuation { continuation in
-            precondition(self.continuation == nil)
-            self.continuation = continuation
+            waiters.append(continuation)
         }
     }
 
     func resume(_ value: Value) {
-        if let continuation {
-            continuation.resume(returning: value)
-            self.continuation = nil
-        } else {
-            pending = .success(value)
-        }
+        open(.success(value))
     }
 
     func fail(_ error: Error) {
-        if let continuation {
-            continuation.resume(throwing: error)
-            self.continuation = nil
-        } else {
-            pending = .failure(error)
+        open(.failure(error))
+    }
+
+    private func open(_ result: Result<Value, Error>) {
+        guard outcome == nil else { return }
+        outcome = result
+        let opened = waiters
+        waiters = []
+        for waiter in opened {
+            waiter.resume(with: result)
         }
     }
 }
