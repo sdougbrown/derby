@@ -1,6 +1,7 @@
 //! Sans-IO session projection. Feed frames in receive order, and register each
-//! request with the same connection's `PendingCalls` before writing it. On
-//! transport loss, retire that table and notify the store after draining input.
+//! request with the same connection's `PendingCalls` and `Store::sent` before
+//! writing it. Dispatch returned commands before delivering the next input.
+//! On transport loss, retire that table after draining input.
 
 mod live;
 mod transcript;
@@ -9,7 +10,7 @@ use derby_wire::{
     CallResult, Event, Incoming, Method, Notification, Reply, ReplyError, Request, RequestId,
     ServerRequest, poo,
 };
-use live::Pull;
+use live::Refresh;
 pub use live::{AvenorStatus, Live};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
@@ -47,12 +48,7 @@ pub enum Fault {
 enum Phase {
     #[default]
     Idle,
-    Attaching {
-        events: Vec<Event>,
-        after: Option<i64>,
-    },
     Restarting,
-    Loading(Vec<Event>),
     Subscribed,
     Closed,
     Recovering(Recovery),
@@ -74,8 +70,8 @@ enum Recovery {
 #[derive(Debug, Default)]
 pub struct Session {
     opening: Option<i64>,
-    // Local generation: the same wire opening can be detached and attached again.
-    attachment: u64,
+    // The reply that confirmed or retired the attachment on this connection.
+    confirmed_by: Option<RequestId>,
     seq: i64,
     phase: Phase,
     reconnect: bool,
@@ -114,15 +110,11 @@ impl Session {
         self.phase = phase;
         self.asks.clear();
         self.live.fresh = false;
-        self.live.pull = Pull::Idle;
+        self.live.refresh = Refresh::Ready;
     }
 
-    fn open(&mut self, opening: Option<i64>, boundary: Option<i64>, new: bool) -> Vec<Event> {
-        self.attachment += 1;
-        let replay = match std::mem::take(&mut self.phase) {
-            Phase::Attaching { events, .. } | Phase::Loading(events) => events,
-            _ => Vec::new(),
-        };
+    fn confirm(&mut self, call: RequestId, opening: Option<i64>, boundary: Option<i64>, new: bool) {
+        self.confirmed_by = Some(call);
         if new {
             self.seq = 0;
             self.asks.clear();
@@ -138,7 +130,6 @@ impl Session {
         self.opening = opening;
         self.reconnect = true;
         self.fault = None;
-        replay
     }
 
     fn attach(&mut self, id: &str, live: bool) -> Option<Command> {
@@ -147,12 +138,7 @@ impl Session {
             self.fault = Some(Fault::ResumeUnsupported);
             return None;
         }
-        self.attachment += 1;
         let after = self.opening.filter(|_| !closed).map(|_| self.seq);
-        self.phase = Phase::Attaching {
-            events: Vec::new(),
-            after,
-        };
         Some(request(
             Method::SessionAttach,
             poo::AttachParams {
@@ -162,8 +148,8 @@ impl Session {
         ))
     }
 
-    fn close(&mut self) {
-        self.attachment += 1;
+    fn close(&mut self, call: RequestId) {
+        self.confirmed_by = Some(call);
         self.retire(Phase::Closed);
         self.reconnect = false;
         self.pages = None;
@@ -181,8 +167,7 @@ impl Session {
         ))
     }
 
-    fn pull(&mut self, id: &str) -> Command {
-        self.live.pull = Pull::InFlight;
+    fn pull(&self, id: &str) -> Command {
         request(
             Method::SessionLiveState,
             poo::LiveStateParams {
@@ -201,13 +186,9 @@ impl Session {
     fn recover(&mut self, id: &str, cause: Recovery) -> Commands {
         // An existing pull can still be in flight when a subscribed stream gaps.
         // Preserve its slot until its reply; recovery issues its own after history.
-        let in_flight = self.live.pull == Pull::InFlight;
         self.retire(Phase::Recovering(cause));
         if matches!(cause, Recovery::ReplayGap) {
             self.fault = Some(Fault::ReplayGap);
-        }
-        if in_flight {
-            self.live.pull = Pull::Draining;
         }
         self.pages = Some(Pages::default());
         self.history(id).into_iter().collect()
@@ -254,21 +235,95 @@ pub struct Store {
     generation: u64,
     connection: Option<Connection>,
     capabilities: Option<poo::Capabilities>,
-    calls: HashMap<RequestId, (Method, Scope)>,
+    operations: HashMap<RequestId, Operation>,
     sessions: BTreeMap<String, Session>,
 }
 
-#[derive(Debug)]
-enum Scope {
-    Connection,
-    Attachment(String, u64),
-    List(HashMap<String, u64>),
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Confirmation {
+    opening: Option<i64>,
+    by: Option<RequestId>,
 }
 
-impl Scope {
-    fn belongs_to(&self, id: &str, attachment: u64) -> bool {
-        matches!(self, Self::Attachment(target, generation) if target == id && *generation == attachment)
+impl Session {
+    fn confirmation(&self) -> Confirmation {
+        Confirmation {
+            opening: self.opening,
+            by: self.confirmed_by,
+        }
     }
+
+    fn recovering(&self) -> bool {
+        matches!(self.phase, Phase::Recovering(_))
+    }
+}
+
+#[derive(Debug)]
+struct Operation {
+    method: Method,
+    target: Option<Target>,
+    kind: OperationKind,
+}
+
+#[derive(Debug)]
+struct Target {
+    session: String,
+    confirmed: Confirmation,
+    // A close or detach sent during an attach/load can retire its result.
+    establishing: Option<RequestId>,
+}
+
+#[derive(Debug)]
+enum OperationKind {
+    Other,
+    Attach {
+        after: Option<i64>,
+        replay: Vec<Event>,
+    },
+    Load {
+        replay: Vec<Event>,
+    },
+    Detach {
+        restart: bool,
+    },
+    History {
+        before: Option<i64>,
+        recovery: bool,
+    },
+    Pull {
+        rev: Option<i64>,
+        recovery: bool,
+    },
+    List(HashMap<String, Confirmation>),
+}
+
+impl Operation {
+    fn replay(&mut self) -> Option<&mut Vec<Event>> {
+        match &mut self.kind {
+            OperationKind::Attach { replay, .. } | OperationKind::Load { replay } => Some(replay),
+            _ => None,
+        }
+    }
+
+    fn targets(&self, id: &str) -> bool {
+        self.target
+            .as_ref()
+            .is_some_and(|target| target.session == id)
+    }
+}
+
+fn pull_pending(
+    operations: &HashMap<RequestId, Operation>,
+    id: &str,
+    opening: Option<i64>,
+) -> bool {
+    operations.values().any(|op| {
+        op.method == Method::SessionLiveState
+            && op
+                .target
+                .as_ref()
+                .is_some_and(|t| t.session == id && t.confirmed.opening == opening)
+    })
 }
 
 impl Store {
@@ -295,12 +350,10 @@ impl Store {
         }
         let shared = self.capabilities.take().and_then(|c| c.attach) == Some(true);
         self.connection = None;
-        self.calls.clear();
+        self.operations.clear();
         for session in self.sessions.values_mut() {
             let phase = match session.phase {
-                Phase::Subscribed | Phase::Loading(_) | Phase::Recovering(_) | Phase::Blocked
-                    if !shared =>
-                {
+                Phase::Subscribed | Phase::Recovering(_) | Phase::Blocked if !shared => {
                     Phase::Closed
                 }
                 Phase::Recovering(_) | Phase::Blocked | Phase::Closed => {
@@ -308,6 +361,7 @@ impl Store {
                 }
                 _ => Phase::Idle,
             };
+            session.confirmed_by = None;
             session.retire(phase);
         }
     }
@@ -343,34 +397,76 @@ impl Store {
         if self.connection != Some(connection) {
             return;
         }
-        let scope = match method {
-            Method::Initialize | Method::SessionCreate | Method::SessionFork => Scope::Connection,
-            Method::SessionList => Scope::List(
+        let session = params["session_id"].as_str();
+        let target = session.and_then(|id| {
+            self.sessions.get(id).map(|s| Target {
+                session: id.into(),
+                confirmed: s.confirmation(),
+                establishing: if matches!(method, Method::SessionClose | Method::SessionDetach) {
+                    self.establishing(id)
+                } else {
+                    None
+                },
+            })
+        });
+        let s = session.and_then(|id| self.sessions.get(id));
+        let recovery = s.is_some_and(Session::recovering);
+        let kind = match method {
+            Method::Initialize
+            | Method::SessionCreate
+            | Method::SessionFork
+            | Method::SessionClose => OperationKind::Other,
+            Method::SessionList => OperationKind::List(
                 self.sessions
                     .iter()
-                    .map(|(id, s)| (id.clone(), s.attachment))
+                    .map(|(id, s)| (id.clone(), s.confirmation()))
                     .collect(),
             ),
-            Method::SessionClose
-            | Method::SessionDetach
-            | Method::SessionLoad
-            | Method::SessionAttach
-            | Method::SessionHistory
-            | Method::SessionLiveState => {
-                let Some((id, s)) = params["session_id"]
-                    .as_str()
-                    .and_then(|id| self.sessions.get_key_value(id))
-                else {
-                    return;
-                };
-                Scope::Attachment(id.clone(), s.attachment)
-            }
+            Method::SessionAttach => OperationKind::Attach {
+                after: params["after_seq"].as_i64(),
+                replay: Vec::new(),
+            },
+            Method::SessionLoad => OperationKind::Load { replay: Vec::new() },
+            Method::SessionDetach => OperationKind::Detach {
+                restart: s.is_some_and(|s| matches!(s.phase, Phase::Restarting)),
+            },
+            Method::SessionHistory => OperationKind::History {
+                before: params["before_seq"].as_i64(),
+                recovery,
+            },
+            Method::SessionLiveState => OperationKind::Pull {
+                rev: s.and_then(|s| s.live.hinted_rev.max(s.live.applied_rev())),
+                recovery,
+            },
             _ => return,
         };
-        self.calls.insert(id, (method, scope));
+        self.operations.entry(id).or_insert(Operation {
+            method,
+            target,
+            kind,
+        });
+    }
+
+    /// Whether a store-managed request is awaiting its own reply.
+    pub fn is_pending(&self, connection: Connection, id: RequestId) -> bool {
+        self.connection == Some(connection) && self.operations.contains_key(&id)
+    }
+
+    fn establishing(&self, id: &str) -> Option<RequestId> {
+        self.operations.iter().find_map(|(&key, op)| {
+            (op.targets(id)
+                && matches!(
+                    op.kind,
+                    OperationKind::Attach { .. } | OperationKind::Load { .. }
+                ))
+            .then_some(key)
+        })
     }
 
     pub fn attach(&mut self, id: &str) -> Option<Command> {
+        if self.establishing(id).is_some() {
+            return None;
+        }
         if self.capabilities.as_ref()?.attach != Some(true) {
             return None;
         }
@@ -386,12 +482,13 @@ impl Store {
     /// EOF, attach not_found, or a closed row from session/list). Never retried.
     pub fn load(&mut self, id: &str) -> Option<Command> {
         self.capabilities.as_ref()?;
+        if self.establishing(id).is_some() {
+            return None;
+        }
         let session = self.sessions.get_mut(id)?;
         if !session.durable || !matches!(session.phase, Phase::Closed) {
             return None;
         }
-        session.attachment += 1;
-        session.phase = Phase::Loading(Vec::new());
         Some(request(
             Method::SessionLoad,
             poo::LoadParams {
@@ -416,28 +513,26 @@ impl Store {
                         Event::Unknown(params) => params.get("session_id")?.as_str(),
                         _ => None,
                     });
-                if let Some(id) = id
-                    && let Some(s) = self.sessions.get_mut(id)
-                {
-                    match &mut s.phase {
-                        // Poo v0.27.0 “Attach”: replay precedes the confirming reply.
-                        Phase::Attaching { events, .. } | Phase::Loading(events) => {
-                            events.push(*event)
+                if let Some(id) = id {
+                    // Poo v0.27.0 “Attach”: replay belongs to the call, not the session.
+                    if let Some(key) = self.establishing(id) {
+                        self.operations
+                            .get_mut(&key)
+                            .unwrap()
+                            .replay()
+                            .unwrap()
+                            .push(*event);
+                    } else if let Some(s) = self.sessions.get_mut(id)
+                        && s.subscribed()
+                    {
+                        let id = id.to_owned();
+                        if !event
+                            .position()
+                            .map(|(_, seq)| seq)
+                            .is_some_and(|seq| seq > 0 && s.apply(event, seq))
+                        {
+                            return s.recover(&id, Recovery::ReplayGap);
                         }
-                        Phase::Subscribed => {
-                            let id = id.to_owned();
-                            if !event
-                                .position()
-                                .map(|(_, seq)| seq)
-                                .is_some_and(|seq| seq > 0 && s.apply(event, seq))
-                            {
-                                self.calls.retain(|_, (method, scope)| {
-                                    *method != Method::SessionHistory || !matches!(scope, Scope::Attachment(target, _) if target == &id)
-                                });
-                                return s.recover(&id, Recovery::ReplayGap);
-                            }
-                        }
-                        _ => {}
                     }
                 }
             }
@@ -447,14 +542,9 @@ impl Store {
                     && s.opening == Some(hint.opening)
                 {
                     s.live.hinted_rev = s.live.hinted_rev.max(Some(hint.rev));
-                    let pullable = match s.live.pull {
-                        Pull::Idle => true,
-                        Pull::TooLarge(rev) => s.live.hinted_rev > rev,
-                        _ => false,
-                    };
-                    if pullable && s.live.hinted_rev > s.live.applied_rev() {
-                        return vec![s.pull(&hint.session_id)];
-                    }
+                    return hinted_pull(&self.operations, s, &hint.session_id)
+                        .into_iter()
+                        .collect();
                 }
             }
             Incoming::ServerRequest(request) => {
@@ -511,8 +601,11 @@ impl Store {
             return vec![];
         }
         self.sessions
-            .iter_mut()
-            .filter(|(_, s)| s.live.pull == Pull::RetryDue)
+            .iter()
+            .filter(|(id, s)| {
+                s.live.refresh == Refresh::RetryDue
+                    && !pull_pending(&self.operations, id, s.opening)
+            })
             .map(|(id, s)| s.pull(id))
             .collect()
     }
@@ -521,67 +614,80 @@ impl Store {
         if self.connection != Some(connection) {
             return vec![];
         }
-        let Some((method, scope)) = self.calls.remove(&reply.id) else {
-            return vec![];
-        };
-        if method != reply.method {
+        if self
+            .operations
+            .get(&reply.id)
+            .is_none_or(|op| op.method != reply.method)
+        {
             return vec![];
         }
+        let Operation { target, kind, .. } = self.operations.remove(&reply.id).unwrap();
+        let call = reply.id;
         let live = self.live_enabled();
-        match (scope, reply.outcome) {
-            (Scope::Connection, Ok(CallResult::Initialize(result))) => {
-                return self.initialized(connection, result.capabilities);
+        match (kind, reply.outcome) {
+            (_, Ok(CallResult::Initialize(result))) => {
+                self.initialized(connection, result.capabilities)
             }
-            (Scope::List(attachments), Ok(CallResult::SessionList(result))) => {
+            (OperationKind::List(observed), Ok(CallResult::SessionList(result))) => {
                 for row in result.sessions.into_iter().flatten() {
-                    // A list row has no opening; reconcile only if its attachment
-                    // has not changed since we sent the query.
-                    let current = self.sessions.get(&row.session_id).map(|s| s.attachment);
-                    if attachments.get(&row.session_id).copied() != current {
+                    let id = row.session_id;
+                    let current = self.sessions.get(&id).map(Session::confirmation);
+                    if observed.get(&id).copied() != current {
                         continue;
                     }
-                    let s = self.sessions.entry(row.session_id.clone()).or_default();
+                    let establishing = self.establishing(&id).is_some();
+                    let s = self.sessions.entry(id).or_default();
                     s.durable = row.mode != "ephemeral";
-                    if !row.open {
-                        s.close();
-                        if let Some(attachment) = current {
-                            self.calls.retain(|_, (_, scope)| {
-                                !scope.belongs_to(&row.session_id, attachment)
-                            });
-                        }
+                    if !row.open && !establishing {
+                        s.close(call);
                     }
                 }
+                vec![]
             }
-            (
-                Scope::Connection,
-                Ok(CallResult::SessionCreate(info) | CallResult::SessionFork(info)),
-            ) => {
+            (_, Ok(CallResult::SessionCreate(info) | CallResult::SessionFork(info))) => {
                 let s = self.sessions.entry(info.session_id.clone()).or_default();
                 s.durable = info.mode != "ephemeral";
-                return opened(
-                    s,
-                    &info.session_id,
-                    info.opening,
-                    info.history_before_seq,
-                    true,
-                    live,
-                );
+                s.confirm(call, info.opening, info.history_before_seq, true);
+                opened(s, &info.session_id, vec![], live, &self.operations)
             }
-            (Scope::Attachment(id, attachment), outcome) => {
-                if let Some(s) = self.sessions.get_mut(&id)
-                    && s.attachment == attachment
+            // A fork refusal belongs to the requested child, not the source session.
+            (_, Err(_)) if reply.method == Method::SessionFork => vec![],
+            (kind, outcome) => {
+                let Some(target) = target else {
+                    return vec![];
+                };
+                let id = &target.session;
+                let Some(s) = self.sessions.get_mut(id) else {
+                    return vec![];
+                };
+                // A close/detach can target the attach it raced. All replies
+                // resolve their own entries even if their facts are obsolete.
+                if s.confirmation() != target.confirmed
+                    && (target.establishing.is_none() || target.establishing != s.confirmed_by)
                 {
-                    let commands = session_reply(s, &id, method, outcome, live);
-                    if s.attachment != attachment {
-                        self.calls
-                            .retain(|_, (_, scope)| !scope.belongs_to(&id, attachment));
+                    // A previous attachment's pull can still occupy this opening's slot.
+                    if live
+                        && reply.method == Method::SessionLiveState
+                        && s.opening == target.confirmed.opening
+                        && !pull_pending(&self.operations, id, s.opening)
+                    {
+                        if s.recovering() && s.pages.is_none() {
+                            return history_finished(s, id, live, &self.operations);
+                        }
+                        if s.subscribed() && !s.live.fresh && s.live.refresh == Refresh::Ready {
+                            return vec![s.pull(id)];
+                        }
                     }
-                    return commands;
+                    return vec![];
                 }
+                let reply = Reply {
+                    id: call,
+                    method: reply.method,
+                    outcome,
+                };
+                session_reply(s, id, kind, reply, &self.operations, live)
             }
-            _ => {}
         }
-        vec![]
     }
 }
 
@@ -590,12 +696,10 @@ impl Store {
 fn opened(
     s: &mut Session,
     id: &str,
-    opening: Option<i64>,
-    boundary: Option<i64>,
-    new: bool,
+    replay: Vec<Event>,
     live: bool,
+    operations: &HashMap<RequestId, Operation>,
 ) -> Commands {
-    let replay = s.open(opening, boundary, new);
     let mut cursor = s.seq;
     if !replay.iter().all(|event| {
         let Some((_, seq)) = event.position() else {
@@ -615,7 +719,7 @@ fn opened(
     }
     s.phase = Phase::Subscribed;
     let mut commands: Commands = s.history(id).into_iter().collect();
-    if live && opening.is_some() {
+    if live && s.opening.is_some() && !pull_pending(operations, id, s.opening) {
         commands.push(s.pull(id));
     }
     commands
@@ -624,44 +728,36 @@ fn opened(
 fn session_reply(
     s: &mut Session,
     id: &str,
-    method: Method,
-    outcome: Result<CallResult, ReplyError>,
+    kind: OperationKind,
+    reply: Reply,
+    operations: &HashMap<RequestId, Operation>,
     live: bool,
 ) -> Commands {
-    if method == Method::SessionLiveState
-        && s.live.pull == Pull::Draining
-        && !matches!(&outcome, Err(error) if server_code(error) == Some("session_not_found"))
-    {
-        s.live.pull = Pull::Idle;
-        return if s.pages.is_none() {
-            vec![s.pull(id)]
-        } else {
-            vec![]
-        };
-    }
-    match outcome {
-        Ok(CallResult::SessionAttach(attached)) => {
-            let Phase::Attaching { events, after } = &s.phase else {
-                return vec![];
-            };
-            if attached.session_id != id {
-                s.retire(Phase::Idle);
-                s.fault = Some(Fault::InvalidReply(method));
-                return vec![];
+    let Reply {
+        id: call,
+        method,
+        outcome,
+    } = reply;
+    match (kind, outcome) {
+        (OperationKind::Attach { after, replay }, Ok(CallResult::SessionAttach(attached)))
+            if attached.session_id == id =>
+        {
+            let opening = Some(attached.opening);
+            let new = after.is_none() || s.opening != opening;
+            if after.is_none() && s.seq > 0 {
+                s.transcript = Transcript::default();
             }
-            if i64::try_from(events.len()).ok() != Some(attached.replayed)
-                || events
+            s.confirm(call, opening, attached.history_before_seq, new);
+            if i64::try_from(replay.len()).ok() != Some(attached.replayed)
+                || replay
                     .iter()
                     .any(|e| !e.position().is_some_and(|(_, seq)| seq > 0))
             {
                 return s.recover(id, Recovery::ReplayGap);
             }
-            let opening = Some(attached.opening);
-            let new = after.is_none() || s.opening != opening;
             // An after_seq from another opening may have skipped a prefix.
             // Detach first so the partial attachment cannot interleave live frames with replay.
             if new && after.is_some_and(|seq| seq > 0) {
-                s.open(opening, attached.history_before_seq, true);
                 s.retire(Phase::Restarting);
                 return vec![request(
                     Method::SessionDetach,
@@ -670,40 +766,106 @@ fn session_reply(
                     },
                 )];
             }
-            if after.is_none() && s.seq > 0 {
-                s.transcript = Transcript::default();
-            }
-            return opened(s, id, opening, attached.history_before_seq, new, live);
+            opened(s, id, replay, live, operations)
         }
-        Ok(CallResult::SessionLoad(info)) if matches!(s.phase, Phase::Loading(_)) => {
-            if info.session_id == id {
-                return opened(s, id, info.opening, info.history_before_seq, true, live);
-            }
-            s.retire(Phase::Idle);
+        (OperationKind::Load { replay }, Ok(CallResult::SessionLoad(info)))
+            if info.session_id == id =>
+        {
+            s.confirm(call, info.opening, info.history_before_seq, true);
+            opened(s, id, replay, live, operations)
+        }
+        (_, Ok(CallResult::SessionAttach(_) | CallResult::SessionLoad(_))) => {
             s.fault = Some(Fault::InvalidReply(method));
+            vec![]
         }
-        Ok(CallResult::SessionClose(_)) => s.close(),
-        Ok(CallResult::SessionDetach(_)) => return detached(s, id, live),
-        Ok(CallResult::SessionHistory(result)) => return history_reply(s, id, result, live),
-        Ok(CallResult::SessionLiveState(result)) => return live_reply(s, id, result),
-        Err(error) => return refused(s, id, method, error, live),
-        _ => {}
+        (_, Ok(CallResult::SessionClose(_))) => {
+            s.close(call);
+            vec![]
+        }
+        (OperationKind::Detach { restart }, Ok(CallResult::SessionDetach(_))) => {
+            detached(s, id, call, restart, live)
+        }
+        (OperationKind::Detach { restart: true }, Err(error))
+            if server_code(&error) == Some("not_attached") =>
+        {
+            detached(s, id, call, true, live)
+        }
+        (OperationKind::History { before, recovery }, outcome) => {
+            if recovery != s.recovering()
+                || !s.pages.as_ref().is_some_and(|pages| pages.before == before)
+            {
+                return vec![];
+            }
+            match outcome {
+                Ok(CallResult::SessionHistory(result)) => {
+                    history_reply(s, id, result, live, operations)
+                }
+                Err(error) => {
+                    s.pages = None;
+                    s.fault = Some(fault(method, error));
+                    history_finished(s, id, live, operations)
+                }
+                _ => vec![],
+            }
+        }
+        (OperationKind::Pull { rev, recovery }, outcome) => {
+            if matches!(&outcome, Err(error) if server_code(error) == Some("session_not_found")) {
+                s.close(call);
+            } else if recovery != s.recovering() {
+                // A pull sent before a gap cannot satisfy the recovery refresh.
+                if s.pages.is_none() {
+                    return history_finished(s, id, live, operations);
+                }
+            } else {
+                match outcome {
+                    Ok(CallResult::SessionLiveState(state)) => {
+                        return live_reply(s, id, state, operations);
+                    }
+                    Err(error) => return live_refused(s, id, rev, error, operations),
+                    _ => {}
+                }
+            }
+            vec![]
+        }
+        (_, Err(error)) => {
+            match (method, server_code(&error)) {
+                (Method::SessionAttach | Method::SessionLoad, Some("attach_reset")) => {
+                    return s.recover(id, Recovery::AttachReset);
+                }
+                (Method::SessionAttach, Some("session_not_found")) => s.close(call),
+                (Method::SessionLoad, _) if matches!(&error, ReplyError::Server(_)) => {
+                    s.close(call)
+                }
+                (Method::SessionLoad, _) => s.retire(Phase::Idle),
+                (Method::SessionDetach, _) if matches!(s.phase, Phase::Restarting) => {
+                    s.retire(Phase::Blocked)
+                }
+                _ => {}
+            }
+            s.fault = Some(fault(method, error));
+            vec![]
+        }
+        _ => vec![],
     }
-    vec![]
 }
 
-fn detached(s: &mut Session, id: &str, live: bool) -> Commands {
-    let restarting = matches!(s.phase, Phase::Restarting);
-    s.attachment += 1;
+fn detached(s: &mut Session, id: &str, call: RequestId, restart: bool, live: bool) -> Commands {
+    s.confirmed_by = Some(call);
     s.retire(Phase::Idle);
-    if restarting {
+    if restart {
         return s.attach(id, live).into_iter().collect();
     }
     s.reconnect = false;
     vec![]
 }
 
-fn history_reply(s: &mut Session, id: &str, result: poo::HistoryResult, live: bool) -> Commands {
+fn history_reply(
+    s: &mut Session,
+    id: &str,
+    result: poo::HistoryResult,
+    live: bool,
+    operations: &HashMap<RequestId, Operation>,
+) -> Commands {
     let Some(pages) = &mut s.pages else {
         return vec![];
     };
@@ -717,7 +879,7 @@ fn history_reply(s: &mut Session, id: &str, result: poo::HistoryResult, live: bo
     {
         s.pages = None;
         s.fault = Some(Fault::InvalidReply(Method::SessionHistory));
-        return history_finished(s, id, live);
+        return history_finished(s, id, live, operations);
     }
     pages.before = items.first().map(|item| item.seq);
     pages.pages.push(items);
@@ -727,14 +889,19 @@ fn history_reply(s: &mut Session, id: &str, result: poo::HistoryResult, live: bo
     if let Some(pages) = s.pages.take() {
         s.transcript.prepend(pages.pages, s.subscribed());
     }
-    history_finished(s, id, live)
+    history_finished(s, id, live, operations)
 }
 
-fn history_finished(s: &mut Session, id: &str, live: bool) -> Commands {
-    if matches!(s.phase, Phase::Recovering(_)) {
+fn history_finished(
+    s: &mut Session,
+    id: &str,
+    live: bool,
+    operations: &HashMap<RequestId, Operation>,
+) -> Commands {
+    if s.recovering() {
         if !live {
             s.block(id);
-        } else if s.live.pull != Pull::Draining {
+        } else if !pull_pending(operations, id, s.opening) {
             return vec![s.pull(id)];
         }
     }
@@ -743,12 +910,14 @@ fn history_finished(s: &mut Session, id: &str, live: bool) -> Commands {
 
 /// Poo v0.27.0 “Live state”: the hint is a revision, not a patch; a newer
 /// hint can arrive during a pull. Only a snapshot can move the applied rev.
-fn live_reply(s: &mut Session, id: &str, result: poo::LiveStateResult) -> Commands {
-    if s.live.pull != Pull::InFlight {
-        return vec![];
-    }
-    s.live.pull = Pull::Idle;
-    let recovering = matches!(s.phase, Phase::Recovering(_));
+fn live_reply(
+    s: &mut Session,
+    id: &str,
+    result: poo::LiveStateResult,
+    operations: &HashMap<RequestId, Operation>,
+) -> Commands {
+    s.live.refresh = Refresh::Ready;
+    let recovering = s.recovering();
     if s.opening == Some(result.opening)
         && live::session_id(&result.state) == id
         && Some(live::rev(&result.state)) >= s.live.applied_rev()
@@ -766,9 +935,7 @@ fn live_reply(s: &mut Session, id: &str, result: poo::LiveStateResult) -> Comman
             {
                 s.fault = None;
             }
-            if s.live.hinted_rev > s.live.applied_rev() {
-                return vec![s.pull(id)];
-            }
+            return hinted_pull(operations, s, id).into_iter().collect();
         }
     }
     if recovering {
@@ -784,53 +951,49 @@ fn server_code(error: &ReplyError) -> Option<&str> {
     Some(&error.data.as_ref()?.code)
 }
 
-fn refused(s: &mut Session, id: &str, method: Method, error: ReplyError, live: bool) -> Commands {
-    let fault = match error {
+fn fault(method: Method, error: ReplyError) -> Fault {
+    match error {
         ReplyError::Server(error) => Fault::Refused {
             method,
             code: error.data.map(|data| data.code),
         },
         ReplyError::Decode(_) => Fault::InvalidReply(method),
-    };
-    let code = match &fault {
-        Fault::Refused { code, .. } => code.as_deref(),
-        _ => None,
-    };
-    match method {
-        Method::SessionAttach | Method::SessionLoad => match (&fault, code) {
-            (_, Some("attach_reset")) => return s.recover(id, Recovery::AttachReset),
-            (_, Some("session_not_found")) => s.close(),
-            (Fault::Refused { .. }, _) if method == Method::SessionLoad => s.close(),
-            _ => s.retire(Phase::Idle),
-        },
-        Method::SessionDetach if matches!(s.phase, Phase::Restarting) => {
-            if code == Some("not_attached") {
-                return detached(s, id, live);
-            }
-            s.retire(Phase::Blocked);
-        }
-        Method::SessionHistory if s.pages.take().is_some() => {
-            s.fault = Some(fault);
-            return history_finished(s, id, live);
-        }
-        Method::SessionLiveState if code == Some("session_not_found") => s.close(),
-        Method::SessionLiveState if s.live.pull == Pull::InFlight => {
-            s.live.fresh = false;
-            // Only a machine-readable transient refusal is eligible for a tick.
-            s.live.pull = match code {
-                Some("busy") => Pull::RetryDue,
-                // The error carries no revision. Suppress the hints already
-                // seen; only a newer hint can restart this pull.
-                Some("live_state_too_large") => Pull::TooLarge(s.live.hinted_rev),
-                _ => Pull::Refused,
-            };
-            if matches!(s.phase, Phase::Recovering(_)) && s.live.pull != Pull::RetryDue {
-                s.block(id);
-                return vec![];
-            }
-        }
-        _ => return vec![],
     }
-    s.fault = Some(fault);
-    vec![]
+}
+
+fn hinted_pull(
+    operations: &HashMap<RequestId, Operation>,
+    s: &Session,
+    id: &str,
+) -> Option<Command> {
+    let eligible = match s.live.refresh {
+        Refresh::Ready => true,
+        Refresh::TooLarge(attempted) => s.live.hinted_rev > attempted,
+        _ => false,
+    };
+    (eligible
+        && s.live.hinted_rev > s.live.applied_rev()
+        && !pull_pending(operations, id, s.opening))
+    .then(|| s.pull(id))
+}
+
+fn live_refused(
+    s: &mut Session,
+    id: &str,
+    rev: Option<i64>,
+    error: ReplyError,
+    operations: &HashMap<RequestId, Operation>,
+) -> Commands {
+    s.live.fresh = false;
+    s.live.refresh = match server_code(&error) {
+        Some("busy") => Refresh::RetryDue,
+        Some("live_state_too_large") => Refresh::TooLarge(rev),
+        _ => Refresh::Refused,
+    };
+    if s.recovering() && s.live.refresh != Refresh::RetryDue {
+        s.block(id);
+        return vec![];
+    }
+    s.fault = Some(fault(Method::SessionLiveState, error));
+    hinted_pull(operations, s, id).into_iter().collect()
 }

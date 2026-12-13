@@ -8,15 +8,13 @@ pub struct Live {
     pub(crate) avenor: Option<AvenorStatus>,
     pub(crate) hinted_rev: Option<i64>,
     pub(crate) fresh: bool,
-    pub(crate) pull: Pull,
+    pub(crate) refresh: Refresh,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) enum Pull {
+pub(crate) enum Refresh {
     #[default]
-    Idle,
-    InFlight,
-    Draining,
+    Ready,
     RetryDue,
     TooLarge(Option<i64>),
     Refused,

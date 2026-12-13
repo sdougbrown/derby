@@ -3,6 +3,9 @@ use derby_wire::{Event, Incoming, Method, PendingCalls, Reply, RequestId, poo};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
+#[path = "transcripts/interleavings.rs"]
+mod interleavings;
+
 struct Client {
     store: Store,
     connection: Connection,
@@ -811,7 +814,13 @@ fn oversized_snapshot_waits_for_a_newer_hint() {
         Method::SessionLiveState,
         json!({"session_id":"s"}),
     );
-    assert!(c.hint(2, 1).is_empty());
+    assert!(c.result(pull, minimal(2, 0)).is_empty());
+    let commands = c.hint(2, 1);
+    let pull = c.expect(
+        commands,
+        Method::SessionLiveState,
+        json!({"session_id":"s"}),
+    );
     assert!(c.error(pull, "live_state_too_large").is_empty());
     assert!(c.store.retry_due(c.connection).is_empty());
     assert!(c.hint(2, 1).is_empty());
@@ -824,6 +833,114 @@ fn oversized_snapshot_waits_for_a_newer_hint() {
     );
     assert!(c.result(pull, minimal(2, 2)).is_empty());
     assert_eq!(c.session().live().applied_rev(), Some(2));
+}
+
+#[test]
+fn newer_hint_outruns_oversized_reply() {
+    let mut c = Client::new();
+    c.initialize(true);
+    let commands = c.create();
+    let pull = c.expect(
+        commands,
+        Method::SessionLiveState,
+        json!({"session_id":"s"}),
+    );
+    c.result(pull, minimal(2, 0));
+    let commands = c.hint(2, 1);
+    let pull = c.expect(
+        commands,
+        Method::SessionLiveState,
+        json!({"session_id":"s"}),
+    );
+    assert!(c.hint(2, 2).is_empty());
+    let commands = c.error(pull, "live_state_too_large");
+    let next = c.expect(
+        commands,
+        Method::SessionLiveState,
+        json!({"session_id":"s"}),
+    );
+    assert!(c.result(next, minimal(2, 2)).is_empty());
+    assert_eq!(c.session().live().applied_rev(), Some(2));
+}
+
+#[test]
+fn replay_gap_recovery_uses_the_confirmed_opening() {
+    let mut c = Client::new();
+    c.initialize(true);
+    let command = c.store.attach("s").unwrap();
+    let attach = c.expect(
+        vec![command],
+        Method::SessionAttach,
+        json!({"session_id":"s"}),
+    );
+    c.event(1, "extension.one", json!({}));
+    let commands = c.result(attach, attached(3, 2));
+    let page = c.expect(commands, Method::SessionHistory, json!({"session_id":"s"}));
+    let commands = c.result(
+        page,
+        json!({"items":[{"seq":12,"type":"message"}],"has_more":false}),
+    );
+    let pull = c.expect(
+        commands,
+        Method::SessionLiveState,
+        json!({"session_id":"s"}),
+    );
+    assert!(c.result(pull, minimal(3, 4)).is_empty());
+    let s = c.session();
+    assert_eq!(
+        (s.opening(), s.subscribed(), s.seq(), s.live().applied_rev()),
+        (Some(3), false, 0, Some(4))
+    );
+    assert_eq!(s.fault(), Some(&Fault::ReplayGap));
+}
+
+#[test]
+fn closed_list_does_not_consume_pending_load_success() {
+    let mut c = Client::new();
+    c.initialize(true);
+    c.create();
+    let close = c.send(Method::SessionClose, json!({"session_id":"s"}));
+    c.result(close, json!({}));
+    let command = c.store.load("s").unwrap();
+    let load = c.expect(
+        vec![command],
+        Method::SessionLoad,
+        json!({"session_id":"s"}),
+    );
+    let list = c.send(Method::SessionList, json!({}));
+    c.result(list, closed_list());
+    assert!(c.store.load("s").is_none());
+    let commands = c.result(load, info(3));
+    c.expect(
+        commands,
+        Method::SessionLiveState,
+        json!({"session_id":"s"}),
+    );
+    assert!(c.session().subscribed());
+    assert_eq!(c.session().opening(), Some(3));
+}
+
+#[test]
+fn confirmed_attach_keeps_pending_close_for_the_same_opening() {
+    let mut c = Client::new();
+    c.initialize(true);
+    c.create();
+    c.reconnect();
+    let commands = c.initialize(true);
+    let attach = c.expect(
+        commands,
+        Method::SessionAttach,
+        json!({"session_id":"s","after_seq":0}),
+    );
+    let close = c.send(Method::SessionClose, json!({"session_id":"s"}));
+    c.result(attach, attached(2, 0));
+    c.result(close, json!({}));
+    assert!(!c.session().subscribed());
+    assert!(c.store.load("s").is_some());
+}
+
+fn closed_list() -> Value {
+    json!({"sessions":[{"session_id":"s","mode":"logged","open":false,"working_dir":"/","created_at":"2026-12-13"}],"has_more":false})
 }
 
 #[test]
