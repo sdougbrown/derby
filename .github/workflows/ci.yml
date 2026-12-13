@@ -46,7 +46,9 @@ jobs:
         working-directory: client
         run: cargo check --workspace --target wasm32-unknown-unknown --locked
       - name: Verify generated Derby wire types
-        run: ./scripts/regen-derby-wire.sh --check
+        run: |
+          ./scripts/test-regen-derby-wire.sh
+          ./scripts/regen-derby-wire.sh --check
 
   go:
     name: Go (${{ matrix.name }})
