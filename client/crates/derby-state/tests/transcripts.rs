@@ -5,6 +5,8 @@ use std::collections::HashMap;
 
 #[path = "transcripts/actions.rs"]
 mod actions;
+#[path = "transcripts/attachments.rs"]
+mod attachments;
 #[path = "transcripts/scheduler.rs"]
 mod interleavings;
 #[path = "transcripts/settings.rs"]

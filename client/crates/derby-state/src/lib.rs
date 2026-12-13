@@ -20,8 +20,8 @@ use live::Refresh;
 pub use live::{AvenorStatus, Live};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
-pub use transcript::Entry;
-use transcript::Transcript;
+pub use transcript::{AttachmentMetadata, Entry, MetadataStatus};
+use transcript::{InputKey, Transcript};
 
 /// A store-issued token. Request IDs from distinct connections can coincide.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,6 +135,12 @@ impl Session {
     }
     pub fn rows(&self) -> &[Vec<Entry>] {
         self.transcript.rows()
+    }
+    pub fn attachment_metadata(&self, seq: i64, input_id: &str) -> Option<&AttachmentMetadata> {
+        self.transcript.metadata(&InputKey {
+            seq,
+            input_id: input_id.into(),
+        })
     }
     pub fn asks(&self) -> &BTreeMap<String, ServerRequest> {
         &self.asks
@@ -389,6 +395,10 @@ enum OperationKind {
         rev: Option<i64>,
         recovery: bool,
     },
+    Attachments {
+        key: InputKey,
+        offset: i64,
+    },
     List(HashMap<String, (Confirmation, Option<UncertainLoad>)>),
     View(ViewOperation),
 }
@@ -596,6 +606,22 @@ impl Store {
                 rev: s.and_then(|s| s.live.hinted_rev.max(s.live.applied_rev())),
                 recovery,
             },
+            Method::SessionEventAttachments if emitted => {
+                let (Some(seq), Some(input_id), Some(offset)) = (
+                    params["seq"].as_i64(),
+                    params["input_id"].as_str(),
+                    params["offset"].as_i64(),
+                ) else {
+                    return;
+                };
+                OperationKind::Attachments {
+                    key: InputKey {
+                        seq,
+                        input_id: input_id.into(),
+                    },
+                    offset,
+                }
+            }
             Method::SessionHistory | Method::SessionLiveState => OperationKind::Other,
             _ => {
                 let Some(view) = session.and_then(|id| self.view_operation(method, id, params))
@@ -680,6 +706,30 @@ impl Store {
                 session_id: id.into(),
                 session_dir: None,
             },
+        ))
+    }
+
+    /// Start or explicitly resume an attachment metadata read. Dispatch the
+    /// returned command before the next store input, like `attach` or `load`.
+    pub fn fetch_attachment_metadata(&self, id: &str, seq: i64, input_id: &str) -> Option<Command> {
+        let s = self.sessions.get(id)?;
+        let key = InputKey {
+            seq,
+            input_id: input_id.into(),
+        };
+        let meta = s.transcript.metadata(&key)?;
+        if !s.subscribed() || meta.status != MetadataStatus::Pending
+            || self.operations.values().any(|op| {
+                op.target.as_ref().is_some_and(|t| t.session == id && t.confirmed == s.confirmation())
+                    && matches!(&op.kind, OperationKind::Attachments { key: pending, .. } if pending == &key)
+            })
+        {
+            return None;
+        }
+        Some(attachment_page(
+            id,
+            key,
+            i64::try_from(meta.items.len()).ok()?,
         ))
     }
 
@@ -1105,6 +1155,9 @@ fn session_reply(
             }
             vec![]
         }
+        (OperationKind::Attachments { key, offset }, outcome) => {
+            attachment_reply(s, id, key, offset, outcome)
+        }
         (OperationKind::Other, _)
             if matches!(method, Method::SessionHistory | Method::SessionLiveState) =>
         {
@@ -1154,6 +1207,70 @@ fn detached(s: &mut Session, id: &str, call: RequestId, restart: bool, live: boo
         return s.attach(id, live).into_iter().collect();
     }
     s.reconnect = false;
+    vec![]
+}
+
+fn attachment_page(id: &str, key: InputKey, offset: i64) -> Command {
+    request(
+        Method::SessionEventAttachments,
+        poo::EventAttachmentsParams {
+            session_id: id.into(),
+            seq: key.seq,
+            input_id: key.input_id,
+            offset: Some(offset),
+        },
+    )
+}
+
+fn attachment_reply(
+    s: &mut Session,
+    id: &str,
+    key: InputKey,
+    offset: i64,
+    outcome: Result<CallResult, ReplyError>,
+) -> Commands {
+    if !s.subscribed() {
+        return vec![];
+    }
+    let Some(meta) = s.transcript.metadata_mut(&key) else {
+        return vec![];
+    };
+    if meta.status != MetadataStatus::Pending
+        || i64::try_from(meta.items.len()).ok() != Some(offset)
+    {
+        return vec![];
+    }
+    let method = Method::SessionEventAttachments;
+    match outcome {
+        Ok(CallResult::SessionEventAttachments(result)) => {
+            let items = result.attachments.unwrap_or_default();
+            let end = i64::try_from(items.len())
+                .ok()
+                .and_then(|len| offset.checked_add(len));
+            let valid = match result.next_offset {
+                Some(next) => end == Some(next) && next > offset && next < meta.count,
+                None => end == Some(meta.count),
+            };
+            if !valid {
+                s.fault = Some(Fault::InvalidReply(method));
+                return vec![];
+            }
+            meta.items.extend(items);
+            if matches!(&s.fault, Some(Fault::InvalidReply(m) | Fault::Refused { method: m, .. }) if *m == method)
+            {
+                s.fault = None;
+            }
+            if let Some(next) = result.next_offset {
+                return vec![attachment_page(id, key, next)];
+            }
+            meta.status = MetadataStatus::Complete;
+        }
+        Err(error) if server_code(&error) == Some("event_not_found") => {
+            meta.status = MetadataStatus::MetadataExpired;
+        }
+        Err(error) => s.fault = Some(fault(method, error)),
+        _ => {}
+    }
     vec![]
 }
 

@@ -6,15 +6,61 @@ pub enum Entry {
     Event(Box<Event>),
     History(Box<poo::HistoryItem>),
     Ask(Box<poo::AskParams>),
+    AttachmentMetadata(AttachmentMetadata),
+}
+
+#[derive(Debug)]
+pub struct AttachmentMetadata {
+    pub count: i64,
+    pub items: Vec<poo::AttachmentMeta>,
+    pub status: MetadataStatus,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MetadataStatus {
+    Pending,
+    Complete,
+    MetadataExpired,
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(crate) struct InputKey {
+    pub(crate) seq: i64,
+    pub(crate) input_id: String,
 }
 
 #[derive(Debug, Eq, Hash, PartialEq)]
 enum Key {
     Tool(String, String),
     Ask(String),
+    Input(InputKey),
 }
 
 impl Entry {
+    fn counted_input(&self) -> Option<(InputKey, i64)> {
+        let Self::Event(event) = self else {
+            return None;
+        };
+        let (seq, input_id, count) = match event.as_ref() {
+            Event::InputQueued(e) if e.attachments.is_none() => {
+                (e.seq, &e.input_id, e.attachment_count?)
+            }
+            Event::InputDelivered(e) if e.attachments.is_none() => {
+                (e.seq, &e.input_id, e.attachment_count?)
+            }
+            _ => return None,
+        };
+        (count > 0).then(|| {
+            (
+                InputKey {
+                    seq,
+                    input_id: input_id.clone(),
+                },
+                count,
+            )
+        })
+    }
+
     fn slot(&self) -> Option<(Key, u8)> {
         let tool =
             |run: &str, handle: &str, slot| Some((Key::Tool(run.into(), handle.into()), slot));
@@ -37,6 +83,7 @@ impl Entry {
                 _ => None,
             },
             Self::Ask(params) => ask(&params.ask_id, 2),
+            Self::AttachmentMetadata(_) => None,
         }
     }
 }
@@ -52,9 +99,44 @@ impl Transcript {
         &self.rows
     }
 
+    pub(crate) fn metadata(&self, key: &InputKey) -> Option<&AttachmentMetadata> {
+        let index = *self.index.get(&Key::Input(key.clone()))?;
+        match &self.rows[index][1] {
+            Entry::AttachmentMetadata(meta) => Some(meta),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn metadata_mut(&mut self, key: &InputKey) -> Option<&mut AttachmentMetadata> {
+        let index = *self.index.get(&Key::Input(key.clone()))?;
+        match &mut self.rows[index][1] {
+            Entry::AttachmentMetadata(meta) => Some(meta),
+            _ => None,
+        }
+    }
+
+    fn push_input(&mut self, key: InputKey, row: Vec<Entry>) {
+        self.index.insert(Key::Input(key), self.rows.len());
+        self.rows.push(row);
+    }
+
     /// Poo v0.27.0, “Openings and the history boundary”: a continuation can
     /// repeat a recorded call or ask. Merge its facets into the original row.
     pub(crate) fn push(&mut self, entry: Entry) {
+        if let Some((key, count)) = entry.counted_input() {
+            self.push_input(
+                key,
+                vec![
+                    entry,
+                    Entry::AttachmentMetadata(AttachmentMetadata {
+                        count,
+                        items: vec![],
+                        status: MetadataStatus::Pending,
+                    }),
+                ],
+            );
+            return;
+        }
         if let Some((key, slot)) = entry.slot() {
             let index = *self.index.entry(key).or_insert(self.rows.len());
             if let Some(row) = self.rows.get_mut(index) {
@@ -78,8 +160,14 @@ impl Transcript {
             self.push(Entry::History(Box::new(item)));
         }
         if keep_tail {
-            for entry in tail.rows.into_iter().flatten() {
-                self.push(entry);
+            for row in tail.rows {
+                if let Some((key, _)) = row[0].counted_input() {
+                    self.push_input(key, row);
+                } else {
+                    for entry in row {
+                        self.push(entry);
+                    }
+                }
             }
         }
     }
