@@ -135,7 +135,7 @@ fn call<C: Fn() -> Duration, R: FnMut() -> u64>(
 }
 
 fn attached(state: &State) -> bool {
-    matches!(state, State::Attached(_))
+    matches!(state, State::Attached { .. })
 }
 
 fn events<'a>(store: &'a Store, id: &str) -> Vec<&'a Event> {
@@ -329,10 +329,34 @@ fn durable_run_replays_after_server_drop_and_owner_refusal_stops() {
     });
     assert_eq!(control(&addr, "GET", "/status")["accepted"], 2);
     now.set(retry.due);
+    let mut wire_events = Vec::new();
+    let mut observe = |connection, text: &str| {
+        assert_ne!(connection, orig);
+        let frame: Value = serde_json::from_str(text).unwrap();
+        if frame["method"] == "event" && frame["params"]["session_id"] == *id {
+            wire_events.push(frame["params"]["seq"].as_i64().unwrap());
+        }
+    };
     until(LIMIT, "reconnect and replay", || {
-        main.pump();
+        main.pump_observed(&mut observe);
         (attached(main.state()) && main.store().session(id).unwrap().seq() >= last).then_some(())
     });
+    // Read through a later reply on this socket to catch duplicate frames even
+    // if they follow the attach reply and the reducer has already settled.
+    let barrier = until(LIMIT, "replay observation barrier admission", || {
+        main.pump_observed(&mut observe);
+        match main.request(Method::SessionGet, json!({"session_id":id})) {
+            Ok(ticket) => Some(ticket),
+            Err(SubmitError::Busy) => None,
+            Err(error) => panic!("barrier: {error:?}"),
+        }
+    });
+    until(LIMIT, "replay observation barrier reply", || {
+        main.pump_observed(&mut observe);
+        barrier.result.try_recv().ok()
+    })
+    .unwrap();
+    assert_eq!(wire_events, ((cursor + 1)..=last).collect::<Vec<_>>());
     assert_ne!(main.connection(), Some(orig));
     assert!(main.store().session(id).unwrap().subscribed());
     let between = |event: &&Event| {
@@ -386,7 +410,7 @@ fn durable_run_replays_after_server_drop_and_owner_refusal_stops() {
         assert_eq!(cap["view"]["version"], 1);
     }
     eprintln!(
-        "poo WS e2e: {} missed events ({cursor} -> {last}), 1 reconnect, 1 witness, 1 refused upgrade (0 retries)",
+        "poo WS e2e: {} missed events ({cursor} -> {last}), no duplicate wire seq, 1 reconnect, 1 witness, 1 refused upgrade (0 retries)",
         actual.len()
     );
 }
