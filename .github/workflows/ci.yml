@@ -1,8 +1,11 @@
 name: CI
 
-# Manual only while Derby is experimental and the Actions budget is tight.
-# Restore pull_request and push-to-main triggers when CI should gate again.
+# A push to main runs the Linux jobs. The macOS jobs (billed at 10x) and the
+# arm64 runner run only on manual dispatch: gh workflow run CI.
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
 
 jobs:
@@ -63,13 +66,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Linux amd64
-            os: ubuntu-latest
-          - name: Linux arm64
-            os: ubuntu-24.04-arm
-          - name: macOS hosted
-            os: macos-15
+        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '[{"name":"Linux amd64","os":"ubuntu-latest"},{"name":"Linux arm64","os":"ubuntu-24.04-arm"},{"name":"macOS hosted","os":"macos-15"}]' || '[{"name":"Linux amd64","os":"ubuntu-latest"}]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -86,6 +83,7 @@ jobs:
 
   swift:
     name: Swift (macOS)
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
