@@ -11,6 +11,17 @@ macro_rules! events {
         }
 
         impl Event {
+            /// The routing key and opening-local sequence, including for future event kinds.
+            pub fn position(&self) -> Option<(&str, i64)> {
+                match self {
+                    $(Self::$variant(event) => Some((&event.session_id, event.seq)),)*
+                    Self::Unknown(params) => Some((
+                        params.get("session_id")?.as_str()?,
+                        params.get("seq")?.as_i64()?,
+                    )),
+                }
+            }
+
             pub(crate) fn decode(params: Option<Value>) -> Result<Self, WireError> {
                 let params = params.ok_or(WireError::InvalidMessage("missing event params"))?;
                 let tag = params.get("type").and_then(Value::as_str)
