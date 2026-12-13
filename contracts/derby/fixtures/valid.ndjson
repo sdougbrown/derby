@@ -1,0 +1,325 @@
+{"jsonrpc":"2.0","id":"conversations.bindings","method":"derby/conversations.bindings","params":{"session_ids":["01M9NEXGEXKA2SC84PDD627SKZ","unbound","invisible"]}}
+{"jsonrpc":"2.0","id":"conversations.bindings","result":{"bindings":[{"session_id":"01M9NEXGEXKA2SC84PDD627SKZ","project_id":"derby"},{"session_id":"unbound"}]}}
+{"jsonrpc":"2.0","id":"conversations.bindings/invalid_request","method":"derby/conversations.bindings","params":{"session_ids":["01M9NEXGEXKA2SC84PDD627SKZ","unbound","invisible"]}}
+{"jsonrpc":"2.0","id":"conversations.bindings/invalid_request","error":{"code":-32000,"message":"Invalid request","data":{"code":"invalid_request"}}}
+{"jsonrpc":"2.0","id":"conversations.bindings/service_unavailable","method":"derby/conversations.bindings","params":{"session_ids":["01M9NEXGEXKA2SC84PDD627SKZ","unbound","invisible"]}}
+{"jsonrpc":"2.0","id":"conversations.bindings/service_unavailable","error":{"code":-32000,"message":"Service unavailable","data":{"code":"service_unavailable"}}}
+{"jsonrpc":"2.0","id":"conversations.delete","method":"derby/conversations.delete","params":{"session_id":"01M9NEXGEXKA2SC84PDD627SKZ"}}
+{"jsonrpc":"2.0","id":"conversations.delete","result":{}}
+{"jsonrpc":"2.0","id":"conversations.delete/repeat","method":"derby/conversations.delete","params":{"session_id":"01M9NEXGEXKA2SC84PDD627SKZ"}}
+{"jsonrpc":"2.0","id":"conversations.delete/repeat","result":{}}
+{"jsonrpc":"2.0","id":"conversations.delete/not_found","method":"derby/conversations.delete","params":{"session_id":"unknown"}}
+{"jsonrpc":"2.0","id":"conversations.delete/not_found","error":{"code":-32000,"message":"Not found","data":{"code":"not_found"}}}
+{"jsonrpc":"2.0","id":"conversations.delete/service_unavailable","method":"derby/conversations.delete","params":{"session_id":"01M9NEXGEXKA2SC84PDD627SKZ"}}
+{"jsonrpc":"2.0","id":"conversations.delete/service_unavailable","error":{"code":-32000,"message":"Service unavailable","data":{"code":"service_unavailable"}}}
+{"jsonrpc":"2.0","id":"projects.list","method":"derby/projects.list","params":{}}
+{"jsonrpc":"2.0","id":"projects.list","result":{"items":[{"id":"derby","name":"Derby","source_path_display":"~/Code/derby","created_at":"2026-12-13T17:00:00Z","updated_at":"2026-12-13T17:00:00Z"}],"page":{"page_size":50}}}
+{"jsonrpc":"2.0","id":"projects.list/invalid_request","method":"derby/projects.list","params":{}}
+{"jsonrpc":"2.0","id":"projects.list/invalid_request","error":{"code":-32000,"message":"Invalid request","data":{"code":"invalid_request"}}}
+{"jsonrpc":"2.0","id":"projects.list/invalid_pagination","method":"derby/projects.list","params":{"page_token":"9223372036854775808"}}
+{"jsonrpc":"2.0","id":"projects.list/invalid_pagination","error":{"code":-32000,"message":"Invalid pagination","data":{"code":"invalid_pagination"}}}
+{"jsonrpc":"2.0","id":"projects.list/service_unavailable","method":"derby/projects.list","params":{}}
+{"jsonrpc":"2.0","id":"projects.list/service_unavailable","error":{"code":-32000,"message":"Service unavailable","data":{"code":"service_unavailable"}}}
+{"jsonrpc":"2.0","id":"projects.get","method":"derby/projects.get","params":{"project_id":"derby"}}
+{"jsonrpc":"2.0","id":"projects.get","result":{"id":"derby","name":"Derby","source_path_display":"~/Code/derby","created_at":"2026-12-13T17:00:00Z","updated_at":"2026-12-13T17:00:00Z","status_summary":"Write specs","git_head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
+{"jsonrpc":"2.0","id":"projects.get/not_found","method":"derby/projects.get","params":{"project_id":"unknown"}}
+{"jsonrpc":"2.0","id":"projects.get/not_found","error":{"code":-32000,"message":"Not found","data":{"code":"not_found"}}}
+{"jsonrpc":"2.0","id":"projects.get/service_unavailable","method":"derby/projects.get","params":{"project_id":"derby"}}
+{"jsonrpc":"2.0","id":"projects.get/service_unavailable","error":{"code":-32000,"message":"Service unavailable","data":{"code":"service_unavailable"}}}
+{"jsonrpc":"2.0","id":"projects.status","method":"derby/projects.status","params":{"project_id":"derby"}}
+{"jsonrpc":"2.0","id":"projects.status","result":{"project_id":"derby","state":"active","priority":"high","source_path":"~/Code/derby","focus":"Write specs","next_actions":["Review"],"updated_at":"2026-12-13T17:00:00Z"}}
+{"jsonrpc":"2.0","id":"projects.status/not_found","method":"derby/projects.status","params":{"project_id":"unknown"}}
+{"jsonrpc":"2.0","id":"projects.status/not_found","error":{"code":-32000,"message":"Not found","data":{"code":"not_found"}}}
+{"jsonrpc":"2.0","id":"projects.status/service_unavailable","method":"derby/projects.status","params":{"project_id":"derby"}}
+{"jsonrpc":"2.0","id":"projects.status/service_unavailable","error":{"code":-32000,"message":"Service unavailable","data":{"code":"service_unavailable"}}}
+{"jsonrpc":"2.0","id":"projects.list_ledger","method":"derby/projects.list_ledger","params":{"project_id":"derby"}}
+{"jsonrpc":"2.0","id":"projects.list_ledger","result":{"items":[{"date":"2026-12-13","updated_at":"2026-12-13T17:00:00Z","objective":"Write specs"}],"page":{"page_size":50}}}
+{"jsonrpc":"2.0","id":"projects.list_ledger/not_found","method":"derby/projects.list_ledger","params":{"project_id":"unknown"}}
+{"jsonrpc":"2.0","id":"projects.list_ledger/not_found","error":{"code":-32000,"message":"Not found","data":{"code":"not_found"}}}
+{"jsonrpc":"2.0","id":"projects.list_ledger/invalid_request","method":"derby/projects.list_ledger","params":{"project_id":"derby"}}
+{"jsonrpc":"2.0","id":"projects.list_ledger/invalid_request","error":{"code":-32000,"message":"Invalid request","data":{"code":"invalid_request"}}}
+{"jsonrpc":"2.0","id":"projects.list_ledger/invalid_pagination","method":"derby/projects.list_ledger","params":{"project_id":"derby","page_token":"9223372036854775808"}}
+{"jsonrpc":"2.0","id":"projects.list_ledger/invalid_pagination","error":{"code":-32000,"message":"Invalid pagination","data":{"code":"invalid_pagination"}}}
+{"jsonrpc":"2.0","id":"projects.list_ledger/service_unavailable","method":"derby/projects.list_ledger","params":{"project_id":"derby"}}
+{"jsonrpc":"2.0","id":"projects.list_ledger/service_unavailable","error":{"code":-32000,"message":"Service unavailable","data":{"code":"service_unavailable"}}}
+{"jsonrpc":"2.0","id":"projects.get_ledger","method":"derby/projects.get_ledger","params":{"project_id":"derby","date":"2026-12-13"}}
+{"jsonrpc":"2.0","id":"projects.get_ledger","result":{"project_id":"derby","date":"2026-12-13","markdown":"# Today","updated_at":"2026-12-13T17:00:00Z"}}
+{"jsonrpc":"2.0","id":"projects.get_ledger/not_found","method":"derby/projects.get_ledger","params":{"project_id":"unknown","date":"2026-12-13"}}
+{"jsonrpc":"2.0","id":"projects.get_ledger/not_found","error":{"code":-32000,"message":"Not found","data":{"code":"not_found"}}}
+{"jsonrpc":"2.0","id":"projects.get_ledger/service_unavailable","method":"derby/projects.get_ledger","params":{"project_id":"derby","date":"2026-12-13"}}
+{"jsonrpc":"2.0","id":"projects.get_ledger/service_unavailable","error":{"code":-32000,"message":"Service unavailable","data":{"code":"service_unavailable"}}}
+{"jsonrpc":"2.0","id":"projects.list_tasks","method":"derby/projects.list_tasks","params":{"project_id":"derby"}}
+{"jsonrpc":"2.0","id":"projects.list_tasks","result":{"items":[{"id":"task_abcdefghijklmnop","title":"Review","state":"in_progress","priority":"medium","created_at":"2026-12-13T17:00:00Z","updated_at":"2026-12-13T17:00:00Z"}],"page":{"page_size":50}}}
+{"jsonrpc":"2.0","id":"projects.list_tasks/not_found","method":"derby/projects.list_tasks","params":{"project_id":"unknown"}}
+{"jsonrpc":"2.0","id":"projects.list_tasks/not_found","error":{"code":-32000,"message":"Not found","data":{"code":"not_found"}}}
+{"jsonrpc":"2.0","id":"projects.list_tasks/invalid_request","method":"derby/projects.list_tasks","params":{"project_id":"derby"}}
+{"jsonrpc":"2.0","id":"projects.list_tasks/invalid_request","error":{"code":-32000,"message":"Invalid request","data":{"code":"invalid_request"}}}
+{"jsonrpc":"2.0","id":"projects.list_tasks/invalid_pagination","method":"derby/projects.list_tasks","params":{"project_id":"derby","page_token":"9223372036854775808"}}
+{"jsonrpc":"2.0","id":"projects.list_tasks/invalid_pagination","error":{"code":-32000,"message":"Invalid pagination","data":{"code":"invalid_pagination"}}}
+{"jsonrpc":"2.0","id":"projects.list_tasks/service_unavailable","method":"derby/projects.list_tasks","params":{"project_id":"derby"}}
+{"jsonrpc":"2.0","id":"projects.list_tasks/service_unavailable","error":{"code":-32000,"message":"Service unavailable","data":{"code":"service_unavailable"}}}
+{"jsonrpc":"2.0","id":"projects.list_automations","method":"derby/projects.list_automations","params":{"project_id":"derby"}}
+{"jsonrpc":"2.0","id":"projects.list_automations","result":{"items":[{"id":"auto_abcdefghijklmnop","name":"Review","mode":"display_only","status":"paused"}],"page":{"page_size":50}}}
+{"jsonrpc":"2.0","id":"projects.list_automations/not_found","method":"derby/projects.list_automations","params":{"project_id":"unknown"}}
+{"jsonrpc":"2.0","id":"projects.list_automations/not_found","error":{"code":-32000,"message":"Not found","data":{"code":"not_found"}}}
+{"jsonrpc":"2.0","id":"projects.list_automations/invalid_request","method":"derby/projects.list_automations","params":{"project_id":"derby"}}
+{"jsonrpc":"2.0","id":"projects.list_automations/invalid_request","error":{"code":-32000,"message":"Invalid request","data":{"code":"invalid_request"}}}
+{"jsonrpc":"2.0","id":"projects.list_automations/invalid_pagination","method":"derby/projects.list_automations","params":{"project_id":"derby","page_token":"9223372036854775808"}}
+{"jsonrpc":"2.0","id":"projects.list_automations/invalid_pagination","error":{"code":-32000,"message":"Invalid pagination","data":{"code":"invalid_pagination"}}}
+{"jsonrpc":"2.0","id":"projects.list_automations/service_unavailable","method":"derby/projects.list_automations","params":{"project_id":"derby"}}
+{"jsonrpc":"2.0","id":"projects.list_automations/service_unavailable","error":{"code":-32000,"message":"Service unavailable","data":{"code":"service_unavailable"}}}
+{"jsonrpc":"2.0","id":"source.list","method":"derby/source.list","params":{"project_id":"derby","path":""}}
+{"jsonrpc":"2.0","id":"source.list","result":{"items":[{"path":"README.md","name":"README.md","kind":"file","size_bytes":8,"modified_at":"2026-12-13T17:00:00Z"}],"page":{"page_size":50}}}
+{"jsonrpc":"2.0","id":"source.list/invalid_request","method":"derby/source.list","params":{"project_id":"derby","path":""}}
+{"jsonrpc":"2.0","id":"source.list/invalid_request","error":{"code":-32000,"message":"Invalid request","data":{"code":"invalid_request"}}}
+{"jsonrpc":"2.0","id":"source.list/invalid_pagination","method":"derby/source.list","params":{"project_id":"derby","path":"","page_token":"9223372036854775808"}}
+{"jsonrpc":"2.0","id":"source.list/invalid_pagination","error":{"code":-32000,"message":"Invalid pagination","data":{"code":"invalid_pagination"}}}
+{"jsonrpc":"2.0","id":"source.list/not_found","method":"derby/source.list","params":{"project_id":"unknown","path":""}}
+{"jsonrpc":"2.0","id":"source.list/not_found","error":{"code":-32000,"message":"Not found","data":{"code":"not_found"}}}
+{"jsonrpc":"2.0","id":"source.list/path_not_allowed","method":"derby/source.list","params":{"project_id":"derby","path":""}}
+{"jsonrpc":"2.0","id":"source.list/path_not_allowed","error":{"code":-32000,"message":"Path not allowed","data":{"code":"path_not_allowed"}}}
+{"jsonrpc":"2.0","id":"source.list/service_unavailable","method":"derby/source.list","params":{"project_id":"derby","path":""}}
+{"jsonrpc":"2.0","id":"source.list/service_unavailable","error":{"code":-32000,"message":"Service unavailable","data":{"code":"service_unavailable"}}}
+{"jsonrpc":"2.0","id":"source.read","method":"derby/source.read","params":{"project_id":"derby","path":"README.md"}}
+{"jsonrpc":"2.0","id":"source.read","result":{"path":"README.md","media_type":"text/plain; charset=utf-8","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","size_bytes":8,"preview_text":"Original","line_count":1,"truncated":false}}
+{"jsonrpc":"2.0","id":"source.read/invalid_request","method":"derby/source.read","params":{"project_id":"derby","path":"README.md"}}
+{"jsonrpc":"2.0","id":"source.read/invalid_request","error":{"code":-32000,"message":"Invalid request","data":{"code":"invalid_request"}}}
+{"jsonrpc":"2.0","id":"source.read/not_found","method":"derby/source.read","params":{"project_id":"unknown","path":"README.md"}}
+{"jsonrpc":"2.0","id":"source.read/not_found","error":{"code":-32000,"message":"Not found","data":{"code":"not_found"}}}
+{"jsonrpc":"2.0","id":"source.read/content_too_large","method":"derby/source.read","params":{"project_id":"derby","path":"README.md"}}
+{"jsonrpc":"2.0","id":"source.read/content_too_large","error":{"code":-32000,"message":"Content too large","data":{"code":"content_too_large"}}}
+{"jsonrpc":"2.0","id":"source.read/path_not_allowed","method":"derby/source.read","params":{"project_id":"derby","path":"README.md"}}
+{"jsonrpc":"2.0","id":"source.read/path_not_allowed","error":{"code":-32000,"message":"Path not allowed","data":{"code":"path_not_allowed"}}}
+{"jsonrpc":"2.0","id":"source.read/service_unavailable","method":"derby/source.read","params":{"project_id":"derby","path":"README.md"}}
+{"jsonrpc":"2.0","id":"source.read/service_unavailable","error":{"code":-32000,"message":"Service unavailable","data":{"code":"service_unavailable"}}}
+{"jsonrpc":"2.0","id":"source.patch","method":"derby/source.patch","params":{"project_id":"derby","path":"README.md","original_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","new_text":"Updated\n","idempotency_key":"key-source.patch"}}
+{"jsonrpc":"2.0","id":"source.patch","result":{"path":"README.md","sha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","size_bytes":8,"updated_at":"2026-12-13T17:00:00Z","audit_record_id":"audit_abcdefghijklmnop","idempotency_replayed":false}}
+{"jsonrpc":"2.0","id":"source.patch/replay","method":"derby/source.patch","params":{"project_id":"derby","path":"README.md","original_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","new_text":"Updated\n","idempotency_key":"key-source.patch"}}
+{"jsonrpc":"2.0","id":"source.patch/replay","result":{"path":"README.md","sha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","size_bytes":8,"updated_at":"2026-12-13T17:00:00Z","audit_record_id":"audit_abcdefghijklmnop","idempotency_replayed":true}}
+{"jsonrpc":"2.0","id":"source.patch/invalid_idempotency_key","method":"derby/source.patch","params":{"project_id":"derby","path":"README.md","original_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","new_text":"Updated\n","idempotency_key":"key-source.patch-invalid_idempotency_key"}}
+{"jsonrpc":"2.0","id":"source.patch/invalid_idempotency_key","error":{"code":-32000,"message":"Invalid idempotency key","data":{"code":"invalid_idempotency_key"}}}
+{"jsonrpc":"2.0","id":"source.patch/invalid_request","method":"derby/source.patch","params":{"project_id":"derby","path":"README.md","original_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","new_text":"Updated\n","idempotency_key":"key-source.patch-invalid_request"}}
+{"jsonrpc":"2.0","id":"source.patch/invalid_request","error":{"code":-32000,"message":"Invalid request","data":{"code":"invalid_request"}}}
+{"jsonrpc":"2.0","id":"source.patch/not_found","method":"derby/source.patch","params":{"project_id":"unknown","path":"README.md","original_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","new_text":"Updated\n","idempotency_key":"key-source.patch-not_found"}}
+{"jsonrpc":"2.0","id":"source.patch/not_found","error":{"code":-32000,"message":"Not found","data":{"code":"not_found"}}}
+{"jsonrpc":"2.0","id":"source.patch/idempotency_key_conflict","method":"derby/source.patch","params":{"project_id":"derby","path":"README.md","original_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","new_text":"different","idempotency_key":"key-source.patch"}}
+{"jsonrpc":"2.0","id":"source.patch/idempotency_key_conflict","error":{"code":-32000,"message":"Idempotency key conflict","data":{"code":"idempotency_key_conflict"}}}
+{"jsonrpc":"2.0","id":"source.patch/stale_content","method":"derby/source.patch","params":{"project_id":"derby","path":"README.md","original_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","new_text":"Updated\n","idempotency_key":"key-source.patch-stale_content"}}
+{"jsonrpc":"2.0","id":"source.patch/stale_content","error":{"code":-32000,"message":"Stale content","data":{"code":"stale_content"}}}
+{"jsonrpc":"2.0","id":"source.patch/request_too_large","method":"derby/source.patch","params":{"project_id":"derby","path":"README.md","original_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","new_text":"Updated\n","idempotency_key":"key-source.patch-request_too_large"}}
+{"jsonrpc":"2.0","id":"source.patch/request_too_large","error":{"code":-32000,"message":"Request too large","data":{"code":"request_too_large"}}}
+{"jsonrpc":"2.0","id":"source.patch/content_too_large","method":"derby/source.patch","params":{"project_id":"derby","path":"README.md","original_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","new_text":"Updated\n","idempotency_key":"key-source.patch-content_too_large"}}
+{"jsonrpc":"2.0","id":"source.patch/content_too_large","error":{"code":-32000,"message":"Content too large","data":{"code":"content_too_large"}}}
+{"jsonrpc":"2.0","id":"source.patch/path_not_allowed","method":"derby/source.patch","params":{"project_id":"derby","path":"README.md","original_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","new_text":"Updated\n","idempotency_key":"key-source.patch-path_not_allowed"}}
+{"jsonrpc":"2.0","id":"source.patch/path_not_allowed","error":{"code":-32000,"message":"Path not allowed","data":{"code":"path_not_allowed"}}}
+{"jsonrpc":"2.0","id":"source.patch/service_unavailable","method":"derby/source.patch","params":{"project_id":"derby","path":"README.md","original_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","new_text":"Updated\n","idempotency_key":"key-source.patch-service_unavailable"}}
+{"jsonrpc":"2.0","id":"source.patch/service_unavailable","error":{"code":-32000,"message":"Service unavailable","data":{"code":"service_unavailable"}}}
+{"jsonrpc":"2.0","id":"source.patch/execution_uncertain","method":"derby/source.patch","params":{"project_id":"derby","path":"README.md","original_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","new_text":"Updated\n","idempotency_key":"key-source.patch-execution_uncertain"}}
+{"jsonrpc":"2.0","id":"source.patch/execution_uncertain","error":{"code":-32000,"message":"Execution uncertain","data":{"code":"execution_uncertain"}}}
+{"jsonrpc":"2.0","id":"source.search","method":"derby/source.search","params":{"project_id":"derby","mode":"literal","query":"Original","file_glob":"*.md"}}
+{"jsonrpc":"2.0","id":"source.search","result":{"matches":[{"path":"README.md","line":1,"column":1,"text":"Original"}],"timed_out":false,"limit_hit":false}}
+{"jsonrpc":"2.0","id":"source.search/invalid_request","method":"derby/source.search","params":{"project_id":"derby","mode":"literal","query":"Original","file_glob":"*.md"}}
+{"jsonrpc":"2.0","id":"source.search/invalid_request","error":{"code":-32000,"message":"Invalid request","data":{"code":"invalid_request"}}}
+{"jsonrpc":"2.0","id":"source.search/not_found","method":"derby/source.search","params":{"project_id":"unknown","mode":"literal","query":"Original","file_glob":"*.md"}}
+{"jsonrpc":"2.0","id":"source.search/not_found","error":{"code":-32000,"message":"Not found","data":{"code":"not_found"}}}
+{"jsonrpc":"2.0","id":"source.search/invalid_search_pattern","method":"derby/source.search","params":{"project_id":"derby","mode":"regex","query":"(","file_glob":"*.md"}}
+{"jsonrpc":"2.0","id":"source.search/invalid_search_pattern","error":{"code":-32000,"message":"Invalid search pattern","data":{"code":"invalid_search_pattern"}}}
+{"jsonrpc":"2.0","id":"source.search/request_too_large","method":"derby/source.search","params":{"project_id":"derby","mode":"literal","query":"Original","file_glob":"*.md"}}
+{"jsonrpc":"2.0","id":"source.search/request_too_large","error":{"code":-32000,"message":"Request too large","data":{"code":"request_too_large"}}}
+{"jsonrpc":"2.0","id":"source.search/content_too_large","method":"derby/source.search","params":{"project_id":"derby","mode":"literal","query":"Original","file_glob":"*.md"}}
+{"jsonrpc":"2.0","id":"source.search/content_too_large","error":{"code":-32000,"message":"Content too large","data":{"code":"content_too_large"}}}
+{"jsonrpc":"2.0","id":"source.search/path_not_allowed","method":"derby/source.search","params":{"project_id":"derby","mode":"literal","query":"Original","file_glob":"*.md"}}
+{"jsonrpc":"2.0","id":"source.search/path_not_allowed","error":{"code":-32000,"message":"Path not allowed","data":{"code":"path_not_allowed"}}}
+{"jsonrpc":"2.0","id":"source.search/service_unavailable","method":"derby/source.search","params":{"project_id":"derby","mode":"literal","query":"Original","file_glob":"*.md"}}
+{"jsonrpc":"2.0","id":"source.search/service_unavailable","error":{"code":-32000,"message":"Service unavailable","data":{"code":"service_unavailable"}}}
+{"jsonrpc":"2.0","id":"git.status","method":"derby/git.status","params":{"project_id":"derby"}}
+{"jsonrpc":"2.0","id":"git.status","result":{"head":{"branch":"main","commit_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dirty":true},"staged":[{"path":"README.md","status":"M"}],"unstaged":[],"untracked":["notes.txt"]}}
+{"jsonrpc":"2.0","id":"git.status/not_found","method":"derby/git.status","params":{"project_id":"unknown"}}
+{"jsonrpc":"2.0","id":"git.status/not_found","error":{"code":-32000,"message":"Not found","data":{"code":"not_found"}}}
+{"jsonrpc":"2.0","id":"git.status/capability_unavailable","method":"derby/git.status","params":{"project_id":"derby"}}
+{"jsonrpc":"2.0","id":"git.status/capability_unavailable","error":{"code":-32000,"message":"Capability unavailable","data":{"code":"capability_unavailable"}}}
+{"jsonrpc":"2.0","id":"git.status/path_not_allowed","method":"derby/git.status","params":{"project_id":"derby"}}
+{"jsonrpc":"2.0","id":"git.status/path_not_allowed","error":{"code":-32000,"message":"Path not allowed","data":{"code":"path_not_allowed"}}}
+{"jsonrpc":"2.0","id":"git.status/service_unavailable","method":"derby/git.status","params":{"project_id":"derby"}}
+{"jsonrpc":"2.0","id":"git.status/service_unavailable","error":{"code":-32000,"message":"Service unavailable","data":{"code":"service_unavailable"}}}
+{"jsonrpc":"2.0","id":"git.diff","method":"derby/git.diff","params":{"project_id":"derby","scope":"staged","path":"README.md"}}
+{"jsonrpc":"2.0","id":"git.diff","result":{"scope":"staged","path":"README.md","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","text":"-Original\n+Updated\n","truncated":false}}
+{"jsonrpc":"2.0","id":"git.diff/invalid_request","method":"derby/git.diff","params":{"project_id":"derby","scope":"staged","path":"README.md"}}
+{"jsonrpc":"2.0","id":"git.diff/invalid_request","error":{"code":-32000,"message":"Invalid request","data":{"code":"invalid_request"}}}
+{"jsonrpc":"2.0","id":"git.diff/not_found","method":"derby/git.diff","params":{"project_id":"unknown","scope":"staged","path":"README.md"}}
+{"jsonrpc":"2.0","id":"git.diff/not_found","error":{"code":-32000,"message":"Not found","data":{"code":"not_found"}}}
+{"jsonrpc":"2.0","id":"git.diff/capability_unavailable","method":"derby/git.diff","params":{"project_id":"derby","scope":"staged","path":"README.md"}}
+{"jsonrpc":"2.0","id":"git.diff/capability_unavailable","error":{"code":-32000,"message":"Capability unavailable","data":{"code":"capability_unavailable"}}}
+{"jsonrpc":"2.0","id":"git.diff/path_not_allowed","method":"derby/git.diff","params":{"project_id":"derby","scope":"staged","path":"README.md"}}
+{"jsonrpc":"2.0","id":"git.diff/path_not_allowed","error":{"code":-32000,"message":"Path not allowed","data":{"code":"path_not_allowed"}}}
+{"jsonrpc":"2.0","id":"git.diff/service_unavailable","method":"derby/git.diff","params":{"project_id":"derby","scope":"staged","path":"README.md"}}
+{"jsonrpc":"2.0","id":"git.diff/service_unavailable","error":{"code":-32000,"message":"Service unavailable","data":{"code":"service_unavailable"}}}
+{"jsonrpc":"2.0","id":"git.branches","method":"derby/git.branches","params":{"project_id":"derby"}}
+{"jsonrpc":"2.0","id":"git.branches","result":{"current":"main","items":[{"name":"main","is_head":true,"last_commit_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}}
+{"jsonrpc":"2.0","id":"git.branches/not_found","method":"derby/git.branches","params":{"project_id":"unknown"}}
+{"jsonrpc":"2.0","id":"git.branches/not_found","error":{"code":-32000,"message":"Not found","data":{"code":"not_found"}}}
+{"jsonrpc":"2.0","id":"git.branches/service_unavailable","method":"derby/git.branches","params":{"project_id":"derby"}}
+{"jsonrpc":"2.0","id":"git.branches/service_unavailable","error":{"code":-32000,"message":"Service unavailable","data":{"code":"service_unavailable"}}}
+{"jsonrpc":"2.0","id":"git.log","method":"derby/git.log","params":{"project_id":"derby"}}
+{"jsonrpc":"2.0","id":"git.log","result":{"items":[{"commit_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","committed_at":"2026-12-13T17:00:00Z","subject":"Write specs","author_name":"Owner"}],"page":{"page_size":50}}}
+{"jsonrpc":"2.0","id":"git.log/invalid_request","method":"derby/git.log","params":{"project_id":"derby"}}
+{"jsonrpc":"2.0","id":"git.log/invalid_request","error":{"code":-32000,"message":"Invalid request","data":{"code":"invalid_request"}}}
+{"jsonrpc":"2.0","id":"git.log/invalid_pagination","method":"derby/git.log","params":{"project_id":"derby","page_token":"9223372036854775808"}}
+{"jsonrpc":"2.0","id":"git.log/invalid_pagination","error":{"code":-32000,"message":"Invalid pagination","data":{"code":"invalid_pagination"}}}
+{"jsonrpc":"2.0","id":"git.log/service_unavailable","method":"derby/git.log","params":{"project_id":"derby"}}
+{"jsonrpc":"2.0","id":"git.log/service_unavailable","error":{"code":-32000,"message":"Service unavailable","data":{"code":"service_unavailable"}}}
+{"jsonrpc":"2.0","id":"git.log/not_found","method":"derby/git.log","params":{"project_id":"unknown"}}
+{"jsonrpc":"2.0","id":"git.log/not_found","error":{"code":-32000,"message":"Not found","data":{"code":"not_found"}}}
+{"jsonrpc":"2.0","id":"approvals.list","method":"derby/approvals.list","params":{"state":"requested"}}
+{"jsonrpc":"2.0","id":"approvals.list","result":{"items":[{"id":"apr_abcdefghijklmnop","project_id":"derby","state":"requested","operation_kind":"source_edit","created_at":"2026-12-13T17:00:00Z","expires_at":"2026-12-13T17:15:00Z","owner_credential_generation":1,"activation_epoch":1,"context":{"request_source":"owner"}}],"page":{"page_size":50}}}
+{"jsonrpc":"2.0","id":"approvals.list/invalid_request","method":"derby/approvals.list","params":{"state":"requested"}}
+{"jsonrpc":"2.0","id":"approvals.list/invalid_request","error":{"code":-32000,"message":"Invalid request","data":{"code":"invalid_request"}}}
+{"jsonrpc":"2.0","id":"approvals.list/invalid_pagination","method":"derby/approvals.list","params":{"state":"requested","page_token":"9223372036854775808"}}
+{"jsonrpc":"2.0","id":"approvals.list/invalid_pagination","error":{"code":-32000,"message":"Invalid pagination","data":{"code":"invalid_pagination"}}}
+{"jsonrpc":"2.0","id":"approvals.list/service_unavailable","method":"derby/approvals.list","params":{"state":"requested"}}
+{"jsonrpc":"2.0","id":"approvals.list/service_unavailable","error":{"code":-32000,"message":"Service unavailable","data":{"code":"service_unavailable"}}}
+{"jsonrpc":"2.0","id":"approvals.request","method":"derby/approvals.request","params":{"project_id":"derby","operation_kind":"source_edit","path":"README.md","original_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","new_text":"Updated\n","idempotency_key":"key-approvals.request"}}
+{"jsonrpc":"2.0","id":"approvals.request","result":{"id":"apr_abcdefghijklmnop","project_id":"derby","state":"requested","operation_kind":"source_edit","created_at":"2026-12-13T17:00:00Z","expires_at":"2026-12-13T17:15:00Z","owner_credential_generation":1,"activation_epoch":1,"context":{"request_source":"owner"},"idempotency_replayed":false}}
+{"jsonrpc":"2.0","method":"derby/approvals.changed","params":{"approval_id":"apr_abcdefghijklmnop"}}
+{"jsonrpc":"2.0","id":"approvals.request/replay","method":"derby/approvals.request","params":{"project_id":"derby","operation_kind":"source_edit","path":"README.md","original_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","new_text":"Updated\n","idempotency_key":"key-approvals.request"}}
+{"jsonrpc":"2.0","id":"approvals.request/replay","result":{"id":"apr_abcdefghijklmnop","project_id":"derby","state":"requested","operation_kind":"source_edit","created_at":"2026-12-13T17:00:00Z","expires_at":"2026-12-13T17:15:00Z","owner_credential_generation":1,"activation_epoch":1,"context":{"request_source":"owner"},"idempotency_replayed":true}}
+{"jsonrpc":"2.0","id":"approvals.request/invalid_idempotency_key","method":"derby/approvals.request","params":{"project_id":"derby","operation_kind":"source_edit","path":"README.md","original_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","new_text":"Updated\n","idempotency_key":"key-approvals.request-invalid_idempotency_key"}}
+{"jsonrpc":"2.0","id":"approvals.request/invalid_idempotency_key","error":{"code":-32000,"message":"Invalid idempotency key","data":{"code":"invalid_idempotency_key"}}}
+{"jsonrpc":"2.0","id":"approvals.request/invalid_request","method":"derby/approvals.request","params":{"project_id":"derby","operation_kind":"source_edit","path":"README.md","original_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","new_text":"Updated\n","idempotency_key":"key-approvals.request-invalid_request"}}
+{"jsonrpc":"2.0","id":"approvals.request/invalid_request","error":{"code":-32000,"message":"Invalid request","data":{"code":"invalid_request"}}}
+{"jsonrpc":"2.0","id":"approvals.request/not_found","method":"derby/approvals.request","params":{"project_id":"unknown","operation_kind":"source_edit","path":"README.md","original_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","new_text":"Updated\n","idempotency_key":"key-approvals.request-not_found"}}
+{"jsonrpc":"2.0","id":"approvals.request/not_found","error":{"code":-32000,"message":"Not found","data":{"code":"not_found"}}}
+{"jsonrpc":"2.0","id":"approvals.request/idempotency_key_conflict","method":"derby/approvals.request","params":{"project_id":"derby","operation_kind":"source_edit","path":"README.md","original_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","new_text":"different","idempotency_key":"key-approvals.request"}}
+{"jsonrpc":"2.0","id":"approvals.request/idempotency_key_conflict","error":{"code":-32000,"message":"Idempotency key conflict","data":{"code":"idempotency_key_conflict"}}}
+{"jsonrpc":"2.0","id":"approvals.request/stale_content","method":"derby/approvals.request","params":{"project_id":"derby","operation_kind":"source_edit","path":"README.md","original_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","new_text":"Updated\n","idempotency_key":"key-approvals.request-stale_content"}}
+{"jsonrpc":"2.0","id":"approvals.request/stale_content","error":{"code":-32000,"message":"Stale content","data":{"code":"stale_content"}}}
+{"jsonrpc":"2.0","id":"approvals.request/stale_head","method":"derby/approvals.request","params":{"project_id":"derby","operation_kind":"source_edit","path":"README.md","original_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","new_text":"Updated\n","idempotency_key":"key-approvals.request-stale_head"}}
+{"jsonrpc":"2.0","id":"approvals.request/stale_head","error":{"code":-32000,"message":"Stale head","data":{"code":"stale_head"}}}
+{"jsonrpc":"2.0","id":"approvals.request/capability_unavailable","method":"derby/approvals.request","params":{"project_id":"derby","operation_kind":"source_edit","path":"README.md","original_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","new_text":"Updated\n","idempotency_key":"key-approvals.request-capability_unavailable"}}
+{"jsonrpc":"2.0","id":"approvals.request/capability_unavailable","error":{"code":-32000,"message":"Capability unavailable","data":{"code":"capability_unavailable"}}}
+{"jsonrpc":"2.0","id":"approvals.request/request_too_large","method":"derby/approvals.request","params":{"project_id":"derby","operation_kind":"source_edit","path":"README.md","original_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","new_text":"Updated\n","idempotency_key":"key-approvals.request-request_too_large"}}
+{"jsonrpc":"2.0","id":"approvals.request/request_too_large","error":{"code":-32000,"message":"Request too large","data":{"code":"request_too_large"}}}
+{"jsonrpc":"2.0","id":"approvals.request/content_too_large","method":"derby/approvals.request","params":{"project_id":"derby","operation_kind":"source_edit","path":"README.md","original_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","new_text":"Updated\n","idempotency_key":"key-approvals.request-content_too_large"}}
+{"jsonrpc":"2.0","id":"approvals.request/content_too_large","error":{"code":-32000,"message":"Content too large","data":{"code":"content_too_large"}}}
+{"jsonrpc":"2.0","id":"approvals.request/path_not_allowed","method":"derby/approvals.request","params":{"project_id":"derby","operation_kind":"source_edit","path":"README.md","original_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","new_text":"Updated\n","idempotency_key":"key-approvals.request-path_not_allowed"}}
+{"jsonrpc":"2.0","id":"approvals.request/path_not_allowed","error":{"code":-32000,"message":"Path not allowed","data":{"code":"path_not_allowed"}}}
+{"jsonrpc":"2.0","id":"approvals.request/service_unavailable","method":"derby/approvals.request","params":{"project_id":"derby","operation_kind":"source_edit","path":"README.md","original_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","new_text":"Updated\n","idempotency_key":"key-approvals.request-service_unavailable"}}
+{"jsonrpc":"2.0","id":"approvals.request/service_unavailable","error":{"code":-32000,"message":"Service unavailable","data":{"code":"service_unavailable"}}}
+{"jsonrpc":"2.0","id":"approvals.get","method":"derby/approvals.get","params":{"approval_id":"apr_abcdefghijklmnop"}}
+{"jsonrpc":"2.0","id":"approvals.get","result":{"approval":{"id":"apr_abcdefghijklmnop","project_id":"derby","state":"approved","operation_kind":"source_edit","created_at":"2026-12-13T17:00:00Z","expires_at":"2026-12-13T17:15:00Z","owner_credential_generation":1,"activation_epoch":1,"context":{"request_source":"owner"},"approved_at":"2026-12-13T17:00:00Z","execute_nonce":"nonce_abcdefghijklmnop"},"review":{"path":"README.md","original_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","new_text":"Updated\n","diff":"-Original\n+Updated\n","payload_sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}}
+{"jsonrpc":"2.0","id":"approvals.get/invalid_request","method":"derby/approvals.get","params":{"approval_id":"apr_abcdefghijklmnop"}}
+{"jsonrpc":"2.0","id":"approvals.get/invalid_request","error":{"code":-32000,"message":"Invalid request","data":{"code":"invalid_request"}}}
+{"jsonrpc":"2.0","id":"approvals.get/not_found","method":"derby/approvals.get","params":{"approval_id":"apr_0000000000000000"}}
+{"jsonrpc":"2.0","id":"approvals.get/not_found","error":{"code":-32000,"message":"Not found","data":{"code":"not_found"}}}
+{"jsonrpc":"2.0","id":"approvals.get/service_unavailable","method":"derby/approvals.get","params":{"approval_id":"apr_abcdefghijklmnop"}}
+{"jsonrpc":"2.0","id":"approvals.get/service_unavailable","error":{"code":-32000,"message":"Service unavailable","data":{"code":"service_unavailable"}}}
+{"jsonrpc":"2.0","id":"approvals.get/content_too_large","method":"derby/approvals.get","params":{"approval_id":"apr_abcdefghijklmnop"}}
+{"jsonrpc":"2.0","id":"approvals.get/content_too_large","error":{"code":-32000,"message":"Content too large","data":{"code":"content_too_large"}}}
+{"jsonrpc":"2.0","id":"approvals.decide","method":"derby/approvals.decide","params":{"approval_id":"apr_abcdefghijklmnop","decision":"approve","idempotency_key":"key-approvals.decide"}}
+{"jsonrpc":"2.0","id":"approvals.decide","result":{"id":"apr_abcdefghijklmnop","project_id":"derby","state":"approved","operation_kind":"source_edit","created_at":"2026-12-13T17:00:00Z","expires_at":"2026-12-13T17:15:00Z","owner_credential_generation":1,"activation_epoch":1,"context":{"request_source":"owner"},"approved_at":"2026-12-13T17:00:00Z","idempotency_replayed":false}}
+{"jsonrpc":"2.0","method":"derby/approvals.changed","params":{"approval_id":"apr_abcdefghijklmnop"}}
+{"jsonrpc":"2.0","id":"approvals.decide/replay","method":"derby/approvals.decide","params":{"approval_id":"apr_abcdefghijklmnop","decision":"approve","idempotency_key":"key-approvals.decide"}}
+{"jsonrpc":"2.0","id":"approvals.decide/replay","result":{"id":"apr_abcdefghijklmnop","project_id":"derby","state":"approved","operation_kind":"source_edit","created_at":"2026-12-13T17:00:00Z","expires_at":"2026-12-13T17:15:00Z","owner_credential_generation":1,"activation_epoch":1,"context":{"request_source":"owner"},"approved_at":"2026-12-13T17:00:00Z","idempotency_replayed":true}}
+{"jsonrpc":"2.0","id":"approvals.decide/invalid_idempotency_key","method":"derby/approvals.decide","params":{"approval_id":"apr_abcdefghijklmnop","decision":"approve","idempotency_key":"key-approvals.decide-invalid_idempotency_key"}}
+{"jsonrpc":"2.0","id":"approvals.decide/invalid_idempotency_key","error":{"code":-32000,"message":"Invalid idempotency key","data":{"code":"invalid_idempotency_key"}}}
+{"jsonrpc":"2.0","id":"approvals.decide/invalid_request","method":"derby/approvals.decide","params":{"approval_id":"apr_abcdefghijklmnop","decision":"approve","idempotency_key":"key-approvals.decide-invalid_request"}}
+{"jsonrpc":"2.0","id":"approvals.decide/invalid_request","error":{"code":-32000,"message":"Invalid request","data":{"code":"invalid_request"}}}
+{"jsonrpc":"2.0","id":"approvals.decide/not_found","method":"derby/approvals.decide","params":{"approval_id":"apr_0000000000000000","decision":"approve","idempotency_key":"key-approvals.decide-not_found"}}
+{"jsonrpc":"2.0","id":"approvals.decide/not_found","error":{"code":-32000,"message":"Not found","data":{"code":"not_found"}}}
+{"jsonrpc":"2.0","id":"approvals.decide/idempotency_key_conflict","method":"derby/approvals.decide","params":{"approval_id":"apr_abcdefghijklmnop","decision":"reject","idempotency_key":"key-approvals.decide"}}
+{"jsonrpc":"2.0","id":"approvals.decide/idempotency_key_conflict","error":{"code":-32000,"message":"Idempotency key conflict","data":{"code":"idempotency_key_conflict"}}}
+{"jsonrpc":"2.0","id":"approvals.decide/state_conflict","method":"derby/approvals.decide","params":{"approval_id":"apr_abcdefghijklmnop","decision":"approve","idempotency_key":"key-approvals.decide-state_conflict"}}
+{"jsonrpc":"2.0","id":"approvals.decide/state_conflict","error":{"code":-32000,"message":"State conflict","data":{"code":"state_conflict"}}}
+{"jsonrpc":"2.0","id":"approvals.decide/approval_expired","method":"derby/approvals.decide","params":{"approval_id":"apr_abcdefghijklmnop","decision":"approve","idempotency_key":"key-approvals.decide-approval_expired"}}
+{"jsonrpc":"2.0","id":"approvals.decide/approval_expired","error":{"code":-32000,"message":"Approval expired","data":{"code":"approval_expired"}}}
+{"jsonrpc":"2.0","id":"approvals.decide/approval_consumed","method":"derby/approvals.decide","params":{"approval_id":"apr_abcdefghijklmnop","decision":"approve","idempotency_key":"key-approvals.decide-approval_consumed"}}
+{"jsonrpc":"2.0","id":"approvals.decide/approval_consumed","error":{"code":-32000,"message":"Approval consumed","data":{"code":"approval_consumed"}}}
+{"jsonrpc":"2.0","id":"approvals.decide/approval_stale","method":"derby/approvals.decide","params":{"approval_id":"apr_abcdefghijklmnop","decision":"approve","idempotency_key":"key-approvals.decide-approval_stale"}}
+{"jsonrpc":"2.0","id":"approvals.decide/approval_stale","error":{"code":-32000,"message":"Approval stale","data":{"code":"approval_stale"}}}
+{"jsonrpc":"2.0","id":"approvals.decide/capability_unavailable","method":"derby/approvals.decide","params":{"approval_id":"apr_abcdefghijklmnop","decision":"approve","idempotency_key":"key-approvals.decide-capability_unavailable"}}
+{"jsonrpc":"2.0","id":"approvals.decide/capability_unavailable","error":{"code":-32000,"message":"Capability unavailable","data":{"code":"capability_unavailable"}}}
+{"jsonrpc":"2.0","id":"approvals.decide/content_too_large","method":"derby/approvals.decide","params":{"approval_id":"apr_abcdefghijklmnop","decision":"approve","idempotency_key":"key-approvals.decide-content_too_large"}}
+{"jsonrpc":"2.0","id":"approvals.decide/content_too_large","error":{"code":-32000,"message":"Content too large","data":{"code":"content_too_large"}}}
+{"jsonrpc":"2.0","id":"approvals.decide/path_not_allowed","method":"derby/approvals.decide","params":{"approval_id":"apr_abcdefghijklmnop","decision":"approve","idempotency_key":"key-approvals.decide-path_not_allowed"}}
+{"jsonrpc":"2.0","id":"approvals.decide/path_not_allowed","error":{"code":-32000,"message":"Path not allowed","data":{"code":"path_not_allowed"}}}
+{"jsonrpc":"2.0","id":"approvals.decide/service_unavailable","method":"derby/approvals.decide","params":{"approval_id":"apr_abcdefghijklmnop","decision":"approve","idempotency_key":"key-approvals.decide-service_unavailable"}}
+{"jsonrpc":"2.0","id":"approvals.decide/service_unavailable","error":{"code":-32000,"message":"Service unavailable","data":{"code":"service_unavailable"}}}
+{"jsonrpc":"2.0","id":"approvals.execute","method":"derby/approvals.execute","params":{"approval_id":"apr_abcdefghijklmnop","execute_nonce":"nonce_abcdefghijklmnop","idempotency_key":"key-approvals.execute"}}
+{"jsonrpc":"2.0","id":"approvals.execute","result":{"approval":{"id":"apr_abcdefghijklmnop","project_id":"derby","state":"executed","operation_kind":"source_edit","created_at":"2026-12-13T17:00:00Z","expires_at":"2026-12-13T17:15:00Z","owner_credential_generation":1,"activation_epoch":1,"context":{"request_source":"owner"},"approved_at":"2026-12-13T17:00:00Z","executed_at":"2026-12-13T17:00:00Z"},"source_edit_result":{"path":"README.md","sha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","size_bytes":8,"updated_at":"2026-12-13T17:00:00Z","audit_record_id":"audit_abcdefghijklmnop"},"idempotency_replayed":false}}
+{"jsonrpc":"2.0","method":"derby/approvals.changed","params":{"approval_id":"apr_abcdefghijklmnop"}}
+{"jsonrpc":"2.0","id":"approvals.execute/replay","method":"derby/approvals.execute","params":{"approval_id":"apr_abcdefghijklmnop","execute_nonce":"nonce_abcdefghijklmnop","idempotency_key":"key-approvals.execute"}}
+{"jsonrpc":"2.0","id":"approvals.execute/replay","result":{"approval":{"id":"apr_abcdefghijklmnop","project_id":"derby","state":"executed","operation_kind":"source_edit","created_at":"2026-12-13T17:00:00Z","expires_at":"2026-12-13T17:15:00Z","owner_credential_generation":1,"activation_epoch":1,"context":{"request_source":"owner"},"approved_at":"2026-12-13T17:00:00Z","executed_at":"2026-12-13T17:00:00Z"},"source_edit_result":{"path":"README.md","sha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","size_bytes":8,"updated_at":"2026-12-13T17:00:00Z","audit_record_id":"audit_abcdefghijklmnop"},"idempotency_replayed":true}}
+{"jsonrpc":"2.0","id":"approvals.execute/invalid_idempotency_key","method":"derby/approvals.execute","params":{"approval_id":"apr_abcdefghijklmnop","execute_nonce":"nonce_abcdefghijklmnop","idempotency_key":"key-approvals.execute-invalid_idempotency_key"}}
+{"jsonrpc":"2.0","id":"approvals.execute/invalid_idempotency_key","error":{"code":-32000,"message":"Invalid idempotency key","data":{"code":"invalid_idempotency_key"}}}
+{"jsonrpc":"2.0","id":"approvals.execute/invalid_request","method":"derby/approvals.execute","params":{"approval_id":"apr_abcdefghijklmnop","execute_nonce":"nonce_abcdefghijklmnop","idempotency_key":"key-approvals.execute-invalid_request"}}
+{"jsonrpc":"2.0","id":"approvals.execute/invalid_request","error":{"code":-32000,"message":"Invalid request","data":{"code":"invalid_request"}}}
+{"jsonrpc":"2.0","id":"approvals.execute/not_found","method":"derby/approvals.execute","params":{"approval_id":"apr_0000000000000000","execute_nonce":"nonce_abcdefghijklmnop","idempotency_key":"key-approvals.execute-not_found"}}
+{"jsonrpc":"2.0","id":"approvals.execute/not_found","error":{"code":-32000,"message":"Not found","data":{"code":"not_found"}}}
+{"jsonrpc":"2.0","id":"approvals.execute/idempotency_key_conflict","method":"derby/approvals.execute","params":{"approval_id":"apr_abcdefghijklmnop","execute_nonce":"nonce_0000000000000000","idempotency_key":"key-approvals.execute"}}
+{"jsonrpc":"2.0","id":"approvals.execute/idempotency_key_conflict","error":{"code":-32000,"message":"Idempotency key conflict","data":{"code":"idempotency_key_conflict"}}}
+{"jsonrpc":"2.0","id":"approvals.execute/state_conflict","method":"derby/approvals.execute","params":{"approval_id":"apr_abcdefghijklmnop","execute_nonce":"nonce_abcdefghijklmnop","idempotency_key":"key-approvals.execute-state_conflict"}}
+{"jsonrpc":"2.0","id":"approvals.execute/state_conflict","error":{"code":-32000,"message":"State conflict","data":{"code":"state_conflict"}}}
+{"jsonrpc":"2.0","id":"approvals.execute/approval_expired","method":"derby/approvals.execute","params":{"approval_id":"apr_abcdefghijklmnop","execute_nonce":"nonce_abcdefghijklmnop","idempotency_key":"key-approvals.execute-approval_expired"}}
+{"jsonrpc":"2.0","id":"approvals.execute/approval_expired","error":{"code":-32000,"message":"Approval expired","data":{"code":"approval_expired"}}}
+{"jsonrpc":"2.0","id":"approvals.execute/approval_consumed","method":"derby/approvals.execute","params":{"approval_id":"apr_abcdefghijklmnop","execute_nonce":"nonce_abcdefghijklmnop","idempotency_key":"key-approvals.execute-approval_consumed"}}
+{"jsonrpc":"2.0","id":"approvals.execute/approval_consumed","error":{"code":-32000,"message":"Approval consumed","data":{"code":"approval_consumed"}}}
+{"jsonrpc":"2.0","id":"approvals.execute/approval_stale","method":"derby/approvals.execute","params":{"approval_id":"apr_abcdefghijklmnop","execute_nonce":"nonce_abcdefghijklmnop","idempotency_key":"key-approvals.execute-approval_stale"}}
+{"jsonrpc":"2.0","id":"approvals.execute/approval_stale","error":{"code":-32000,"message":"Approval stale","data":{"code":"approval_stale"}}}
+{"jsonrpc":"2.0","id":"approvals.execute/stale_content","method":"derby/approvals.execute","params":{"approval_id":"apr_abcdefghijklmnop","execute_nonce":"nonce_abcdefghijklmnop","idempotency_key":"key-approvals.execute-stale_content"}}
+{"jsonrpc":"2.0","id":"approvals.execute/stale_content","error":{"code":-32000,"message":"Stale content","data":{"code":"stale_content"}}}
+{"jsonrpc":"2.0","id":"approvals.execute/stale_head","method":"derby/approvals.execute","params":{"approval_id":"apr_abcdefghijklmnop","execute_nonce":"nonce_abcdefghijklmnop","idempotency_key":"key-approvals.execute-stale_head"}}
+{"jsonrpc":"2.0","id":"approvals.execute/stale_head","error":{"code":-32000,"message":"Stale head","data":{"code":"stale_head"}}}
+{"jsonrpc":"2.0","id":"approvals.execute/capability_unavailable","method":"derby/approvals.execute","params":{"approval_id":"apr_abcdefghijklmnop","execute_nonce":"nonce_abcdefghijklmnop","idempotency_key":"key-approvals.execute-capability_unavailable"}}
+{"jsonrpc":"2.0","id":"approvals.execute/capability_unavailable","error":{"code":-32000,"message":"Capability unavailable","data":{"code":"capability_unavailable"}}}
+{"jsonrpc":"2.0","id":"approvals.execute/content_too_large","method":"derby/approvals.execute","params":{"approval_id":"apr_abcdefghijklmnop","execute_nonce":"nonce_abcdefghijklmnop","idempotency_key":"key-approvals.execute-content_too_large"}}
+{"jsonrpc":"2.0","id":"approvals.execute/content_too_large","error":{"code":-32000,"message":"Content too large","data":{"code":"content_too_large"}}}
+{"jsonrpc":"2.0","id":"approvals.execute/path_not_allowed","method":"derby/approvals.execute","params":{"approval_id":"apr_abcdefghijklmnop","execute_nonce":"nonce_abcdefghijklmnop","idempotency_key":"key-approvals.execute-path_not_allowed"}}
+{"jsonrpc":"2.0","id":"approvals.execute/path_not_allowed","error":{"code":-32000,"message":"Path not allowed","data":{"code":"path_not_allowed"}}}
+{"jsonrpc":"2.0","id":"approvals.execute/service_unavailable","method":"derby/approvals.execute","params":{"approval_id":"apr_abcdefghijklmnop","execute_nonce":"nonce_abcdefghijklmnop","idempotency_key":"key-approvals.execute-service_unavailable"}}
+{"jsonrpc":"2.0","id":"approvals.execute/service_unavailable","error":{"code":-32000,"message":"Service unavailable","data":{"code":"service_unavailable"}}}
+{"jsonrpc":"2.0","id":"approvals.execute/execution_uncertain","method":"derby/approvals.execute","params":{"approval_id":"apr_abcdefghijklmnop","execute_nonce":"nonce_abcdefghijklmnop","idempotency_key":"key-approvals.execute-execution_uncertain"}}
+{"jsonrpc":"2.0","id":"approvals.execute/execution_uncertain","error":{"code":-32000,"message":"Execution uncertain","data":{"code":"execution_uncertain"}}}
+{"jsonrpc":"2.0","id":"approvals.execute/request_too_large","method":"derby/approvals.execute","params":{"approval_id":"apr_abcdefghijklmnop","execute_nonce":"nonce_abcdefghijklmnop","idempotency_key":"key-approvals.execute-request_too_large"}}
+{"jsonrpc":"2.0","id":"approvals.execute/request_too_large","error":{"code":-32000,"message":"Request too large","data":{"code":"request_too_large"}}}
+{"jsonrpc":"2.0","id":0,"method":"derby/projects.list","params":{"page_size":1,"page_token":" 0 "}}
+{"jsonrpc":"2.0","id":0,"result":{"items":[{"id":"derby","name":"Derby","source_path_display":"~/Code/derby","created_at":"2026-12-13T17:00:00Z","updated_at":"2026-12-13T17:00:00Z"}],"page":{"page_size":1,"next_page_token":"1"}}}
+{"jsonrpc":"2.0","id":1,"method":"derby/projects.list","params":{"page_size":100,"page_token":"999"}}
+{"jsonrpc":"2.0","id":1,"result":{"items":[],"page":{"page_size":100}}}
+{"jsonrpc":"2.0","id":"outcome/pending","method":"derby/approvals.get","params":{"approval_id":"apr_abcdefghijklmnop"}}
+{"jsonrpc":"2.0","id":"outcome/pending","result":{"approval":{"id":"apr_abcdefghijklmnop","project_id":"derby","state":"approved","operation_kind":"source_edit","created_at":"2026-12-13T17:00:00Z","expires_at":"2026-12-13T17:15:00Z","owner_credential_generation":1,"activation_epoch":1,"context":{"request_source":"owner"},"approved_at":"2026-12-13T17:00:00Z"},"review":{"path":"README.md","original_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","new_text":"Updated\n","diff":"-Original\n+Updated\n","payload_sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"execution_state":"pending"}}
+{"jsonrpc":"2.0","id":"outcome/uncertain","method":"derby/approvals.get","params":{"approval_id":"apr_abcdefghijklmnop"}}
+{"jsonrpc":"2.0","id":"outcome/uncertain","result":{"approval":{"id":"apr_abcdefghijklmnop","project_id":"derby","state":"approved","operation_kind":"source_edit","created_at":"2026-12-13T17:00:00Z","expires_at":"2026-12-13T17:15:00Z","owner_credential_generation":1,"activation_epoch":1,"context":{"request_source":"owner"},"approved_at":"2026-12-13T17:00:00Z"},"review":{"path":"README.md","original_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","new_text":"Updated\n","diff":"-Original\n+Updated\n","payload_sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"execution_state":"uncertain"}}
+{"jsonrpc":"2.0","id":"outcome/failed","method":"derby/approvals.get","params":{"approval_id":"apr_abcdefghijklmnop"}}
+{"jsonrpc":"2.0","id":"outcome/failed","result":{"approval":{"id":"apr_abcdefghijklmnop","project_id":"derby","state":"approved","operation_kind":"source_edit","created_at":"2026-12-13T17:00:00Z","expires_at":"2026-12-13T17:15:00Z","owner_credential_generation":1,"activation_epoch":1,"context":{"request_source":"owner"},"approved_at":"2026-12-13T17:00:00Z"},"review":{"path":"README.md","original_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","new_text":"Updated\n","diff":"-Original\n+Updated\n","payload_sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"execution_state":"failed","error_code":"stale_content"}}
+{"jsonrpc":"2.0","id":"outcome/succeeded","method":"derby/approvals.get","params":{"approval_id":"apr_abcdefghijklmnop"}}
+{"jsonrpc":"2.0","id":"outcome/succeeded","result":{"approval":{"id":"apr_abcdefghijklmnop","project_id":"derby","state":"executed","operation_kind":"source_edit","created_at":"2026-12-13T17:00:00Z","expires_at":"2026-12-13T17:15:00Z","owner_credential_generation":1,"activation_epoch":1,"context":{"request_source":"owner"},"approved_at":"2026-12-13T17:00:00Z","executed_at":"2026-12-13T17:00:00Z"},"review":{"path":"README.md","original_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","new_text":"Updated\n","diff":"-Original\n+Updated\n","payload_sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"execution_state":"succeeded","execution":{"source_edit_result":{"path":"README.md","sha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","size_bytes":8,"updated_at":"2026-12-13T17:00:00Z","audit_record_id":"audit_abcdefghijklmnop"}}}}
+{"jsonrpc":"2.0","id":"live-review","method":"derby/approvals.get","params":{"session_id":"01M9NEXGEXKA2SC84PDD627SKZ","run_id":"r1","ask_id":"a1"}}
+{"jsonrpc":"2.0","id":"live-review","result":{"approval":{"id":"apr_abcdefghijklmnop","project_id":"derby","state":"requested","operation_kind":"source_edit","created_at":"2026-12-13T17:00:00Z","expires_at":"2026-12-13T17:15:00Z","owner_credential_generation":1,"activation_epoch":1,"context":{"request_source":"tool","session_id":"01M9NEXGEXKA2SC84PDD627SKZ","run_id":"r1","ask_id":"a1"}},"review":{"path":"README.md","original_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","new_text":"Updated\n","diff":"-Original\n+Updated\n","payload_sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}}
+{"jsonrpc":"2.0","id":"git_stage/request","method":"derby/approvals.request","params":{"project_id":"derby","operation_kind":"git_stage","expected_head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","paths":["README.md"],"idempotency_key":"key-git_stage"}}
+{"jsonrpc":"2.0","id":"git_stage/request","result":{"id":"apr_abcdefghijklmnop","project_id":"derby","state":"requested","operation_kind":"git_stage","created_at":"2026-12-13T17:00:00Z","expires_at":"2026-12-13T17:15:00Z","owner_credential_generation":1,"activation_epoch":1,"context":{"request_source":"owner"},"idempotency_replayed":false}}
+{"jsonrpc":"2.0","id":"git_stage/review","method":"derby/approvals.get","params":{"approval_id":"apr_abcdefghijklmnop"}}
+{"jsonrpc":"2.0","id":"git_stage/review","result":{"approval":{"id":"apr_abcdefghijklmnop","project_id":"derby","state":"executed","operation_kind":"git_stage","created_at":"2026-12-13T17:00:00Z","expires_at":"2026-12-13T17:15:00Z","owner_credential_generation":1,"activation_epoch":1,"context":{"request_source":"owner"},"approved_at":"2026-12-13T17:00:00Z","executed_at":"2026-12-13T17:00:00Z"},"review":{"expected_head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","paths":["README.md"],"diff":"","payload_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","expected_index_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"execution_state":"succeeded","execution":{"staged_paths":["README.md"]}}}
+{"jsonrpc":"2.0","id":"git_stage/execute","method":"derby/approvals.execute","params":{"approval_id":"apr_abcdefghijklmnop","execute_nonce":"nonce_abcdefghijklmnop","idempotency_key":"exec-git_stage"}}
+{"jsonrpc":"2.0","id":"git_stage/execute","result":{"approval":{"id":"apr_abcdefghijklmnop","project_id":"derby","state":"executed","operation_kind":"git_stage","created_at":"2026-12-13T17:00:00Z","expires_at":"2026-12-13T17:15:00Z","owner_credential_generation":1,"activation_epoch":1,"context":{"request_source":"owner"},"approved_at":"2026-12-13T17:00:00Z","executed_at":"2026-12-13T17:00:00Z"},"staged_paths":["README.md"],"idempotency_replayed":false}}
+{"jsonrpc":"2.0","id":"git_unstage/request","method":"derby/approvals.request","params":{"project_id":"derby","operation_kind":"git_unstage","expected_head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","paths":["README.md"],"idempotency_key":"key-git_unstage"}}
+{"jsonrpc":"2.0","id":"git_unstage/request","result":{"id":"apr_abcdefghijklmnop","project_id":"derby","state":"requested","operation_kind":"git_unstage","created_at":"2026-12-13T17:00:00Z","expires_at":"2026-12-13T17:15:00Z","owner_credential_generation":1,"activation_epoch":1,"context":{"request_source":"owner"},"idempotency_replayed":false}}
+{"jsonrpc":"2.0","id":"git_unstage/review","method":"derby/approvals.get","params":{"approval_id":"apr_abcdefghijklmnop"}}
+{"jsonrpc":"2.0","id":"git_unstage/review","result":{"approval":{"id":"apr_abcdefghijklmnop","project_id":"derby","state":"executed","operation_kind":"git_unstage","created_at":"2026-12-13T17:00:00Z","expires_at":"2026-12-13T17:15:00Z","owner_credential_generation":1,"activation_epoch":1,"context":{"request_source":"owner"},"approved_at":"2026-12-13T17:00:00Z","executed_at":"2026-12-13T17:00:00Z"},"review":{"expected_head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","paths":["README.md"],"diff":"","payload_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","expected_index_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"execution_state":"succeeded","execution":{"unstaged_paths":["README.md"]}}}
+{"jsonrpc":"2.0","id":"git_unstage/execute","method":"derby/approvals.execute","params":{"approval_id":"apr_abcdefghijklmnop","execute_nonce":"nonce_abcdefghijklmnop","idempotency_key":"exec-git_unstage"}}
+{"jsonrpc":"2.0","id":"git_unstage/execute","result":{"approval":{"id":"apr_abcdefghijklmnop","project_id":"derby","state":"executed","operation_kind":"git_unstage","created_at":"2026-12-13T17:00:00Z","expires_at":"2026-12-13T17:15:00Z","owner_credential_generation":1,"activation_epoch":1,"context":{"request_source":"owner"},"approved_at":"2026-12-13T17:00:00Z","executed_at":"2026-12-13T17:00:00Z"},"unstaged_paths":["README.md"],"idempotency_replayed":false}}
+{"jsonrpc":"2.0","id":"git_commit/request","method":"derby/approvals.request","params":{"project_id":"derby","operation_kind":"git_commit","expected_head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","message":"Write specs","idempotency_key":"key-git_commit"}}
+{"jsonrpc":"2.0","id":"git_commit/request","result":{"id":"apr_abcdefghijklmnop","project_id":"derby","state":"requested","operation_kind":"git_commit","created_at":"2026-12-13T17:00:00Z","expires_at":"2026-12-13T17:15:00Z","owner_credential_generation":1,"activation_epoch":1,"context":{"request_source":"owner"},"idempotency_replayed":false}}
+{"jsonrpc":"2.0","id":"git_commit/review","method":"derby/approvals.get","params":{"approval_id":"apr_abcdefghijklmnop"}}
+{"jsonrpc":"2.0","id":"git_commit/review","result":{"approval":{"id":"apr_abcdefghijklmnop","project_id":"derby","state":"executed","operation_kind":"git_commit","created_at":"2026-12-13T17:00:00Z","expires_at":"2026-12-13T17:15:00Z","owner_credential_generation":1,"activation_epoch":1,"context":{"request_source":"owner"},"approved_at":"2026-12-13T17:00:00Z","executed_at":"2026-12-13T17:00:00Z"},"review":{"expected_head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","message":"Write specs","diff":"","payload_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","expected_index_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"execution_state":"succeeded","execution":{"git_commit_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}
+{"jsonrpc":"2.0","id":"git_commit/execute","method":"derby/approvals.execute","params":{"approval_id":"apr_abcdefghijklmnop","execute_nonce":"nonce_abcdefghijklmnop","idempotency_key":"exec-git_commit"}}
+{"jsonrpc":"2.0","id":"git_commit/execute","result":{"approval":{"id":"apr_abcdefghijklmnop","project_id":"derby","state":"executed","operation_kind":"git_commit","created_at":"2026-12-13T17:00:00Z","expires_at":"2026-12-13T17:15:00Z","owner_credential_generation":1,"activation_epoch":1,"context":{"request_source":"owner"},"approved_at":"2026-12-13T17:00:00Z","executed_at":"2026-12-13T17:00:00Z"},"git_commit_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","idempotency_replayed":false}}
+{"jsonrpc":"2.0","id":"protocol/not_initialized","method":"derby/projects.list","params":{}}
+{"jsonrpc":"2.0","id":"protocol/not_initialized","error":{"code":-32002,"message":"Not initialized","data":{"code":"not_initialized"}}}
+{"jsonrpc":"2.0","id":"protocol/internal_error","method":"derby/projects.list","params":{}}
+{"jsonrpc":"2.0","id":"protocol/internal_error","error":{"code":-32603,"message":"Internal error","data":{"code":"internal_error"}}}
+{"jsonrpc":"2.0","id":"protocol/method_not_found","method":"derby/projects.list","params":{}}
+{"jsonrpc":"2.0","id":"protocol/method_not_found","error":{"code":-32601,"message":"Method not found","data":{"code":"method_not_found"}}}
+{"jsonrpc":"2.0","id":"protocol/invalid_params","method":"derby/projects.list","params":{}}
+{"jsonrpc":"2.0","id":"protocol/invalid_params","error":{"code":-32602,"message":"Invalid params","data":{"code":"invalid_params"}}}
+{"jsonrpc":"2.0","id":"protocol/unknown_field","method":"derby/projects.list","params":{}}
+{"jsonrpc":"2.0","id":"protocol/unknown_field","error":{"code":-32602,"message":"Unknown field","data":{"code":"unknown_field"}}}
