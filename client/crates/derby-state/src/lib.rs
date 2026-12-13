@@ -1157,6 +1157,10 @@ fn session_reply(
                     history_reply(s, id, result, live, operations)
                 }
                 Err(error) => {
+                    if recovery && server_code(&error) == Some("session_not_found") {
+                        s.close(call);
+                        return vec![];
+                    }
                     if matches!(s.phase, Phase::Recovering(Recovery::Reset(_))) {
                         s.fail_recovery(fault(method, error));
                         return vec![];
@@ -1206,7 +1210,12 @@ fn session_reply(
                     };
                     return s.attach_reset(id, call, method, boundary);
                 }
-                (Method::SessionAttach, Some("session_not_found")) => s.close(call),
+                (Method::SessionAttach, Some("session_not_found")) => {
+                    s.close(call);
+                    if recovery_attach {
+                        return vec![];
+                    }
+                }
                 (Method::SessionLoad, _) if matches!(&error, ReplyError::Server(_)) => {
                     s.close(call)
                 }

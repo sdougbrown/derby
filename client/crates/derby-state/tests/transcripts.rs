@@ -516,6 +516,50 @@ fn review_reset_unrelated_detach_refusal_does_not_cancel_rebuild() {
     assert_eq!(c.session().seq(), 101);
 }
 
+#[test]
+fn review_reset_durable_session_gone_during_reconnect_can_be_loaded() {
+    let mut c = Client::new();
+    c.initialize(true);
+    c.create();
+    let attach = reconnect_attach(&mut c);
+    let retry = rebuild(&mut c, attach, 2, 48, 100);
+    let retired = c.connection;
+    let late = c.resolve(json!({"jsonrpc":"2.0","id":retry,"result":attached(2, 0)}));
+    c.reconnect();
+    let commands = c.initialize(true);
+    let history = c.expect(
+        commands,
+        Method::SessionHistory,
+        json!({"session_id":"s","before_seq":48}),
+    );
+    assert!(c.store.reply(retired, late).is_empty());
+    assert!(c.error(history, "session_not_found").is_empty());
+    assert!(!c.session().subscribed());
+    assert!(c.session().rows().is_empty());
+    assert!(
+        c.store.load("s").is_some(),
+        "durable load not offered: {:?}",
+        c.session().fault()
+    );
+    assert!(c.session().fault().is_none());
+    c.reconnect();
+    assert!(
+        c.initialize(true).is_empty(),
+        "must not auto-load or reattach"
+    );
+    let load = c.store.load("s").unwrap();
+    let load = c.expect(vec![load], Method::SessionLoad, json!({"session_id":"s"}));
+    let commands = c.result(load, info(3));
+    let pull = c.expect(
+        commands,
+        Method::SessionLiveState,
+        json!({"session_id":"s"}),
+    );
+    assert!(c.result(pull, minimal(3, 1)).is_empty());
+    assert_eq!(c.session().opening(), Some(3));
+    assert!(c.session().subscribed());
+}
+
 fn minimal(opening: i64, rev: i64) -> Value {
     json!({"opening":opening,"state":{"rev":rev,"truncated":true,"admission":"idle","session":{"id":"s"}}})
 }

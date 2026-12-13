@@ -9,7 +9,7 @@ enum Scenario {
     LoadList,
     PullHint,
     ForkClose,
-    AttachResetHistory { detach: bool },
+    AttachResetHistory { detach: bool, missing: bool },
     LoadEofOpen,
     LoadEofClosed,
     DetachClose,
@@ -181,7 +181,10 @@ impl Schedule {
             let id = self.client.dispatch(&command);
             self.queue(id, *method, params, true);
             if *method == Method::SessionHistory
-                && matches!(self.scenario, Scenario::AttachResetHistory { detach: true })
+                && matches!(
+                    self.scenario,
+                    Scenario::AttachResetHistory { detach: true, .. }
+                )
                 && !self.reset_detach_sent
             {
                 self.reset_detach_sent = true;
@@ -239,9 +242,13 @@ impl Schedule {
                 if matches!(self.scenario, AttachResetHistory { .. }) {
                     assert_eq!(params["before_seq"], 13);
                 }
-                Ok(
-                    json!({"has_more":false,"items":[{"seq":12,"type":"message","text":"recovery"}]}),
-                )
+                if matches!(self.scenario, AttachResetHistory { missing: true, .. }) {
+                    Err("session_not_found")
+                } else {
+                    Ok(
+                        json!({"has_more":false,"items":[{"seq":12,"type":"message","text":"recovery"}]}),
+                    )
+                }
             }
             Method::SessionHistory => Err("invalid_params"),
             Method::SessionLiveState => {
@@ -526,6 +533,20 @@ impl Schedule {
         }
         if matches!(
             self.scenario,
+            Scenario::AttachResetHistory { missing: true, .. }
+        ) {
+            assert!(!s.subscribed());
+            assert!(s.rows().is_empty());
+            assert!(
+                self.original_load.is_none(),
+                "recovery auto-loaded a session"
+            );
+            assert!(
+                self.client.store.load("s").is_some(),
+                "missing recovery history did not admit an explicit load"
+            );
+        } else if matches!(
+            self.scenario,
             Scenario::AttachResetHistory { .. } | Scenario::RecoveryHistory
         ) {
             if matches!(self.scenario, Scenario::AttachResetHistory { .. }) {
@@ -587,7 +608,7 @@ fn explore(scenario: Scenario, order: &mut Vec<usize>) -> usize {
     }
     let limit = if matches!(
         scenario,
-        Scenario::ViewSwitchEof | Scenario::AttachResetHistory { detach: true }
+        Scenario::ViewSwitchEof | Scenario::AttachResetHistory { detach: true, .. }
     ) {
         10
     } else {
@@ -617,8 +638,22 @@ fn all_reply_and_notification_interleavings_preserve_operation_ownership() {
         LoadList,
         PullHint,
         ForkClose,
-        AttachResetHistory { detach: false },
-        AttachResetHistory { detach: true },
+        AttachResetHistory {
+            detach: false,
+            missing: false,
+        },
+        AttachResetHistory {
+            detach: true,
+            missing: false,
+        },
+        AttachResetHistory {
+            detach: false,
+            missing: true,
+        },
+        AttachResetHistory {
+            detach: true,
+            missing: true,
+        },
         LoadEofOpen,
         LoadEofClosed,
         DetachClose,
