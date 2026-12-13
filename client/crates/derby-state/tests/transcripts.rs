@@ -483,6 +483,39 @@ fn second_attach_reset_discards_incomplete_rebuild() {
     assert!(matches!(&c.session().rows()[0][0], Entry::History(item) if item.seq == 58));
 }
 
+#[test]
+fn review_reset_unrelated_detach_refusal_does_not_cancel_rebuild() {
+    let mut c = Client::new();
+    c.initialize(true);
+    c.create();
+    let attach = reconnect_attach(&mut c);
+    let commands = c.error_data(attach, reset_data(2, 48, 100));
+    let page = c.expect(
+        commands,
+        Method::SessionHistory,
+        json!({"session_id":"s","before_seq":48}),
+    );
+    let detach = c.send(Method::SessionDetach, json!({"session_id":"s"}));
+    let commands = c.result(page, json!({"has_more":false,"items":[]}));
+    let pull = c.expect(
+        commands,
+        Method::SessionLiveState,
+        json!({"session_id":"s"}),
+    );
+    assert!(c.error(detach, "not_attached").is_empty());
+    let commands = c.result(pull, minimal(2, 3));
+    assert_eq!(commands.len(), 1, "detach refusal stopped the retry");
+    let retry = c.expect(
+        commands,
+        Method::SessionAttach,
+        json!({"session_id":"s","after_seq":100}),
+    );
+    c.event(101, "extension.replayed", json!({}));
+    assert!(c.result(retry, attached(2, 1)).is_empty());
+    assert!(c.session().subscribed());
+    assert_eq!(c.session().seq(), 101);
+}
+
 fn minimal(opening: i64, rev: i64) -> Value {
     json!({"opening":opening,"state":{"rev":rev,"truncated":true,"admission":"idle","session":{"id":"s"}}})
 }

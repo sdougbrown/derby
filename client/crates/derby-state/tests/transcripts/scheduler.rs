@@ -9,7 +9,7 @@ enum Scenario {
     LoadList,
     PullHint,
     ForkClose,
-    AttachResetHistory,
+    AttachResetHistory { detach: bool },
     LoadEofOpen,
     LoadEofClosed,
     DetachClose,
@@ -62,6 +62,7 @@ struct Schedule {
     abandoned: usize,
     issued: usize,
     reset_seen: bool,
+    reset_detach_sent: bool,
 }
 
 impl Schedule {
@@ -79,7 +80,7 @@ impl Schedule {
         let mut subscribed = HashSet::from(["s".into()]);
         let mut commands = Vec::new();
         match scenario {
-            AttachClose | AttachDetach | AttachResetHistory => {
+            AttachClose | AttachDetach | AttachResetHistory { .. } => {
                 client.reconnect();
                 commands = client.initialize(true);
                 subscribed.clear();
@@ -128,6 +129,7 @@ impl Schedule {
             abandoned: 0,
             issued: 0,
             reset_seen: false,
+            reset_detach_sent: false,
         };
         s.dispatch(commands);
         match scenario {
@@ -149,7 +151,7 @@ impl Schedule {
                 s.send(Method::SessionClose);
                 s.steps.push(Some(Step::Resolved));
             }
-            AttachResetHistory | RecoveryHistory => s.send(Method::SessionHistory),
+            AttachResetHistory { .. } | RecoveryHistory => s.send(Method::SessionHistory),
             DetachClose => {
                 s.send(Method::SessionDetach);
                 s.send(Method::SessionClose);
@@ -178,6 +180,13 @@ impl Schedule {
             };
             let id = self.client.dispatch(&command);
             self.queue(id, *method, params, true);
+            if *method == Method::SessionHistory
+                && matches!(self.scenario, Scenario::AttachResetHistory { detach: true })
+                && !self.reset_detach_sent
+            {
+                self.reset_detach_sent = true;
+                self.send(Method::SessionDetach);
+            }
         }
     }
 
@@ -190,8 +199,8 @@ impl Schedule {
         let same_connection = connection == self.root;
         let outcome = match method {
             Method::SessionAttach => match (self.scenario, same_connection) {
-                (AttachResetHistory, _) if !self.reset_seen => Err("attach_reset"),
-                (AttachResetHistory, _) => {
+                (AttachResetHistory { .. }, _) if !self.reset_seen => Err("attach_reset"),
+                (AttachResetHistory { .. }, _) => {
                     assert_eq!(
                         params["after_seq"], 50,
                         "reattach must use the reset's wire cursor"
@@ -205,6 +214,9 @@ impl Schedule {
                 _ => Ok(attached(opening.unwrap_or(2), 0)),
             },
             Method::SessionList => Ok(closed_list()),
+            Method::SessionDetach if matches!(self.scenario, AttachResetHistory { .. }) => {
+                Err("not_attached")
+            }
             Method::SessionClose | Method::SessionDetach => Ok(json!({})),
             Method::SessionLoad => {
                 assert!(
@@ -224,7 +236,7 @@ impl Schedule {
                 Ok(child)
             }
             Method::SessionHistory if emitted => {
-                if self.scenario == AttachResetHistory {
+                if matches!(self.scenario, AttachResetHistory { .. }) {
                     assert_eq!(params["before_seq"], 13);
                 }
                 Ok(
@@ -514,16 +526,21 @@ impl Schedule {
         }
         if matches!(
             self.scenario,
-            Scenario::AttachResetHistory | Scenario::RecoveryHistory
+            Scenario::AttachResetHistory { .. } | Scenario::RecoveryHistory
         ) {
-            assert!(
-                matches!(&s.rows()[0][0], Entry::History(item) if item.text.as_deref() == Some("recovery"))
-            );
-            if self.scenario == Scenario::AttachResetHistory {
-                assert_eq!((s.subscribed(), s.seq(), s.fault()), (true, 50, None));
+            if matches!(self.scenario, Scenario::AttachResetHistory { .. }) {
+                assert_eq!(
+                    (s.subscribed(), s.seq(), s.fault()),
+                    (true, 50, None),
+                    "reset did not complete"
+                );
             } else {
                 assert_eq!(s.fault(), Some(&Fault::ReplayGap));
             }
+            assert!(
+                matches!(s.rows().first().and_then(|row| row.first()), Some(Entry::History(item)) if item.text.as_deref() == Some("recovery")),
+                "recovery history was not published"
+            );
         }
         if self.scenario == Scenario::LoadEofClosed {
             assert!(self.client.store.load("s").is_some());
@@ -568,7 +585,10 @@ fn explore(scenario: Scenario, order: &mut Vec<usize>) -> usize {
         run.finish();
         return 1;
     }
-    let limit = if scenario == Scenario::ViewSwitchEof {
+    let limit = if matches!(
+        scenario,
+        Scenario::ViewSwitchEof | Scenario::AttachResetHistory { detach: true }
+    ) {
         10
     } else {
         9
@@ -597,7 +617,8 @@ fn all_reply_and_notification_interleavings_preserve_operation_ownership() {
         LoadList,
         PullHint,
         ForkClose,
-        AttachResetHistory,
+        AttachResetHistory { detach: false },
+        AttachResetHistory { detach: true },
         LoadEofOpen,
         LoadEofClosed,
         DetachClose,

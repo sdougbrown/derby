@@ -380,6 +380,7 @@ enum OperationKind {
         after: Option<i64>,
         replay: Vec<Event>,
         reconcile: Option<UncertainLoad>,
+        recovery: bool,
     },
     Load {
         replay: Vec<Event>,
@@ -593,6 +594,7 @@ impl Store {
                 after: params["after_seq"].as_i64(),
                 replay: Vec::new(),
                 reconcile: s.and_then(|s| s.uncertain_load).filter(|_| emitted),
+                recovery: emitted && recovery,
             },
             Method::SessionLoad => OperationKind::Load { replay: Vec::new() },
             Method::SessionDetach => OperationKind::Detach {
@@ -908,7 +910,7 @@ impl Store {
                     let establishing = self.establishing(&id).is_some();
                     let s = self.sessions.entry(id).or_default();
                     s.durable = row.mode != "ephemeral";
-                    if !row.open && !establishing {
+                    if !row.open && !establishing && !s.recovering() {
                         s.uncertain_load = None;
                         s.close(call);
                     }
@@ -956,6 +958,32 @@ impl Store {
                         }
                     }
                     return vec![];
+                }
+                if s.recovering() {
+                    match (&kind, &outcome) {
+                        (
+                            OperationKind::Attach {
+                                recovery: false, ..
+                            }
+                            | OperationKind::Load { .. },
+                            _,
+                        ) => return vec![],
+                        (OperationKind::Detach { .. }, Ok(_))
+                            if !matches!(s.phase, Phase::Recovering(Recovery::ReplayGap))
+                                && !target
+                                    .establishing
+                                    .and_then(|id| self.operations.get(&id))
+                                    .is_some_and(|op| {
+                                        matches!(
+                                            op.kind,
+                                            OperationKind::Attach { recovery: true, .. }
+                                        )
+                                    }) =>
+                        {
+                            return vec![];
+                        }
+                        _ => {}
+                    }
                 }
                 if let OperationKind::Attach {
                     reconcile: Some(original),
@@ -1043,6 +1071,7 @@ fn session_reply(
         method,
         outcome,
     } = reply;
+    let recovery_attach = matches!(kind, OperationKind::Attach { recovery: true, .. });
     match (kind, outcome) {
         (OperationKind::Attach { after, replay, .. }, Ok(CallResult::SessionAttach(attached)))
             if attached.session_id == id =>
@@ -1071,7 +1100,10 @@ fn session_reply(
                     },
                 )];
             }
-            if !new && let Phase::Recovering(Recovery::Reset(reset)) = &mut s.phase {
+            if recovery_attach
+                && !new
+                && let Phase::Recovering(Recovery::Reset(reset)) = &mut s.phase
+            {
                 let cursor = reset.boundary.after_seq;
                 if after != Some(cursor) || !replay_contiguous(&replay, cursor) {
                     return s.recover(id, Recovery::ReplayGap);
@@ -1095,7 +1127,7 @@ fn session_reply(
             opened(s, id, replay, live, operations)
         }
         (_, Ok(CallResult::SessionAttach(_) | CallResult::SessionLoad(_))) => {
-            if s.recovering() {
+            if recovery_attach {
                 s.fail_recovery(Fault::InvalidReply(method));
             } else {
                 s.fault = Some(Fault::InvalidReply(method));
@@ -1137,9 +1169,7 @@ fn session_reply(
             }
         }
         (OperationKind::Pull { rev, recovery }, outcome) => {
-            if matches!(&outcome, Err(error) if server_code(error) == Some("session_not_found")) {
-                s.close(call);
-            } else if recovery != s.recovering() {
+            if recovery != s.recovering() {
                 // A pull sent before a gap cannot satisfy the recovery refresh.
                 if s.pages.is_none() {
                     return history_finished(s, id, live, operations);
@@ -1149,6 +1179,7 @@ fn session_reply(
                     Ok(CallResult::SessionLiveState(state)) => {
                         return live_reply(s, id, call, state, operations);
                     }
+                    Err(error) if server_code(&error) == Some("session_not_found") => s.close(call),
                     Err(error) => return live_refused(s, id, rev, error, operations),
                     _ => {}
                 }
@@ -1186,9 +1217,9 @@ fn session_reply(
                 _ => {}
             }
             let fault = fault(method, error);
-            if s.recovering() {
+            if s.recovering() && recovery_attach {
                 s.fail_recovery(fault);
-            } else {
+            } else if !s.recovering() {
                 s.fault = Some(fault);
             }
             vec![]
