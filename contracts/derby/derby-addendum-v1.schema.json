@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://derby.local/contracts/derby/derby-addendum-v1.schema.json",
   "title": "DerbyAddendum",
-  "description": "Derby extension to poo protocol v1 (v0.27.2). poo/initialize advertises capabilities.derby using DerbyCapability; native methods are unchanged. Omit absent fields, never use null. Ingress handles identity before dispatch. Request validation is decode, then structural checks, then typed domain checks. For a native live ask, derbyd MUST resolve (session_id, run_id, ask_id) to its immutable prepared review before honoring the answer. No fallback allow is possible, including missing, mismatched, stale or unanswerable asks.",
+  "description": "Derby extension to poo protocol v1 (v0.27.2). poo/initialize advertises capabilities.derby using DerbyCapability; native methods are unchanged. Omit absent fields, never use null. Ingress handles identity before dispatch. Request validation is decode, then structural checks, then typed domain checks. For a governed operation, native permission/ask allow only lets the linked tool record the prepared request; it neither approves nor executes. Native deny rejects the request. Only explicit approvals.decide with the stored review_digest can approve; execution requires a separate approvals.execute with a nonce.",
   "oneOf": [
     {
       "$ref": "#/$defs/DerbyRequest"
@@ -307,7 +307,7 @@
           "$ref": "#/$defs/GitCommitReview"
         }
       ],
-      "description": "Immutable exact arguments and diff. Include captured index hash for Git when available. review_digest hashes the immutable prepared operation including project/target identity, snapshots and review. The complete review must fit the configured JSON body budget (default 1 MiB); otherwise refuse content_too_large. Never recompute or truncate it."
+      "description": "Immutable exact arguments and diff. Include captured index hash for Git when available. The server computes review_digest once at preparation from the operation, including project/target identity, snapshots and review, then stores it on the immutable record. Compare decisions against that stored value; never accept a client-computed digest. The complete review must fit the configured JSON body budget (default 1 MiB); otherwise refuse content_too_large. Never recompute or truncate it."
     },
     "ApprovalState": {
       "type": "string",
@@ -417,7 +417,7 @@
           "$ref": "#/$defs/ApprovalsDecideParams"
         }
       },
-      "description": "Only decide an owner-created request, never execute. Approve and reject require review_digest from approvals.get for that exact review. A mismatched or stale digest returns approval_stale and never records a decision or grants authority. Bind replay to the digest as part of the complete payload. Same decision has no repeat effect; a new decision after execution is approval_consumed. For a native live ask, derbyd MUST resolve (session_id, run_id, ask_id) to its immutable prepared review before honoring the answer. No fallback allow is possible, including missing, mismatched, stale or unanswerable asks."
+      "description": "Record the explicit owner decision for an owner-created or linked request; never execute. Approve and reject must echo the server-issued review_digest from approvals.get. Compare it to the digest stored at preparation, never to a client-computed digest. A mismatched or stale digest returns approval_stale without deciding. Bind replay to that digest. Same decision has no repeat effect; a new decision after execution is approval_consumed."
     },
     "ApprovalsDecideResult": {
       "type": "object",
@@ -795,7 +795,7 @@
           "$ref": "#/$defs/ApprovalsGetParams"
         }
       },
-      "description": "Pull exact review and durable outcome. A missing, mismatched or decided live ask is not_found; use approval ID for recovery. No summary-only authorization. Report execution_state only after intent: pending, uncertain, succeeded with execution, or failed with definitive error_code. Nonce only on still-executable approved detail with exact review. For a native live ask, derbyd MUST resolve (session_id, run_id, ask_id) to its immutable prepared review before honoring the answer. No fallback allow is possible, including missing, mismatched, stale or unanswerable asks."
+      "description": "Pull exact review and durable outcome. A missing, mismatched or no-longer-live ask is not_found; use approval ID for recovery. No summary-only authorization. Report execution_state only after intent: pending, uncertain, succeeded with execution, or failed with definitive error_code. Nonce only on still-executable approved detail with exact review. Derby must resolve (session_id, run_id, ask_id) to the immutable prepared review before honoring an answer. There is no fallback allow. Native permission/ask allow cannot carry review_digest and only lets the linked tool record a requested approval. Native deny rejects the request."
     },
     "ApprovalsGetResult": {
       "type": "object",
@@ -1318,7 +1318,7 @@
           "$ref": "#/$defs/ApprovalsRequestParams"
         }
       },
-      "description": "Prepare an immutable operation with a 15-minute expiry; do not decide or execute. Only the server supplies linked tool context. For source_edit require path, original_sha256 and new_text; for git_stage or git_unstage require paths and expected_head_sha; for git_commit require expected_head_sha and message. Missing or unrelated operation arguments are invalid_request. Measure compact UTF-8 JSON of the business params object (excluding idempotency_key and the outer frame) against the configured JSON body budget (default 1 MiB); excess is request_too_large. Unsupported operation_kind is invalid_request. Source paths and UTF-8 text must be allowed, without NUL, with lower-case SHA-256 digests and configured text caps. Git stage/unstage require 1\u2013100 unique allowed paths; commit requires a UTF-8 message without NUL and within the configured byte bounds (hard cap 4,096). Git writes use a 40-character lowercase HEAD SHA."
+      "description": "Prepare an immutable operation with a 15-minute expiry; do not decide or execute. Only the server supplies linked tool context. For governed operations, native allow only lets the tool record the request; native deny rejects it. For source_edit require path, original_sha256 and new_text; for git_stage or git_unstage require paths and expected_head_sha; for git_commit require expected_head_sha and message. Missing or unrelated operation arguments are invalid_request. Measure compact UTF-8 JSON of the business params object (excluding idempotency_key and the outer frame) against the configured JSON body budget (default 1 MiB); excess is request_too_large. Unsupported operation_kind is invalid_request. Source paths and UTF-8 text must be allowed, without NUL, with lower-case SHA-256 digests and configured text caps. Git stage/unstage require 1\u2013100 unique allowed paths; commit requires a UTF-8 message without NUL and within the configured byte bounds (hard cap 4,096). Git writes use a 40-character lowercase HEAD SHA."
     },
     "ApprovalsRequestResult": {
       "type": "object",
@@ -3319,7 +3319,7 @@
           "$ref": "#/$defs/SourcePatchParams"
         }
       },
-      "description": "Owner-direct optimistic replacement under the project lock; recheck original SHA and enforce the text cap. An uncertain effect is not a storage outage; reconcile by key and audit evidence without repeating the mutation. Measure compact UTF-8 JSON of the business params object (excluding idempotency_key and the outer frame) against the configured JSON body budget (default 1 MiB); excess is request_too_large."
+      "description": "Owner-direct optimistic replacement under the project lock; recheck original SHA and enforce the text cap. Reject new_text containing NUL with the domain error invalid_request. An uncertain effect is not a storage outage; reconcile by key and audit evidence without repeating the mutation. Measure compact UTF-8 JSON of the business params object (excluding idempotency_key and the outer frame) against the configured JSON body budget (default 1 MiB); excess is request_too_large."
     },
     "SourcePatchResult": {
       "type": "object",
