@@ -1,0 +1,766 @@
+openapi: 3.1.0
+info:
+  title: Derby HTTPS blobs
+  version: 1.0.0
+  description: Only the five blob transfers retain /api/v1 URLs. All use the same private HTTPS identity
+    gate as WSS; no v1 control-plane routes, app bearer authentication, or forwarding-header trust. Blob
+    errors keep their HTTP status and typed JSON error envelope.
+servers:
+- url: https://{host}
+  variables:
+    host:
+      default: derby.invalid
+      description: Configured private tailnet HTTPS host.
+x-derby-identity:
+  peer: Resolve the actual private tsnet connection peer with LocalClient.WhoIs and require the configured
+    owner login before serving any bytes. Fail closed on a lookup error, absent identity or wrong user.
+    No public, LAN or loopback listener and no token fallback.
+  origin: Check the configured host; on browser writes require the exact configured HTTPS Origin and refuse
+    foreign or null origins. Native clients without Origin still require the owner check. No wildcard
+    CORS.
+paths:
+  /api/v1/uploads:
+    post:
+      tags:
+      - Uploads
+      operationId: reserveUpload
+      summary: Reserve a one-shot upload slot
+      parameters:
+      - $ref: '#/components/parameters/X-Request-ID'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateUploadRequest'
+      responses:
+        '201':
+          description: Upload reserved
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+            Idempotency-Replayed:
+              $ref: '#/components/headers/Idempotency-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadEnvelope'
+        '400':
+          description: invalid_idempotency_key; invalid_request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          x-derby-error-codes:
+          - invalid_idempotency_key
+          - invalid_request
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+        '401':
+          description: Peer not admitted by the Derby owner gate.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          x-derby-error-codes:
+          - unauthenticated
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+        '409':
+          description: idempotency_key_conflict.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          x-derby-error-codes:
+          - idempotency_key_conflict
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+        '413':
+          description: request_too_large.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          x-derby-error-codes:
+          - request_too_large
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+        '415':
+          description: unsupported_media_type.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          x-derby-error-codes:
+          - unsupported_media_type
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+        '503':
+          description: service_unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          x-derby-error-codes:
+          - service_unavailable
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+      description: |-
+        Strict single-value JSON body (configured limit, default 1 MiB). Filename is 1–255 UTF-8 bytes, sanitized to an ASCII display basename, never a storage path. Normalize MIME to lowercase type/subtype without parameters; this is not a promise of model support. Size must be positive and no greater than the configured cap and 25 MiB.
+
+        Trim Idempotency-Key before comparing. The same key and canonical operation/resource/payload returns the stored 201 with Idempotency-Replayed: true; a different request with the same key returns 409. Reserve and start the configured unclaimed TTL (24 hours by default) only once. Read status for current state; the replay body is a snapshot.
+  /api/v1/uploads/{uploadId}:
+    get:
+      tags:
+      - Uploads
+      operationId: getUpload
+      summary: Get upload state and claimability
+      parameters:
+      - $ref: '#/components/parameters/X-Request-ID'
+      - $ref: '#/components/parameters/UploadId'
+      responses:
+        '200':
+          description: Upload metadata
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadEnvelope'
+        '401':
+          description: Peer not admitted by the Derby owner gate.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          x-derby-error-codes:
+          - unauthenticated
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+        '404':
+          description: not_found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          x-derby-error-codes:
+          - not_found
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+        '410':
+          description: upload_expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          x-derby-error-codes:
+          - upload_expired
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+        '503':
+          description: service_unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          x-derby-error-codes:
+          - service_unavailable
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+      description: Use status after an interrupted PUT or before retry. Reserved or claimable uploads
+        expire at expires_at even before a sweep. Persist expiry and sweep private content without removing
+        writing, claimed, consumed, write_failed or already swept state. Expired or swept IDs return 410.
+        Never treat status, resolver success, or an HTTP write acknowledgment as a native submission receipt.
+        The optional pending fields are not a submission contract.
+    put:
+      tags:
+      - Uploads
+      operationId: putUploadContent
+      summary: Upload exact-length binary content once
+      description: |-
+        Write once from reserved state; the reservation ID is the write identity, not Idempotency-Key. No parameters on application/octet-stream. Content-Length may be absent (chunked is supported). If declared, it must be nonnegative, within the cap, and equal the reserved length.
+
+        Persist writing before streaming. Read at most the reserved size plus one byte; verify exact length and SHA-256, and sniff the first 512 bytes with existing MIME compatibility rules (octet-stream, unrecognized data and textual application types are not blanket mismatches). Safely publish without replacement, then persist claimable before 201. Short, long or mismatched uploads publish nothing; failures before publication leave write_failed. On restart recover a valid file published before acknowledgment; otherwise record write_failed. Query status before replacing a failed or expired reservation with a fresh ID.
+      parameters:
+      - $ref: '#/components/parameters/X-Request-ID'
+      - $ref: '#/components/parameters/UploadId'
+      - in: header
+        name: Content-Length
+        schema:
+          type: integer
+          minimum: 0
+          maximum: 26214400
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '201':
+          description: Upload published; status is claimable.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadEnvelope'
+        '401':
+          description: Peer not admitted by the Derby owner gate.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          x-derby-error-codes:
+          - unauthenticated
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+        '404':
+          description: not_found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          x-derby-error-codes:
+          - not_found
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+        '409':
+          description: state_conflict.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          x-derby-error-codes:
+          - state_conflict
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+        '410':
+          description: upload_expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          x-derby-error-codes:
+          - upload_expired
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+        '413':
+          description: request_too_large.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          x-derby-error-codes:
+          - request_too_large
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+        '415':
+          description: unsupported_media_type.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          x-derby-error-codes:
+          - unsupported_media_type
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+        '422':
+          description: upload_length_mismatch.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          x-derby-error-codes:
+          - upload_length_mismatch
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+        '503':
+          description: service_unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          x-derby-error-codes:
+          - service_unavailable
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+  /api/v1/media/{mediaId}:
+    get:
+      tags:
+      - Media
+      operationId: getMedia
+      summary: Stream authenticated uploaded media by Derby-owned media ID
+      parameters:
+      - $ref: '#/components/parameters/X-Request-ID'
+      - $ref: '#/components/parameters/MediaId'
+      - name: Range
+        in: header
+        schema:
+          type: string
+          maxLength: 128
+        description: 'At most 128 bytes. Accept a single bytes= range: start-end, open end, or positive
+          suffix. Clamp end or suffix to the length. Malformed, multiple, unsatisfiable, or zero suffix
+          ranges give 416. No conditional or multipart semantics.'
+      responses:
+        '200':
+          description: Full media content; raw bytes with the stored Content-Type and precise Content-Length.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+            Accept-Ranges:
+              $ref: '#/components/headers/Accept-Ranges'
+            ETag:
+              $ref: '#/components/headers/ETag'
+            Content-Length:
+              $ref: '#/components/headers/Content-Length'
+            Content-Disposition:
+              $ref: '#/components/headers/Content-Disposition'
+            X-Content-Type-Options:
+              $ref: '#/components/headers/X-Content-Type-Options'
+          content:
+            '*/*':
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: Partial media content; raw bytes with the stored Content-Type and precise Content-Length.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+            Accept-Ranges:
+              $ref: '#/components/headers/Accept-Ranges'
+            Content-Range:
+              $ref: '#/components/headers/Content-Range'
+            ETag:
+              $ref: '#/components/headers/ETag'
+            Content-Length:
+              $ref: '#/components/headers/Content-Length'
+            Content-Disposition:
+              $ref: '#/components/headers/Content-Disposition'
+            X-Content-Type-Options:
+              $ref: '#/components/headers/X-Content-Type-Options'
+          content:
+            '*/*':
+              schema:
+                type: string
+                format: binary
+        '401':
+          description: Peer not admitted by the Derby owner gate.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          x-derby-error-codes:
+          - unauthenticated
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+        '404':
+          description: not_found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          x-derby-error-codes:
+          - not_found
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+        '416':
+          description: range_not_satisfiable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          x-derby-error-codes:
+          - range_not_satisfiable
+          headers:
+            Accept-Ranges:
+              $ref: '#/components/headers/Accept-Ranges'
+            ETag:
+              $ref: '#/components/headers/ETag'
+            Content-Range:
+              $ref: '#/components/headers/Unsatisfied-Content-Range'
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+        '503':
+          description: service_unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          x-derby-error-codes:
+          - service_unavailable
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+      description: 'Read verified private regular nonsymlink content only: check owner, size and digest
+        before streaming. Claimable, claimed and consumed states can be read; an expired claimable upload
+        or unavailable or tampered bytes return 404.'
+  /api/v1/artifacts/{artifactId}:
+    get:
+      tags:
+      - Artifacts
+      operationId: getArtifact
+      summary: Stream verified published artifact bytes by opaque ID
+      parameters:
+      - $ref: '#/components/parameters/X-Request-ID'
+      - $ref: '#/components/parameters/ArtifactId'
+      - name: Range
+        in: header
+        schema:
+          type: string
+          maxLength: 128
+        description: 'At most 128 bytes. Accept a single bytes= range: start-end, open end, or positive
+          suffix. Clamp end or suffix to the length. Malformed, multiple, unsatisfiable, or zero suffix
+          ranges give 416. No conditional or multipart semantics.'
+      responses:
+        '200':
+          description: Full artifact content; raw bytes with the stored Content-Type and precise Content-Length.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+            Accept-Ranges:
+              $ref: '#/components/headers/Accept-Ranges'
+            ETag:
+              $ref: '#/components/headers/ETag'
+            Content-Length:
+              $ref: '#/components/headers/Content-Length'
+            Content-Disposition:
+              $ref: '#/components/headers/Content-Disposition'
+            X-Content-Type-Options:
+              $ref: '#/components/headers/X-Content-Type-Options'
+          content:
+            '*/*':
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: Partial artifact content; raw bytes with the stored Content-Type and precise Content-Length.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+            Accept-Ranges:
+              $ref: '#/components/headers/Accept-Ranges'
+            Content-Range:
+              $ref: '#/components/headers/Content-Range'
+            ETag:
+              $ref: '#/components/headers/ETag'
+            Content-Length:
+              $ref: '#/components/headers/Content-Length'
+            Content-Disposition:
+              $ref: '#/components/headers/Content-Disposition'
+            X-Content-Type-Options:
+              $ref: '#/components/headers/X-Content-Type-Options'
+          content:
+            '*/*':
+              schema:
+                type: string
+                format: binary
+        '401':
+          description: Peer not admitted by the Derby owner gate.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          x-derby-error-codes:
+          - unauthenticated
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+        '404':
+          description: not_found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          x-derby-error-codes:
+          - not_found
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+        '416':
+          description: range_not_satisfiable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          x-derby-error-codes:
+          - range_not_satisfiable
+          headers:
+            Accept-Ranges:
+              $ref: '#/components/headers/Accept-Ranges'
+            ETag:
+              $ref: '#/components/headers/ETag'
+            Content-Range:
+              $ref: '#/components/headers/Unsatisfied-Content-Range'
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+      description: Artifact publication and discovery are held. Only an authoritative registered producer
+        can supply a restorable session/run-owned reference; until one exists this route must not serve
+        artifact bytes. Never resolve a filesystem path or return orphaned, unauthorized or tampered data.
+        Verify owner, regular private nonsymlink file, size and hash before streaming. Retain the 50 MiB
+        per-artifact cap and a configured aggregate bound; aggregate scope is held with publication.
+components:
+  parameters:
+    X-Request-ID:
+      name: X-Request-ID
+      in: header
+      required: false
+      schema:
+        type: string
+        maxLength: 128
+      description: Trim; if absent, blank or more than 128 bytes, generate a request ID.
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        pattern: ^\s*[A-Za-z0-9][A-Za-z0-9._:-]{7,127}\s*$
+      description: Trim before applying the 8–128 ASCII character key constraint.
+    UploadId:
+      name: uploadId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/UploadId'
+    MediaId:
+      name: mediaId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/MediaId'
+    ArtifactId:
+      name: artifactId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/ArtifactId'
+  headers:
+    X-Request-ID:
+      description: Stable request identifier generated or accepted by Derby.
+      schema:
+        type: string
+        maxLength: 128
+      required: true
+    Idempotency-Replayed:
+      description: Present and true when Derby returned a stored response for the same idempotency key
+        and canonical request.
+      schema:
+        type: boolean
+        const: true
+      required: false
+    Accept-Ranges:
+      schema:
+        type: string
+        const: bytes
+      required: true
+    Content-Range:
+      schema:
+        type: string
+        pattern: ^bytes [0-9]+-[0-9]+/[0-9]+$
+      required: true
+    ETag:
+      schema:
+        type: string
+        pattern: ^"[a-f0-9]{64}"$
+      required: true
+    Content-Length:
+      schema:
+        type: integer
+        minimum: 0
+        maximum: 52428800
+      required: true
+    Content-Disposition:
+      description: Sanitized inline filename for safe raster images and plain text; attachment for other
+        types (including active HTML and SVG).
+      schema:
+        type: string
+      required: true
+    X-Content-Type-Options:
+      schema:
+        type: string
+        const: nosniff
+      required: true
+    Unsatisfied-Content-Range:
+      schema:
+        type: string
+        pattern: ^bytes \*/[0-9]+$
+      required: true
+  schemas:
+    Upload:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - filename
+      - media_type
+      - size_bytes
+      - state
+      - created_at
+      - expires_at
+      properties:
+        id:
+          $ref: '#/components/schemas/UploadId'
+        filename:
+          type: string
+          minLength: 1
+          maxLength: 255
+        media_type:
+          type: string
+          pattern: ^[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+$
+        size_bytes:
+          type: integer
+          minimum: 1
+          maximum: 26214400
+        state:
+          type: string
+          oneOf:
+          - enum:
+            - reserved
+            - writing
+            - claimable
+            - write_failed
+          - enum:
+            - claimed
+            - consumed
+            x-derby-pending: poo#646
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        expires_at:
+          $ref: '#/components/schemas/Timestamp'
+        sha256:
+          $ref: '#/components/schemas/Sha256'
+        media_id:
+          $ref: '#/components/schemas/MediaId'
+        session_id:
+          type: string
+          minLength: 1
+          x-derby-pending: poo#646
+        submission_id:
+          type: string
+          minLength: 1
+          x-derby-pending: poo#646
+        run_id:
+          type: string
+          minLength: 1
+          x-derby-pending: poo#646
+        input_id:
+          type: string
+          minLength: 1
+          x-derby-pending: poo#646
+        submission_outcome:
+          type: string
+          minLength: 1
+          x-derby-pending: poo#646
+          description: Provisional pending, accepted or rejected. Upstream values, retention and lookup
+            are not frozen.
+    CreateUploadRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - filename
+      - media_type
+      - size_bytes
+      properties:
+        filename:
+          type: string
+          minLength: 1
+          maxLength: 255
+        media_type:
+          type: string
+          pattern: ^[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+$
+        size_bytes:
+          type: integer
+          minimum: 1
+          maximum: 26214400
+    UploadId:
+      type: string
+      pattern: ^upl_[a-z0-9]{16,32}$
+    MediaId:
+      type: string
+      pattern: ^med_[a-z0-9]{16,32}$
+    ArtifactId:
+      type: string
+      pattern: ^art_[a-z0-9]{16,32}$
+    Timestamp:
+      type: string
+      format: date-time
+    Sha256:
+      type: string
+      pattern: ^[a-f0-9]{64}$
+    ErrorEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+      - error
+      properties:
+        error:
+          $ref: '#/components/schemas/Error'
+    Error:
+      type: object
+      additionalProperties: false
+      required:
+      - code
+      - message
+      - request_id
+      properties:
+        code:
+          $ref: '#/components/schemas/ErrorCode'
+        message:
+          type: string
+          minLength: 1
+          maxLength: 8192
+        details:
+          type: object
+        request_id:
+          type: string
+          maxLength: 128
+    ErrorCode:
+      type: string
+      enum:
+      - idempotency_key_conflict
+      - invalid_idempotency_key
+      - invalid_request
+      - not_found
+      - range_not_satisfiable
+      - request_too_large
+      - service_unavailable
+      - state_conflict
+      - unauthenticated
+      - unsupported_media_type
+      - upload_expired
+      - upload_length_mismatch
+    UploadEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+      - data
+      properties:
+        data:
+          $ref: '#/components/schemas/Upload'
