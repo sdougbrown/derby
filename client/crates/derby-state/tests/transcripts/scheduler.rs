@@ -61,6 +61,7 @@ struct Schedule {
     resolved: usize,
     abandoned: usize,
     issued: usize,
+    reset_seen: bool,
 }
 
 impl Schedule {
@@ -126,6 +127,7 @@ impl Schedule {
             resolved: 0,
             abandoned: 0,
             issued: 0,
+            reset_seen: false,
         };
         s.dispatch(commands);
         match scenario {
@@ -188,7 +190,14 @@ impl Schedule {
         let same_connection = connection == self.root;
         let outcome = match method {
             Method::SessionAttach => match (self.scenario, same_connection) {
-                (AttachResetHistory, _) => Err("attach_reset"),
+                (AttachResetHistory, _) if !self.reset_seen => Err("attach_reset"),
+                (AttachResetHistory, _) => {
+                    assert_eq!(
+                        params["after_seq"], 50,
+                        "reattach must use the reset's wire cursor"
+                    );
+                    Ok(attached(2, 0))
+                }
                 (AttachClose | ForkClose | DetachClose | LoadEofClosed, false) => {
                     Err("session_not_found")
                 }
@@ -214,9 +223,14 @@ impl Schedule {
                 child["session_id"] = json!("child");
                 Ok(child)
             }
-            Method::SessionHistory if emitted => Ok(
-                json!({"has_more":false,"items":[{"seq":12,"type":"message","text":"recovery"}]}),
-            ),
+            Method::SessionHistory if emitted => {
+                if self.scenario == AttachResetHistory {
+                    assert_eq!(params["before_seq"], 13);
+                }
+                Ok(
+                    json!({"has_more":false,"items":[{"seq":12,"type":"message","text":"recovery"}]}),
+                )
+            }
             Method::SessionHistory => Err("invalid_params"),
             Method::SessionLiveState => {
                 assert!(!self.steps.iter().flatten().any(|step| matches!(step,
@@ -345,6 +359,9 @@ impl Schedule {
                 assert_eq!(self.client.store.is_pending(connection, id), current);
                 if current {
                     self.resolved += 1;
+                    if outcome == Err("attach_reset") {
+                        self.reset_seen = true;
+                    }
                     self.observe(method, &session, &outcome);
                     if method == Method::ViewOpen && connection == self.root && outcome.is_ok() {
                         self.original_view_open = true;
@@ -359,6 +376,9 @@ impl Schedule {
                 let mut frame = json!({"jsonrpc":"2.0","id":id});
                 match outcome {
                     Ok(result) => frame["result"] = result,
+                    Err("attach_reset") => {
+                        frame["error"] = json!({"code":-32000,"message":"scripted","data":reset_data(2, 13, 50)});
+                    }
                     Err(code) => {
                         frame["error"] =
                             json!({"code":-32000,"message":"scripted","data":{"code":code}})
@@ -499,10 +519,11 @@ impl Schedule {
             assert!(
                 matches!(&s.rows()[0][0], Entry::History(item) if item.text.as_deref() == Some("recovery"))
             );
-            assert!(matches!(
-                s.fault(),
-                Some(Fault::RecoveryBlocked { .. } | Fault::ReplayGap)
-            ));
+            if self.scenario == Scenario::AttachResetHistory {
+                assert_eq!((s.subscribed(), s.seq(), s.fault()), (true, 50, None));
+            } else {
+                assert_eq!(s.fault(), Some(&Fault::ReplayGap));
+            }
         }
         if self.scenario == Scenario::LoadEofClosed {
             assert!(self.client.store.load("s").is_some());

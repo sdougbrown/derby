@@ -74,10 +74,34 @@ struct Pages {
     pages: Vec<Vec<poo::HistoryItem>>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 enum Recovery {
     ReplayGap,
-    AttachReset,
+    Omitted,
+    Reset(Box<Reset>),
+}
+
+#[derive(Debug)]
+struct Reset {
+    boundary: poo::AttachRecovery,
+    transcript: Transcript,
+    snapshot: Option<poo::LiveState>,
+}
+
+impl Recovery {
+    fn pages(&mut self) -> Pages {
+        match self {
+            Self::Reset(reset) => {
+                reset.transcript = Transcript::default();
+                reset.snapshot = None;
+                Pages {
+                    before: Some(reset.boundary.history_before_seq),
+                    pages: vec![],
+                }
+            }
+            _ => Pages::default(),
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -203,35 +227,62 @@ impl Session {
         )
     }
 
-    /// Poo v0.27.0 “Attach” prescribes history and live state after reset.
-    /// Neither provides a safe reattach cursor: `core/history.go:196` uses
-    /// record sequence numbers, whereas `wire/session.go:143–179` numbers
-    /// events independently. Omitting after_seq retries from zero, which
-    /// `wire/replay.go:85–92` rejects after eviction and which can overflow
-    /// the queue even without eviction (`wire/session.go:253–255`). Report
-    /// poo#634 instead of claiming continuity or parsing the error prose.
-    fn recover(&mut self, id: &str, cause: Recovery) -> Commands {
-        // An existing pull can still be in flight when a subscribed stream gaps.
-        // Preserve its slot until its reply; recovery issues its own after history.
-        self.retire(Phase::Recovering(cause));
+    fn recover(&mut self, id: &str, mut cause: Recovery) -> Commands {
         if matches!(cause, Recovery::ReplayGap) {
             self.fault = Some(Fault::ReplayGap);
         }
-        self.pages = Some(Pages::default());
+        self.pages = Some(cause.pages());
+        self.retire(Phase::Recovering(cause));
         self.history(id).into_iter().collect()
     }
 
-    fn block(&mut self, id: &str) {
-        let reset = matches!(self.phase, Phase::Recovering(Recovery::AttachReset));
+    fn attach_reset(
+        &mut self,
+        id: &str,
+        call: RequestId,
+        method: Method,
+        boundary: Option<poo::AttachRecovery>,
+    ) -> Commands {
+        let Some(boundary) = boundary else {
+            self.confirmed_by = Some(call);
+            return self.recover(id, Recovery::Omitted);
+        };
+        if boundary.opening <= 0
+            || boundary.history_before_seq <= 0
+            || boundary.retained_after_seq < 0
+            || boundary.after_seq < boundary.retained_after_seq
+        {
+            self.fail_recovery(Fault::InvalidReply(method));
+            return vec![];
+        }
+        let opening = Some(boundary.opening);
+        self.confirm(call, opening, None, self.opening != opening);
+        self.recover(
+            id,
+            Recovery::Reset(Box::new(Reset {
+                boundary,
+                transcript: Transcript::default(),
+                snapshot: None,
+            })),
+        )
+    }
+
+    fn fail_recovery(&mut self, fault: Fault) {
+        self.pages = None;
         self.retire(Phase::Blocked);
-        self.fault = Some(if reset {
+        self.fault = Some(fault);
+    }
+
+    fn block(&mut self, id: &str) {
+        let fault = if matches!(self.phase, Phase::Recovering(Recovery::Omitted)) {
             Fault::RecoveryBlocked {
                 session_id: id.into(),
-                reason: "poo#634",
+                reason: "recovery_omitted",
             }
         } else {
             Fault::ReplayGap
-        });
+        };
+        self.fail_recovery(fault);
     }
 
     fn apply(&mut self, event: Box<Event>, seq: i64) -> bool {
@@ -457,8 +508,8 @@ impl Store {
                 continue;
             }
             commands.extend(match s.phase {
-                Phase::Recovering(_) => {
-                    s.pages = Some(Pages::default());
+                Phase::Recovering(ref mut cause) => {
+                    s.pages = Some(cause.pages());
                     s.history(id)
                 }
                 Phase::Idle if attach && s.reconnect => s.attach(id, live),
@@ -901,17 +952,7 @@ fn opened(
     live: bool,
     operations: &HashMap<RequestId, Operation>,
 ) -> Commands {
-    let mut cursor = s.seq;
-    if !replay.iter().all(|event| {
-        let Some((_, seq)) = event.position() else {
-            return false;
-        };
-        if seq <= 0 || (seq > cursor && cursor.checked_add(1) != Some(seq)) {
-            return false;
-        }
-        cursor = cursor.max(seq);
-        true
-    }) {
+    if !replay_contiguous(&replay, s.seq) {
         return s.recover(id, Recovery::ReplayGap);
     }
     for event in replay {
@@ -920,10 +961,23 @@ fn opened(
     }
     s.phase = Phase::Subscribed;
     let mut commands: Commands = s.history(id).into_iter().collect();
-    if live && s.opening.is_some() && !pull_pending(operations, id, s.opening) {
+    if live && s.opening.is_some() && !s.live.fresh && !pull_pending(operations, id, s.opening) {
         commands.push(s.pull(id));
     }
     commands
+}
+
+fn replay_contiguous(replay: &[Event], mut cursor: i64) -> bool {
+    replay.iter().all(|event| {
+        let Some((_, seq)) = event.position() else {
+            return false;
+        };
+        if seq <= 0 || (seq > cursor && cursor.checked_add(1) != Some(seq)) {
+            return false;
+        }
+        cursor = cursor.max(seq);
+        true
+    })
 }
 
 fn session_reply(
@@ -967,6 +1021,21 @@ fn session_reply(
                     },
                 )];
             }
+            if !new && let Phase::Recovering(Recovery::Reset(reset)) = &mut s.phase {
+                let cursor = reset.boundary.after_seq;
+                if after != Some(cursor) || !replay_contiguous(&replay, cursor) {
+                    return s.recover(id, Recovery::ReplayGap);
+                }
+                if let Some(snapshot) = reset.snapshot.take() {
+                    s.transcript = std::mem::take(&mut reset.transcript);
+                    s.seq = cursor;
+                    s.settings.observe_live(&snapshot);
+                    s.live.replace(snapshot);
+                } else {
+                    s.fail_recovery(Fault::InvalidReply(method));
+                    return vec![];
+                }
+            }
             opened(s, id, replay, live, operations)
         }
         (OperationKind::Load { replay }, Ok(CallResult::SessionLoad(info)))
@@ -976,7 +1045,11 @@ fn session_reply(
             opened(s, id, replay, live, operations)
         }
         (_, Ok(CallResult::SessionAttach(_) | CallResult::SessionLoad(_))) => {
-            s.fault = Some(Fault::InvalidReply(method));
+            if s.recovering() {
+                s.fail_recovery(Fault::InvalidReply(method));
+            } else {
+                s.fault = Some(Fault::InvalidReply(method));
+            }
             vec![]
         }
         (_, Ok(CallResult::SessionClose(_))) => {
@@ -1002,6 +1075,10 @@ fn session_reply(
                     history_reply(s, id, result, live, operations)
                 }
                 Err(error) => {
+                    if matches!(s.phase, Phase::Recovering(Recovery::Reset(_))) {
+                        s.fail_recovery(fault(method, error));
+                        return vec![];
+                    }
                     s.pages = None;
                     s.fault = Some(fault(method, error));
                     history_finished(s, id, live, operations)
@@ -1020,7 +1097,7 @@ fn session_reply(
             } else {
                 match outcome {
                     Ok(CallResult::SessionLiveState(state)) => {
-                        return live_reply(s, id, state, operations);
+                        return live_reply(s, id, call, state, operations);
                     }
                     Err(error) => return live_refused(s, id, rev, error, operations),
                     _ => {}
@@ -1036,7 +1113,14 @@ fn session_reply(
         (_, Err(error)) => {
             match (method, server_code(&error)) {
                 (Method::SessionAttach | Method::SessionLoad, Some("attach_reset")) => {
-                    return s.recover(id, Recovery::AttachReset);
+                    let boundary = match error {
+                        ReplyError::Server(error) => error
+                            .data
+                            .and_then(|data| data.recovery)
+                            .map(|boundary| *boundary),
+                        _ => None,
+                    };
+                    return s.attach_reset(id, call, method, boundary);
                 }
                 (Method::SessionAttach, Some("session_not_found")) => s.close(call),
                 (Method::SessionLoad, _) if matches!(&error, ReplyError::Server(_)) => {
@@ -1048,7 +1132,12 @@ fn session_reply(
                 }
                 _ => {}
             }
-            s.fault = Some(fault(method, error));
+            let fault = fault(method, error);
+            if s.recovering() {
+                s.fail_recovery(fault);
+            } else {
+                s.fault = Some(fault);
+            }
             vec![]
         }
         _ => vec![],
@@ -1056,6 +1145,9 @@ fn session_reply(
 }
 
 fn detached(s: &mut Session, id: &str, call: RequestId, restart: bool, live: bool) -> Commands {
+    if s.recovering() {
+        s.pages = None;
+    }
     s.confirmed_by = Some(call);
     s.retire(Phase::Idle);
     if restart {
@@ -1083,8 +1175,13 @@ fn history_reply(
             .is_some_and(|item| pages.before.is_some_and(|n| item.seq >= n))
         || (result.has_more && items.is_empty())
     {
+        let fault = Fault::InvalidReply(Method::SessionHistory);
+        if matches!(s.phase, Phase::Recovering(Recovery::Reset(_))) {
+            s.fail_recovery(fault);
+            return vec![];
+        }
         s.pages = None;
-        s.fault = Some(Fault::InvalidReply(Method::SessionHistory));
+        s.fault = Some(fault);
         return history_finished(s, id, live, operations);
     }
     pages.before = items.first().map(|item| item.seq);
@@ -1093,7 +1190,11 @@ fn history_reply(
         return s.history(id).into_iter().collect();
     }
     if let Some(pages) = s.pages.take() {
-        s.transcript.prepend(pages.pages, s.subscribed());
+        if let Phase::Recovering(Recovery::Reset(reset)) = &mut s.phase {
+            reset.transcript.prepend(pages.pages, false);
+        } else {
+            s.transcript.prepend(pages.pages, s.subscribed());
+        }
     }
     history_finished(s, id, live, operations)
 }
@@ -1106,8 +1207,14 @@ fn history_finished(
 ) -> Commands {
     if s.recovering() {
         if !live {
-            s.block(id);
-        } else if !pull_pending(operations, id, s.opening) {
+            if matches!(s.phase, Phase::Recovering(Recovery::Reset(_))) {
+                s.fail_recovery(Fault::ResumeUnsupported);
+            } else {
+                s.block(id);
+            }
+        } else if !matches!(&s.phase, Phase::Recovering(Recovery::Reset(reset)) if reset.snapshot.is_some())
+            && !pull_pending(operations, id, s.opening)
+        {
             return vec![s.pull(id)];
         }
     }
@@ -1119,10 +1226,35 @@ fn history_finished(
 fn live_reply(
     s: &mut Session,
     id: &str,
+    call: RequestId,
     result: poo::LiveStateResult,
     operations: &HashMap<RequestId, Operation>,
 ) -> Commands {
     s.live.refresh = Refresh::Ready;
+    if let Phase::Recovering(Recovery::Reset(reset)) = &mut s.phase {
+        if live::session_id(&result.state) != id || result.opening <= 0 {
+            s.fail_recovery(Fault::InvalidReply(Method::SessionLiveState));
+            return vec![];
+        }
+        if s.opening != Some(result.opening) {
+            // Nothing was attached by the reset. Start the new opening from zero.
+            s.confirm(call, Some(result.opening), None, true);
+            s.retire(Phase::Idle);
+            return s.attach(id, true).into_iter().collect();
+        }
+        if Some(live::rev(&result.state)) < s.live.applied_rev() {
+            s.fail_recovery(Fault::InvalidReply(Method::SessionLiveState));
+            return vec![];
+        }
+        reset.snapshot = Some(result.state);
+        return vec![request(
+            Method::SessionAttach,
+            poo::AttachParams {
+                session_id: id.into(),
+                after_seq: Some(reset.boundary.after_seq),
+            },
+        )];
+    }
     let recovering = s.recovering();
     if s.opening == Some(result.opening)
         && live::session_id(&result.state) == id
@@ -1198,7 +1330,11 @@ fn live_refused(
         _ => Refresh::Refused,
     };
     if s.recovering() && s.live.refresh != Refresh::RetryDue {
-        s.block(id);
+        if matches!(s.phase, Phase::Recovering(Recovery::Reset(_))) {
+            s.fail_recovery(fault(Method::SessionLiveState, error));
+        } else {
+            s.block(id);
+        }
         return vec![];
     }
     s.fault = Some(fault(Method::SessionLiveState, error));

@@ -90,8 +90,12 @@ impl Client {
     }
 
     fn error(&mut self, id: RequestId, code: &str) -> Vec<Command> {
+        self.error_data(id, json!({"code":code}))
+    }
+
+    fn error_data(&mut self, id: RequestId, data: Value) -> Vec<Command> {
         let reply = self.resolve(json!({"jsonrpc":"2.0","id":id,"error":{
-            "code":-32000,"message":"non-authoritative prose 123","data":{"code":code}}}));
+            "code":-32000,"message":"non-authoritative prose 123","data":data}}));
         self.store.reply(self.connection, reply)
     }
 
@@ -298,7 +302,7 @@ fn load_pages_below_boundary_and_merges_resumed_calls_and_asks() {
 }
 
 #[test]
-fn attach_reset_rebuilds_then_blocks_without_guessing_a_cursor() {
+fn attach_reset_with_recovery_omitted_stays_blocked() {
     let mut c = Client::new();
     c.initialize(true);
     c.create();
@@ -325,7 +329,7 @@ fn attach_reset_rebuilds_then_blocks_without_guessing_a_cursor() {
         c.session().fault(),
         Some(&Fault::RecoveryBlocked {
             session_id: "s".into(),
-            reason: "poo#634"
+            reason: "recovery_omitted"
         })
     );
     assert_eq!(
@@ -339,6 +343,142 @@ fn attach_reset_rebuilds_then_blocks_without_guessing_a_cursor() {
     assert!(!c.session().subscribed());
     c.reconnect();
     assert!(c.initialize(true).is_empty());
+}
+
+fn reset_data(opening: i64, before: i64, after: i64) -> Value {
+    json!({"code":"attach_reset","recovery":{"opening":opening,"history_before_seq":before,
+        "after_seq":after,"retained_after_seq":after - 1,"cause":"cursor_expired"}})
+}
+
+fn reconnect_attach(c: &mut Client) -> RequestId {
+    c.reconnect();
+    let commands = c.initialize(true);
+    c.expect(
+        commands,
+        Method::SessionAttach,
+        json!({"session_id":"s","after_seq":0}),
+    )
+}
+
+fn rebuild(c: &mut Client, attach: RequestId, opening: i64, before: i64, after: i64) -> RequestId {
+    let commands = c.error_data(attach, reset_data(opening, before, after));
+    let page = c.expect(
+        commands,
+        Method::SessionHistory,
+        json!({"session_id":"s","before_seq":before}),
+    );
+    let commands = c.result(
+        page,
+        json!({"has_more":true,"items":[{"seq":before-1,"type":"message","text":"newer"}]}),
+    );
+    let page = c.expect(
+        commands,
+        Method::SessionHistory,
+        json!({"session_id":"s","before_seq":before-1}),
+    );
+    let commands = c.result(
+        page,
+        json!({"has_more":false,"items":[{"seq":before-2,"type":"message","text":"older"}]}),
+    );
+    let pull = c.expect(
+        commands,
+        Method::SessionLiveState,
+        json!({"session_id":"s"}),
+    );
+    let commands = c.result(pull, minimal(opening, 3));
+    assert!(!c.session().subscribed());
+    c.expect(
+        commands,
+        Method::SessionAttach,
+        json!({"session_id":"s","after_seq":after}),
+    )
+}
+
+#[test]
+fn attach_reset_rebuilds_same_opening_before_reattach() {
+    let mut c = Client::new();
+    c.initialize(true);
+    c.create();
+    let attach = reconnect_attach(&mut c);
+    let retry = rebuild(&mut c, attach, 2, 48, 100);
+    assert!(c.session().rows().is_empty());
+    c.event(101, "extension.replayed", json!({}));
+    assert_eq!(c.session().seq(), 0);
+    assert!(c.result(retry, attached(2, 1)).is_empty());
+    assert_eq!(c.session().seq(), 101);
+    assert!(c.session().subscribed());
+    assert_eq!(c.session().live().applied_rev(), Some(3));
+    assert!(
+        matches!(&c.session().rows()[0][0], Entry::History(item) if item.text.as_deref() == Some("older"))
+    );
+    assert!(
+        matches!(&c.session().rows()[2][0], Entry::Event(event) if event.position() == Some(("s", 101)))
+    );
+}
+
+#[test]
+fn attach_reset_replaces_changed_opening() {
+    let mut c = Client::new();
+    c.initialize(true);
+    c.create();
+    c.event(1, "extension.old", json!({}));
+    c.reconnect();
+    let commands = c.initialize(true);
+    let attach = c.expect(
+        commands,
+        Method::SessionAttach,
+        json!({"session_id":"s","after_seq":1}),
+    );
+    let retry = rebuild(&mut c, attach, 8, 48, 10);
+    assert!(c.result(retry, attached(8, 0)).is_empty());
+    assert_eq!(c.session().opening(), Some(8));
+    assert_eq!(c.session().seq(), 10);
+    assert!(c.session().subscribed());
+    assert_eq!(c.session().rows().len(), 2);
+    assert!(
+        c.session()
+            .rows()
+            .iter()
+            .flatten()
+            .all(|entry| matches!(entry, Entry::History(_)))
+    );
+}
+
+#[test]
+fn late_reply_cannot_replace_recovery_history() {
+    let mut c = Client::new();
+    c.initialize(true);
+    c.create();
+    let attach = reconnect_attach(&mut c);
+    let late = c.send(
+        Method::SessionHistory,
+        json!({"session_id":"s","before_seq":48}),
+    );
+    let retry = rebuild(&mut c, attach, 2, 48, 100);
+    assert!(
+        c.result(
+            late,
+            json!({"has_more":false,"items":[{"seq":1,"type":"message","text":"stale"}]})
+        )
+        .is_empty()
+    );
+    assert!(c.result(retry, attached(2, 0)).is_empty());
+    assert_eq!(c.session().rows().len(), 2);
+}
+
+#[test]
+fn second_attach_reset_discards_incomplete_rebuild() {
+    let mut c = Client::new();
+    c.initialize(true);
+    c.create();
+    let attach = reconnect_attach(&mut c);
+    let retry = rebuild(&mut c, attach, 2, 48, 100);
+    c.event(101, "extension.discarded", json!({}));
+    let retry = rebuild(&mut c, retry, 2, 60, 110);
+    assert!(c.result(retry, attached(2, 0)).is_empty());
+    assert_eq!(c.session().seq(), 110);
+    assert_eq!(c.session().rows().len(), 2);
+    assert!(matches!(&c.session().rows()[0][0], Entry::History(item) if item.seq == 58));
 }
 
 fn minimal(opening: i64, rev: i64) -> Value {
