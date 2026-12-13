@@ -356,6 +356,12 @@ func main() {
 	rows = append(rows, fixtureRows("config_fixture", []string{"contracts/fixtures/config/valid/*.json", "contracts/fixtures/config/invalid/*.json"}, "bridge/internal/contracts/contracts_test.go", swiftContractTests)...)
 	rows = append(rows, fixtureRows("store", []string{"contracts/fixtures/stores/v1/*.json"}, "bridge/internal/store/types_test.go", swiftStoreTests)...)
 	rows = append(rows, threatRows...)
+	rows = append(rows,
+		row{ID: "derby-addendum-schema", Category: "derby_v2", Key: "strict-addendum-schema", Fixture: "contracts/derby/derby-addendum-v1.schema.json", Test: "scripts/validate_contract_schemas.py"},
+		row{ID: "derby-addendum-valid", Category: "derby_v2", Key: "method-results-typed-failures-replay-and-pages", Fixture: "contracts/derby/fixtures/valid.ndjson", Test: "scripts/validate_contract_schemas.py"},
+		row{ID: "derby-addendum-invalid", Category: "derby_v2", Key: "malformed-exchanges-rejected-by-method", Fixture: "contracts/derby/fixtures/invalid.ndjson", Test: "scripts/validate_contract_schemas.py"},
+		row{ID: "derby-blobs-openapi", Category: "derby_v2", Key: "https-blob-transfer-contract", Fixture: "contracts/derby/blobs.openapi.yaml", Test: "scripts/validate_contract_schemas.py"},
+	)
 	sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
 
 	payload, err := json.MarshalIndent(rows, "", "  ")

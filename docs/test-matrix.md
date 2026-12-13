@@ -2455,6 +2455,34 @@ Each object below is one traceability row. `key` is the frozen operation/status/
     "swift_test": "ios/DerbyCoreTests/DerbyCoreTests.swift"
   },
   {
+    "id": "derby-addendum-invalid",
+    "category": "derby_v2",
+    "key": "malformed-exchanges-rejected-by-method",
+    "fixture": "contracts/derby/fixtures/invalid.ndjson",
+    "test": "scripts/validate_contract_schemas.py"
+  },
+  {
+    "id": "derby-addendum-schema",
+    "category": "derby_v2",
+    "key": "strict-addendum-schema",
+    "fixture": "contracts/derby/derby-addendum-v1.schema.json",
+    "test": "scripts/validate_contract_schemas.py"
+  },
+  {
+    "id": "derby-addendum-valid",
+    "category": "derby_v2",
+    "key": "method-results-typed-failures-replay-and-pages",
+    "fixture": "contracts/derby/fixtures/valid.ndjson",
+    "test": "scripts/validate_contract_schemas.py"
+  },
+  {
+    "id": "derby-blobs-openapi",
+    "category": "derby_v2",
+    "key": "https-blob-transfer-contract",
+    "fixture": "contracts/derby/blobs.openapi.yaml",
+    "test": "scripts/validate_contract_schemas.py"
+  },
+  {
     "id": "event-events-invalid-hidden-reasoning-json",
     "category": "event",
     "key": "events/invalid/hidden-reasoning.json",

@@ -213,6 +213,77 @@ def validate_openapi_and_fixtures() -> None:
     validate_api_fixtures(spec)
 
 
+def validate_derby_addendum() -> None:
+    directory = ROOT / "derby"
+    schema = json.loads((directory / "derby-addendum-v1.schema.json").read_text())
+    Draft202012Validator.check_schema(schema)
+    validator = Draft202012Validator(schema, format_checker=FormatChecker())
+    methods = schema["$defs"]["methods"]
+    replies = {method: set() for method, spec in methods.items() if "result" in spec}
+    rejected = set()
+    notifications = {method for method in methods if method not in replies}
+    notifications_seen = {True: set(), False: set()}
+    counts = []
+    for should_pass, label in [(True, "valid"), (False, "invalid")]:
+        path = directory / "fixtures" / f"{label}.ndjson"
+        pending = {}
+        lines = path.read_text().splitlines()
+        if not lines:
+            fail(f"empty fixture: {path}")
+        for number, line in enumerate(lines, 1):
+            frame = json.loads(line)
+            location = f"{path}:{number}"
+            error = next(validator.iter_errors(frame), None)
+            if "method" in frame:
+                method = frame["method"]
+                if method in notifications:
+                    notifications_seen[should_pass].add(method)
+                elif method in replies and "id" in frame and frame["id"] not in pending:
+                    pending[frame["id"]] = method
+                else:
+                    fail(f"{location}: unexpected, duplicate or unpaired request method {method!r}")
+            else:
+                method = pending.pop(frame.get("id"), None)
+                if method is None:
+                    fail(f"{location}: reply has no paired request")
+                outcome = None
+                if error is None and "result" in frame:
+                    error = next(validator.evolve(schema=methods[method]["result"]).iter_errors(frame["result"]), None)
+                    outcome = "result"
+                elif error is None:
+                    outcome = frame["error"]["data"]["code"]
+                    if frame["error"]["code"] == -32000:
+                        allowed = validator.evolve(schema=methods[method]["error_code"])
+                        error = next(allowed.iter_errors(outcome), None)
+                if should_pass:
+                    replies[method].add(outcome)
+                else:
+                    rejected.add(method)
+            if should_pass and error is not None:
+                fail(f"{location} unexpectedly failed schema: {error.message}")
+            if not should_pass and error is None:
+                fail(f"{location} unexpectedly passed schema")
+        if pending:
+            fail(f"{path}: missing replies for {pending}")
+        counts.append(len(lines))
+    for method, outcomes in replies.items():
+        code_def = methods[method]["error_code"]["$ref"].removeprefix("#/$defs/")
+        expected = {"result", *schema["$defs"][code_def]["enum"]}
+        if not expected <= outcomes or method not in rejected:
+            fail(f"{method}: missing valid outcomes {expected - outcomes} or negative exchange")
+    for label, seen in notifications_seen.items():
+        if seen != notifications:
+            fail(f"notification fixture coverage (valid={label}): missing {notifications - seen}")
+    print(f"Derby addendum: {counts[0]} valid and {counts[1]} invalid fixture lines")
+
+
+def validate_derby_blobs() -> None:
+    path = ROOT / "derby" / "blobs.openapi.yaml"
+    validate_openapi(yaml.safe_load(path.read_text()), base_uri=path.as_uri())
+
+
 validate_json_schema_fixtures()
 validate_openapi_and_fixtures()
+validate_derby_addendum()
+validate_derby_blobs()
 print("contract schemas, OpenAPI, and fixtures ok")
