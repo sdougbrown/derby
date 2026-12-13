@@ -3,6 +3,8 @@ use derby_wire::{Event, Incoming, Method, PendingCalls, Reply, RequestId, poo};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
+#[path = "transcripts/actions.rs"]
+mod actions;
 #[path = "transcripts/scheduler.rs"]
 mod interleavings;
 

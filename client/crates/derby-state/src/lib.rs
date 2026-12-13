@@ -4,6 +4,7 @@
 //! requests. Dispatch returned commands before delivering the next input.
 //! On transport loss, retire that table after draining input.
 
+pub mod actions;
 mod live;
 mod transcript;
 

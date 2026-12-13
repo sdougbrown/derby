@@ -1,4 +1,4 @@
-use derby_wire::poo::{LiveState, LiveStateFull};
+use derby_wire::poo::{LiveRun, LiveState, LiveStateFull};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -47,16 +47,15 @@ impl Live {
 
     /// A stale or fitted snapshot is display data, not evidence of completion.
     pub fn authoritative(&self) -> Option<&LiveStateFull> {
-        match self.snapshot()? {
-            LiveState::Full(state)
-                if self.fresh
-                    && state.truncated != Some(true)
-                    && self.hinted_rev <= self.applied_rev() =>
-            {
-                Some(state)
-            }
+        match self.confirmed_snapshot()? {
+            LiveState::Full(state) if state.truncated != Some(true) => Some(state),
             _ => None,
         }
+    }
+
+    pub(crate) fn confirmed_snapshot(&self) -> Option<&LiveState> {
+        self.snapshot()
+            .filter(|_| self.fresh && self.hinted_rev <= self.applied_rev())
     }
 
     pub(crate) fn replace(&mut self, state: LiveState) {
@@ -98,5 +97,13 @@ pub(crate) fn session_id(state: &LiveState) -> &str {
         LiveState::Full(s) => &s.session.id,
         LiveState::Summary(s) => &s.session.id,
         LiveState::Minimal(s) => &s.session.id,
+    }
+}
+
+pub(crate) fn run(state: &LiveState) -> Option<&LiveRun> {
+    match state {
+        LiveState::Full(s) => s.run.as_ref(),
+        LiveState::Summary(s) => s.run.as_ref(),
+        LiveState::Minimal(s) => s.run.as_ref(),
     }
 }
