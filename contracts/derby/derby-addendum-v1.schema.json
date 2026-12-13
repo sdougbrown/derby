@@ -1547,7 +1547,7 @@
           "$ref": "#/$defs/ConversationsDeleteParams"
         }
       },
-      "description": "Tombstone before closing; immediately block admission and recover unfinished close. A repeated delete succeeds without repeating effects; a never-known ID is not_found. Forced close does not guarantee a terminal run event."
+      "description": "Hide the session from Derby's views: persist a tombstone so session/list pages and binding lookups omit it. The poo session record stays, and native calls that name its ID still reach it. A repeated delete succeeds without repeating effects; a never-known ID is not_found."
     },
     "ConversationsDeleteResult": {
       "type": "object",
