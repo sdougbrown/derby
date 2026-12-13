@@ -23,6 +23,7 @@ func TestRunServiceInstallFailureDisablesSystemdUnit(t *testing.T) {
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	cfg, err := config.Default(home)
 	if err != nil {
 		t.Fatal(err)

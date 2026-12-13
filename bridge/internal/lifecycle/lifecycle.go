@@ -448,27 +448,28 @@ func (m *InstanceManager) launch(ctx context.Context, instanceID string, binding
 		stdoutFile.Close()
 		return nil, err
 	}
-	stdout, err := command.StdoutPipe()
-	if err != nil {
-		stdoutFile.Close()
-		stderrFile.Close()
-		return nil, err
-	}
-	stderr, err := command.StderrPipe()
-	if err != nil {
-		stdoutFile.Close()
-		stderrFile.Close()
-		return nil, err
-	}
+	// Wait copies the output to these writers and returns only after the copies
+	// finish; WaitDelay bounds that if an escaped descendant keeps a pipe open.
+	stdout := &boundedLog{file: stdoutFile, limit: m.stdoutLimit}
+	stderr := &boundedLog{file: stderrFile, limit: m.stderrLimit}
+	command.Stdout = stdout
+	command.Stderr = stderr
+	command.WaitDelay = outputDrainDelay
 	if err := command.Start(); err != nil {
 		stdoutFile.Close()
 		stderrFile.Close()
 		return nil, err
 	}
 	process := &managedProcess{command: command, done: make(chan error, 1), stdoutDone: make(chan error, 1), stderrDone: make(chan error, 1), projectRoot: rootIdentity, leases: 1}
-	go func() { process.done <- command.Wait(); close(process.done) }()
-	go func() { drainBounded(stdout, stdoutFile, m.stdoutLimit, process.stdoutDone); close(process.stdoutDone) }()
-	go func() { drainBounded(stderr, stderrFile, m.stderrLimit, process.stderrDone); close(process.stderrDone) }()
+	go func() {
+		waitErr := command.Wait()
+		process.stdoutDone <- stdout.finish()
+		close(process.stdoutDone)
+		process.stderrDone <- stderr.finish()
+		close(process.stderrDone)
+		process.done <- waitErr
+		close(process.done)
+	}()
 	now := m.timestamp()
 	record := InstanceRecord{InstanceID: instanceID, ProjectID: binding.ProjectID, ProjectRoot: canonical, ProjectRootHash: binding.RootHash, ServerURL: serverURL, PID: command.Process.Pid, PGID: command.Process.Pid, Executable: m.binary, ExecutableSHA256: m.binaryHash, CommandSHA256: hashCommand(m.binary, args), StartedAt: now, LastVerifiedAt: now, LastUsedAt: now, State: "starting"}
 	m.mu.Lock()
@@ -808,33 +809,44 @@ func hashCommand(binary string, args []string) string {
 	sum := sha256.Sum256(value)
 	return hex.EncodeToString(sum[:])
 }
-func drainBounded(reader io.ReadCloser, file *os.File, limit int64, done chan<- error) {
-	defer reader.Close()
-	defer file.Close()
-	buffer := make([]byte, 32<<10)
-	var written int64
-	var result error
-	for {
-		n, err := reader.Read(buffer)
-		if n > 0 && written < limit {
-			keep := int64(n)
-			if keep > limit-written {
-				keep = limit - written
-			}
-			if _, writeErr := file.Write(buffer[:keep]); writeErr != nil && result == nil {
-				result = writeErr
-			}
-			written += keep
+
+// outputDrainDelay bounds how long Wait copies output after the process exits.
+const outputDrainDelay = 2 * time.Second
+
+// boundedLog keeps the first limit bytes of a process's output in file and
+// discards the rest. os/exec calls Write from one goroutine per stream.
+type boundedLog struct {
+	file    *os.File
+	limit   int64
+	written int64
+	err     error
+}
+
+func (l *boundedLog) Write(p []byte) (int, error) {
+	if l.written < l.limit {
+		keep := int64(len(p))
+		if keep > l.limit-l.written {
+			keep = l.limit - l.written
 		}
-		if err != nil {
-			if err != io.EOF && result == nil {
-				result = err
-			}
-			break
+		if _, err := l.file.Write(p[:keep]); err != nil && l.err == nil {
+			l.err = err
 		}
+		l.written += keep
 	}
-	if err := file.Sync(); err != nil && result == nil {
+	// Report the whole write as taken: truncation is the bound, not a failure
+	// that should stop the copy and back-pressure the process.
+	return len(p), nil
+}
+
+// finish syncs and closes the log after Wait has returned, and reports the
+// first write or sync failure.
+func (l *boundedLog) finish() error {
+	result := l.err
+	if err := l.file.Sync(); err != nil && result == nil {
 		result = err
 	}
-	done <- result
+	if err := l.file.Close(); err != nil && result == nil {
+		result = err
+	}
+	return result
 }
