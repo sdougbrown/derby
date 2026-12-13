@@ -300,7 +300,7 @@ func openEventStream(t *testing.T, client *http.Client, addr, jobID, lastEventID
 			t.Fatal(err)
 		}
 		if resp.StatusCode == http.StatusOK {
-			return resp.Body
+			return eventStream{Reader: bufio.NewReader(resp.Body), Closer: resp.Body}
 		}
 		body, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
@@ -351,8 +351,24 @@ func waitTerminalStreamEvent(t *testing.T, body io.Reader) streamEnvelope {
 	return streamEnvelope{}
 }
 
+// eventStream buffers a stream once for its whole life. A reader made per
+// call would keep bytes it read ahead, losing an event that arrived in the
+// same packet as the one returned.
+type eventStream struct {
+	*bufio.Reader
+	io.Closer
+}
+
+// streamReader reuses a stream's buffer when it has one.
+func streamReader(body io.Reader) *bufio.Reader {
+	if stream, ok := body.(eventStream); ok {
+		return stream.Reader
+	}
+	return bufio.NewReader(body)
+}
+
 func readEnvelopeFromStream(body io.Reader) (streamEnvelope, error) {
-	reader := bufio.NewReader(body)
+	reader := streamReader(body)
 	for {
 		var id string
 		var data strings.Builder
@@ -398,7 +414,7 @@ func readEnvelopeFromStream(body io.Reader) (streamEnvelope, error) {
 }
 
 func readCommentFromStream(body io.Reader) (string, error) {
-	reader := bufio.NewReader(body)
+	reader := streamReader(body)
 	for {
 		line, err := reader.ReadString('\n')
 		if err != nil {
