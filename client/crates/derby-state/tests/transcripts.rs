@@ -638,7 +638,172 @@ fn review_reset_run_settle_overlaps_without_merging_the_run_start() {
 }
 
 #[test]
-fn review_reset_job_start_overlaps_without_merging_the_tool_call() {
+fn recheck_crash_retry_keeps_distinct_jobs_on_the_same_handle() {
+    let c = replay_across_reset(crash_job_history(), &crash_job_replay());
+    assert_crash_job_rows(c.session().rows());
+}
+
+fn crash_job_history() -> Value {
+    json!([
+        {"seq":9,"type":"job_started","run_id":"r","handle":"r1","tool":"echo"},
+        {"seq":10,"type":"job_ended","run_id":"r","handle":"r1","tool":"echo","text":"orphan interrupted"},
+        {"seq":11,"type":"job_started","run_id":"r","handle":"r1","tool":"echo"},
+        {"seq":12,"type":"job_ended","run_id":"r","handle":"r1","tool":"echo","text":"replayed result"}
+    ])
+}
+
+fn crash_job_replay() -> [(&'static str, Value); 2] {
+    [
+        (
+            "job.started",
+            json!({"job":"j2","handle":"r1","tool":"echo"}),
+        ),
+        (
+            "job.ended",
+            json!({"run_id":null,"job":"j2","handle":"r1","tool":"echo","input_id":"i2","outcome":"ok"}),
+        ),
+    ]
+}
+
+fn assert_crash_job_rows(rows: &[Vec<Entry>]) {
+    let [old_start, old_end, new_start, new_end, started, ended] = rows else {
+        panic!("job history and replay must not merge on the reused handle: {rows:?}");
+    };
+    for (row, seq, kind) in [
+        (old_start, 9, "job_started"),
+        (old_end, 10, "job_ended"),
+        (new_start, 11, "job_started"),
+        (new_end, 12, "job_ended"),
+    ] {
+        assert!(
+            matches!(row.as_slice(), [Entry::History(item)] if item.seq == seq && item.type_ == kind)
+        );
+    }
+    assert!(
+        matches!(old_end.as_slice(), [Entry::History(item)] if item.text.as_deref() == Some("orphan interrupted"))
+    );
+    assert!(
+        matches!(new_end.as_slice(), [Entry::History(item)] if item.text.as_deref() == Some("replayed result"))
+    );
+    assert!(
+        matches!(started.as_slice(), [Entry::Event(event)] if matches!(event.as_ref(), Event::JobStarted(e) if e.job == "j2"))
+    );
+    assert!(
+        matches!(ended.as_slice(), [Entry::Event(event)] if matches!(event.as_ref(), Event::JobEnded(e) if e.job == "j2"))
+    );
+}
+
+#[test]
+fn recheck_closed_list_during_recovery_allows_explicit_load() {
+    let (mut c, history) = reset_waiting_for_history();
+    let list = c.send(Method::SessionList, json!({}));
+    let pull = empty_recovery_history(&mut c, history);
+    assert!(c.result(list, closed_list()).is_empty());
+    assert!(
+        c.store.load("s").is_some(),
+        "in-scope closed list was ignored"
+    );
+    assert!(c.error(pull, "session_closed").is_empty());
+    assert_closed_for_explicit_load(&mut c);
+}
+
+#[test]
+fn recheck_closed_list_does_not_retire_a_pending_reattach() {
+    let (mut c, history) = reset_waiting_for_history();
+    let list = c.send(Method::SessionList, json!({}));
+    let pull = empty_recovery_history(&mut c, history);
+    let commands = c.result(pull, minimal(2, 3));
+    let retry = c.expect(
+        commands,
+        Method::SessionAttach,
+        json!({"session_id":"s","after_seq":100}),
+    );
+    assert!(c.result(list, closed_list()).is_empty());
+    assert!(c.store.load("s").is_none());
+    assert!(c.result(retry, attached(2, 0)).is_empty());
+    assert!(c.session().subscribed());
+    assert_eq!(c.session().seq(), 100);
+}
+
+#[test]
+fn recheck_session_closed_during_recovery_allows_explicit_load() {
+    for step in [
+        Method::SessionHistory,
+        Method::SessionLiveState,
+        Method::SessionAttach,
+    ] {
+        let (mut c, history) = reset_waiting_for_history();
+        let request = match step {
+            Method::SessionHistory => history,
+            Method::SessionLiveState => empty_recovery_history(&mut c, history),
+            Method::SessionAttach => {
+                let pull = empty_recovery_history(&mut c, history);
+                let commands = c.result(pull, minimal(2, 3));
+                c.expect(
+                    commands,
+                    Method::SessionAttach,
+                    json!({"session_id":"s","after_seq":100}),
+                )
+            }
+            _ => unreachable!(),
+        };
+        assert!(c.error(request, "session_closed").is_empty());
+        assert!(
+            c.store.load("s").is_some(),
+            "closed at {step:?}: {:?}",
+            c.session().fault()
+        );
+        assert_closed_for_explicit_load(&mut c);
+    }
+}
+
+fn reset_waiting_for_history() -> (Client, RequestId) {
+    let mut c = Client::new();
+    c.initialize(true);
+    c.create();
+    let attach = reconnect_attach(&mut c);
+    let commands = c.error_data(attach, reset_data(2, 48, 100));
+    let page = c.expect(
+        commands,
+        Method::SessionHistory,
+        json!({"session_id":"s","before_seq":48}),
+    );
+    (c, page)
+}
+
+fn empty_recovery_history(c: &mut Client, history: RequestId) -> RequestId {
+    let commands = c.result(history, json!({"has_more":false,"items":[]}));
+    c.expect(
+        commands,
+        Method::SessionLiveState,
+        json!({"session_id":"s"}),
+    )
+}
+
+fn assert_closed_for_explicit_load(c: &mut Client) {
+    assert!(!c.session().subscribed());
+    assert!(c.session().rows().is_empty());
+    assert!(c.session().fault().is_none());
+    c.reconnect();
+    assert!(
+        c.initialize(true).is_empty(),
+        "must not auto-load or reattach"
+    );
+    let load = c.store.load("s").unwrap();
+    let load = c.expect(vec![load], Method::SessionLoad, json!({"session_id":"s"}));
+    let commands = c.result(load, info(3));
+    let pull = c.expect(
+        commands,
+        Method::SessionLiveState,
+        json!({"session_id":"s"}),
+    );
+    assert!(c.result(pull, minimal(3, 1)).is_empty());
+    assert_eq!(c.session().opening(), Some(3));
+    assert!(c.session().subscribed());
+}
+
+#[test]
+fn review_reset_job_start_without_history_id_keeps_separate_rows() {
     let c = replay_across_reset(
         json!([{"seq":46,"type":"tool_call","run_id":"r","handle":"r2","tool":"bash"},
                {"seq":47,"type":"job_started","run_id":"r","handle":"r2","tool":"bash"}]),
@@ -647,18 +812,17 @@ fn review_reset_job_start_overlaps_without_merging_the_tool_call() {
             json!({"job":"j1","handle":"r2","tool":"bash"}),
         )],
     );
-    let [tool, start] = c.session().rows() else {
-        panic!("tool call and job start should have one row each")
+    let [tool, recorded, replayed] = c.session().rows() else {
+        panic!("tool call and both job start entries must survive")
     };
     assert!(matches!(tool.as_slice(), [Entry::History(item)] if item.type_ == "tool_call"));
-    assert!(
-        matches!(start.as_slice(), [Entry::History(item), Entry::Event(event)]
-        if item.type_ == "job_started" && matches!(event.as_ref(), Event::JobStarted(e) if e.job == "j1"))
-    );
+    assert!(matches!(recorded.as_slice(), [Entry::History(item)] if item.type_ == "job_started"));
+    assert!(matches!(replayed.as_slice(), [Entry::Event(event)]
+        if matches!(event.as_ref(), Event::JobStarted(e) if e.job == "j1")));
 }
 
 #[test]
-fn review_reset_job_end_overlaps_and_keeps_recorded_result_text() {
+fn review_reset_job_end_without_history_id_keeps_recorded_text() {
     let c = replay_across_reset(
         json!([{"seq":46,"type":"job_started","run_id":"r","handle":"r2","tool":"bash"},
                {"seq":47,"type":"job_ended","run_id":"r","handle":"r2","tool":"bash","text":"job result"}]),
@@ -667,14 +831,15 @@ fn review_reset_job_end_overlaps_and_keeps_recorded_result_text() {
             json!({"job":"j1","handle":"r2","tool":"bash","input_id":"i1","outcome":"ok","run_id":null}),
         )],
     );
-    let [start, end] = c.session().rows() else {
-        panic!("job start and end should have one row each")
+    let [start, recorded, replayed] = c.session().rows() else {
+        panic!("job start and both job end entries must survive")
     };
     assert!(matches!(start.as_slice(), [Entry::History(item)] if item.type_ == "job_started"));
     assert!(
-        matches!(end.as_slice(), [Entry::History(item), Entry::Event(event)]
-        if item.text.as_deref() == Some("job result") && matches!(event.as_ref(), Event::JobEnded(e) if e.job == "j1"))
+        matches!(recorded.as_slice(), [Entry::History(item)] if item.text.as_deref() == Some("job result"))
     );
+    assert!(matches!(replayed.as_slice(), [Entry::Event(event)]
+        if matches!(event.as_ref(), Event::JobEnded(e) if e.job == "j1")));
 }
 
 #[test]

@@ -9,13 +9,21 @@ enum Scenario {
     LoadList,
     PullHint,
     ForkClose,
-    AttachResetHistory { detach: bool, missing: bool },
+    AttachResetHistory { detach: bool, history: ResetHistory },
     LoadEofOpen,
     LoadEofClosed,
     DetachClose,
     RecoveryHistory,
     ViewSwitchEof,
     SubmitEofReconnect,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ResetHistory {
+    Resume,
+    Missing,
+    ReusedJobHandle,
+    ClosesDuringPull,
 }
 
 impl Scenario {
@@ -180,6 +188,17 @@ impl Schedule {
             };
             let id = self.client.dispatch(&command);
             self.queue(id, *method, params, true);
+            if *method == Method::SessionLiveState
+                && matches!(
+                    self.scenario,
+                    Scenario::AttachResetHistory {
+                        history: ResetHistory::ClosesDuringPull,
+                        ..
+                    }
+                )
+            {
+                self.send(Method::SessionList);
+            }
             if *method == Method::SessionHistory
                 && matches!(
                     self.scenario,
@@ -203,6 +222,26 @@ impl Schedule {
         let outcome = match method {
             Method::SessionAttach => match (self.scenario, same_connection) {
                 (AttachResetHistory { .. }, _) if !self.reset_seen => Err("attach_reset"),
+                (
+                    AttachResetHistory {
+                        history: ResetHistory::ClosesDuringPull,
+                        ..
+                    },
+                    _,
+                ) => {
+                    panic!("confirmed close must not reattach")
+                }
+                (
+                    AttachResetHistory {
+                        history: ResetHistory::ReusedJobHandle,
+                        ..
+                    },
+                    _,
+                ) => {
+                    let resumed = state.unwrap().seq() == 52;
+                    assert_eq!(params["after_seq"], if resumed { 52 } else { 50 });
+                    Ok(attached(2, if resumed { 0 } else { 2 }))
+                }
                 (AttachResetHistory { .. }, _) => {
                     assert_eq!(
                         params["after_seq"], 50,
@@ -242,12 +281,18 @@ impl Schedule {
                 if matches!(self.scenario, AttachResetHistory { .. }) {
                     assert_eq!(params["before_seq"], 13);
                 }
-                if matches!(self.scenario, AttachResetHistory { missing: true, .. }) {
-                    Err("session_not_found")
-                } else {
-                    Ok(
+                match self.scenario {
+                    AttachResetHistory {
+                        history: ResetHistory::Missing,
+                        ..
+                    } => Err("session_not_found"),
+                    AttachResetHistory {
+                        history: ResetHistory::ReusedJobHandle,
+                        ..
+                    } => Ok(json!({"has_more":false,"items":crash_job_history()})),
+                    _ => Ok(
                         json!({"has_more":false,"items":[{"seq":12,"type":"message","text":"recovery"}]}),
-                    )
+                    ),
                 }
             }
             Method::SessionHistory => Err("invalid_params"),
@@ -260,6 +305,14 @@ impl Schedule {
                     && state.unwrap().live().hinted_rev() == Some(1)
                 {
                     Err("live_state_too_large")
+                } else if matches!(
+                    self.scenario,
+                    AttachResetHistory {
+                        history: ResetHistory::ClosesDuringPull,
+                        ..
+                    }
+                ) {
+                    Err("session_closed")
                 } else {
                     let mut result = minimal(opening.unwrap_or(2), 2);
                     result["state"]["session"]["id"] = json!(session);
@@ -376,12 +429,36 @@ impl Schedule {
             } => {
                 let current = connection == self.client.connection;
                 assert_eq!(self.client.store.is_pending(connection, id), current);
+                let confirms_reset_close = current
+                    && matches!(
+                        self.scenario,
+                        Scenario::AttachResetHistory {
+                            history: ResetHistory::ClosesDuringPull,
+                            ..
+                        }
+                    )
+                    && (method == Method::SessionList || outcome == Err("session_closed"));
                 if current {
                     self.resolved += 1;
                     if outcome == Err("attach_reset") {
                         self.reset_seen = true;
                     }
                     self.observe(method, &session, &outcome);
+                    // Replay precedes the attach reply on the wire.
+                    if method == Method::SessionAttach
+                        && matches!(
+                            self.scenario,
+                            Scenario::AttachResetHistory {
+                                history: ResetHistory::ReusedJobHandle,
+                                ..
+                            }
+                        )
+                        && outcome.as_ref().is_ok_and(|result| result["replayed"] == 2)
+                    {
+                        for (seq, (tag, fields)) in (51..).zip(crash_job_replay()) {
+                            assert!(self.client.event(seq, tag, fields).is_empty());
+                        }
+                    }
                     if method == Method::ViewOpen && connection == self.root && outcome.is_ok() {
                         self.original_view_open = true;
                     }
@@ -417,6 +494,13 @@ impl Schedule {
                 assert!(!self.client.store.is_pending(connection, id));
                 if !current {
                     assert!(commands.is_empty());
+                }
+                if confirms_reset_close {
+                    assert!(commands.is_empty(), "confirmed close queued work");
+                    assert!(
+                        self.client.store.load("s").is_some(),
+                        "{method:?} did not admit an explicit load"
+                    );
                 }
                 commands
             }
@@ -533,7 +617,10 @@ impl Schedule {
         }
         if matches!(
             self.scenario,
-            Scenario::AttachResetHistory { missing: true, .. }
+            Scenario::AttachResetHistory {
+                history: ResetHistory::Missing | ResetHistory::ClosesDuringPull,
+                ..
+            }
         ) {
             assert!(!s.subscribed());
             assert!(s.rows().is_empty());
@@ -543,8 +630,17 @@ impl Schedule {
             );
             assert!(
                 self.client.store.load("s").is_some(),
-                "missing recovery history did not admit an explicit load"
+                "closed session did not admit an explicit load"
             );
+        } else if matches!(
+            self.scenario,
+            Scenario::AttachResetHistory {
+                history: ResetHistory::ReusedJobHandle,
+                ..
+            }
+        ) {
+            assert_eq!((s.subscribed(), s.seq(), s.fault()), (true, 52, None));
+            assert_crash_job_rows(s.rows());
         } else if matches!(
             self.scenario,
             Scenario::AttachResetHistory { .. } | Scenario::RecoveryHistory
@@ -640,19 +736,27 @@ fn all_reply_and_notification_interleavings_preserve_operation_ownership() {
         ForkClose,
         AttachResetHistory {
             detach: false,
-            missing: false,
+            history: ResetHistory::Resume,
         },
         AttachResetHistory {
             detach: true,
-            missing: false,
+            history: ResetHistory::Resume,
         },
         AttachResetHistory {
             detach: false,
-            missing: true,
+            history: ResetHistory::Missing,
         },
         AttachResetHistory {
             detach: true,
-            missing: true,
+            history: ResetHistory::Missing,
+        },
+        AttachResetHistory {
+            detach: false,
+            history: ResetHistory::ReusedJobHandle,
+        },
+        AttachResetHistory {
+            detach: false,
+            history: ResetHistory::ClosesDuringPull,
         },
         LoadEofOpen,
         LoadEofClosed,

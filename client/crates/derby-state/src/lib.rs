@@ -417,6 +417,14 @@ impl Operation {
             .as_ref()
             .is_some_and(|target| target.session == id)
     }
+
+    fn establishes(&self, id: &str) -> bool {
+        self.targets(id)
+            && matches!(
+                self.kind,
+                OperationKind::Attach { .. } | OperationKind::Load { .. }
+            )
+    }
 }
 
 fn pull_pending(
@@ -660,14 +668,9 @@ impl Store {
     }
 
     fn establishing(&self, id: &str) -> Option<RequestId> {
-        self.operations.iter().find_map(|(&key, op)| {
-            (op.targets(id)
-                && matches!(
-                    op.kind,
-                    OperationKind::Attach { .. } | OperationKind::Load { .. }
-                ))
-            .then_some(key)
-        })
+        self.operations
+            .iter()
+            .find_map(|(&key, op)| op.establishes(id).then_some(key))
     }
 
     pub fn attach(&mut self, id: &str) -> Option<Command> {
@@ -910,7 +913,7 @@ impl Store {
                     let establishing = self.establishing(&id).is_some();
                     let s = self.sessions.entry(id).or_default();
                     s.durable = row.mode != "ephemeral";
-                    if !row.open && !establishing && !s.recovering() {
+                    if !row.open && !establishing {
                         s.uncertain_load = None;
                         s.close(call);
                     }
@@ -994,7 +997,7 @@ impl Store {
                         return vec![];
                     }
                     if matches!(&outcome, Ok(CallResult::SessionAttach(info)) if info.session_id == id)
-                        || matches!(&outcome, Err(error) if matches!(server_code(error), Some("session_not_found" | "attach_reset")))
+                        || matches!(&outcome, Err(error) if matches!(server_code(error), Some("session_not_found" | "session_closed" | "attach_reset")))
                     {
                         s.uncertain_load = None;
                     }
@@ -1072,6 +1075,7 @@ fn session_reply(
         outcome,
     } = reply;
     let recovery_attach = matches!(kind, OperationKind::Attach { recovery: true, .. });
+    let can_close = || !operations.values().any(|op| op.establishes(id));
     match (kind, outcome) {
         (OperationKind::Attach { after, replay, .. }, Ok(CallResult::SessionAttach(attached)))
             if attached.session_id == id =>
@@ -1157,7 +1161,9 @@ fn session_reply(
                     history_reply(s, id, result, live, operations)
                 }
                 Err(error) => {
-                    if recovery && server_code(&error) == Some("session_not_found") {
+                    if (recovery && server_code(&error) == Some("session_not_found"))
+                        || (server_code(&error) == Some("session_closed") && can_close())
+                    {
                         s.close(call);
                         return vec![];
                     }
@@ -1183,7 +1189,12 @@ fn session_reply(
                     Ok(CallResult::SessionLiveState(state)) => {
                         return live_reply(s, id, call, state, operations);
                     }
-                    Err(error) if server_code(&error) == Some("session_not_found") => s.close(call),
+                    Err(error)
+                        if server_code(&error) == Some("session_not_found")
+                            || (server_code(&error) == Some("session_closed") && can_close()) =>
+                    {
+                        s.close(call)
+                    }
                     Err(error) => return live_refused(s, id, rev, error, operations),
                     _ => {}
                 }
@@ -1209,6 +1220,10 @@ fn session_reply(
                         _ => None,
                     };
                     return s.attach_reset(id, call, method, boundary);
+                }
+                (Method::SessionAttach, Some("session_closed")) if can_close() => {
+                    s.close(call);
+                    return vec![];
                 }
                 (Method::SessionAttach, Some("session_not_found")) => {
                     s.close(call);
