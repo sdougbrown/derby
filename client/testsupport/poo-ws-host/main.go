@@ -1,13 +1,13 @@
 package main
 
 import (
-	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"log"
 	"net"
 	"net/http"
@@ -17,10 +17,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/coder/websocket"
 	"github.com/sdougbrown/poo/ui/viewhost"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
+	"github.com/sdougbrown/poo/wire/websocket"
 )
 
 const maxText = 16 << 20
@@ -29,7 +29,6 @@ type report struct {
 	Accepted int                     `json:"accepted"`
 	Refused  int                     `json:"refused"`
 	Held     bool                    `json:"held"`
-	Alive    map[int]*websocket.Conn `json:"-"`
 	Attaches map[int][]int64         `json:"attaches"`
 	Prompts  map[int]int             `json:"prompts"`
 	Clients  map[int]json.RawMessage `json:"clients"`
@@ -38,6 +37,7 @@ type report struct {
 type control struct {
 	mu sync.Mutex
 	report
+	alive      map[int]*socketTap
 	release    chan struct{}
 	heldSignal chan struct{}
 	armed      bool
@@ -47,13 +47,13 @@ func (c *control) serve(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/drop" {
 		id, _ := strconv.Atoi(r.URL.Query().Get("id"))
 		c.mu.Lock()
-		conn := c.Alive[id]
+		conn := c.alive[id]
 		c.mu.Unlock()
 		if conn == nil {
 			http.NotFound(w, r)
 			return
 		}
-		_ = conn.CloseNow()
+		_ = conn.Close()
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
@@ -87,60 +87,28 @@ func (c *control) serve(w http.ResponseWriter, r *http.Request) {
 func (c *control) awaitHeld(ctx context.Context, w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
 	held := c.heldSignal
+	primary := c.alive[1]
 	c.mu.Unlock()
-	if held == nil {
-		http.Error(w, "gate not armed", http.StatusConflict)
+	if held == nil || primary == nil {
+		http.Error(w, "gate not armed or primary not connected", http.StatusConflict)
 		return
 	}
 	select {
 	case <-held:
+	case <-ctx.Done():
+		return
+	case <-r.Context().Done():
+		return
+	}
+	// Prove the primary answers a real poo ping before /drop can cut it off.
+	select {
+	case <-primary.pong:
 		w.WriteHeader(http.StatusNoContent)
+	case <-primary.done:
+		http.Error(w, "primary disconnected before the pong barrier", http.StatusBadGateway)
 	case <-ctx.Done():
 	case <-r.Context().Done():
 	}
-}
-
-type frames struct {
-	ctx     context.Context
-	conn    *websocket.Conn
-	observe func([]byte)
-	in      bytes.Reader
-	out     []byte
-}
-
-func (f *frames) Read(p []byte) (int, error) {
-	if f.in.Len() == 0 {
-		kind, text, err := f.conn.Read(f.ctx)
-		if err != nil {
-			return 0, io.EOF
-		}
-		if kind != websocket.MessageText || bytes.IndexByte(text, '\n') >= 0 {
-			_ = f.conn.Close(websocket.StatusUnsupportedData, "expected one JSON-RPC line")
-			return 0, io.EOF
-		}
-		f.observe(text)
-		f.in.Reset(append(text, '\n'))
-	}
-	return f.in.Read(p)
-}
-
-func (f *frames) Write(p []byte) (int, error) {
-	for offset := 0; offset < len(p); {
-		line, rest, complete := bytes.Cut(p[offset:], []byte{'\n'})
-		if len(f.out)+len(line) > maxText {
-			return offset, errors.New("output frame too large")
-		}
-		f.out = append(f.out, line...)
-		if !complete {
-			break
-		}
-		if err := f.conn.Write(f.ctx, websocket.MessageText, f.out); err != nil {
-			return offset, err
-		}
-		f.out = f.out[:0]
-		offset = len(p) - len(rest)
-	}
-	return len(p), nil
 }
 
 func (c *control) observe(id int, text []byte) {
@@ -169,7 +137,7 @@ func (c *control) observe(id int, text []byte) {
 }
 
 func run(ctx context.Context, root, header, value string) error {
-	c := &control{report: report{Alive: make(map[int]*websocket.Conn), Attaches: make(map[int][]int64), Prompts: make(map[int]int), Clients: make(map[int]json.RawMessage)}}
+	c := &control{alive: make(map[int]*socketTap), report: report{Attaches: make(map[int][]int64), Prompts: make(map[int]int), Clients: make(map[int]json.RawMessage)}}
 	factory, closeModel, err := fixture(ctx, root, c)
 	if err != nil {
 		return err
@@ -177,6 +145,21 @@ func run(ctx context.Context, root, header, value string) error {
 	defer closeModel()
 	hub := wire.NewHub()
 	defer hub.Close()
+	token := rand.Text()
+	endpoint, err := websocket.New(ctx, websocket.Options{
+		Wire: wire.Options{Factory: factory, Hub: hub, View: viewhost.New(viewhost.Options{}),
+			Build: protocol.Build{Name: "poo-ws-host", Version: "0.0.1", PooVersion: "v0.27.1"}},
+		Authenticator: func(ctx context.Context, scheme string, credentials json.RawMessage) bool {
+			var supplied string
+			return ctx.Err() == nil && scheme == "token" && json.Unmarshal(credentials, &supplied) == nil &&
+				subtle.ConstantTimeCompare([]byte(token), []byte(supplied)) == 1
+		},
+		IdleTimeout: 500 * time.Millisecond,
+		ReadLimit:   maxText,
+	})
+	if err != nil {
+		return err
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /status", c.serve)
 	mux.HandleFunc("POST /hold", c.serve)
@@ -184,28 +167,26 @@ func run(ctx context.Context, root, header, value string) error {
 	mux.HandleFunc("POST /release", c.serve)
 	mux.HandleFunc("POST /drop", c.serve)
 	mux.HandleFunc("GET /ws", func(w http.ResponseWriter, r *http.Request) {
-		if header != "" && r.Header.Get(header) != value {
+		if r.Header.Get(header) != value {
 			c.mu.Lock()
 			c.Refused++
 			c.mu.Unlock()
 			http.Error(w, "test owner required", http.StatusForbidden)
 			return
 		}
-		conn, err := websocket.Accept(w, r, nil)
-		if err != nil {
-			return
-		}
-		defer conn.CloseNow()
-		conn.SetReadLimit(maxText)
-		c.mu.Lock()
-		c.Accepted++
-		id := c.Accepted
-		c.Alive[id] = conn
-		c.mu.Unlock()
-		defer func() { c.mu.Lock(); delete(c.Alive, id); c.mu.Unlock() }()
-		f := &frames{ctx: ctx, conn: conn, observe: func(text []byte) { c.observe(id, text) }}
-		_ = wire.Serve(wire.Options{In: f, Out: f, Factory: factory, Hub: hub, View: viewhost.New(viewhost.Options{}),
-			Build: protocol.Build{Name: "poo-ws-host", Version: "0.0.1", PooVersion: "v0.27.0"}})
+		// derbyd would bridge a successful tailnet WhoIs this way until poo
+		// grows a request authenticator. Never forward a caller-supplied token.
+		r.Header.Set("Authorization", "Bearer "+token)
+		u := &upgrade{ResponseWriter: w, control: c, done: make(chan struct{})}
+		defer func() {
+			close(u.done)
+			if u.id != 0 {
+				c.mu.Lock()
+				delete(c.alive, u.id)
+				c.mu.Unlock()
+			}
+		}()
+		endpoint.ServeHTTP(u, r)
 	})
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -227,11 +208,11 @@ func run(ctx context.Context, root, header, value string) error {
 
 func main() {
 	root := flag.String("root", "", "disposable directory for the SQLite store and fixture")
-	require := flag.String("require-header", "", "require X-Test-Owner:<value> for upgrades")
+	require := flag.String("require-header", "X-Test-Owner:fixture", "require X-Test-Owner:<value> for upgrades")
 	lifetime := flag.Duration("lifetime", time.Minute, "maximum host lifetime")
 	flag.Parse()
 	header, value, ok := strings.Cut(*require, ":")
-	if *root == "" || *lifetime <= 0 || (*require != "" && (!ok || !strings.EqualFold(header, "X-Test-Owner") || value == "")) {
+	if *root == "" || *lifetime <= 0 || !ok || !strings.EqualFold(header, "X-Test-Owner") || value == "" {
 		flag.Usage()
 		os.Exit(2)
 	}
