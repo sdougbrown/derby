@@ -1,4 +1,5 @@
 use super::*;
+use derby_state::settings::{Unavailable, UncertainSubmit};
 use std::collections::HashSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,11 +14,21 @@ enum Scenario {
     LoadEofClosed,
     DetachClose,
     RecoveryHistory,
+    ViewSwitchEof,
+    SubmitEofReconnect,
+}
+
+impl Scenario {
+    fn view(self) -> Option<i64> {
+        matches!(self, Self::ViewSwitchEof | Self::SubmitEofReconnect).then_some(1)
+    }
 }
 
 #[derive(Clone, Debug)]
 enum Step {
     Eof,
+    Reconnect,
+    Switch,
     Hint,
     Resolved,
     Reply {
@@ -41,6 +52,11 @@ struct Schedule {
     /// Sessions whose close succeeded on the connection that sent it.
     closed: HashSet<String>,
     original_load: Option<RequestId>,
+    original_submit: Option<UncertainSubmit>,
+    original_view_open: bool,
+    original_view_close_sent: bool,
+    switched: bool,
+    reconciled_submit: bool,
     refused: Option<i64>,
     resolved: usize,
     abandoned: usize,
@@ -51,7 +67,7 @@ impl Schedule {
     fn new(scenario: Scenario) -> Self {
         use Scenario::*;
         let mut client = Client::new();
-        client.initialize(true);
+        client.initialize_caps(true, scenario.view());
         let commands = client.create();
         let pull = client.expect(
             commands,
@@ -84,6 +100,12 @@ impl Schedule {
                 subscribed.clear();
             }
             DetachClose => {}
+            ViewSwitchEof => commands = client.store.select_session(Some("s")),
+            SubmitEofReconnect => {
+                settings::ready_form(&mut client);
+                client.store.edit_settings(settings::draft()).unwrap();
+                commands.push(client.store.submit_settings().unwrap());
+            }
         }
         let mut s = Self {
             root: client.connection,
@@ -95,6 +117,11 @@ impl Schedule {
             retired_sessions: HashSet::new(),
             closed: HashSet::new(),
             original_load: None,
+            original_submit: None,
+            original_view_open: false,
+            original_view_close_sent: false,
+            switched: false,
+            reconciled_submit: false,
             refused: None,
             resolved: 0,
             abandoned: 0,
@@ -125,7 +152,8 @@ impl Schedule {
                 s.send(Method::SessionDetach);
                 s.send(Method::SessionClose);
             }
-            LoadEofOpen | LoadEofClosed => {}
+            LoadEofOpen | LoadEofClosed | SubmitEofReconnect => {}
+            ViewSwitchEof => s.steps.push(Some(Step::Switch)),
         }
         s.check();
         s
@@ -205,6 +233,41 @@ impl Schedule {
                     Ok(result)
                 }
             }
+            Method::ViewOpen => {
+                assert_eq!(
+                    Some(session.as_str()),
+                    (!self.switched).then_some("s"),
+                    "opened unselected session"
+                );
+                assert!(!self.steps.iter().flatten().any(|step| matches!(step,
+                    Step::Reply { connection: owner, method: Method::ViewOpen | Method::ViewClose, .. }
+                    if *owner == connection)), "overlapping view lifetimes");
+                Ok(settings::view_open(1, 1, "low"))
+            }
+            Method::ViewClose => {
+                if same_connection {
+                    assert!(!self.original_view_close_sent, "duplicate view close");
+                    self.original_view_close_sent = true;
+                }
+                Ok(json!({}))
+            }
+            Method::ViewForm => Ok(settings::form(if self.scenario == SubmitEofReconnect {
+                "high"
+            } else {
+                "low"
+            })),
+            Method::ViewFormSubmit => {
+                assert!(
+                    self.original_submit
+                        .replace(UncertainSubmit {
+                            connection,
+                            request: id
+                        })
+                        .is_none(),
+                    "submit was replayed"
+                );
+                Ok(json!({"reasoning":"high"}))
+            }
             method => panic!("no response scripted for {method:?}"),
         };
         self.steps.push(Some(Step::Reply {
@@ -232,7 +295,27 @@ impl Schedule {
                     matches!(step, Step::Reply { id: pending, method: Method::SessionLoad, .. } if pending == id))) {
                     assert_eq!(self.client.session().uncertain_load(), Some(derby_state::UncertainLoad { connection: self.root, request }));
                 }
-                self.client.initialize(true)
+                if self.scenario.view().is_some() {
+                    assert!(matches!(
+                        self.client.store.view(),
+                        Err(Unavailable::Disconnected)
+                    ));
+                    if self.scenario == Scenario::SubmitEofReconnect {
+                        assert_eq!(
+                            self.client.session().settings().uncertain(),
+                            self.original_submit
+                        );
+                    }
+                    self.steps.push(Some(Step::Reconnect));
+                    vec![]
+                } else {
+                    self.client.initialize(true)
+                }
+            }
+            Step::Reconnect => self.client.initialize_caps(true, self.scenario.view()),
+            Step::Switch => {
+                self.switched = true;
+                self.client.store.select_session(None)
             }
             Step::Hint => {
                 let opening = if self.scenario == Scenario::LoadList {
@@ -263,6 +346,15 @@ impl Schedule {
                 if current {
                     self.resolved += 1;
                     self.observe(method, &session, &outcome);
+                    if method == Method::ViewOpen && connection == self.root && outcome.is_ok() {
+                        self.original_view_open = true;
+                    }
+                    if method == Method::ViewForm
+                        && self.scenario == Scenario::SubmitEofReconnect
+                        && outcome.is_ok()
+                    {
+                        self.reconciled_submit = true;
+                    }
                 }
                 let mut frame = json!({"jsonrpc":"2.0","id":id});
                 match outcome {
@@ -337,6 +429,49 @@ impl Schedule {
                 "{id}: missing or premature subscription"
             );
         }
+        if self.scenario == Scenario::ViewSwitchEof && self.switched {
+            assert_eq!(
+                self.client.store.selected_session(),
+                None,
+                "switch did not retire selection"
+            );
+            assert!(
+                self.client.store.view().is_err(),
+                "retired view is still visible"
+            );
+            if self.client.connection == self.root && self.original_view_open {
+                assert!(
+                    self.original_view_close_sent,
+                    "switch failed to close an open view"
+                );
+            }
+        }
+        if self.scenario == Scenario::SubmitEofReconnect && self.client.connection != self.root {
+            let settings = self.client.session().settings();
+            assert_eq!(
+                settings.draft(),
+                Some(&settings::draft()),
+                "lost reply discarded the draft"
+            );
+            assert_eq!(
+                settings.uncertain(),
+                self.original_submit.filter(|_| !self.reconciled_submit)
+            );
+            if self.reconciled_submit {
+                assert_eq!(
+                    settings.effective().unwrap().reasoning.as_deref(),
+                    Some("high")
+                );
+                assert!(
+                    self.client.store.submit_settings().is_ok(),
+                    "form reread did not unblock explicit submit"
+                );
+            } else if self.client.store.view().is_ok() {
+                assert!(
+                    matches!(self.client.store.submit_settings(), Err(Unavailable::Uncertain(id)) if Some(id) == self.original_submit)
+                );
+            }
+        }
         if self.client.session().uncertain_load().is_some() {
             assert!(
                 self.client.store.load("s").is_none(),
@@ -346,6 +481,12 @@ impl Schedule {
     }
 
     fn finish(&mut self) {
+        if self.scenario == Scenario::SubmitEofReconnect {
+            assert!(
+                self.reconciled_submit,
+                "reconnect never reconciled the lost submit"
+            );
+        }
         assert_eq!(self.issued, self.resolved + self.abandoned);
         let s = self.client.session();
         if s.subscribed() && s.live().hinted_rev() > s.live().applied_rev() {
@@ -391,15 +532,29 @@ fn explore(scenario: Scenario, order: &mut Vec<usize>) -> usize {
         .steps
         .iter()
         .enumerate()
-        .filter_map(|(i, step)| step.as_ref().map(|_| i))
+        .filter_map(|(i, step)| match step.as_ref()? {
+            // The submit reply is lost to the current connection. Deliver its
+            // stale frame only after EOF to test old-connection retirement.
+            Step::Reply {
+                method: Method::ViewFormSubmit,
+                connection,
+                ..
+            } if *connection == run.client.connection => None,
+            _ => Some(i),
+        })
         .collect();
     if choices.is_empty() {
         run.finish();
         return 1;
     }
+    let limit = if scenario == Scenario::ViewSwitchEof {
+        10
+    } else {
+        9
+    };
     assert!(
-        order.len() < 9,
-        "scenario exceeded nine steps: {scenario:?} {order:?}"
+        order.len() < limit,
+        "scenario exceeded {limit} steps: {scenario:?} {order:?}"
     );
     choices
         .into_iter()
@@ -426,6 +581,8 @@ fn all_reply_and_notification_interleavings_preserve_operation_ownership() {
         LoadEofClosed,
         DetachClose,
         RecoveryHistory,
+        ViewSwitchEof,
+        SubmitEofReconnect,
     ] {
         let count = explore(scenario, &mut Vec::new());
         println!("{scenario:?}: {count} orderings");
