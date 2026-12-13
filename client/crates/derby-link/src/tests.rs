@@ -495,3 +495,57 @@ fn tcp_accept_then_upgrade_loss_keeps_retry_progress() {
         t.advance();
     }
 }
+
+#[test]
+fn non_pong_traffic_does_not_postpone_expired_pong_deadline() {
+    let mut t = Test::new(8);
+    t.pump();
+    t.attach();
+    t.advance();
+    t.pump();
+    let timer = t.driver.state().timer().unwrap();
+    t.now.set(timer.due);
+    let inbox = t.socket.inbox();
+    let notification =
+        json!({"jsonrpc":"2.0","method":"fixture/keepalive","params":{}}).to_string();
+    assert!(inbox.push(Inbound::Text(notification.clone())));
+    let mut delivered = 0;
+    for _ in 0..5 {
+        t.driver.pump_observed(|_, _| {
+            delivered += 1;
+            inbox.push(Inbound::Text(notification.clone()));
+        });
+        if matches!(t.driver.state(), State::BackingOff { .. }) {
+            break;
+        }
+    }
+    assert!(
+        matches!(
+            t.driver.state(),
+            State::BackingOff {
+                cause: Failure::MissedPong,
+                ..
+            }
+        ),
+        "state {:?} after {delivered} non-pongs",
+        t.driver.state()
+    );
+    assert_eq!(
+        delivered, 1,
+        "read traffic admitted after the deadline fence"
+    );
+}
+
+#[test]
+fn queued_unsupported_init_is_not_discarded_at_handshake_deadline() {
+    let mut t = Test::new(128);
+    t.pump();
+    t.socket.opened();
+    t.pump();
+    for _ in 0..64 {
+        assert!(t.socket.inbox().push(Inbound::Activity));
+    }
+    t.socket.init(json!({"protocol_version":2}));
+    t.advance();
+    assert_eq!(t.driver.state(), &State::Unsupported { received: Some(2) });
+}

@@ -1,7 +1,8 @@
 use crate::{Failure, Inbound, Inbox, Link, MAX_TEXT, Outbound, Refusal, close_reason};
 use rune_core::task;
 use std::{
-    io::{ErrorKind, Read, Write},
+    cell::Cell,
+    io::{self, ErrorKind, Read, Write},
     net::{TcpStream, ToSocketAddrs},
     num::NonZeroUsize,
     ops::ControlFlow,
@@ -23,10 +24,39 @@ use tungstenite::{
 };
 use url::{Host, Url};
 
-type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
+type Socket<'a> = WebSocket<MaybeTlsStream<BudgetedRead<'a, TcpStream>>>;
 const DIAL: Duration = Duration::from_secs(10);
 const IO_IDLE: Duration = Duration::from_millis(2);
 const IO_BATCH: usize = 16;
+const READ_BYTES: usize = 64 * 1024;
+
+struct BudgetedRead<'a, S> {
+    stream: S,
+    remaining: &'a Cell<usize>,
+}
+
+impl<S: Read> Read for BudgetedRead<'_, S> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let left = self.remaining.get();
+        if left == 0 && !buf.is_empty() {
+            return Err(ErrorKind::WouldBlock.into());
+        }
+        let len = buf.len().min(left);
+        let read = self.stream.read(&mut buf[..len])?;
+        self.remaining.set(left - read);
+        Ok(read)
+    }
+}
+
+impl<S: Write> Write for BudgetedRead<'_, S> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.stream.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
+}
 
 pub struct NativeLink {
     endpoint: Url,
@@ -135,9 +165,11 @@ impl Link for NativeLink {
                     let tcp = dial(&io_control, dial_busy, deadline, move |deadline| {
                         connect(&endpoint, &worker, deadline)
                     })?;
-                    let socket = upgrade(tcp, request, &io_control, &inbox, deadline)?;
+                    let read_budget = Cell::new(0);
+                    let socket =
+                        upgrade(tcp, request, &io_control, &inbox, deadline, &read_budget)?;
                     if inbox.push(Inbound::Opened) {
-                        drive_socket(socket, &io_control, &inbox, &from_dispatcher)?;
+                        drive_socket(socket, &io_control, &inbox, &from_dispatcher, &read_budget)?;
                     }
                     Ok(())
                 };
@@ -266,13 +298,14 @@ fn connect(url: &Url, control: &Control, deadline: Instant) -> Result<TcpStream,
     Err(last)
 }
 
-fn upgrade(
+fn upgrade<'a>(
     tcp: TcpStream,
     request: Request<()>,
     control: &Control,
     inbox: &Inbox,
     deadline: Instant,
-) -> Result<Socket, Failure> {
+    read_budget: &'a Cell<usize>,
+) -> Result<Socket<'a>, Failure> {
     remaining(control, deadline)?;
     tcp.set_nodelay(true).map_err(transport)?;
     tcp.set_nonblocking(true).map_err(transport)?;
@@ -282,7 +315,12 @@ fn upgrade(
     let config = WebSocketConfig::default()
         .max_frame_size(Some(MAX_TEXT))
         .max_message_size(Some(MAX_TEXT));
-    let mut upgrade = tungstenite::client_tls_with_config(request, tcp, Some(config), None);
+    read_budget.set(READ_BYTES);
+    let stream = BudgetedRead {
+        stream: tcp,
+        remaining: read_budget,
+    };
+    let mut upgrade = tungstenite::client_tls_with_config(request, stream, Some(config), None);
     loop {
         match upgrade {
             Ok((socket, _)) => {
@@ -293,6 +331,7 @@ fn upgrade(
             Err(HandshakeError::Interrupted(cursor)) => {
                 thread::park_timeout(remaining(control, deadline)?.min(IO_IDLE));
                 remaining(control, deadline)?;
+                read_budget.set(READ_BYTES);
                 upgrade = cursor.handshake();
             }
         }
@@ -304,11 +343,15 @@ fn drive_socket<S: Read + Write>(
     control: &Control,
     inbox: &Inbox,
     outbound: &Receiver<Outbound>,
+    read_budget: &Cell<usize>,
 ) -> Result<(), Failure> {
     // A flush owns its queue slot until actual progress, including while the
     // nonblocking codec buffers it. Only one application frame is in the codec.
     let mut writing_since: Option<Instant> = None;
     while !control.stopped.load(Acquire) && inbox.failure().is_none() {
+        // A codec read can consume many continuation frames without returning
+        // a message. Yield below the codec and resume its partial frame later.
+        read_budget.set(READ_BYTES);
         let mut progress = false;
         for _ in 0..IO_BATCH {
             if control.stopped.load(Acquire) || inbox.failure().is_some() {
@@ -329,6 +372,7 @@ fn drive_socket<S: Read + Write>(
             }
             if pending(socket.flush())? {
                 control.queued.fetch_sub(1, AcqRel);
+                inbox.notify_writable();
                 writing_since = None;
                 progress = true;
             } else {
@@ -370,7 +414,7 @@ fn drive_socket<S: Read + Write>(
         if writing_since.is_some_and(|started| started.elapsed() >= DIAL) {
             return Err(transport("WebSocket write stalled"));
         }
-        if !progress {
+        if !progress && read_budget.get() != 0 {
             thread::park_timeout(IO_IDLE);
         }
     }

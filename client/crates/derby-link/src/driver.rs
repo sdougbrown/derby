@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     num::NonZeroUsize,
-    sync::mpsc::{self, Receiver, Sender},
+    sync::mpsc::{self, Receiver, Sender, SyncSender},
     time::Duration,
     vec::IntoIter,
 };
@@ -47,6 +47,11 @@ struct AttemptCalls {
     tickets: HashMap<RequestId, Sender<Outcome>>,
 }
 
+struct Deadline {
+    timer: Timer,
+    remaining: usize,
+}
+
 pub struct Driver<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> {
     link: L,
     clock: C,
@@ -60,6 +65,8 @@ pub struct Driver<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> {
     attempt_calls: Option<AttemptCalls>,
     commands: IntoIter<Command>,
     ping: Option<[u8; 4]>,
+    deadline: Option<Deadline>,
+    waker: Option<SyncSender<()>>,
 }
 
 impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
@@ -86,6 +93,8 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
             attempt_calls: None,
             commands: Vec::new().into_iter(),
             ping: None,
+            deadline: None,
+            waker: None,
         };
         driver.dial();
         driver
@@ -99,6 +108,15 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
     }
     pub fn connection(&self) -> Option<Connection> {
         self.attempt_calls.as_ref().map(|s| s.connection)
+    }
+
+    /// Signal that a pump may make progress. Use a capacity-one channel to
+    /// coalesce notifications and schedule timer wakes separately.
+    pub fn set_waker(&mut self, waker: SyncSender<()>) {
+        if let Some(inbox) = &self.inbox {
+            inbox.set_waker(waker.clone());
+        }
+        self.waker = Some(waker);
     }
 
     /// Register and queue one caller-owned request. `Busy` has no store or wire effects.
@@ -172,7 +190,11 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
     /// is scoped to this pump call and includes an accepted overflow prefix.
     pub fn pump_observed(&mut self, mut observe: impl FnMut(Connection, &str)) {
         const SLICE: usize = 64;
-        for i in 0..SLICE.saturating_add(self.capacity.get()).saturating_add(3) {
+        for i in 0..=SLICE {
+            if self.deadline.is_some() {
+                self.finish_deadline(&mut observe);
+                return;
+            }
             if let Some(cause) = self.inbox.as_ref().and_then(Inbox::failure) {
                 let reply_failure = self.drain(&mut observe);
                 let cause = match cause {
@@ -182,73 +204,112 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
                 self.advance(Event::Failed(cause));
                 return;
             }
-            if i >= SLICE && !self.keepalive_due() {
-                break;
-            }
-            self.flush();
-            if self.inbox.as_ref().and_then(Inbox::failure).is_some() {
-                continue;
-            }
-            if self.commands.len() != 0 {
-                break;
-            }
-            if matches!(self.state, State::Attaching(_))
-                && !self
-                    .store
-                    .has_pending_attach(self.attempt_calls.as_ref().unwrap().connection)
-            {
-                self.advance(Event::Attached {
-                    ping: self.link.supports_ping(),
+            if let Some(timer) = self.state.timer().filter(|t| (self.clock)() >= t.due) {
+                self.deadline = Some(Deadline {
+                    timer,
+                    remaining: self.inbox.as_ref().map_or(0, Inbox::prefix_len),
                 });
+                self.finish_deadline(&mut observe);
+                return;
+            }
+            if i == SLICE {
+                self.notify_input();
+                return;
+            }
+            if !self.prepare_input() {
+                return;
             }
             let Some(frame) = self.inbox.as_ref().and_then(Inbox::pop) else {
-                break;
+                return;
             };
-            match frame {
-                Inbound::Upgrading => self.advance(Event::Upgrading),
-                Inbound::Opened => self.advance(Event::Opened),
-                Inbound::Activity => self.advance(Event::Activity),
-                Inbound::Pong(token) => {
-                    self.advance(Event::Pong(token));
-                    if matches!(
-                        self.state,
-                        State::Attached {
-                            keepalive: crate::Keepalive::Idle(_),
-                            ..
-                        }
-                    ) {
-                        self.ping = None;
-                    }
-                }
-                Inbound::Text(text) => {
-                    self.advance(Event::Activity);
-                    match self.receive(&text, &mut observe) {
-                        Ok(commands) => self.commands = commands.into_iter(),
-                        Err(cause) => {
-                            self.advance(Event::Failed(cause));
-                            return;
-                        }
-                    }
-                }
+            if let Err(cause) = self.apply_input(frame, &mut observe, false) {
+                self.advance(Event::Failed(cause));
+                return;
             }
-        }
-        if let Some(t) = self.state.timer()
-            && (self.clock)() >= t.due
-        {
-            if let State::Attached { keepalive, .. } = self.state {
-                let cause =
-                    matches!(keepalive, crate::Keepalive::Pong(_)).then_some(Failure::MissedPong);
-                if !self.inbox.as_ref().unwrap().at_idle_deadline(cause) {
-                    return;
-                }
-            }
-            self.advance(Event::Timer(t));
         }
     }
 
-    fn keepalive_due(&self) -> bool {
-        matches!(self.state, State::Attached { .. })
-            && self.state.timer().is_some_and(|t| (self.clock)() >= t.due)
+    fn finish_deadline(&mut self, observe: &mut impl FnMut(Connection, &str)) {
+        let mut deadline = self.deadline.take().unwrap();
+        while deadline.remaining != 0 {
+            let sealed = self.inbox.as_ref().and_then(Inbox::failure).is_some();
+            if !sealed && !self.prepare_input() {
+                // Keep store-command order under backpressure without moving the fence.
+                self.deadline = Some(deadline);
+                return;
+            }
+            let frame = self
+                .inbox
+                .as_ref()
+                .and_then(Inbox::pop)
+                .expect("deadline prefix");
+            deadline.remaining -= 1;
+            if let Err(cause) = self.apply_input(frame, observe, sealed) {
+                self.advance(Event::Failed(cause));
+                return;
+            }
+        }
+        self.prepare_input();
+        self.advance(Event::Timer(deadline.timer));
+        self.notify_input();
+    }
+
+    fn notify_input(&self) {
+        if let Some(inbox) = &self.inbox
+            && (inbox.prefix_len() != 0 || inbox.failure().is_some())
+        {
+            inbox.notify_writable();
+        }
+    }
+
+    fn prepare_input(&mut self) -> bool {
+        self.flush();
+        if self.commands.len() != 0 {
+            return false;
+        }
+        if matches!(self.state, State::Attaching(_))
+            && !self
+                .store
+                .has_pending_attach(self.attempt_calls.as_ref().unwrap().connection)
+        {
+            self.advance(Event::Attached {
+                ping: self.link.supports_ping(),
+            });
+        }
+        self.inbox.as_ref().and_then(Inbox::failure).is_none()
+    }
+
+    fn apply_input(
+        &mut self,
+        frame: Inbound,
+        observe: &mut impl FnMut(Connection, &str),
+        sealed: bool,
+    ) -> Result<(), Failure> {
+        match frame {
+            Inbound::Upgrading => self.advance(Event::Upgrading),
+            Inbound::Opened => self.advance(Event::Opened),
+            Inbound::Activity => self.advance(Event::Activity),
+            Inbound::Pong(token) => {
+                self.advance(Event::Pong(token));
+                if matches!(
+                    self.state,
+                    State::Attached {
+                        keepalive: crate::Keepalive::Idle(_),
+                        ..
+                    }
+                ) {
+                    self.ping = None;
+                }
+            }
+            Inbound::Text(text) => {
+                self.advance(Event::Activity);
+                let commands = self.receive(&text, observe)?;
+                if !sealed {
+                    self.commands = commands.into_iter();
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Ignore retired timers; otherwise process queued replies before the wake.
@@ -311,6 +372,7 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
                     self.link.close();
                     self.commands = Vec::new().into_iter();
                     self.ping = None;
+                    self.deadline = None;
                     if let Some(s) = self.attempt_calls.take() {
                         self.store.disconnected(s.connection);
                         for (_, ticket) in s.tickets {
@@ -324,6 +386,9 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
 
     fn dial(&mut self) {
         let inbox = Inbox::new(self.capacity);
+        if let Some(waker) = &self.waker {
+            inbox.set_waker(waker.clone());
+        }
         if let Err(cause) = self.link.open(inbox.clone()) {
             inbox.fail(cause);
         }

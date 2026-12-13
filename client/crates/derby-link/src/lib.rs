@@ -18,7 +18,7 @@ pub use web::WebLink;
 use std::{
     collections::VecDeque,
     num::NonZeroUsize,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, mpsc::SyncSender},
     time::Duration,
 };
 
@@ -88,6 +88,15 @@ struct Receive {
     frames: VecDeque<Inbound>,
     capacity: usize,
     failure: Option<Failure>,
+    wake: Option<SyncSender<()>>,
+}
+
+impl Receive {
+    fn notify(&self) {
+        if let Some(wake) = &self.wake {
+            let _ = wake.try_send(());
+        }
+    }
 }
 
 impl Inbox {
@@ -98,6 +107,7 @@ impl Inbox {
             frames: VecDeque::new(),
             capacity: capacity.get(),
             failure: None,
+            wake: None,
         })))
     }
 
@@ -108,6 +118,8 @@ impl Inbox {
         if queue.failure.is_some() {
             return false;
         }
+        // Send under the lock, so a woken consumer sees the admitted frame.
+        queue.notify();
         match frame {
             Inbound::Upgrading => {
                 queue.upgrading = true;
@@ -133,20 +145,31 @@ impl Inbox {
     }
 
     pub fn fail(&self, failure: Failure) {
-        self.0.lock().unwrap().failure.get_or_insert(failure);
+        let mut queue = self.0.lock().unwrap();
+        if queue.failure.is_none() {
+            queue.failure = Some(failure);
+            queue.notify();
+        }
+    }
+
+    fn set_waker(&self, wake: SyncSender<()>) {
+        let mut queue = self.0.lock().unwrap();
+        queue.wake = Some(wake);
+        queue.notify();
+    }
+
+    /// Notify the driver that the transport can accept more output.
+    pub fn notify_writable(&self) {
+        self.0.lock().unwrap().notify();
     }
 
     fn failure(&self) -> Option<Failure> {
         self.0.lock().unwrap().failure.clone()
     }
 
-    fn at_idle_deadline(&self, failure: Option<Failure>) -> bool {
-        let mut queue = self.0.lock().unwrap();
-        if queue.failure.is_some() || queue.upgrading || queue.opened || !queue.frames.is_empty() {
-            return false;
-        }
-        queue.failure = failure;
-        true
+    fn prefix_len(&self) -> usize {
+        let queue = self.0.lock().unwrap();
+        queue.frames.len() + usize::from(queue.upgrading) + usize::from(queue.opened)
     }
 
     fn pop(&self) -> Option<Inbound> {
