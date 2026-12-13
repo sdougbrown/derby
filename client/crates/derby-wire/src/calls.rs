@@ -1,7 +1,7 @@
-use crate::{Response, WireError, poo::*};
-use serde::Deserialize;
+use crate::{Response, ResponsePayload, WireError, poo::*};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::{HashMap, hash_map::Entry};
+use std::{collections::HashMap, fmt};
 
 pub const PROTOCOL_VERSION: i64 = 1;
 
@@ -32,6 +32,9 @@ macro_rules! methods {
             }
 
             fn decode(self, value: Value) -> Result<CallResult, WireError> {
+                if self.requires_object() && !value.is_object() {
+                    return Err(WireError::InvalidMessage("result must be an object"));
+                }
                 if self == Self::Initialize {
                     // Inspect the version before interpreting the rest as a v1 payload.
                     #[derive(Deserialize)]
@@ -44,6 +47,10 @@ macro_rules! methods {
                 Ok(match self {
                     $(Self::$variant => CallResult::$variant(serde_json::from_value(value)?),)*
                 })
+            }
+
+            fn requires_object(self) -> bool {
+                !matches!(self, Self::ViewFormSubmit | Self::ViewIntent)
             }
 
             #[cfg(test)]
@@ -90,35 +97,74 @@ methods! {
 
 #[derive(Debug)]
 pub struct Reply {
-    pub id: Value,
+    pub id: RequestId,
     pub method: Method,
-    pub outcome: Result<CallResult, Error>,
+    pub outcome: Result<CallResult, ReplyError>,
 }
+
+#[derive(Debug)]
+pub enum ReplyError {
+    Server(Error),
+    Decode(WireError),
+}
+
+/// A client-issued ID, serialized as a JSON integer in the request envelope.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct RequestId(u64);
+
+#[derive(Debug)]
+pub struct UnknownResponseId(pub Value);
+
+impl fmt::Display for UnknownResponseId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "response ID is not pending: {}", self.0)
+    }
+}
+
+impl std::error::Error for UnknownResponseId {}
 
 /// One connection's in-flight requests. Drop it when that connection retires.
 #[derive(Debug, Default)]
-pub struct PendingCalls(HashMap<Value, Method>);
+pub struct PendingCalls {
+    last_id: u64,
+    calls: HashMap<RequestId, Method>,
+}
 
 impl PendingCalls {
-    pub fn register(&mut self, id: Value, method: Method) -> Result<(), WireError> {
-        match self.0.entry(id) {
-            Entry::Vacant(entry) => {
-                entry.insert(method);
-                Ok(())
-            }
-            Entry::Occupied(entry) => Err(WireError::DuplicateRequestId(entry.key().clone())),
-        }
+    /// Allocate the ID to send with this request. Panics rather than reusing
+    /// an ID if the connection exhausts all `u64::MAX` IDs.
+    pub fn register(&mut self, method: Method) -> RequestId {
+        self.last_id = self.last_id.checked_add(1).expect("request IDs exhausted");
+        let id = RequestId(self.last_id);
+        self.calls.insert(id, method);
+        id
     }
 
     /// A matched response consumes the call once, including on malformed results.
-    pub fn resolve(&mut self, response: Response) -> Result<Reply, WireError> {
-        let Response { id, outcome } = response;
-        let Some(method) = self.0.remove(&id) else {
-            return Err(WireError::UnknownResponseId(id));
+    pub fn resolve(&mut self, response: Response) -> Result<Reply, UnknownResponseId> {
+        let Response { id, payload } = response;
+        let Some((id, method)) = id
+            .as_u64()
+            .map(RequestId)
+            .and_then(|id| self.calls.remove_entry(&id))
+        else {
+            return Err(UnknownResponseId(id));
         };
-        let outcome = match outcome {
-            Ok(result) => Ok(method.decode(result)?),
-            Err(error) => Err(error),
+        let outcome = match payload {
+            ResponsePayload::Result(result) => method.decode(result).map_err(ReplyError::Decode),
+            ResponsePayload::Error(error) if error.is_object() => {
+                Err(match serde_json::from_value(error) {
+                    Ok(error) => ReplyError::Server(error),
+                    Err(error) => ReplyError::Decode(error.into()),
+                })
+            }
+            ResponsePayload::Error(_) => Err(ReplyError::Decode(WireError::InvalidMessage(
+                "error must be an object",
+            ))),
+            ResponsePayload::Invalid(reason) => {
+                Err(ReplyError::Decode(WireError::InvalidMessage(reason)))
+            }
         };
         Ok(Reply {
             id,
@@ -140,7 +186,8 @@ mod tests {
             "../../../../contracts/poo/poo-protocol-v1.schema.json"
         ))
         .unwrap();
-        let methods = schema["$defs"]["methods"].as_object().unwrap();
+        let defs = &schema["$defs"];
+        let methods = defs["methods"].as_object().unwrap();
         let expected: BTreeMap<_, _> = methods
             .iter()
             .filter_map(|(name, shape)| {
@@ -156,7 +203,12 @@ mod tests {
                 } else {
                     panic!("unmapped result schema for {name}: {result}");
                 };
-                Some((name.as_str(), ty))
+                let shape = if result.get("$ref").is_some() {
+                    &defs[ty]
+                } else {
+                    result
+                };
+                Some((name.as_str(), (ty, shape["type"] == "object")))
             })
             .collect();
         let actual: BTreeMap<_, _> = Method::RESULTS
@@ -164,9 +216,12 @@ mod tests {
             .map(|&(name, ty)| {
                 (
                     name,
-                    ty.strip_prefix("Box<")
-                        .and_then(|s| s.strip_suffix('>'))
-                        .unwrap_or(ty),
+                    (
+                        ty.strip_prefix("Box<")
+                            .and_then(|s| s.strip_suffix('>'))
+                            .unwrap_or(ty),
+                        Method::from_name(name).unwrap().requires_object(),
+                    ),
                 )
             })
             .collect();

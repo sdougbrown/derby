@@ -5,7 +5,10 @@ mod event;
 #[path = "generated/poo.rs"]
 pub mod poo;
 
-pub use calls::{CallResult, Method, PROTOCOL_VERSION, PendingCalls, Reply};
+pub use calls::{
+    CallResult, Method, PROTOCOL_VERSION, PendingCalls, Reply, ReplyError, RequestId,
+    UnknownResponseId,
+};
 pub use event::Event;
 use serde::Deserialize;
 use serde_json::Value;
@@ -17,8 +20,6 @@ const JSON_RPC: &str = "2.0";
 pub enum WireError {
     Json(serde_json::Error),
     InvalidMessage(&'static str),
-    DuplicateRequestId(Value),
-    UnknownResponseId(Value),
     UnsupportedProtocolVersion { received: i64 },
 }
 
@@ -27,8 +28,6 @@ impl fmt::Display for WireError {
         match self {
             Self::Json(error) => write!(f, "invalid wire JSON: {error}"),
             Self::InvalidMessage(reason) => write!(f, "invalid JSON-RPC message: {reason}"),
-            Self::DuplicateRequestId(id) => write!(f, "request ID already pending: {id}"),
-            Self::UnknownResponseId(id) => write!(f, "response ID is not pending: {id}"),
             Self::UnsupportedProtocolVersion { received } => {
                 write!(
                     f,
@@ -57,7 +56,14 @@ impl From<serde_json::Error> for WireError {
 #[derive(Debug)]
 pub struct Response {
     pub id: Value,
-    pub outcome: Result<Value, poo::Error>,
+    payload: ResponsePayload,
+}
+
+#[derive(Debug)]
+enum ResponsePayload {
+    Result(Value),
+    Error(Value),
+    Invalid(&'static str),
 }
 
 #[derive(Debug)]
@@ -145,20 +151,14 @@ impl Incoming {
         }
 
         match (msg.method, msg.id) {
-            (None, Some(id)) if msg.params.is_none() => {
-                let outcome = match (msg.result, msg.error) {
-                    (Some(result), None) => Ok(result),
-                    (None, Some(error @ Value::Object(_))) => Err(serde_json::from_value(error)?),
-                    (None, Some(_)) => {
-                        return Err(WireError::InvalidMessage("error must be an object"));
-                    }
-                    _ => {
-                        return Err(WireError::InvalidMessage(
-                            "expected exactly one of result or error",
-                        ));
-                    }
+            (None, Some(id)) => {
+                let payload = match (msg.params, msg.result, msg.error) {
+                    (Some(_), _, _) => ResponsePayload::Invalid("response cannot carry params"),
+                    (None, Some(result), None) => ResponsePayload::Result(result),
+                    (None, None, Some(error)) => ResponsePayload::Error(error),
+                    _ => ResponsePayload::Invalid("expected exactly one of result or error"),
                 };
-                Ok(Self::Response(Response { id, outcome }))
+                Ok(Self::Response(Response { id, payload }))
             }
             (Some(Value::String(method)), id) if !method.is_empty() => {
                 if msg.result.is_some() || msg.error.is_some() {

@@ -1,4 +1,6 @@
-use derby_wire::{Event, Incoming, Notification, poo};
+use derby_wire::{Event, Incoming, Method, Notification, PendingCalls, ReplyError, Request, poo};
+use serde_json::Value;
+use std::collections::HashMap;
 
 const FIXTURE: &str = include_str!("../../../../contracts/poo/conformance.ndjson");
 
@@ -67,4 +69,78 @@ fn decodes_conformance_lines() {
     );
     assert!(problems.is_empty(), "{}", problems.join("\n"));
     println!("Incoming: {incoming_count}; generated root: {root_count}");
+}
+
+#[test]
+fn routes_recorded_replies_to_their_requests() {
+    let mut pending = PendingCalls::default();
+    let mut capture = HashMap::new();
+    let mut paired = 0;
+    for (index, line) in FIXTURE.lines().enumerate() {
+        let number = index + 1;
+        match Incoming::decode(line).unwrap_or_else(|error| panic!("line {number}: {error}")) {
+            Incoming::ServerRequest(request) => {
+                let method = match &request.request {
+                    Request::PermissionAsk(_) => Method::PermissionAsk,
+                    Request::Other { method, .. } => Method::from_name(method).unwrap(),
+                };
+                if method == Method::Initialize {
+                    assert!(
+                        capture.is_empty(),
+                        "unmatched requests before exchange at line {number}: {capture:?}"
+                    );
+                    pending = PendingCalls::default();
+                }
+                // These asks settle by timeout (98) or cancellation (1240) without a wire reply.
+                if [98, 1240].contains(&number) {
+                    assert_eq!(method, Method::PermissionAsk);
+                    continue;
+                }
+                // The capture's IDs aren't issued by PendingCalls. Translate
+                // them only at the test boundary to exercise the live allocator.
+                let id = pending.register(method);
+                assert!(
+                    capture
+                        .insert(request.id().clone(), (id, method, number))
+                        .is_none(),
+                    "overlapping capture ID {} on line {number}",
+                    request.id()
+                );
+            }
+            Incoming::Response(mut response) => {
+                let frame: Value = serde_json::from_str(line).unwrap();
+                // The parse-error response has no request ID and its malformed input is not recorded.
+                if number == 1172 {
+                    assert_eq!(response.id, Value::Null);
+                    assert_eq!(frame["error"]["code"], -32700);
+                    continue;
+                }
+                let (id, method, request_line) =
+                    capture.remove(&response.id).unwrap_or_else(|| {
+                        panic!("line {number}: no request for response ID {}", response.id)
+                    });
+                response.id = serde_json::to_value(id).unwrap();
+                let reply = pending.resolve(response).unwrap_or_else(|error| {
+                    panic!("line {number}: reply to {method:?} at line {request_line}: {error}")
+                });
+                assert_eq!((reply.id, reply.method), (id, method));
+                match reply.outcome {
+                    Ok(_) => assert!(
+                        frame.get("result").is_some(),
+                        "expected error on line {number}"
+                    ),
+                    Err(ReplyError::Server(error)) => {
+                        assert_eq!(frame["error"]["code"], error.code, "line {number}")
+                    }
+                    Err(ReplyError::Decode(error)) => panic!(
+                        "line {number}: decoding reply to {method:?} at line {request_line}: {error}"
+                    ),
+                }
+                paired += 1;
+            }
+            Incoming::Notification(_) => {}
+        }
+    }
+    assert!(capture.is_empty(), "requests without replies: {capture:?}");
+    assert_eq!(paired, 330);
 }
