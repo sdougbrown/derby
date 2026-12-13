@@ -498,7 +498,125 @@ fn late_submit_does_not_read_or_clear_the_new_selection() {
                 .is_some()
         );
         assert_eq!(c.session().settings().uncertain().is_some(), ambiguous);
+        assert_eq!(c.session().settings().draft().is_some(), ambiguous);
     }
+}
+
+pub(super) fn reopen_session(c: &mut Client, level: &str) -> RequestId {
+    let commands = c.store.select_session(Some("s"));
+    let open = if commands.iter().any(|cmd| {
+        matches!(
+            cmd,
+            Command::Request {
+                method: Method::ViewClose,
+                ..
+            }
+        )
+    }) {
+        let close = c.expect(commands, Method::ViewClose, json!({"session_id":"other"}));
+        c.result(close, json!({}))
+    } else {
+        commands
+    };
+    let open = c.expect(
+        open,
+        Method::ViewOpen,
+        json!({"session_id":"s","width":80,"height":24}),
+    );
+    let commands = c.result(open, view_open(2, 1, level));
+    c.expect(
+        commands,
+        Method::ViewForm,
+        json!({"session_id":"s","form":"session"}),
+    )
+}
+
+#[test]
+fn late_success_settles_the_draft_and_refreshes_the_reopened_form() {
+    for read_pending in [false, true] {
+        let mut c = initialized();
+        ready_form(&mut c);
+        let submit = start_submit(&mut c);
+        let commands = c.store.select_session(None);
+        let close = c.expect(commands, Method::ViewClose, json!({"session_id":"s"}));
+        assert!(c.result(close, json!({})).is_empty());
+        let first_read = reopen_session(&mut c, "low");
+        if !read_pending {
+            assert!(c.result(first_read, form("low")).is_empty());
+        }
+        let commands = c.result(submit, json!({"reasoning":"high"}));
+        assert!(
+            c.session().settings().draft().is_none(),
+            "settled draft remains sendable: {:?}",
+            c.store.submit_settings()
+        );
+        let mut refreshed = false;
+        for command in commands {
+            let Command::Request { method, .. } = &command else {
+                panic!("{command:?}");
+            };
+            let id = c.dispatch(&command);
+            match method {
+                Method::ViewForm => {
+                    assert!(!read_pending);
+                    assert!(c.result(id, form("high")).is_empty());
+                    refreshed = true;
+                }
+                Method::SessionLiveState => {
+                    let mut result = full(2, Value::Null);
+                    result["state"]["model"]["reasoning"] = json!("high");
+                    assert!(c.result(id, result).is_empty());
+                }
+                _ => panic!("{command:?}"),
+            }
+        }
+        if read_pending {
+            let commands = c.result(first_read, form("low"));
+            assert!(c.session().settings().snapshot().is_none());
+            let read = c.expect(
+                commands,
+                Method::ViewForm,
+                json!({"session_id":"s","form":"session"}),
+            );
+            assert!(c.result(read, form("high")).is_empty());
+            refreshed = true;
+        }
+        assert!(refreshed);
+        assert!(matches!(
+            c.store.submit_settings(),
+            Err(Unavailable::NoDraft)
+        ));
+        assert_eq!(
+            c.session()
+                .settings()
+                .snapshot()
+                .unwrap()
+                .values
+                .as_ref()
+                .unwrap()["reasoning"],
+            "high"
+        );
+    }
+}
+
+#[test]
+fn late_refusal_keeps_the_draft_and_error_through_the_reopened_form_read() {
+    let mut c = initialized();
+    create_other(&mut c);
+    ready_form(&mut c);
+    let submit = start_submit(&mut c);
+    switch_to_other_with_validation(&mut c);
+    let read = reopen_session(&mut c, "low");
+    assert!(c.error(submit, "form_invalid").is_empty());
+    assert!(c.result(read, form("low")).is_empty());
+    let settings = c.session().settings();
+    assert_eq!(settings.draft(), Some(&draft()));
+    assert!(matches!(
+        settings.error(),
+        Some(SettingsError::InvalidForm { .. })
+    ));
+    assert!(settings.uncertain().is_none());
+    assert!(c.store.submit_settings().is_ok());
 }
 
 #[test]

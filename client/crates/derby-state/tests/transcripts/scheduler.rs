@@ -593,24 +593,33 @@ fn all_reply_and_notification_interleavings_preserve_operation_ownership() {
 enum SubmitStep {
     Submit,
     Switch,
+    Reopen,
     Reply,
     Update,
 }
 
-fn submit_switch_orderings(order: &mut Vec<SubmitStep>, ambiguous: bool) -> usize {
+fn submit_switch_orderings(order: &mut Vec<SubmitStep>, ambiguous: bool, reopen: bool) -> usize {
     use SubmitStep::*;
-    if order.len() == 4 {
+    if order.len() == 4 + usize::from(reopen) {
         let mut client = settings::initialized();
         settings::create_other(&mut client);
         settings::ready_form(&mut client);
         let mut submit = None;
         let mut switched = false;
+        let mut reopened = false;
+        let mut succeeded = false;
         for step in order.iter() {
             match step {
                 Submit => submit = Some(settings::start_submit(&mut client)),
                 Switch => {
                     settings::switch_to_other_with_validation(&mut client);
                     switched = true;
+                }
+                Reopen => {
+                    let level = if succeeded { "high" } else { "low" };
+                    let read = settings::reopen_session(&mut client, level);
+                    assert!(client.result(read, settings::form(level)).is_empty());
+                    reopened = true;
                 }
                 Reply => {
                     let id = submit.unwrap();
@@ -619,25 +628,28 @@ fn submit_switch_orderings(order: &mut Vec<SubmitStep>, ambiguous: bool) -> usiz
                     } else {
                         client.result(id, json!({"reasoning":"high"}))
                     };
-                    if switched {
+                    succeeded = !ambiguous;
+                    if switched && !reopened {
                         assert!(
                             commands.is_empty(),
                             "late submit started work after switch: {order:?}: {commands:?}"
                         );
-                    } else if ambiguous {
-                        let read = client.expect(
-                            commands,
-                            Method::ViewForm,
-                            json!({"session_id":"s","form":"session"}),
-                        );
-                        assert!(client.result(read, settings::form("high")).is_empty());
-                    } else {
-                        let pull = client.expect(
-                            commands,
-                            Method::SessionLiveState,
-                            json!({"session_id":"s"}),
-                        );
-                        assert!(client.result(pull, minimal(2, 2)).is_empty());
+                    }
+                    for command in commands {
+                        let Command::Request { method, params } = &command else {
+                            panic!("{command:?}")
+                        };
+                        assert_eq!(params["session_id"], "s");
+                        let id = client.dispatch(&command);
+                        match method {
+                            Method::ViewForm => {
+                                assert!(client.result(id, settings::form("high")).is_empty())
+                            }
+                            Method::SessionLiveState => {
+                                assert!(client.result(id, minimal(2, 2)).is_empty())
+                            }
+                            _ => panic!("{command:?}"),
+                        }
                     }
                 }
                 Update => {
@@ -649,6 +661,18 @@ fn submit_switch_orderings(order: &mut Vec<SubmitStep>, ambiguous: bool) -> usiz
                         if switched { 1 } else { 2 }
                     );
                 }
+            }
+            if succeeded {
+                if client.store.selected_session() == Some("s") {
+                    assert!(
+                        matches!(client.store.submit_settings(), Err(Unavailable::NoDraft)),
+                        "successful draft is offered again: {order:?} after {step:?}"
+                    );
+                }
+                assert!(
+                    client.session().settings().draft().is_none(),
+                    "success left a live draft: {order:?} after {step:?}"
+                );
             }
         }
         assert!(
@@ -663,13 +687,15 @@ fn submit_switch_orderings(order: &mut Vec<SubmitStep>, ambiguous: bool) -> usiz
         return 1;
     }
     let mut count = 0;
-    for step in [Submit, Switch, Reply, Update] {
-        // The reply needs a request, and the submit gesture belongs to A.
-        if order.contains(&step) || (matches!(step, Switch | Reply) && !order.contains(&Submit)) {
+    for step in [Submit, Switch, Reopen, Reply, Update] {
+        if order.contains(&step)
+            || (matches!(step, Switch | Reply) && !order.contains(&Submit))
+            || (step == Reopen && (!reopen || !order.contains(&Switch)))
+        {
             continue;
         }
         order.push(step);
-        count += submit_switch_orderings(order, ambiguous);
+        count += submit_switch_orderings(order, ambiguous, reopen);
         order.pop();
     }
     count
@@ -677,9 +703,11 @@ fn submit_switch_orderings(order: &mut Vec<SubmitStep>, ambiguous: bool) -> usiz
 
 #[test]
 fn submit_reply_and_view_update_cannot_cross_the_session_switch() {
-    for ambiguous in [false, true] {
-        let count = submit_switch_orderings(&mut Vec::new(), ambiguous);
-        assert_eq!(count, 8);
-        println!("SubmitSwitch (ambiguous={ambiguous}): {count} orderings");
+    for reopen in [true, false] {
+        for ambiguous in [false, true] {
+            let count = submit_switch_orderings(&mut Vec::new(), ambiguous, reopen);
+            assert_eq!(count, if reopen { 15 } else { 8 });
+            println!("SubmitSwitch (reopen={reopen}, ambiguous={ambiguous}): {count} orderings");
+        }
     }
 }

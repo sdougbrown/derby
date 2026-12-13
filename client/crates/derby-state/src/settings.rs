@@ -173,6 +173,7 @@ pub(crate) enum ViewOperation {
         scope: FormScope,
         reconcile: Option<UncertainSubmit>,
         model_rev: Option<i64>,
+        superseded: bool,
     },
     Submit(FormScope),
     Configure,
@@ -405,6 +406,7 @@ impl Store {
                 scope: self.form_scope(id)?,
                 reconcile: self.sessions[id].settings.uncertain,
                 model_rev: self.sessions[id].settings.rev,
+                superseded: false,
             },
             Method::ViewFormSubmit if params["form"] == FORM => {
                 ViewOperation::Submit(self.form_scope(id)?)
@@ -539,8 +541,9 @@ impl Store {
                 scope,
                 reconcile,
                 model_rev,
+                superseded,
             } => {
-                if self.form_scope(id) != Some(scope) {
+                if superseded || self.form_scope(id) != Some(scope) {
                     return self.read_settings_for(id);
                 }
                 let settings = &mut self.sessions.get_mut(id).unwrap().settings;
@@ -568,29 +571,58 @@ impl Store {
                             settings.uncertain = None;
                         }
                         settings.snapshot = Some(snapshot);
-                        settings.error = None;
+                        if reconciled
+                            || matches!(
+                                &settings.error,
+                                Some(SettingsError::Wire(
+                                    Fault::InvalidReply(Method::ViewForm)
+                                        | Fault::Refused {
+                                            method: Method::ViewForm,
+                                            ..
+                                        }
+                                ))
+                            )
+                        {
+                            settings.error = None;
+                        }
                     }
                     Err(error) => settings.error = Some(SettingsError::Wire(fault(method, error))),
                     _ => settings.error = Some(SettingsError::Wire(Fault::InvalidReply(method))),
                 }
             }
             ViewOperation::Submit(scope) => {
-                let current = self.form_scope(id) == Some(scope);
+                let current = self.form_scope(id);
                 let settings = &mut self.sessions.get_mut(id).unwrap().settings;
-                match reply.outcome {
-                    Ok(_) if current => {
+                let reread = match reply.outcome {
+                    Ok(_) => {
+                        settings.uncertain = None;
                         settings.draft = None;
                         settings.error = None;
-                        settings.refresh_live = true;
+                        settings.refresh_live = current.is_some();
+                        current != Some(scope)
                     }
                     Err(ReplyError::Decode(_)) => {
                         settings.lose_submit(connection, reply.id);
-                        if current {
-                            return self.read_settings_for(id);
+                        true
+                    }
+                    Err(error) => {
+                        settings.uncertain = None;
+                        settings.error = Some(settings_error(method, error));
+                        false
+                    }
+                };
+                if reread && current.is_some() {
+                    settings.snapshot = None;
+                    // A read sent before settlement cannot refresh the new view.
+                    for op in self.operations.values_mut().filter(|op| op.targets(id)) {
+                        if let crate::OperationKind::View(ViewOperation::Form {
+                            superseded, ..
+                        }) = &mut op.kind
+                        {
+                            *superseded = true;
                         }
                     }
-                    Err(error) if current => settings.error = Some(settings_error(method, error)),
-                    _ => {}
+                    return self.read_settings_for(id);
                 }
             }
             ViewOperation::Configure => {
