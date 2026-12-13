@@ -26,6 +26,28 @@ jobs:
       - name: Verify generated test matrix
         run: ./scripts/test-matrix-check.sh
 
+  rust:
+    name: Rust
+    runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install stable Rust
+        run: rustup toolchain install stable --profile minimal --component rustfmt --target wasm32-unknown-unknown
+      - uses: actions/cache@v4
+        with:
+          path: client/.tools
+          key: ${{ runner.os }}-${{ runner.arch }}-derby-wire-tools-${{ hashFiles('scripts/regen-derby-wire.sh') }}
+      - name: Run Rust workspace tests
+        working-directory: client
+        run: cargo test --workspace --locked
+      - name: Check Rust workspace for wasm
+        working-directory: client
+        run: cargo check --workspace --target wasm32-unknown-unknown --locked
+      - name: Verify generated Derby wire types
+        run: ./scripts/regen-derby-wire.sh --check
+
   go:
     name: Go (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
