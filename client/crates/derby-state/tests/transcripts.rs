@@ -1,0 +1,608 @@
+use derby_state::{Command, Connection, Entry, Fault, Session, Store};
+use derby_wire::{Event, Incoming, Method, PendingCalls, Reply, RequestId, poo};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+
+struct Client {
+    store: Store,
+    connection: Connection,
+    pending: PendingCalls,
+}
+
+impl Client {
+    fn new() -> Self {
+        let mut store = Store::default();
+        let connection = store.connected();
+        Self {
+            store,
+            connection,
+            pending: PendingCalls::default(),
+        }
+    }
+
+    fn initialize(&mut self, live: bool) -> Vec<Command> {
+        let caps = serde_json::from_value(json!({"attach":true,"live_state":live,
+            "decider":false,"compaction":false,"feeds":true,"history_origin":true,"jobs":true}))
+        .unwrap();
+        self.store.initialized(self.connection, caps)
+    }
+
+    fn reconnect(&mut self) {
+        self.store.disconnected(self.connection);
+        self.connection = self.store.connected();
+        self.pending = PendingCalls::default();
+    }
+
+    fn send(&mut self, method: Method, params: Value) -> RequestId {
+        let id = self.pending.register(method);
+        self.store.sent(self.connection, id, method, &params);
+        id
+    }
+
+    fn expect(&mut self, commands: Vec<Command>, method: Method, params: Value) -> RequestId {
+        let [
+            Command::Request {
+                method: sent,
+                params: body,
+            },
+        ]: [_; 1] = commands.try_into().ok().unwrap()
+        else {
+            panic!("expected request {method:?}");
+        };
+        assert_eq!((sent, &body), (method, &params));
+        self.send(sent, body)
+    }
+
+    fn resolve(&mut self, response: Value) -> Reply {
+        let Incoming::Response(frame) = Incoming::decode(&response.to_string()).unwrap() else {
+            panic!("not a response");
+        };
+        self.pending.resolve(frame).unwrap()
+    }
+
+    fn result(&mut self, id: RequestId, result: Value) -> Vec<Command> {
+        let reply = self.resolve(json!({"jsonrpc":"2.0","id":id,"result":result}));
+        assert!(reply.outcome.is_ok(), "{reply:?}");
+        self.store.reply(self.connection, reply)
+    }
+
+    fn error(&mut self, id: RequestId, code: &str) -> Vec<Command> {
+        let reply = self.resolve(json!({"jsonrpc":"2.0","id":id,"error":{
+            "code":-32000,"message":"non-authoritative prose 123","data":{"code":code}}}));
+        self.store.reply(self.connection, reply)
+    }
+
+    fn create(&mut self) -> Vec<Command> {
+        let id = self.send(Method::SessionCreate, json!({}));
+        self.result(id, info(2))
+    }
+
+    fn recv(&mut self, frame: Value) -> Vec<Command> {
+        self.store.incoming(
+            self.connection,
+            Incoming::decode(&frame.to_string()).unwrap(),
+        )
+    }
+
+    fn notify(&mut self, method: &str, params: Value) -> Vec<Command> {
+        self.recv(json!({"jsonrpc":"2.0","method":method,"params":params}))
+    }
+
+    fn event(&mut self, seq: i64, tag: &str, fields: Value) -> Vec<Command> {
+        let mut params = json!({"session_id":"s","run_id":"r","seq":seq,"type":tag});
+        params
+            .as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        self.notify("event", params)
+    }
+
+    fn hint(&mut self, opening: i64, rev: i64) -> Vec<Command> {
+        self.notify(
+            "session/live_state_changed",
+            json!({"session_id":"s","opening":opening,"rev":rev}),
+        )
+    }
+
+    fn ask(&mut self, id: Value) {
+        assert!(self.recv(json!({"jsonrpc":"2.0","method":"permission/ask","id":id,"params":{
+            "session_id":"s","run_id":"r","ask_id":"a","class":"external","tool":"t","reason":"test","summary":"example"}})).is_empty());
+    }
+
+    fn answer(&mut self, id: Value) -> Option<Command> {
+        self.store.answer(
+            self.connection,
+            "s",
+            "a",
+            &id,
+            poo::AskResult {
+                decision: "allow".into(),
+                message: None,
+            },
+        )
+    }
+
+    fn session(&self) -> &Session {
+        self.store.session("s").unwrap()
+    }
+}
+
+fn info(opening: i64) -> Value {
+    json!({"session_id":"s","opening":opening,"mode":"logged","models":{"chat":"fixture"}})
+}
+fn attached(opening: i64, replayed: i64) -> Value {
+    json!({"session_id":"s","opening":opening,"replayed":replayed})
+}
+
+#[test]
+fn attach_buffers_overlap_and_a_gap_rebuilds_without_advancing() {
+    let mut c = Client::new();
+    assert!(c.initialize(false).is_empty());
+    assert!(c.create().is_empty());
+    assert!(c.event(1, "extension.test", json!({})).is_empty());
+    c.reconnect();
+    let commands = c.initialize(false);
+    let attach = c.expect(
+        commands,
+        Method::SessionAttach,
+        json!({"session_id":"s","after_seq":1}),
+    );
+    for seq in [1, 2, 2, 3] {
+        assert!(c.event(seq, "extension.test", json!({})).is_empty());
+    }
+    assert!(!c.session().subscribed());
+    assert_eq!((c.session().seq(), c.session().rows().len()), (1, 1));
+    assert!(c.result(attach, attached(2, 4)).is_empty());
+    assert!(c.session().subscribed());
+    assert_eq!((c.session().seq(), c.session().rows().len()), (3, 3));
+    let commands = c.event(5, "extension.test", json!({}));
+    let history = c.expect(commands, Method::SessionHistory, json!({"session_id":"s"}));
+    assert_eq!((c.session().seq(), c.session().rows().len()), (3, 3));
+    assert!(!c.session().subscribed());
+    assert!(
+        c.result(history, json!({"items":[],"has_more":false}))
+            .is_empty()
+    );
+    assert!(matches!(
+        c.session().fault(),
+        Some(Fault::RecoveryBlocked { .. })
+    ));
+}
+
+#[test]
+fn late_reply_cannot_consume_the_new_connections_same_id() {
+    let mut c = Client::new();
+    c.initialize(false);
+    let command = c.store.attach("s").unwrap();
+    let id = c.expect(
+        vec![command],
+        Method::SessionAttach,
+        json!({"session_id":"s"}),
+    );
+    let old = c.connection;
+    let stale = c.resolve(json!({"jsonrpc":"2.0","id":id,"result":attached(7, 0)}));
+    c.reconnect();
+    assert!(c.initialize(false).is_empty());
+    let command = c.store.attach("s").unwrap();
+    let new = c.expect(
+        vec![command],
+        Method::SessionAttach,
+        json!({"session_id":"s"}),
+    );
+    assert_eq!(new, id);
+    assert!(c.store.reply(old, stale).is_empty());
+    assert!(!c.session().subscribed());
+    assert!(c.result(new, attached(8, 0)).is_empty());
+    assert_eq!(c.session().opening(), Some(8));
+    assert!(c.session().subscribed());
+}
+
+#[test]
+fn load_pages_below_boundary_and_merges_resumed_calls_and_asks() {
+    let mut c = Client::new();
+    c.initialize(true);
+    let _initial_pull = c.create();
+    c.event(1, "extension.old", json!({}));
+    assert!(c.store.load("s").is_none());
+    let close = c.send(Method::SessionClose, json!({"session_id":"s"}));
+    assert!(c.result(close, json!({})).is_empty());
+    let command = c.store.load("s").unwrap();
+    let load = c.expect(
+        vec![command],
+        Method::SessionLoad,
+        json!({"session_id":"s"}),
+    );
+    c.event(
+        1,
+        "tool.call",
+        json!({"handle":"h","tool":"t","arguments":"{}"}),
+    );
+    assert!(!c.session().subscribed());
+    let mut result = info(2);
+    result["history_before_seq"] = json!(30);
+    let mut commands = c.result(load, result);
+    assert_eq!(commands.len(), 2);
+    assert!(matches!(
+        commands.pop(),
+        Some(Command::Request {
+            method: Method::SessionLiveState,
+            ..
+        })
+    ));
+    let page = c.expect(
+        commands,
+        Method::SessionHistory,
+        json!({"session_id":"s","before_seq":30}),
+    );
+    assert_eq!((c.session().opening(), c.session().seq()), (Some(2), 1));
+    c.ask(json!(91));
+    let commands = c.result(
+        page,
+        json!({"has_more":true,"items":[
+        {"seq":22,"type":"tool_call","run_id":"r","handle":"h"},
+        {"seq":23,"type":"permission","run_id":"r","ask_id":"a"}]}),
+    );
+    let page = c.expect(
+        commands,
+        Method::SessionHistory,
+        json!({"session_id":"s","before_seq":22}),
+    );
+    assert!(
+        c.result(
+            page,
+            json!({"has_more":false,"items":[{"seq":7,"type":"message","text":"earlier"}]})
+        )
+        .is_empty()
+    );
+    assert_eq!(c.session().rows().len(), 3);
+    assert!(
+        matches!(&c.session().rows()[0][0], Entry::History(row) if row.text.as_deref() == Some("earlier"))
+    );
+    assert!(
+        matches!(&c.session().rows()[1][0], Entry::Event(event) if matches!(event.as_ref(), Event::ToolCall(_)))
+    );
+    assert_eq!(c.session().rows()[2].len(), 2);
+    assert!(matches!(c.answer(json!(91)), Some(Command::Answer(frame)) if frame["id"] == 91));
+}
+
+#[test]
+fn attach_reset_rebuilds_then_blocks_without_guessing_a_cursor() {
+    let mut c = Client::new();
+    c.initialize(true);
+    c.create();
+    c.reconnect();
+    let commands = c.initialize(true);
+    let attach = c.expect(
+        commands,
+        Method::SessionAttach,
+        json!({"session_id":"s","after_seq":0}),
+    );
+    let commands = c.error(attach, "attach_reset");
+    let page = c.expect(commands, Method::SessionHistory, json!({"session_id":"s"}));
+    let commands = c.result(
+        page,
+        json!({"has_more":false,"items":[{"seq":47,"type":"message","text":"saved"}]}),
+    );
+    let pull = c.expect(
+        commands,
+        Method::SessionLiveState,
+        json!({"session_id":"s"}),
+    );
+    assert!(c.result(pull, minimal(2, 11)).is_empty());
+    assert_eq!(
+        c.session().fault(),
+        Some(&Fault::RecoveryBlocked {
+            session_id: "s".into(),
+            reason: "poo#634"
+        })
+    );
+    assert_eq!(
+        (
+            c.session().seq(),
+            c.session().rows().len(),
+            c.session().live().applied_rev()
+        ),
+        (0, 1, Some(11))
+    );
+    assert!(!c.session().subscribed());
+    c.reconnect();
+    assert!(c.initialize(true).is_empty());
+}
+
+fn minimal(opening: i64, rev: i64) -> Value {
+    json!({"opening":opening,"state":{"rev":rev,"truncated":true,"admission":"idle","session":{"id":"s"}}})
+}
+
+fn full(rev: i64, feed: Value) -> Value {
+    json!({"opening":2,"state":{"rev":rev,"admission":"idle","session":live_session(),
+        "model":{"chat":"fixture","context_limit":100}, "context":{"limit":100}, "usage":{"cache_read":0,"input":0,"output":0},
+        "feeds":{"f":{"name":"avenor-status","kind":"state","status":"running","attempt":1,"value":feed}}}})
+}
+
+fn live_session() -> Value {
+    json!({"id":"s","mode":"logged","records_dir":"logs","working_dir":"work"})
+}
+
+#[test]
+fn live_refresh_waits_for_tick_discards_foreign_and_replaces_projection() {
+    let mut c = Client::new();
+    c.initialize(true);
+    let commands = c.create();
+    let pull = c.expect(
+        commands,
+        Method::SessionLiveState,
+        json!({"session_id":"s"}),
+    );
+    assert!(
+        c.result(
+            pull,
+            full(
+                1,
+                json!({"children":[{"runtime_id":"x","unknown":{"state":7}}]})
+            )
+        )
+        .is_empty()
+    );
+    assert!(c.session().live().authoritative().is_some());
+    let children = c
+        .session()
+        .live()
+        .avenor()
+        .unwrap()
+        .children
+        .as_ref()
+        .unwrap();
+    assert_eq!(children["x"]["unknown"]["state"], 7);
+    assert!(c.hint(9, 99).is_empty());
+    let commands = c.hint(2, 3);
+    let pull = c.expect(
+        commands,
+        Method::SessionLiveState,
+        json!({"session_id":"s"}),
+    );
+    assert!(c.hint(2, 5).is_empty());
+    assert!(c.error(pull, "busy").is_empty());
+    assert!(c.hint(2, 6).is_empty());
+    assert_eq!(
+        (
+            c.session().live().hinted_rev(),
+            c.session().live().applied_rev()
+        ),
+        (Some(6), Some(1))
+    );
+    assert!(c.session().live().authoritative().is_none());
+    let commands = c.store.retry_due(c.connection);
+    let pull = c.expect(
+        commands,
+        Method::SessionLiveState,
+        json!({"session_id":"s"}),
+    );
+    assert!(c.result(pull, minimal(9, 99)).is_empty());
+    assert_eq!(c.session().live().applied_rev(), Some(1));
+    let commands = c.hint(2, 7);
+    let pull = c.expect(
+        commands,
+        Method::SessionLiveState,
+        json!({"session_id":"s"}),
+    );
+    let commands = c.result(pull, full(6, json!({"runs":{"running":3}})));
+    let pull = c.expect(
+        commands,
+        Method::SessionLiveState,
+        json!({"session_id":"s"}),
+    );
+    let avenor = c.session().live().avenor().unwrap();
+    assert!(avenor.children.is_none());
+    assert_eq!(avenor.value["runs"]["running"], 3);
+    let mut summary = minimal(2, 7);
+    summary["state"]["context"] = json!({"limit":100});
+    summary["state"]["model"] = json!({"chat":"fixture","context_limit":100});
+    summary["state"]["session"] = live_session();
+    summary["state"]["counts"] = json!({"feeds":1});
+    assert!(c.result(pull, summary).is_empty());
+    assert!(
+        matches!(c.session().live().snapshot(), Some(poo::LiveState::Summary(s)) if s.counts.as_ref().unwrap()["feeds"] == 1)
+    );
+    assert!(c.session().live().avenor().is_none());
+    assert!(c.session().live().authoritative().is_none());
+    let commands = c.hint(2, 8);
+    let pull = c.expect(
+        commands,
+        Method::SessionLiveState,
+        json!({"session_id":"s"}),
+    );
+    assert!(c.error(pull, "live_state_too_large").is_empty());
+    assert!(c.store.retry_due(c.connection).is_empty());
+    assert!(c.hint(2, 9).is_empty());
+}
+
+#[test]
+fn competing_answer_retires_the_prompt_and_reask_uses_its_new_id() {
+    let mut c = Client::new();
+    c.initialize(false);
+    c.create();
+    c.ask(json!("opaque"));
+    assert_eq!(c.session().asks()["a"].id(), "opaque");
+    for id in ["other-session", "s"] {
+        assert!(
+            c.notify(
+                "permission/resolved",
+                json!({"session_id":id,"ask_id":"a","decision":"allow","answered_by":"wire"})
+            )
+            .is_empty()
+        );
+        assert_eq!(c.session().asks().contains_key("a"), id != "s");
+    }
+    assert!(c.answer(json!("opaque")).is_none());
+    c.ask(json!(42));
+    assert!(c.answer(json!("opaque")).is_none());
+    assert!(
+        matches!(c.answer(json!(42)), Some(Command::Answer(frame)) if frame["id"] == 42 && frame["result"]["decision"] == "allow")
+    );
+    assert!(c.answer(json!(42)).is_none());
+    c.ask(json!(43));
+    assert!(c.event(1, "permission.answered", json!({"ask_id":"a","decision":"allow","answered_by":"wire","reason":"policy","provenance":"wire"})).is_empty());
+    assert!(c.answer(json!(43)).is_none());
+    assert_eq!(c.session().rows().len(), 1);
+}
+
+#[test]
+fn spike_s2_resumes_cursor_and_not_the_lost_prompt_write() {
+    let mut c = Client::new();
+    c.initialize(true);
+    let _old_pull = c.create();
+    c.send(
+        Method::RunPrompt,
+        json!({"session_id":"s","text":"do not replay"}),
+    );
+    c.event(
+        1,
+        "run.started",
+        json!({"prompt_hash":"fixture","trigger":"prompt"}),
+    );
+    c.ask(json!("old ask"));
+    c.reconnect();
+    assert!(c.session().asks().is_empty());
+    let commands = c.initialize(true);
+    let attach = c.expect(
+        commands,
+        Method::SessionAttach,
+        json!({"session_id":"s","after_seq":1}),
+    );
+    for seq in 2..=7 {
+        assert!(c.event(seq, "turn.started", json!({"turn":seq})).is_empty());
+    }
+    assert_eq!(c.session().seq(), 1);
+    let commands = c.result(attach, attached(2, 6));
+    let pull = c.expect(
+        commands,
+        Method::SessionLiveState,
+        json!({"session_id":"s"}),
+    );
+    let mut snap = minimal(2, 10);
+    snap["state"]["run"] = json!({"id":"r","phase":"running"});
+    assert!(c.result(pull, snap).is_empty());
+    assert!(
+        matches!(c.session().live().snapshot(), Some(poo::LiveState::Minimal(s)) if s.run.as_ref().unwrap().id == "r")
+    );
+    assert_eq!(c.session().seq(), 7);
+    for seq in 8..=11 {
+        assert!(c.event(seq, "turn.started", json!({"turn":seq})).is_empty());
+    }
+    assert!(
+        c.event(
+            12,
+            "run.settled",
+            json!({"reason":"end_turn","detail":{"source":"end_turn"}})
+        )
+        .is_empty()
+    );
+    let events: Vec<_> = c
+        .session()
+        .rows()
+        .iter()
+        .flatten()
+        .filter_map(|entry| {
+            let Entry::Event(e) = entry else {
+                return None;
+            };
+            e.position().map(|(_, seq)| seq)
+        })
+        .collect();
+    assert_eq!(events, (1..=12).collect::<Vec<_>>());
+    assert!(c.session().subscribed());
+}
+
+#[test]
+fn plays_recorded_session_exchanges() {
+    let mut c = Client::new();
+    let mut recorded = HashMap::new();
+    let mut asks = HashMap::new();
+    let (mut events, mut answers, mut loaded) = (0, 0, 0);
+    for (n, line) in include_str!("../../../../contracts/poo/conformance.ndjson")
+        .lines()
+        .enumerate()
+    {
+        let mut frame: Value = serde_json::from_str(line).unwrap();
+        let id = frame["id"].clone();
+        if let Some(method) = frame["method"].as_str() {
+            match (method, id.is_null()) {
+                ("permission/ask", _) => {
+                    asks.insert(id, frame["params"].clone());
+                    c.recv(frame);
+                }
+                ("event", _) => {
+                    let (sid, seq) = (
+                        frame["params"]["session_id"].as_str().unwrap().to_owned(),
+                        frame["params"]["seq"].as_i64().unwrap(),
+                    );
+                    c.recv(frame);
+                    let s = c.store.session(&sid).unwrap();
+                    assert!(s.fault().is_none(), "line {}: {:?}", n + 1, s.fault());
+                    // The capture multiplexes delayed events from older streams here.
+                    // They decode, but must not advance those now-unsubscribed sessions.
+                    if (1267..=1272).contains(&(n + 1)) {
+                        assert!(!s.subscribed());
+                        assert!(s.seq() < seq);
+                    } else {
+                        assert_eq!(s.seq(), seq, "line {}", n + 1);
+                    }
+                    events += 1;
+                }
+                (_, true) => {
+                    c.recv(frame);
+                }
+                (_, false) => {
+                    let method = Method::from_name(method).unwrap();
+                    if method == Method::Initialize {
+                        c.reconnect();
+                        recorded.clear();
+                        asks.clear();
+                    }
+                    if method == Method::SessionLoad
+                        && let Some(cmd) = c
+                            .store
+                            .load(frame["params"]["session_id"].as_str().unwrap())
+                    {
+                        assert!(matches!(
+                            cmd,
+                            Command::Request {
+                                method: Method::SessionLoad,
+                                ..
+                            }
+                        ));
+                        loaded += 1;
+                    }
+                    recorded.insert(id, c.send(method, frame["params"].clone()));
+                }
+            }
+        } else if let Some(ask) = asks.remove(&id) {
+            let reply = c.store.answer(
+                c.connection,
+                ask["session_id"].as_str().unwrap(),
+                ask["ask_id"].as_str().unwrap(),
+                &id,
+                serde_json::from_value(frame["result"].clone()).unwrap(),
+            );
+            assert!(
+                matches!(reply, Some(Command::Answer(answer)) if answer["id"] == id),
+                "line {}",
+                n + 1
+            );
+            answers += 1;
+        } else if let Some(id) = recorded.remove(&id) {
+            frame["id"] = json!(id);
+            let reply = c.resolve(frame);
+            assert!(
+                !matches!(reply.outcome, Err(derby_wire::ReplyError::Decode(_))),
+                "line {}: {reply:?}",
+                n + 1
+            );
+            c.store.reply(c.connection, reply);
+        }
+    }
+    assert!(
+        events > 600 && answers > 5 && loaded > 5,
+        "{events} events, {answers} answers, {loaded} loads"
+    );
+}

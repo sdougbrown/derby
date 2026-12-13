@@ -19,6 +19,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "derby-state"
+version = "0.1.0"
+dependencies = [
+ "derby-wire",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "derby-wire"
 version = "0.1.0"
 dependencies = [

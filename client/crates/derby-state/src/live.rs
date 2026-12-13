@@ -1,0 +1,103 @@
+use derby_wire::poo::{LiveState, LiveStateFull};
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+#[derive(Debug, Default)]
+pub struct Live {
+    pub(crate) snapshot: Option<LiveState>,
+    pub(crate) avenor: Option<AvenorStatus>,
+    pub(crate) hinted_rev: Option<i64>,
+    pub(crate) fresh: bool,
+    pub(crate) pull: Pull,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) enum Pull {
+    #[default]
+    Idle,
+    InFlight,
+    Draining,
+    RetryDue,
+    Refused,
+}
+
+#[derive(Debug)]
+pub struct AvenorStatus {
+    /// The opaque feed value (including legacy totals and any partial-list metadata).
+    pub value: Value,
+    /// `None` means no child list was supplied; consumers can still show totals.
+    pub children: Option<BTreeMap<String, Value>>,
+}
+
+impl Live {
+    pub fn snapshot(&self) -> Option<&LiveState> {
+        self.snapshot.as_ref()
+    }
+
+    pub fn avenor(&self) -> Option<&AvenorStatus> {
+        self.avenor.as_ref()
+    }
+
+    pub fn hinted_rev(&self) -> Option<i64> {
+        self.hinted_rev
+    }
+
+    pub fn applied_rev(&self) -> Option<i64> {
+        self.snapshot.as_ref().map(rev)
+    }
+
+    /// A stale or fitted snapshot is display data, not evidence of completion.
+    pub fn authoritative(&self) -> Option<&LiveStateFull> {
+        match self.snapshot()? {
+            LiveState::Full(state)
+                if self.fresh
+                    && state.truncated != Some(true)
+                    && self.hinted_rev <= self.applied_rev() =>
+            {
+                Some(state)
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn replace(&mut self, state: LiveState) {
+        self.avenor = match &state {
+            LiveState::Full(full) => full.feeds.as_ref().and_then(|feeds| {
+                let value = feeds
+                    .values()
+                    .filter(|feed| feed.name == "avenor-status")
+                    .filter_map(|feed| feed.value.as_ref().map(|value| (feed.value_rev, value)))
+                    .max_by_key(|(rev, _)| *rev)?
+                    .1
+                    .clone();
+                let children = value.get("children").and_then(Value::as_array).map(|list| {
+                    list.iter()
+                        .filter_map(|child| {
+                            Some((child.get("runtime_id")?.as_str()?.into(), child.clone()))
+                        })
+                        .collect()
+                });
+                Some(AvenorStatus { value, children })
+            }),
+            _ => None,
+        };
+        self.snapshot = Some(state);
+        self.fresh = true;
+    }
+}
+
+pub(crate) fn rev(state: &LiveState) -> i64 {
+    match state {
+        LiveState::Full(s) => s.rev,
+        LiveState::Summary(s) => s.rev,
+        LiveState::Minimal(s) => s.rev,
+    }
+}
+
+pub(crate) fn session_id(state: &LiveState) -> &str {
+    match state {
+        LiveState::Full(s) => &s.session.id,
+        LiveState::Summary(s) => &s.session.id,
+        LiveState::Minimal(s) => &s.session.id,
+    }
+}
