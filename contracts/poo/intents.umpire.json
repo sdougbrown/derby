@@ -1,0 +1,128 @@
+{
+  "version": 1,
+  "fields": {
+    "prompt.submit": {},
+    "run.steer": {},
+    "run.cancel": {},
+    "run.background": {},
+    "job.cancel": {},
+    "model.select": {},
+    "reasoning.set": {},
+    "reasoning.cycle": {},
+    "form.open": {},
+    "ask.allow": {},
+    "ask.deny": {}
+  },
+  "conditions": {
+    "prompt_available": {
+      "type": "boolean",
+      "description": "the session accepts a prompt: its admission is open"
+    },
+    "steer_available": {
+      "type": "boolean",
+      "description": "a run is under way, so a message can steer it"
+    },
+    "run_active": {
+      "type": "boolean",
+      "description": "a run is under way; a run settling is not"
+    },
+    "call_backgroundable": {
+      "type": "boolean",
+      "description": "a call row is eligible to move to the background"
+    },
+    "jobs_running": {
+      "type": "boolean",
+      "description": "a job row has not ended"
+    },
+    "reasoning_settable": {
+      "type": "boolean",
+      "description": "the chat model controls its reasoning"
+    },
+    "reasoning_cyclable": {
+      "type": "boolean",
+      "description": "the chat model has levels to climb, or a switch to flip"
+    },
+    "reasoning_levels": {
+      "type": "string[]",
+      "description": "the chat model's declared levels, lowest first"
+    },
+    "ask_outstanding": {
+      "type": "boolean",
+      "description": "the client holds an unanswered permission ask; no state answers this one"
+    }
+  },
+  "rules": [
+    {
+      "type": "enabledWhen",
+      "field": "prompt.submit",
+      "when": { "op": "cond", "condition": "prompt_available" },
+      "reason": "the session is not taking prompts: a prompt goes in between runs"
+    },
+    {
+      "type": "enabledWhen",
+      "field": "run.steer",
+      "when": { "op": "cond", "condition": "steer_available" },
+      "reason": "no run is under way: a steer is a message into one that is"
+    },
+    {
+      "type": "enabledWhen",
+      "field": "run.cancel",
+      "when": { "op": "cond", "condition": "run_active" },
+      "reason": "no run is running: there is nothing to cancel"
+    },
+    {
+      "type": "enabledWhen",
+      "field": "run.background",
+      "when": { "op": "cond", "condition": "call_backgroundable" },
+      "reason": "no call can move to the background: none of the session's calls is eligible"
+    },
+    {
+      "type": "enabledWhen",
+      "field": "job.cancel",
+      "when": { "op": "cond", "condition": "jobs_running" },
+      "reason": "no job is running: every job's row has ended"
+    },
+    {
+      "type": "enabledWhen",
+      "field": "model.select",
+      "when": { "op": "cond", "condition": "prompt_available" },
+      "reason": "the session is not between runs: a model switch happens between them"
+    },
+    {
+      "type": "enabledWhen",
+      "field": "reasoning.set",
+      "when": { "op": "cond", "condition": "prompt_available" },
+      "reason": "the session is not between runs: a level is set between them"
+    },
+    {
+      "type": "enabledWhen",
+      "field": "reasoning.set",
+      "when": { "op": "cond", "condition": "reasoning_settable" },
+      "reason": "the chat model does not control its reasoning: it has no level to set"
+    },
+    {
+      "type": "enabledWhen",
+      "field": "reasoning.cycle",
+      "when": { "op": "cond", "condition": "prompt_available" },
+      "reason": "the session is not between runs: a level is cycled between them"
+    },
+    {
+      "type": "enabledWhen",
+      "field": "reasoning.cycle",
+      "when": { "op": "cond", "condition": "reasoning_cyclable" },
+      "reason": "the chat model has no levels to climb and no switch to flip"
+    },
+    {
+      "type": "enabledWhen",
+      "field": "ask.allow",
+      "when": { "op": "cond", "condition": "ask_outstanding" },
+      "reason": "no permission ask is waiting for an answer"
+    },
+    {
+      "type": "enabledWhen",
+      "field": "ask.deny",
+      "when": { "op": "cond", "condition": "ask_outstanding" },
+      "reason": "no permission ask is waiting for an answer"
+    }
+  ]
+}
