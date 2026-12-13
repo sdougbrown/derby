@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 derby-wire = { path = "../derby-wire" }
+regex-syntax = { version = "=0.8.12", default-features = false, features = ["unicode-case"] }
 serde.workspace = true
 serde_json.workspace = true
 umpire-core = "=0.2.0"

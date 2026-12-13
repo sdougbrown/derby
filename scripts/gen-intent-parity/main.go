@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/client/base"
@@ -26,6 +27,7 @@ type route struct {
 
 type parity struct {
 	Fixture        string                           `json:"fixture"`
+	WithoutCatalog bool                             `json:"without_catalog,omitempty"`
 	AskOutstanding bool                             `json:"ask_outstanding"`
 	Conditions     map[string]any                   `json:"conditions"`
 	Availability   map[string]protocol.Availability `json:"availability"`
@@ -74,14 +76,25 @@ func generate(dir string) error {
 		if err := json.Unmarshal(data, &fixture); err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
-		state := fixture.State
-		routes := routesFor(state)
-		for _, ask := range []bool{false, true} {
-			available, err := evaluator.Availability(state, ask)
-			if err != nil {
-				return fmt.Errorf("%s: %w", path, err)
+		for _, without := range []bool{false, true} {
+			state := fixture.State
+			if without {
+				state.Catalog = nil
+			} else {
+				if state.Catalog == nil {
+					state.Catalog = make(map[string]client.CatalogEntry)
+				}
+				state.Catalog["parity-chat"] = client.CatalogEntry{Ops: []string{client.OpChat}}
+				state.Catalog["parity-decider"] = client.CatalogEntry{Ops: []string{client.OpDecisions}}
 			}
-			cases = append(cases, parity{filepath.Base(path), ask, client.Conditions(state), available, routes})
+			routes := routesFor(state)
+			for _, ask := range []bool{false, true} {
+				available, err := evaluator.Availability(state, ask)
+				if err != nil {
+					return fmt.Errorf("%s: %w", path, err)
+				}
+				cases = append(cases, parity{filepath.Base(path), without, ask, client.Conditions(state), available, routes})
+			}
 		}
 	}
 	out := json.NewEncoder(os.Stdout)
@@ -113,5 +126,25 @@ func routesFor(state client.State) []route {
 		arg, _ := json.Marshal(job)
 		add("job.cancel", `{"job":`+string(arg)+`}`)
 	}
+	arg := func(intent, name, value string) {
+		raw, _ := json.Marshal(map[string]string{name: value})
+		add(intent, string(raw))
+	}
+	arg("model.select", "model", state.Model.Chat)
+	arg("model.select", "model", "missing-model")
+	arg("model.select", "model", "parity-chat")
+	arg("model.select", "model", "parity-decider")
+	for _, level := range client.Conditions(state)["reasoning_levels"].([]string) {
+		arg("reasoning.set", "level", strings.ToUpper(level))
+	}
+	arg("reasoning.set", "level", "missing-level")
+	add("reasoning.set", `{}`)
+	add("reasoning.set", `{"level":null}`)
+	add("reasoning.cycle", `{}`)
+	add("reasoning.cycle", `{"level":"low"}`)
+	arg("form.open", "form", "session")
+	arg("form.open", "form", "settings")
+	add("form.open", `{}`)
+	add("form.open", `{"form":false}`)
 	return routes
 }

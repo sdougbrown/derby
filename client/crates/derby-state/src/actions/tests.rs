@@ -13,6 +13,8 @@ struct Golden {
 #[derive(Deserialize)]
 struct Case {
     fixture: String,
+    #[serde(default)]
+    without_catalog: bool,
     ask_outstanding: bool,
     conditions: Map<String, Value>,
     availability: Map<String, Value>,
@@ -94,11 +96,22 @@ fn matches_go_intent_parity_for_every_fixture_and_ask_value() {
     let actions = Actions::new().unwrap();
     let mut seen = BTreeSet::new();
     for case in golden.cases {
-        assert!(seen.insert((case.fixture.clone(), case.ask_outstanding)));
+        assert!(seen.insert((
+            case.fixture.clone(),
+            case.without_catalog,
+            case.ask_outstanding
+        )));
         let fixture = read_fixture(&dir.join("state").join(&case.fixture));
-        let (state, catalog) = decode_fixture(fixture["state"].clone(), &case.fixture);
+        let mut state = fixture["state"].clone();
+        if case.without_catalog {
+            state.as_object_mut().unwrap().remove("catalog");
+        } else {
+            state["catalog"]["parity-chat"] = json!({"ops":["chat"]});
+            state["catalog"]["parity-decider"] = json!({"ops":["decisions"]});
+        }
+        let (state, catalog) = decode_fixture(state, &case.fixture);
         let (store, id) = store_with(state, case.ask_outstanding);
-        let context = (&case.fixture, case.ask_outstanding);
+        let context = (&case.fixture, case.without_catalog, case.ask_outstanding);
 
         let mut actual = conditions(store.session(&id), catalog.as_ref());
         assert_eq!(
@@ -106,11 +119,13 @@ fn matches_go_intent_parity_for_every_fixture_and_ask_value() {
             Some(json!(case.ask_outstanding)),
             "{context:?}"
         );
-        assert_eq!(
-            Value::Object(actual.clone()),
-            fixture["conditions"],
-            "{context:?}"
-        );
+        if !case.without_catalog {
+            assert_eq!(
+                Value::Object(actual.clone()),
+                fixture["conditions"],
+                "{context:?}"
+            );
+        }
         assert_eq!(actual, case.conditions, "{context:?}");
 
         let availability = actions.availability(&store, &id, catalog.as_ref()).unwrap();
@@ -143,7 +158,11 @@ fn matches_go_intent_parity_for_every_fixture_and_ask_value() {
             let context = (context, &route.intent, &route.args);
             // Go's RouteIntent is ungated. The caller supplies the availability
             // refusal before Go's route result can be compared with Derby's.
-            if !availability["enabled"].as_bool().unwrap() {
+            let settings = matches!(
+                route.intent.as_str(),
+                "model.select" | "reasoning.set" | "reasoning.cycle" | "form.open"
+            );
+            let outcome = if !availability["enabled"].as_bool().unwrap() {
                 assert_eq!(
                     outcome.unwrap_err(),
                     Refusal::Disabled {
@@ -151,13 +170,28 @@ fn matches_go_intent_parity_for_every_fixture_and_ask_value() {
                     },
                     "{context:?}"
                 );
-            } else if let Some(error) = route.error {
-                let Refusal::InvalidArguments(message) = outcome.unwrap_err() else {
-                    panic!("wrong refusal for {context:?}");
+                if !settings {
+                    continue;
+                }
+                Actions::route_intent(
+                    store.session(&id),
+                    &id,
+                    catalog.as_ref(),
+                    &route.intent,
+                    &route.args,
+                )
+            } else {
+                outcome
+            };
+            if let Some(error) = route.error {
+                let (code, data_code, message) = match outcome.unwrap_err() {
+                    Refusal::InvalidArguments(message) => (-32602, "view_args_invalid", message),
+                    Refusal::IntentUnavailable { reason } => (-32000, "intent_unavailable", reason),
+                    other => panic!("wrong refusal for {context:?}: {other:?}"),
                 };
                 assert_eq!(
-                    json!({"code":-32602,"message":message,
-                    "data":{"code":"view_args_invalid","detail":message}}),
+                    json!({"code":code,"message":message,
+                    "data":{"code":data_code,"detail":message}}),
                     error,
                     "{context:?}"
                 );
@@ -176,7 +210,12 @@ fn matches_go_intent_parity_for_every_fixture_and_ask_value() {
         .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
         .flat_map(|entry| {
             let name = entry.file_name().into_string().unwrap();
-            [(name.clone(), false), (name, true)]
+            [
+                (name.clone(), false, false),
+                (name.clone(), false, true),
+                (name.clone(), true, false),
+                (name, true, true),
+            ]
         })
         .collect();
     assert_eq!(seen, fixtures);
@@ -202,19 +241,20 @@ fn every_enabled_table_field_routes_or_has_an_explicit_refusal() {
         let args = match entry.intent {
             "prompt.submit" | "run.steer" => json!({"text":"hello"}),
             "job.cancel" => json!({"job":"job-bash-1"}),
+            "model.select" => json!({"model":"deepseek-v4.1-flash"}),
+            "reasoning.set" => json!({"level":"high"}),
+            "form.open" => json!({"form":"session"}),
             _ => json!({}),
         };
         let outcome = actions.route(&store, &id, catalog.as_ref(), entry.intent, &args);
         match entry.intent {
-            "prompt.submit" | "run.steer" | "run.cancel" | "run.background" | "job.cancel" => {
+            "prompt.submit" | "run.steer" | "run.cancel" | "run.background" | "job.cancel"
+            | "model.select" | "reasoning.set" | "reasoning.cycle" | "form.open" => {
                 assert!(
                     matches!(outcome, Ok(Command::Request { .. })),
                     "{}: {outcome:?}",
                     entry.intent
                 );
-            }
-            "model.select" | "reasoning.set" | "reasoning.cycle" | "form.open" => {
-                assert_eq!(outcome.unwrap_err(), Refusal::NotYetRouted);
             }
             "ask.allow" | "ask.deny" => assert_eq!(outcome.unwrap_err(), Refusal::Protected),
             _ => panic!("unclassified table intent {}: {outcome:?}", entry.intent),

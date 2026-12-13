@@ -25,7 +25,7 @@ pub enum Refusal {
     Evaluation(UmpireError),
     Disabled { reason: String },
     UnknownIntent,
-    NotYetRouted,
+    IntentUnavailable { reason: String },
     Protected,
     NoCurrentRun,
     InvalidArguments(String),
@@ -81,6 +81,16 @@ impl Actions {
             });
         }
 
+        Self::route_intent(session, session_id, catalog, intent, args)
+    }
+
+    fn route_intent(
+        session: Option<&Session>,
+        session_id: &str,
+        catalog: Option<&poo::ModelsResult>,
+        intent: &str,
+        args: &Value,
+    ) -> Result<Command, Refusal> {
         let snapshot = session.and_then(|s| s.live().snapshot());
         let session_id = session_id.to_owned();
         Ok(match intent {
@@ -178,8 +188,71 @@ impl Actions {
                     },
                 )
             }
-            "model.select" | "reasoning.set" | "reasoning.cycle" | "form.open" => {
-                return Err(Refusal::NotYetRouted);
+            "model.select" => {
+                let model = string_arg(args, Some("model"))?;
+                let current = model_row(snapshot).map(|m| m.0).unwrap_or_default();
+                if model != current
+                    && !catalog_entry(catalog, model)
+                        .and_then(|entry| entry.ops.as_ref())
+                        .is_some_and(|ops| ops.iter().any(|op| op == "chat"))
+                {
+                    return Err(Refusal::InvalidArguments(format!(
+                        "model.select names {model:?}, which is no chat model of the catalog's"
+                    )));
+                }
+                configure(
+                    session_id,
+                    Some(poo::ModelRoles {
+                        chat: (!model.is_empty()).then(|| model.into()),
+                        ..Default::default()
+                    }),
+                    None,
+                )
+            }
+            "reasoning.set" => {
+                let level = string_arg(args, Some("level"))?;
+                let (_, levels) = reasoning_of(snapshot, catalog);
+                if level.is_empty()
+                    || (!levels.is_empty() && !levels.iter().any(|name| equal_fold(name, level)))
+                {
+                    return Err(Refusal::InvalidArguments(format!(
+                        "reasoning.set names {level:?}, which is not one of the chat model's levels [{}]",
+                        levels.join(" ")
+                    )));
+                }
+                configure(session_id, None, Some(level))
+            }
+            "reasoning.cycle" => {
+                string_arg(args, None)?;
+                let (mode, levels) = reasoning_of(snapshot, catalog);
+                let current = model_row(snapshot).and_then(|m| m.1).unwrap_or_default();
+                let level = if levels.is_empty() {
+                    if matches!(mode, "budget" | "none") {
+                        return Err(Refusal::IntentUnavailable {
+                            reason: "the chat model has no levels to climb and no switch to flip"
+                                .into(),
+                        });
+                    }
+                    next_level(LEVELS.iter().copied(), current)
+                } else {
+                    next_level(levels.iter().map(String::as_str), current)
+                };
+                configure(session_id, None, Some(level))
+            }
+            "form.open" => {
+                let form = string_arg(args, Some("form"))?;
+                if form.is_empty() {
+                    return Err(Refusal::InvalidArguments(
+                        "form.open takes the name of a form".into(),
+                    ));
+                }
+                request(
+                    Method::ViewForm,
+                    poo::FormParams {
+                        session_id,
+                        form: form.into(),
+                    },
+                )
             }
             "ask.allow" | "ask.deny" => return Err(Refusal::Protected),
             _ => return Err(Refusal::UnknownIntent),
@@ -248,19 +321,18 @@ fn reasoning_of<'a>(
 ) -> (&'a str, &'a [String]) {
     let (chat, mode, levels) = match state {
         Some(poo::LiveState::Full(s)) => (
-            &s.model.chat,
+            s.model.chat.as_str(),
             s.model.reasoning_mode.as_deref(),
             s.model.reasoning_levels.as_deref(),
         ),
-        Some(poo::LiveState::Summary(s)) => {
-            (&s.model.chat, s.model.reasoning_mode.as_deref(), None)
-        }
-        _ => return ("", &[]),
+        Some(poo::LiveState::Summary(s)) => (
+            s.model.chat.as_str(),
+            s.model.reasoning_mode.as_deref(),
+            None,
+        ),
+        _ => ("", None, None),
     };
-    let entry = catalog
-        .and_then(|c| c.models.as_ref())
-        .and_then(|models| models.iter().rfind(|entry| &entry.name == chat));
-    let (mode, levels) = match entry {
+    let (mode, levels) = match catalog_entry(catalog, chat) {
         Some(entry) => (
             entry.reasoning_mode.as_deref(),
             entry.reasoning_levels.as_deref(),
@@ -268,6 +340,122 @@ fn reasoning_of<'a>(
         None => (mode, levels),
     };
     (mode.unwrap_or_default(), levels.unwrap_or_default())
+}
+
+fn catalog_entry<'a>(
+    catalog: Option<&'a poo::ModelsResult>,
+    model: &str,
+) -> Option<&'a poo::ModelInfo> {
+    catalog?
+        .models
+        .as_ref()?
+        .iter()
+        .rfind(|entry| entry.name == model)
+}
+
+fn model_row(state: Option<&poo::LiveState>) -> Option<(&str, Option<&str>)> {
+    match state? {
+        poo::LiveState::Full(s) => Some((&s.model.chat, s.model.reasoning.as_deref())),
+        poo::LiveState::Summary(s) => Some((&s.model.chat, s.model.reasoning.as_deref())),
+        poo::LiveState::Minimal(_) => None,
+    }
+}
+
+const LEVELS: &[&str] = &[
+    "default", "minimal", "low", "medium", "high", "xhigh", "max", "off",
+];
+
+fn equal_fold(a: &str, b: &str) -> bool {
+    use regex_syntax::hir::{ClassUnicode, ClassUnicodeRange};
+    if a.is_ascii() && b.is_ascii() {
+        return a.eq_ignore_ascii_case(b);
+    }
+    let (mut a, mut b) = (a.chars(), b.chars());
+    loop {
+        match (a.next(), b.next()) {
+            (Some(a), Some(b)) if a == b => continue,
+            (Some(a), Some(b)) => {
+                let mut class = ClassUnicode::new([ClassUnicodeRange::new(a, a)]);
+                class.case_fold_simple();
+                if !class
+                    .iter()
+                    .any(|range| (range.start()..=range.end()).contains(&b))
+                {
+                    return false;
+                }
+            }
+            (None, None) => return true,
+            _ => return false,
+        }
+    }
+}
+
+fn next_level<'a>(mut levels: impl Iterator<Item = &'a str>, current: &str) -> &'a str {
+    let first = levels.next().expect("nonempty reasoning levels");
+    if !equal_fold(first, current) && !levels.by_ref().any(|level| equal_fold(level, current)) {
+        return first;
+    }
+    levels.next().unwrap_or(first)
+}
+
+fn configure(session_id: String, models: Option<poo::ModelRoles>, level: Option<&str>) -> Command {
+    request(
+        Method::SessionConfigure,
+        poo::ConfigureParams {
+            session_id,
+            models,
+            reasoning: level.map(str::to_owned),
+            prompt_overrides: None,
+        },
+    )
+}
+
+// The settings routes take either an empty object or one string field. Match
+// DecodeParams's strict refusals as well as its defaults for omitted fields.
+fn string_arg<'a>(args: &'a Value, field: Option<&str>) -> Result<&'a str, Refusal> {
+    let bad = |message| Err(Refusal::InvalidArguments(message));
+    let kind = |v: &Value| match v {
+        Value::Null => "null",
+        Value::Bool(_) => "bool",
+        Value::Number(_) => "number",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+        Value::String(_) => "string",
+    };
+    let Some(object) = args.as_object() else {
+        return bad(if args.is_null() {
+            "the params are null".into()
+        } else {
+            format!(
+                "json: cannot unmarshal {} into Go value of type struct {{ {} }}",
+                kind(args),
+                match field {
+                    Some("model") => r#"Model string `json:"model"`"#,
+                    Some("level") => r#"Level string `json:"level"`"#,
+                    Some("form") => r#"Form string `json:"form"`"#,
+                    _ => "",
+                }
+            )
+            .replace("{  }", "{}")
+        });
+    };
+    let mut arg = "";
+    for (name, value) in object {
+        if Some(name.as_str()) != field {
+            return bad(format!("json: unknown field {name:?}"));
+        }
+        if value.is_null() {
+            return bad(format!("the field {name:?} is null"));
+        }
+        let Some(text) = value.as_str() else {
+            return bad(format!(
+                "json: cannot unmarshal {} into Go struct field .{name} of type string",
+                kind(value)
+            ));
+        };
+        arg = text;
+    }
+    Ok(arg)
 }
 
 fn calls(
