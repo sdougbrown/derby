@@ -8,6 +8,6 @@ The Rust integration test builds the host with Go, starts it with a lifetime lim
 DERBY_REQUIRE_GO=1 cargo test --locked -p derby-link --test poo_ws -- --nocapture
 ```
 
-The host prints its chosen address to stdout once the listener is ready. `/ws` returns HTTP 403 on a missing or wrong `X-Test-Owner` (default `fixture`, configurable via `--require-header X-Test-Owner:<value>`). The wrapper substitutes a per-process bearer token before passing the request to poo's handler on a shared hub.
+The host prints its chosen address to stdout once the listener is ready. `/ws` returns HTTP 403 on a missing or wrong `X-Test-Owner` (default `fixture`, configurable via `--require-header X-Test-Owner:<value>`). poo's `RequestAuthenticator` makes that check before the upgrade, the way derbyd admits a tailnet `WhoIs` owner; every admitted connection shares one hub.
 
 Use `POST /hold` to hold the next fake model request, `GET /held` to wait for the request to reach the gate and the primary client to answer a server ping, `POST /release` to release the request, and `POST /drop?id=N` to drop an upgraded socket by its one-based connection number. `GET /status` reports the gate, upgrade counts, observed attach cursors, and prompt counts. The socket tap only observes the test client's unfragmented requests and pongs; poo handles the WebSocket and wire protocol.

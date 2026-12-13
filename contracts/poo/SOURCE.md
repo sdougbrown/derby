@@ -1,8 +1,8 @@
 # Poo contract source
 
 - Repo: https://github.com/sdougbrown/poo
-- Commit: `c3d26bb7f406dc1d101303c4274f6fd5bd5e8c28`
-- Tag: `v0.27.1`
+- Commit: `8cea3161a7c33a4ffb51883af0acea6420af14f9`
+- Tag: `v0.27.2`
 - Go version (from `go.mod`): `1.26.8`
 
 SHA-256:
@@ -30,7 +30,7 @@ d5334299a0688777bbb9371cd285deaa8317df88812bacdd45e030405219635f  state/toggle-m
 Refresh from the Derby root:
 
 ```sh
-scripts/refresh-poo-contract.sh <poo-dir> c3d26bb7f406dc1d101303c4274f6fd5bd5e8c28
+scripts/refresh-poo-contract.sh <poo-dir> 8cea3161a7c33a4ffb51883af0acea6420af14f9
 scripts/regen-derby-wire.sh
 ```
 

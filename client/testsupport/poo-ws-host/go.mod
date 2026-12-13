@@ -2,7 +2,7 @@ module github.com/sdougbrown/derby/client/testsupport/poo-ws-host
 
 go 1.26.8
 
-require github.com/sdougbrown/poo v0.27.1
+require github.com/sdougbrown/poo v0.27.2
 
 require (
 	github.com/charmbracelet/x/ansi v0.12.0 // indirect

@@ -42,8 +42,8 @@ github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec h1:W09IVJc94
 github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec/go.mod h1:qqbHyh8v60DhA7CoWK5oRCqLrMHRGoxYCSS9EjAz6Eo=
 github.com/sdougbrown/cli-registry v0.10.0 h1:Tm4XmBdn0zswJckj36xsGOwbeZlNd7D/mLhJu45EA2E=
 github.com/sdougbrown/cli-registry v0.10.0/go.mod h1:940fkUMIzh1pgY3nzKfWiyM2RChY9IlU4qhTIjrAiK8=
-github.com/sdougbrown/poo v0.27.1 h1:MczSpRZlgCx80PwksLpFa5/uZSiOfhhTJyuHyESavA0=
-github.com/sdougbrown/poo v0.27.1/go.mod h1:KS0FI6KkfzWup9K541g4O221nA82AnOrK1ugsTMf6Ag=
+github.com/sdougbrown/poo v0.27.2 h1:ohpiwvHOlcOFO/oO/yUn7DBO6DwWv3NHV4/hiKEGUQA=
+github.com/sdougbrown/poo v0.27.2/go.mod h1:KS0FI6KkfzWup9K541g4O221nA82AnOrK1ugsTMf6Ag=
 github.com/segmentio/asm v1.1.3 h1:WM03sfUOENvvKexOLp+pCqgb/WDjsi7EK8gIsICtzhc=
 github.com/segmentio/asm v1.1.3/go.mod h1:Ld3L4ZXGNcSLRg4JBsZ3//1+f/TjYl0Mzen/DQy1EJg=
 github.com/segmentio/encoding v0.5.4 h1:OW1VRern8Nw6ITAtwSZ7Idrl3MXCFwXHPgqESYfvNt0=

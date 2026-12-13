@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -145,14 +143,19 @@ func run(ctx context.Context, root, header, value string) error {
 	defer closeModel()
 	hub := wire.NewHub()
 	defer hub.Close()
-	token := rand.Text()
 	endpoint, err := websocket.New(ctx, websocket.Options{
 		Wire: wire.Options{Factory: factory, Hub: hub, View: viewhost.New(viewhost.Options{}),
-			Build: protocol.Build{Name: "poo-ws-host", Version: "0.0.1", PooVersion: "v0.27.1"}},
-		Authenticator: func(ctx context.Context, scheme string, credentials json.RawMessage) bool {
-			var supplied string
-			return ctx.Err() == nil && scheme == "token" && json.Unmarshal(credentials, &supplied) == nil &&
-				subtle.ConstantTimeCompare([]byte(token), []byte(supplied)) == 1
+			Build: protocol.Build{Name: "poo-ws-host", Version: "0.0.1", PooVersion: "v0.27.2"}},
+		// The owner check stands in for derbyd's tailnet WhoIs: it admits by
+		// the request itself, with no credential.
+		RequestAuthenticator: func(ctx context.Context, r *http.Request) bool {
+			if ctx.Err() == nil && r.Header.Get(header) == value {
+				return true
+			}
+			c.mu.Lock()
+			c.Refused++
+			c.mu.Unlock()
+			return false
 		},
 		IdleTimeout: 500 * time.Millisecond,
 		ReadLimit:   maxText,
@@ -167,16 +170,6 @@ func run(ctx context.Context, root, header, value string) error {
 	mux.HandleFunc("POST /release", c.serve)
 	mux.HandleFunc("POST /drop", c.serve)
 	mux.HandleFunc("GET /ws", func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get(header) != value {
-			c.mu.Lock()
-			c.Refused++
-			c.mu.Unlock()
-			http.Error(w, "test owner required", http.StatusForbidden)
-			return
-		}
-		// derbyd would bridge a successful tailnet WhoIs this way until poo
-		// grows a request authenticator. Never forward a caller-supplied token.
-		r.Header.Set("Authorization", "Bearer "+token)
 		u := &upgrade{ResponseWriter: w, control: c, done: make(chan struct{})}
 		defer func() {
 			close(u.done)
