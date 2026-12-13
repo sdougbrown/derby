@@ -1,0 +1,105 @@
+{
+  "about": "job rows out of the order they started in, with ended rows still present: one running row keeps the cancel available whatever the map's order is",
+  "state": {
+    "session": {
+      "id": "01jz9r4xbcdefghjkmnpqrstvw",
+      "mode": "new",
+      "working_dir": "/home/me/Code/poo",
+      "records_dir": "/home/me/.local/share/poo/sessions/01jz9r4xbcdefghjkmnpqrstvw"
+    },
+    "admission": "open",
+    "interrupted_runs": [],
+    "asks": {},
+    "calls": {},
+    "jobs": {
+      "job-bash-4": {
+        "tool": "bash",
+        "handle": "call-bash-5",
+        "run_id": "01jz9r5arun0000000000000ab",
+        "started_at": "2026-12-03T10:00:01Z",
+        "status": "ok"
+      },
+      "job-bash-3": {
+        "tool": "bash",
+        "handle": "call-bash-4",
+        "run_id": "01jz9r5arun0000000000000ab",
+        "started_at": "2026-12-03T10:00:03Z",
+        "status": "error"
+      },
+      "job-bash-5": {
+        "tool": "bash",
+        "handle": "call-bash-6",
+        "run_id": "01jz9r5arun0000000000000ac",
+        "started_at": "2026-12-03T10:00:05Z",
+        "status": "running"
+      },
+      "job-bash-2": {
+        "tool": "bash",
+        "handle": "call-bash-3",
+        "run_id": "01jz9r5arun0000000000000ab",
+        "started_at": "2026-12-03T10:00:02Z",
+        "status": "cancelled"
+      }
+    },
+    "results": {
+      "res-bash-4": {
+        "origin_kind": "job",
+        "origin": "job-bash-4",
+        "state": "delivered"
+      },
+      "res-bash-5": {
+        "origin_kind": "job",
+        "origin": "job-bash-5",
+        "state": "held"
+      }
+    },
+    "feeds": {},
+    "model": {
+      "chat": "deepseek-v4.1-flash",
+      "reasoning_mode": "effort",
+      "reasoning_levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "context_limit": 200000
+    },
+    "context": {
+      "limit": 200000
+    },
+    "usage": {
+      "input": 20000,
+      "output": 5000,
+      "cache_read": 0
+    },
+    "rev": 60,
+    "catalog": {
+      "deepseek-v4.1-flash": {
+        "reasoning_mode": "effort",
+        "reasoning_levels": [
+          "low",
+          "medium",
+          "high"
+        ]
+      }
+    }
+  },
+  "expect": {
+    "cache_hit_rate": 0,
+    "context_percent": 0
+  },
+  "conditions": {
+    "prompt_available": true,
+    "steer_available": false,
+    "run_active": false,
+    "call_backgroundable": false,
+    "jobs_running": true,
+    "reasoning_settable": true,
+    "reasoning_cyclable": true,
+    "reasoning_levels": [
+      "low",
+      "medium",
+      "high"
+    ]
+  }
+}

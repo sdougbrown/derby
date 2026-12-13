@@ -33,6 +33,12 @@ jobs:
       RUSTUP_TOOLCHAIN: stable
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: scripts/gen-intent-parity/go.mod
+          cache-dependency-path: scripts/gen-intent-parity/go.sum
+      - name: Verify Go intent parity goldens
+        run: ./scripts/refresh-poo-contract.sh --check
       - name: Install stable Rust
         run: rustup toolchain install stable --profile minimal --component rustfmt --target wasm32-unknown-unknown
       - uses: actions/cache@v4

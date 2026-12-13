@@ -1,0 +1,115 @@
+{
+  "about": "a full snapshot of an idle session between runs, with the usage a request reported, a running job and an eligible call",
+  "state": {
+    "session": {
+      "id": "01jz9r4xbcdefghjkmnpqrstvw",
+      "mode": "new",
+      "working_dir": "/home/me/Code/poo",
+      "records_dir": "/home/me/.local/share/poo/sessions/01jz9r4xbcdefghjkmnpqrstvw"
+    },
+    "admission": "open",
+    "interrupted_runs": [],
+    "asks": {},
+    "calls": {
+      "call-bash-1": {
+        "tool": "bash",
+        "eligible": true,
+        "live": false
+      }
+    },
+    "jobs": {
+      "job-bash-1": {
+        "tool": "bash",
+        "handle": "call-bash-2",
+        "run_id": "01jz9r5arun0000000000000ab",
+        "started_at": "2026-12-03T10:00:04Z",
+        "status": "running"
+      }
+    },
+    "results": {},
+    "feeds": {
+      "feed-avenor-1": {
+        "name": "avenor",
+        "scope": {
+          "repo": "poo"
+        },
+        "kind": "state",
+        "target": [
+          "view"
+        ],
+        "status": "running",
+        "attempt": 1,
+        "value": {
+          "run": "a1b2c3",
+          "state": "working"
+        },
+        "value_rev": 2,
+        "value_at": "2026-12-03T10:00:06Z"
+      }
+    },
+    "model": {
+      "chat": "deepseek-v4.1-flash",
+      "reasoning": "medium",
+      "reasoning_mode": "effort",
+      "reasoning_levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "context_limit": 200000,
+      "input_limit": 180000,
+      "max_output": 8192
+    },
+    "context": {
+      "input_tokens": 16000,
+      "limit": 200000
+    },
+    "usage": {
+      "input": 42000,
+      "output": 9000,
+      "cache_read": 30000
+    },
+    "last_request": {
+      "input": 16000,
+      "cache_read": 12000
+    },
+    "rev": 42,
+    "git": {
+      "branch": "tui/2-state",
+      "ahead": 1,
+      "behind": 0,
+      "untracked": 2,
+      "staged": 0,
+      "unstaged": 1
+    },
+    "catalog": {
+      "deepseek-v4.1-flash": {
+        "reasoning_mode": "effort",
+        "reasoning_levels": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "input_limit": 180000
+      }
+    }
+  },
+  "expect": {
+    "cache_hit_rate": 0.75,
+    "context_percent": 8
+  },
+  "conditions": {
+    "prompt_available": true,
+    "steer_available": false,
+    "run_active": false,
+    "call_backgroundable": true,
+    "jobs_running": true,
+    "reasoning_settable": true,
+    "reasoning_cyclable": true,
+    "reasoning_levels": [
+      "low",
+      "medium",
+      "high"
+    ]
+  }
+}

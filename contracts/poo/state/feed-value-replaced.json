@@ -1,0 +1,104 @@
+{
+  "about": "a state feed's value replaced by a later one: the row is keyed by the feed's instance and carries the value it published last, with the revision that says so",
+  "state": {
+    "session": {
+      "id": "01jz9r4xbcdefghjkmnpqrstvw",
+      "mode": "new",
+      "working_dir": "/home/me/Code/poo",
+      "records_dir": "/home/me/.local/share/poo/sessions/01jz9r4xbcdefghjkmnpqrstvw"
+    },
+    "admission": "open",
+    "interrupted_runs": [],
+    "asks": {},
+    "calls": {},
+    "jobs": {},
+    "results": {},
+    "feeds": {
+      "feed-avenor-1": {
+        "name": "avenor",
+        "scope": {
+          "repo": "poo"
+        },
+        "kind": "state",
+        "target": [
+          "view"
+        ],
+        "status": "running",
+        "attempt": 1,
+        "value": {
+          "run": "a1b2c3",
+          "state": "done",
+          "step": "review"
+        },
+        "value_rev": 7,
+        "value_at": "2026-12-03T10:04:00Z"
+      },
+      "feed-avenor-2": {
+        "name": "avenor",
+        "scope": {
+          "repo": "daywatch"
+        },
+        "kind": "state",
+        "target": [
+          "view"
+        ],
+        "status": "restarting",
+        "attempt": 3,
+        "restart_at": "2026-12-03T10:05:00Z",
+        "last_error": "the avenor command exited 1"
+      }
+    },
+    "model": {
+      "chat": "deepseek-v4.1-flash",
+      "reasoning_mode": "effort",
+      "reasoning_levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "context_limit": 200000
+    },
+    "context": {
+      "input_tokens": 4000,
+      "limit": 200000
+    },
+    "usage": {
+      "input": 4000,
+      "output": 800,
+      "cache_read": 1000
+    },
+    "last_request": {
+      "input": 4000,
+      "cache_read": 1000
+    },
+    "rev": 24,
+    "catalog": {
+      "deepseek-v4.1-flash": {
+        "reasoning_mode": "effort",
+        "reasoning_levels": [
+          "low",
+          "medium",
+          "high"
+        ]
+      }
+    }
+  },
+  "expect": {
+    "cache_hit_rate": 0.25,
+    "context_percent": 2
+  },
+  "conditions": {
+    "prompt_available": true,
+    "steer_available": false,
+    "run_active": false,
+    "call_backgroundable": false,
+    "jobs_running": false,
+    "reasoning_settable": true,
+    "reasoning_cyclable": true,
+    "reasoning_levels": [
+      "low",
+      "medium",
+      "high"
+    ]
+  }
+}

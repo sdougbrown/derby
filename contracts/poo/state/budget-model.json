@@ -1,0 +1,57 @@
+{
+  "about": "a model controlled by a token budget and declaring no levels: its reasoning can be set, and there is no list to climb",
+  "state": {
+    "session": {
+      "id": "01jz9r4xbcdefghjkmnpqrstvw",
+      "mode": "new",
+      "working_dir": "/home/me/Code/poo",
+      "records_dir": "/home/me/.local/share/poo/sessions/01jz9r4xbcdefghjkmnpqrstvw"
+    },
+    "admission": "open",
+    "interrupted_runs": [],
+    "asks": {},
+    "calls": {},
+    "jobs": {},
+    "results": {},
+    "feeds": {},
+    "model": {
+      "chat": "local-reasoner",
+      "reasoning": "8192",
+      "reasoning_mode": "budget",
+      "context_limit": 128000
+    },
+    "context": {
+      "input_tokens": 8000,
+      "limit": 128000
+    },
+    "usage": {
+      "input": 8000,
+      "output": 2000,
+      "cache_read": 2000
+    },
+    "last_request": {
+      "input": 8000,
+      "cache_read": 2000
+    },
+    "rev": 12,
+    "catalog": {
+      "local-reasoner": {
+        "reasoning_mode": "budget"
+      }
+    }
+  },
+  "expect": {
+    "cache_hit_rate": 0.25,
+    "context_percent": 6.25
+  },
+  "conditions": {
+    "prompt_available": true,
+    "steer_available": false,
+    "run_active": false,
+    "call_backgroundable": false,
+    "jobs_running": false,
+    "reasoning_settable": true,
+    "reasoning_cyclable": false,
+    "reasoning_levels": []
+  }
+}

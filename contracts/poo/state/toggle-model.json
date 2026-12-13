@@ -1,0 +1,57 @@
+{
+  "about": "a model whose reasoning is a switch and which declares no levels: it can be set, and cycling climbs the switch's own two states",
+  "state": {
+    "session": {
+      "id": "01jz9r4xbcdefghjkmnpqrstvw",
+      "mode": "new",
+      "working_dir": "/home/me/Code/poo",
+      "records_dir": "/home/me/.local/share/poo/sessions/01jz9r4xbcdefghjkmnpqrstvw"
+    },
+    "admission": "open",
+    "interrupted_runs": [],
+    "asks": {},
+    "calls": {},
+    "jobs": {},
+    "results": {},
+    "feeds": {},
+    "model": {
+      "chat": "local-thinker",
+      "reasoning": "off",
+      "reasoning_mode": "toggle",
+      "context_limit": 65536
+    },
+    "context": {
+      "input_tokens": 8192,
+      "limit": 65536
+    },
+    "usage": {
+      "input": 8192,
+      "output": 1600,
+      "cache_read": 4096
+    },
+    "last_request": {
+      "input": 8192,
+      "cache_read": 4096
+    },
+    "rev": 9,
+    "catalog": {
+      "local-thinker": {
+        "reasoning_mode": "toggle"
+      }
+    }
+  },
+  "expect": {
+    "cache_hit_rate": 0.5,
+    "context_percent": 12.5
+  },
+  "conditions": {
+    "prompt_available": true,
+    "steer_available": false,
+    "run_active": false,
+    "call_backgroundable": false,
+    "jobs_running": false,
+    "reasoning_settable": true,
+    "reasoning_cyclable": true,
+    "reasoning_levels": []
+  }
+}

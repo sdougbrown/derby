@@ -1,0 +1,76 @@
+{
+  "about": "an idle session after a cancel: the run is gone, its job's row is left behind with the outcome it ended with, and no request has reported since",
+  "state": {
+    "session": {
+      "id": "01jz9r4xbcdefghjkmnpqrstvw",
+      "mode": "new",
+      "working_dir": "/home/me/Code/poo",
+      "records_dir": "/home/me/.local/share/poo/sessions/01jz9r4xbcdefghjkmnpqrstvw"
+    },
+    "admission": "open",
+    "interrupted_runs": [],
+    "asks": {},
+    "calls": {},
+    "jobs": {
+      "job-bash-1": {
+        "tool": "bash",
+        "handle": "call-bash-2",
+        "run_id": "01jz9r5arun0000000000000ab",
+        "started_at": "2026-12-03T10:00:04Z",
+        "status": "cancelled"
+      }
+    },
+    "results": {},
+    "feeds": {},
+    "model": {
+      "chat": "deepseek-v4.1-flash",
+      "reasoning_mode": "effort",
+      "reasoning_levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "context_limit": 200000
+    },
+    "context": {
+      "limit": 200000
+    },
+    "usage": {
+      "input": 9000,
+      "output": 1200,
+      "cache_read": 0
+    },
+    "rev": 51,
+    "git": {
+      "branch": "tui/2-state"
+    },
+    "catalog": {
+      "deepseek-v4.1-flash": {
+        "reasoning_mode": "effort",
+        "reasoning_levels": [
+          "low",
+          "medium",
+          "high"
+        ]
+      }
+    }
+  },
+  "expect": {
+    "cache_hit_rate": 0,
+    "context_percent": 0
+  },
+  "conditions": {
+    "prompt_available": true,
+    "steer_available": false,
+    "run_active": false,
+    "call_backgroundable": false,
+    "jobs_running": false,
+    "reasoning_settable": true,
+    "reasoning_cyclable": true,
+    "reasoning_levels": [
+      "low",
+      "medium",
+      "high"
+    ]
+  }
+}

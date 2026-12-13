@@ -1,0 +1,3651 @@
+{
+  "order": [
+    "prompt.submit",
+    "run.steer",
+    "run.cancel",
+    "run.background",
+    "job.cancel",
+    "model.select",
+    "reasoning.set",
+    "reasoning.cycle",
+    "form.open",
+    "ask.allow",
+    "ask.deny"
+  ],
+  "cases": [
+    {
+      "fixture": "ask-answered.json",
+      "ask_outstanding": false,
+      "conditions": {
+        "call_backgroundable": false,
+        "jobs_running": false,
+        "prompt_available": false,
+        "reasoning_cyclable": true,
+        "reasoning_levels": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "reasoning_settable": true,
+        "run_active": true,
+        "steer_available": true
+      },
+      "availability": {
+        "ask.allow": {
+          "enabled": false,
+          "reason": "no permission ask is waiting for an answer"
+        },
+        "ask.deny": {
+          "enabled": false,
+          "reason": "no permission ask is waiting for an answer"
+        },
+        "form.open": {
+          "enabled": true
+        },
+        "job.cancel": {
+          "enabled": false,
+          "reason": "no job is running: every job's row has ended"
+        },
+        "model.select": {
+          "enabled": false,
+          "reason": "the session is not between runs: a model switch happens between them"
+        },
+        "prompt.submit": {
+          "enabled": false,
+          "reason": "the session is not taking prompts: a prompt goes in between runs"
+        },
+        "reasoning.cycle": {
+          "enabled": false,
+          "reason": "the session is not between runs: a level is cycled between them"
+        },
+        "reasoning.set": {
+          "enabled": false,
+          "reason": "the session is not between runs: a level is set between them"
+        },
+        "run.background": {
+          "enabled": false,
+          "reason": "no call can move to the background: none of the session's calls is eligible"
+        },
+        "run.cancel": {
+          "enabled": true
+        },
+        "run.steer": {
+          "enabled": true
+        }
+      },
+      "routes": [
+        {
+          "intent": "prompt.submit",
+          "args": {
+            "text": "  a prompt  "
+          },
+          "method": "run/prompt",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "  a prompt  "
+          }
+        },
+        {
+          "intent": "run.steer",
+          "args": {
+            "text": "a message"
+          },
+          "method": "run/message",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "a message",
+            "mode": "steer"
+          }
+        },
+        {
+          "intent": "run.cancel",
+          "args": {},
+          "method": "run/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": "01jz9r5arun0000000000000ab"
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {},
+          "error": {
+            "code": -32602,
+            "message": "run.background names \"\", which is no call of this session's that can move to the background",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "run.background names \"\", which is no call of this session's that can move to the background"
+            }
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {
+            "handle": "call-bash-1"
+          },
+          "error": {
+            "code": -32602,
+            "message": "run.background names \"call-bash-1\", which is no call of this session's that can move to the background",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "run.background names \"call-bash-1\", which is no call of this session's that can move to the background"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "missing-job"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"missing-job\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"missing-job\", which is no running job of this session's"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "fixture": "ask-answered.json",
+      "ask_outstanding": true,
+      "conditions": {
+        "call_backgroundable": false,
+        "jobs_running": false,
+        "prompt_available": false,
+        "reasoning_cyclable": true,
+        "reasoning_levels": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "reasoning_settable": true,
+        "run_active": true,
+        "steer_available": true
+      },
+      "availability": {
+        "ask.allow": {
+          "enabled": true
+        },
+        "ask.deny": {
+          "enabled": true
+        },
+        "form.open": {
+          "enabled": true
+        },
+        "job.cancel": {
+          "enabled": false,
+          "reason": "no job is running: every job's row has ended"
+        },
+        "model.select": {
+          "enabled": false,
+          "reason": "the session is not between runs: a model switch happens between them"
+        },
+        "prompt.submit": {
+          "enabled": false,
+          "reason": "the session is not taking prompts: a prompt goes in between runs"
+        },
+        "reasoning.cycle": {
+          "enabled": false,
+          "reason": "the session is not between runs: a level is cycled between them"
+        },
+        "reasoning.set": {
+          "enabled": false,
+          "reason": "the session is not between runs: a level is set between them"
+        },
+        "run.background": {
+          "enabled": false,
+          "reason": "no call can move to the background: none of the session's calls is eligible"
+        },
+        "run.cancel": {
+          "enabled": true
+        },
+        "run.steer": {
+          "enabled": true
+        }
+      },
+      "routes": [
+        {
+          "intent": "prompt.submit",
+          "args": {
+            "text": "  a prompt  "
+          },
+          "method": "run/prompt",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "  a prompt  "
+          }
+        },
+        {
+          "intent": "run.steer",
+          "args": {
+            "text": "a message"
+          },
+          "method": "run/message",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "a message",
+            "mode": "steer"
+          }
+        },
+        {
+          "intent": "run.cancel",
+          "args": {},
+          "method": "run/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": "01jz9r5arun0000000000000ab"
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {},
+          "error": {
+            "code": -32602,
+            "message": "run.background names \"\", which is no call of this session's that can move to the background",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "run.background names \"\", which is no call of this session's that can move to the background"
+            }
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {
+            "handle": "call-bash-1"
+          },
+          "error": {
+            "code": -32602,
+            "message": "run.background names \"call-bash-1\", which is no call of this session's that can move to the background",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "run.background names \"call-bash-1\", which is no call of this session's that can move to the background"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "missing-job"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"missing-job\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"missing-job\", which is no running job of this session's"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "fixture": "ask-raised.json",
+      "ask_outstanding": false,
+      "conditions": {
+        "call_backgroundable": false,
+        "jobs_running": false,
+        "prompt_available": false,
+        "reasoning_cyclable": true,
+        "reasoning_levels": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "reasoning_settable": true,
+        "run_active": true,
+        "steer_available": true
+      },
+      "availability": {
+        "ask.allow": {
+          "enabled": false,
+          "reason": "no permission ask is waiting for an answer"
+        },
+        "ask.deny": {
+          "enabled": false,
+          "reason": "no permission ask is waiting for an answer"
+        },
+        "form.open": {
+          "enabled": true
+        },
+        "job.cancel": {
+          "enabled": false,
+          "reason": "no job is running: every job's row has ended"
+        },
+        "model.select": {
+          "enabled": false,
+          "reason": "the session is not between runs: a model switch happens between them"
+        },
+        "prompt.submit": {
+          "enabled": false,
+          "reason": "the session is not taking prompts: a prompt goes in between runs"
+        },
+        "reasoning.cycle": {
+          "enabled": false,
+          "reason": "the session is not between runs: a level is cycled between them"
+        },
+        "reasoning.set": {
+          "enabled": false,
+          "reason": "the session is not between runs: a level is set between them"
+        },
+        "run.background": {
+          "enabled": false,
+          "reason": "no call can move to the background: none of the session's calls is eligible"
+        },
+        "run.cancel": {
+          "enabled": true
+        },
+        "run.steer": {
+          "enabled": true
+        }
+      },
+      "routes": [
+        {
+          "intent": "prompt.submit",
+          "args": {
+            "text": "  a prompt  "
+          },
+          "method": "run/prompt",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "  a prompt  "
+          }
+        },
+        {
+          "intent": "run.steer",
+          "args": {
+            "text": "a message"
+          },
+          "method": "run/message",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "a message",
+            "mode": "steer"
+          }
+        },
+        {
+          "intent": "run.cancel",
+          "args": {},
+          "method": "run/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": "01jz9r5arun0000000000000ab"
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {},
+          "error": {
+            "code": -32602,
+            "message": "run.background names \"\", which is no call of this session's that can move to the background",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "run.background names \"\", which is no call of this session's that can move to the background"
+            }
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {
+            "handle": "call-bash-1"
+          },
+          "error": {
+            "code": -32602,
+            "message": "run.background names \"call-bash-1\", which is no call of this session's that can move to the background",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "run.background names \"call-bash-1\", which is no call of this session's that can move to the background"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "missing-job"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"missing-job\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"missing-job\", which is no running job of this session's"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "fixture": "ask-raised.json",
+      "ask_outstanding": true,
+      "conditions": {
+        "call_backgroundable": false,
+        "jobs_running": false,
+        "prompt_available": false,
+        "reasoning_cyclable": true,
+        "reasoning_levels": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "reasoning_settable": true,
+        "run_active": true,
+        "steer_available": true
+      },
+      "availability": {
+        "ask.allow": {
+          "enabled": true
+        },
+        "ask.deny": {
+          "enabled": true
+        },
+        "form.open": {
+          "enabled": true
+        },
+        "job.cancel": {
+          "enabled": false,
+          "reason": "no job is running: every job's row has ended"
+        },
+        "model.select": {
+          "enabled": false,
+          "reason": "the session is not between runs: a model switch happens between them"
+        },
+        "prompt.submit": {
+          "enabled": false,
+          "reason": "the session is not taking prompts: a prompt goes in between runs"
+        },
+        "reasoning.cycle": {
+          "enabled": false,
+          "reason": "the session is not between runs: a level is cycled between them"
+        },
+        "reasoning.set": {
+          "enabled": false,
+          "reason": "the session is not between runs: a level is set between them"
+        },
+        "run.background": {
+          "enabled": false,
+          "reason": "no call can move to the background: none of the session's calls is eligible"
+        },
+        "run.cancel": {
+          "enabled": true
+        },
+        "run.steer": {
+          "enabled": true
+        }
+      },
+      "routes": [
+        {
+          "intent": "prompt.submit",
+          "args": {
+            "text": "  a prompt  "
+          },
+          "method": "run/prompt",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "  a prompt  "
+          }
+        },
+        {
+          "intent": "run.steer",
+          "args": {
+            "text": "a message"
+          },
+          "method": "run/message",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "a message",
+            "mode": "steer"
+          }
+        },
+        {
+          "intent": "run.cancel",
+          "args": {},
+          "method": "run/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": "01jz9r5arun0000000000000ab"
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {},
+          "error": {
+            "code": -32602,
+            "message": "run.background names \"\", which is no call of this session's that can move to the background",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "run.background names \"\", which is no call of this session's that can move to the background"
+            }
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {
+            "handle": "call-bash-1"
+          },
+          "error": {
+            "code": -32602,
+            "message": "run.background names \"call-bash-1\", which is no call of this session's that can move to the background",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "run.background names \"call-bash-1\", which is no call of this session's that can move to the background"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "missing-job"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"missing-job\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"missing-job\", which is no running job of this session's"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "fixture": "broken-model.json",
+      "ask_outstanding": false,
+      "conditions": {
+        "call_backgroundable": false,
+        "jobs_running": false,
+        "prompt_available": false,
+        "reasoning_cyclable": false,
+        "reasoning_levels": [],
+        "reasoning_settable": false,
+        "run_active": false,
+        "steer_available": false
+      },
+      "availability": {
+        "ask.allow": {
+          "enabled": false,
+          "reason": "no permission ask is waiting for an answer"
+        },
+        "ask.deny": {
+          "enabled": false,
+          "reason": "no permission ask is waiting for an answer"
+        },
+        "form.open": {
+          "enabled": true
+        },
+        "job.cancel": {
+          "enabled": false,
+          "reason": "no job is running: every job's row has ended"
+        },
+        "model.select": {
+          "enabled": false,
+          "reason": "the session is not between runs: a model switch happens between them"
+        },
+        "prompt.submit": {
+          "enabled": false,
+          "reason": "the session is not taking prompts: a prompt goes in between runs"
+        },
+        "reasoning.cycle": {
+          "enabled": false,
+          "reason": "the session is not between runs: a level is cycled between them"
+        },
+        "reasoning.set": {
+          "enabled": false,
+          "reason": "the session is not between runs: a level is set between them"
+        },
+        "run.background": {
+          "enabled": false,
+          "reason": "no call can move to the background: none of the session's calls is eligible"
+        },
+        "run.cancel": {
+          "enabled": false,
+          "reason": "no run is running: there is nothing to cancel"
+        },
+        "run.steer": {
+          "enabled": false,
+          "reason": "no run is under way: a steer is a message into one that is"
+        }
+      },
+      "routes": [
+        {
+          "intent": "prompt.submit",
+          "args": {
+            "text": "  a prompt  "
+          },
+          "method": "run/prompt",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "  a prompt  "
+          }
+        },
+        {
+          "intent": "run.steer",
+          "args": {
+            "text": "a message"
+          },
+          "method": "run/message",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "a message",
+            "mode": "steer"
+          }
+        },
+        {
+          "intent": "run.cancel",
+          "args": {},
+          "method": "run/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": "01jz9r5arun0000000000000ac"
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {},
+          "error": {
+            "code": -32602,
+            "message": "run.background names \"\", which is no call of this session's that can move to the background",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "run.background names \"\", which is no call of this session's that can move to the background"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "missing-job"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"missing-job\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"missing-job\", which is no running job of this session's"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "fixture": "broken-model.json",
+      "ask_outstanding": true,
+      "conditions": {
+        "call_backgroundable": false,
+        "jobs_running": false,
+        "prompt_available": false,
+        "reasoning_cyclable": false,
+        "reasoning_levels": [],
+        "reasoning_settable": false,
+        "run_active": false,
+        "steer_available": false
+      },
+      "availability": {
+        "ask.allow": {
+          "enabled": true
+        },
+        "ask.deny": {
+          "enabled": true
+        },
+        "form.open": {
+          "enabled": true
+        },
+        "job.cancel": {
+          "enabled": false,
+          "reason": "no job is running: every job's row has ended"
+        },
+        "model.select": {
+          "enabled": false,
+          "reason": "the session is not between runs: a model switch happens between them"
+        },
+        "prompt.submit": {
+          "enabled": false,
+          "reason": "the session is not taking prompts: a prompt goes in between runs"
+        },
+        "reasoning.cycle": {
+          "enabled": false,
+          "reason": "the session is not between runs: a level is cycled between them"
+        },
+        "reasoning.set": {
+          "enabled": false,
+          "reason": "the session is not between runs: a level is set between them"
+        },
+        "run.background": {
+          "enabled": false,
+          "reason": "no call can move to the background: none of the session's calls is eligible"
+        },
+        "run.cancel": {
+          "enabled": false,
+          "reason": "no run is running: there is nothing to cancel"
+        },
+        "run.steer": {
+          "enabled": false,
+          "reason": "no run is under way: a steer is a message into one that is"
+        }
+      },
+      "routes": [
+        {
+          "intent": "prompt.submit",
+          "args": {
+            "text": "  a prompt  "
+          },
+          "method": "run/prompt",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "  a prompt  "
+          }
+        },
+        {
+          "intent": "run.steer",
+          "args": {
+            "text": "a message"
+          },
+          "method": "run/message",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "a message",
+            "mode": "steer"
+          }
+        },
+        {
+          "intent": "run.cancel",
+          "args": {},
+          "method": "run/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": "01jz9r5arun0000000000000ac"
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {},
+          "error": {
+            "code": -32602,
+            "message": "run.background names \"\", which is no call of this session's that can move to the background",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "run.background names \"\", which is no call of this session's that can move to the background"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "missing-job"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"missing-job\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"missing-job\", which is no running job of this session's"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "fixture": "budget-model.json",
+      "ask_outstanding": false,
+      "conditions": {
+        "call_backgroundable": false,
+        "jobs_running": false,
+        "prompt_available": true,
+        "reasoning_cyclable": false,
+        "reasoning_levels": [],
+        "reasoning_settable": true,
+        "run_active": false,
+        "steer_available": false
+      },
+      "availability": {
+        "ask.allow": {
+          "enabled": false,
+          "reason": "no permission ask is waiting for an answer"
+        },
+        "ask.deny": {
+          "enabled": false,
+          "reason": "no permission ask is waiting for an answer"
+        },
+        "form.open": {
+          "enabled": true
+        },
+        "job.cancel": {
+          "enabled": false,
+          "reason": "no job is running: every job's row has ended"
+        },
+        "model.select": {
+          "enabled": true
+        },
+        "prompt.submit": {
+          "enabled": true
+        },
+        "reasoning.cycle": {
+          "enabled": false,
+          "reason": "the chat model has no levels to climb and no switch to flip"
+        },
+        "reasoning.set": {
+          "enabled": true
+        },
+        "run.background": {
+          "enabled": false,
+          "reason": "no call can move to the background: none of the session's calls is eligible"
+        },
+        "run.cancel": {
+          "enabled": false,
+          "reason": "no run is running: there is nothing to cancel"
+        },
+        "run.steer": {
+          "enabled": false,
+          "reason": "no run is under way: a steer is a message into one that is"
+        }
+      },
+      "routes": [
+        {
+          "intent": "prompt.submit",
+          "args": {
+            "text": "  a prompt  "
+          },
+          "method": "run/prompt",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "  a prompt  "
+          }
+        },
+        {
+          "intent": "run.steer",
+          "args": {
+            "text": "a message"
+          },
+          "method": "run/message",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "a message",
+            "mode": "steer"
+          }
+        },
+        {
+          "intent": "run.cancel",
+          "args": {},
+          "method": "run/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": ""
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {},
+          "error": {
+            "code": -32602,
+            "message": "run.background names \"\", which is no call of this session's that can move to the background",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "run.background names \"\", which is no call of this session's that can move to the background"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "missing-job"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"missing-job\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"missing-job\", which is no running job of this session's"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "fixture": "budget-model.json",
+      "ask_outstanding": true,
+      "conditions": {
+        "call_backgroundable": false,
+        "jobs_running": false,
+        "prompt_available": true,
+        "reasoning_cyclable": false,
+        "reasoning_levels": [],
+        "reasoning_settable": true,
+        "run_active": false,
+        "steer_available": false
+      },
+      "availability": {
+        "ask.allow": {
+          "enabled": true
+        },
+        "ask.deny": {
+          "enabled": true
+        },
+        "form.open": {
+          "enabled": true
+        },
+        "job.cancel": {
+          "enabled": false,
+          "reason": "no job is running: every job's row has ended"
+        },
+        "model.select": {
+          "enabled": true
+        },
+        "prompt.submit": {
+          "enabled": true
+        },
+        "reasoning.cycle": {
+          "enabled": false,
+          "reason": "the chat model has no levels to climb and no switch to flip"
+        },
+        "reasoning.set": {
+          "enabled": true
+        },
+        "run.background": {
+          "enabled": false,
+          "reason": "no call can move to the background: none of the session's calls is eligible"
+        },
+        "run.cancel": {
+          "enabled": false,
+          "reason": "no run is running: there is nothing to cancel"
+        },
+        "run.steer": {
+          "enabled": false,
+          "reason": "no run is under way: a steer is a message into one that is"
+        }
+      },
+      "routes": [
+        {
+          "intent": "prompt.submit",
+          "args": {
+            "text": "  a prompt  "
+          },
+          "method": "run/prompt",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "  a prompt  "
+          }
+        },
+        {
+          "intent": "run.steer",
+          "args": {
+            "text": "a message"
+          },
+          "method": "run/message",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "a message",
+            "mode": "steer"
+          }
+        },
+        {
+          "intent": "run.cancel",
+          "args": {},
+          "method": "run/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": ""
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {},
+          "error": {
+            "code": -32602,
+            "message": "run.background names \"\", which is no call of this session's that can move to the background",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "run.background names \"\", which is no call of this session's that can move to the background"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "missing-job"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"missing-job\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"missing-job\", which is no running job of this session's"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "fixture": "cancelled-run.json",
+      "ask_outstanding": false,
+      "conditions": {
+        "call_backgroundable": false,
+        "jobs_running": false,
+        "prompt_available": true,
+        "reasoning_cyclable": true,
+        "reasoning_levels": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "reasoning_settable": true,
+        "run_active": false,
+        "steer_available": false
+      },
+      "availability": {
+        "ask.allow": {
+          "enabled": false,
+          "reason": "no permission ask is waiting for an answer"
+        },
+        "ask.deny": {
+          "enabled": false,
+          "reason": "no permission ask is waiting for an answer"
+        },
+        "form.open": {
+          "enabled": true
+        },
+        "job.cancel": {
+          "enabled": false,
+          "reason": "no job is running: every job's row has ended"
+        },
+        "model.select": {
+          "enabled": true
+        },
+        "prompt.submit": {
+          "enabled": true
+        },
+        "reasoning.cycle": {
+          "enabled": true
+        },
+        "reasoning.set": {
+          "enabled": true
+        },
+        "run.background": {
+          "enabled": false,
+          "reason": "no call can move to the background: none of the session's calls is eligible"
+        },
+        "run.cancel": {
+          "enabled": false,
+          "reason": "no run is running: there is nothing to cancel"
+        },
+        "run.steer": {
+          "enabled": false,
+          "reason": "no run is under way: a steer is a message into one that is"
+        }
+      },
+      "routes": [
+        {
+          "intent": "prompt.submit",
+          "args": {
+            "text": "  a prompt  "
+          },
+          "method": "run/prompt",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "  a prompt  "
+          }
+        },
+        {
+          "intent": "run.steer",
+          "args": {
+            "text": "a message"
+          },
+          "method": "run/message",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "a message",
+            "mode": "steer"
+          }
+        },
+        {
+          "intent": "run.cancel",
+          "args": {},
+          "method": "run/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": ""
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {},
+          "error": {
+            "code": -32602,
+            "message": "run.background names \"\", which is no call of this session's that can move to the background",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "run.background names \"\", which is no call of this session's that can move to the background"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "missing-job"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"missing-job\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"missing-job\", which is no running job of this session's"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "job-bash-1"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"job-bash-1\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"job-bash-1\", which is no running job of this session's"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "fixture": "cancelled-run.json",
+      "ask_outstanding": true,
+      "conditions": {
+        "call_backgroundable": false,
+        "jobs_running": false,
+        "prompt_available": true,
+        "reasoning_cyclable": true,
+        "reasoning_levels": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "reasoning_settable": true,
+        "run_active": false,
+        "steer_available": false
+      },
+      "availability": {
+        "ask.allow": {
+          "enabled": true
+        },
+        "ask.deny": {
+          "enabled": true
+        },
+        "form.open": {
+          "enabled": true
+        },
+        "job.cancel": {
+          "enabled": false,
+          "reason": "no job is running: every job's row has ended"
+        },
+        "model.select": {
+          "enabled": true
+        },
+        "prompt.submit": {
+          "enabled": true
+        },
+        "reasoning.cycle": {
+          "enabled": true
+        },
+        "reasoning.set": {
+          "enabled": true
+        },
+        "run.background": {
+          "enabled": false,
+          "reason": "no call can move to the background: none of the session's calls is eligible"
+        },
+        "run.cancel": {
+          "enabled": false,
+          "reason": "no run is running: there is nothing to cancel"
+        },
+        "run.steer": {
+          "enabled": false,
+          "reason": "no run is under way: a steer is a message into one that is"
+        }
+      },
+      "routes": [
+        {
+          "intent": "prompt.submit",
+          "args": {
+            "text": "  a prompt  "
+          },
+          "method": "run/prompt",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "  a prompt  "
+          }
+        },
+        {
+          "intent": "run.steer",
+          "args": {
+            "text": "a message"
+          },
+          "method": "run/message",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "a message",
+            "mode": "steer"
+          }
+        },
+        {
+          "intent": "run.cancel",
+          "args": {},
+          "method": "run/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": ""
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {},
+          "error": {
+            "code": -32602,
+            "message": "run.background names \"\", which is no call of this session's that can move to the background",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "run.background names \"\", which is no call of this session's that can move to the background"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "missing-job"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"missing-job\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"missing-job\", which is no running job of this session's"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "job-bash-1"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"job-bash-1\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"job-bash-1\", which is no running job of this session's"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "fixture": "feed-value-replaced.json",
+      "ask_outstanding": false,
+      "conditions": {
+        "call_backgroundable": false,
+        "jobs_running": false,
+        "prompt_available": true,
+        "reasoning_cyclable": true,
+        "reasoning_levels": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "reasoning_settable": true,
+        "run_active": false,
+        "steer_available": false
+      },
+      "availability": {
+        "ask.allow": {
+          "enabled": false,
+          "reason": "no permission ask is waiting for an answer"
+        },
+        "ask.deny": {
+          "enabled": false,
+          "reason": "no permission ask is waiting for an answer"
+        },
+        "form.open": {
+          "enabled": true
+        },
+        "job.cancel": {
+          "enabled": false,
+          "reason": "no job is running: every job's row has ended"
+        },
+        "model.select": {
+          "enabled": true
+        },
+        "prompt.submit": {
+          "enabled": true
+        },
+        "reasoning.cycle": {
+          "enabled": true
+        },
+        "reasoning.set": {
+          "enabled": true
+        },
+        "run.background": {
+          "enabled": false,
+          "reason": "no call can move to the background: none of the session's calls is eligible"
+        },
+        "run.cancel": {
+          "enabled": false,
+          "reason": "no run is running: there is nothing to cancel"
+        },
+        "run.steer": {
+          "enabled": false,
+          "reason": "no run is under way: a steer is a message into one that is"
+        }
+      },
+      "routes": [
+        {
+          "intent": "prompt.submit",
+          "args": {
+            "text": "  a prompt  "
+          },
+          "method": "run/prompt",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "  a prompt  "
+          }
+        },
+        {
+          "intent": "run.steer",
+          "args": {
+            "text": "a message"
+          },
+          "method": "run/message",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "a message",
+            "mode": "steer"
+          }
+        },
+        {
+          "intent": "run.cancel",
+          "args": {},
+          "method": "run/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": ""
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {},
+          "error": {
+            "code": -32602,
+            "message": "run.background names \"\", which is no call of this session's that can move to the background",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "run.background names \"\", which is no call of this session's that can move to the background"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "missing-job"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"missing-job\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"missing-job\", which is no running job of this session's"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "fixture": "feed-value-replaced.json",
+      "ask_outstanding": true,
+      "conditions": {
+        "call_backgroundable": false,
+        "jobs_running": false,
+        "prompt_available": true,
+        "reasoning_cyclable": true,
+        "reasoning_levels": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "reasoning_settable": true,
+        "run_active": false,
+        "steer_available": false
+      },
+      "availability": {
+        "ask.allow": {
+          "enabled": true
+        },
+        "ask.deny": {
+          "enabled": true
+        },
+        "form.open": {
+          "enabled": true
+        },
+        "job.cancel": {
+          "enabled": false,
+          "reason": "no job is running: every job's row has ended"
+        },
+        "model.select": {
+          "enabled": true
+        },
+        "prompt.submit": {
+          "enabled": true
+        },
+        "reasoning.cycle": {
+          "enabled": true
+        },
+        "reasoning.set": {
+          "enabled": true
+        },
+        "run.background": {
+          "enabled": false,
+          "reason": "no call can move to the background: none of the session's calls is eligible"
+        },
+        "run.cancel": {
+          "enabled": false,
+          "reason": "no run is running: there is nothing to cancel"
+        },
+        "run.steer": {
+          "enabled": false,
+          "reason": "no run is under way: a steer is a message into one that is"
+        }
+      },
+      "routes": [
+        {
+          "intent": "prompt.submit",
+          "args": {
+            "text": "  a prompt  "
+          },
+          "method": "run/prompt",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "  a prompt  "
+          }
+        },
+        {
+          "intent": "run.steer",
+          "args": {
+            "text": "a message"
+          },
+          "method": "run/message",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "a message",
+            "mode": "steer"
+          }
+        },
+        {
+          "intent": "run.cancel",
+          "args": {},
+          "method": "run/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": ""
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {},
+          "error": {
+            "code": -32602,
+            "message": "run.background names \"\", which is no call of this session's that can move to the background",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "run.background names \"\", which is no call of this session's that can move to the background"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "missing-job"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"missing-job\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"missing-job\", which is no running job of this session's"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "fixture": "full-usage.json",
+      "ask_outstanding": false,
+      "conditions": {
+        "call_backgroundable": true,
+        "jobs_running": true,
+        "prompt_available": true,
+        "reasoning_cyclable": true,
+        "reasoning_levels": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "reasoning_settable": true,
+        "run_active": false,
+        "steer_available": false
+      },
+      "availability": {
+        "ask.allow": {
+          "enabled": false,
+          "reason": "no permission ask is waiting for an answer"
+        },
+        "ask.deny": {
+          "enabled": false,
+          "reason": "no permission ask is waiting for an answer"
+        },
+        "form.open": {
+          "enabled": true
+        },
+        "job.cancel": {
+          "enabled": true
+        },
+        "model.select": {
+          "enabled": true
+        },
+        "prompt.submit": {
+          "enabled": true
+        },
+        "reasoning.cycle": {
+          "enabled": true
+        },
+        "reasoning.set": {
+          "enabled": true
+        },
+        "run.background": {
+          "enabled": true
+        },
+        "run.cancel": {
+          "enabled": false,
+          "reason": "no run is running: there is nothing to cancel"
+        },
+        "run.steer": {
+          "enabled": false,
+          "reason": "no run is under way: a steer is a message into one that is"
+        }
+      },
+      "routes": [
+        {
+          "intent": "prompt.submit",
+          "args": {
+            "text": "  a prompt  "
+          },
+          "method": "run/prompt",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "  a prompt  "
+          }
+        },
+        {
+          "intent": "run.steer",
+          "args": {
+            "text": "a message"
+          },
+          "method": "run/message",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "a message",
+            "mode": "steer"
+          }
+        },
+        {
+          "intent": "run.cancel",
+          "args": {},
+          "method": "run/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": ""
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {},
+          "method": "run/background",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": "",
+            "handle": "call-bash-1"
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {
+            "handle": "call-bash-1"
+          },
+          "method": "run/background",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": "",
+            "handle": "call-bash-1"
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "missing-job"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"missing-job\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"missing-job\", which is no running job of this session's"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "job-bash-1"
+          },
+          "method": "job/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "job": "job-bash-1"
+          }
+        }
+      ]
+    },
+    {
+      "fixture": "full-usage.json",
+      "ask_outstanding": true,
+      "conditions": {
+        "call_backgroundable": true,
+        "jobs_running": true,
+        "prompt_available": true,
+        "reasoning_cyclable": true,
+        "reasoning_levels": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "reasoning_settable": true,
+        "run_active": false,
+        "steer_available": false
+      },
+      "availability": {
+        "ask.allow": {
+          "enabled": true
+        },
+        "ask.deny": {
+          "enabled": true
+        },
+        "form.open": {
+          "enabled": true
+        },
+        "job.cancel": {
+          "enabled": true
+        },
+        "model.select": {
+          "enabled": true
+        },
+        "prompt.submit": {
+          "enabled": true
+        },
+        "reasoning.cycle": {
+          "enabled": true
+        },
+        "reasoning.set": {
+          "enabled": true
+        },
+        "run.background": {
+          "enabled": true
+        },
+        "run.cancel": {
+          "enabled": false,
+          "reason": "no run is running: there is nothing to cancel"
+        },
+        "run.steer": {
+          "enabled": false,
+          "reason": "no run is under way: a steer is a message into one that is"
+        }
+      },
+      "routes": [
+        {
+          "intent": "prompt.submit",
+          "args": {
+            "text": "  a prompt  "
+          },
+          "method": "run/prompt",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "  a prompt  "
+          }
+        },
+        {
+          "intent": "run.steer",
+          "args": {
+            "text": "a message"
+          },
+          "method": "run/message",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "a message",
+            "mode": "steer"
+          }
+        },
+        {
+          "intent": "run.cancel",
+          "args": {},
+          "method": "run/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": ""
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {},
+          "method": "run/background",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": "",
+            "handle": "call-bash-1"
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {
+            "handle": "call-bash-1"
+          },
+          "method": "run/background",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": "",
+            "handle": "call-bash-1"
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "missing-job"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"missing-job\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"missing-job\", which is no running job of this session's"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "job-bash-1"
+          },
+          "method": "job/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "job": "job-bash-1"
+          }
+        }
+      ]
+    },
+    {
+      "fixture": "jobs-out-of-order.json",
+      "ask_outstanding": false,
+      "conditions": {
+        "call_backgroundable": false,
+        "jobs_running": true,
+        "prompt_available": true,
+        "reasoning_cyclable": true,
+        "reasoning_levels": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "reasoning_settable": true,
+        "run_active": false,
+        "steer_available": false
+      },
+      "availability": {
+        "ask.allow": {
+          "enabled": false,
+          "reason": "no permission ask is waiting for an answer"
+        },
+        "ask.deny": {
+          "enabled": false,
+          "reason": "no permission ask is waiting for an answer"
+        },
+        "form.open": {
+          "enabled": true
+        },
+        "job.cancel": {
+          "enabled": true
+        },
+        "model.select": {
+          "enabled": true
+        },
+        "prompt.submit": {
+          "enabled": true
+        },
+        "reasoning.cycle": {
+          "enabled": true
+        },
+        "reasoning.set": {
+          "enabled": true
+        },
+        "run.background": {
+          "enabled": false,
+          "reason": "no call can move to the background: none of the session's calls is eligible"
+        },
+        "run.cancel": {
+          "enabled": false,
+          "reason": "no run is running: there is nothing to cancel"
+        },
+        "run.steer": {
+          "enabled": false,
+          "reason": "no run is under way: a steer is a message into one that is"
+        }
+      },
+      "routes": [
+        {
+          "intent": "prompt.submit",
+          "args": {
+            "text": "  a prompt  "
+          },
+          "method": "run/prompt",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "  a prompt  "
+          }
+        },
+        {
+          "intent": "run.steer",
+          "args": {
+            "text": "a message"
+          },
+          "method": "run/message",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "a message",
+            "mode": "steer"
+          }
+        },
+        {
+          "intent": "run.cancel",
+          "args": {},
+          "method": "run/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": ""
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {},
+          "error": {
+            "code": -32602,
+            "message": "run.background names \"\", which is no call of this session's that can move to the background",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "run.background names \"\", which is no call of this session's that can move to the background"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "missing-job"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"missing-job\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"missing-job\", which is no running job of this session's"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "job-bash-2"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"job-bash-2\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"job-bash-2\", which is no running job of this session's"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "job-bash-3"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"job-bash-3\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"job-bash-3\", which is no running job of this session's"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "job-bash-4"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"job-bash-4\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"job-bash-4\", which is no running job of this session's"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "job-bash-5"
+          },
+          "method": "job/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "job": "job-bash-5"
+          }
+        }
+      ]
+    },
+    {
+      "fixture": "jobs-out-of-order.json",
+      "ask_outstanding": true,
+      "conditions": {
+        "call_backgroundable": false,
+        "jobs_running": true,
+        "prompt_available": true,
+        "reasoning_cyclable": true,
+        "reasoning_levels": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "reasoning_settable": true,
+        "run_active": false,
+        "steer_available": false
+      },
+      "availability": {
+        "ask.allow": {
+          "enabled": true
+        },
+        "ask.deny": {
+          "enabled": true
+        },
+        "form.open": {
+          "enabled": true
+        },
+        "job.cancel": {
+          "enabled": true
+        },
+        "model.select": {
+          "enabled": true
+        },
+        "prompt.submit": {
+          "enabled": true
+        },
+        "reasoning.cycle": {
+          "enabled": true
+        },
+        "reasoning.set": {
+          "enabled": true
+        },
+        "run.background": {
+          "enabled": false,
+          "reason": "no call can move to the background: none of the session's calls is eligible"
+        },
+        "run.cancel": {
+          "enabled": false,
+          "reason": "no run is running: there is nothing to cancel"
+        },
+        "run.steer": {
+          "enabled": false,
+          "reason": "no run is under way: a steer is a message into one that is"
+        }
+      },
+      "routes": [
+        {
+          "intent": "prompt.submit",
+          "args": {
+            "text": "  a prompt  "
+          },
+          "method": "run/prompt",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "  a prompt  "
+          }
+        },
+        {
+          "intent": "run.steer",
+          "args": {
+            "text": "a message"
+          },
+          "method": "run/message",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "a message",
+            "mode": "steer"
+          }
+        },
+        {
+          "intent": "run.cancel",
+          "args": {},
+          "method": "run/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": ""
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {},
+          "error": {
+            "code": -32602,
+            "message": "run.background names \"\", which is no call of this session's that can move to the background",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "run.background names \"\", which is no call of this session's that can move to the background"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "missing-job"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"missing-job\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"missing-job\", which is no running job of this session's"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "job-bash-2"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"job-bash-2\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"job-bash-2\", which is no running job of this session's"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "job-bash-3"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"job-bash-3\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"job-bash-3\", which is no running job of this session's"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "job-bash-4"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"job-bash-4\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"job-bash-4\", which is no running job of this session's"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "job-bash-5"
+          },
+          "method": "job/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "job": "job-bash-5"
+          }
+        }
+      ]
+    },
+    {
+      "fixture": "minimal.json",
+      "ask_outstanding": false,
+      "conditions": {
+        "call_backgroundable": false,
+        "jobs_running": false,
+        "prompt_available": true,
+        "reasoning_cyclable": false,
+        "reasoning_levels": [],
+        "reasoning_settable": false,
+        "run_active": true,
+        "steer_available": true
+      },
+      "availability": {
+        "ask.allow": {
+          "enabled": false,
+          "reason": "no permission ask is waiting for an answer"
+        },
+        "ask.deny": {
+          "enabled": false,
+          "reason": "no permission ask is waiting for an answer"
+        },
+        "form.open": {
+          "enabled": true
+        },
+        "job.cancel": {
+          "enabled": false,
+          "reason": "no job is running: every job's row has ended"
+        },
+        "model.select": {
+          "enabled": true
+        },
+        "prompt.submit": {
+          "enabled": true
+        },
+        "reasoning.cycle": {
+          "enabled": false,
+          "reason": "the chat model has no levels to climb and no switch to flip"
+        },
+        "reasoning.set": {
+          "enabled": false,
+          "reason": "the chat model does not control its reasoning: it has no level to set"
+        },
+        "run.background": {
+          "enabled": false,
+          "reason": "no call can move to the background: none of the session's calls is eligible"
+        },
+        "run.cancel": {
+          "enabled": true
+        },
+        "run.steer": {
+          "enabled": true
+        }
+      },
+      "routes": [
+        {
+          "intent": "prompt.submit",
+          "args": {
+            "text": "  a prompt  "
+          },
+          "method": "run/prompt",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "  a prompt  "
+          }
+        },
+        {
+          "intent": "run.steer",
+          "args": {
+            "text": "a message"
+          },
+          "method": "run/message",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "a message",
+            "mode": "steer"
+          }
+        },
+        {
+          "intent": "run.cancel",
+          "args": {},
+          "method": "run/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": "01jz9r5arun0000000000000ac"
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {},
+          "error": {
+            "code": -32602,
+            "message": "run.background names \"\", which is no call of this session's that can move to the background",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "run.background names \"\", which is no call of this session's that can move to the background"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "missing-job"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"missing-job\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"missing-job\", which is no running job of this session's"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "fixture": "minimal.json",
+      "ask_outstanding": true,
+      "conditions": {
+        "call_backgroundable": false,
+        "jobs_running": false,
+        "prompt_available": true,
+        "reasoning_cyclable": false,
+        "reasoning_levels": [],
+        "reasoning_settable": false,
+        "run_active": true,
+        "steer_available": true
+      },
+      "availability": {
+        "ask.allow": {
+          "enabled": true
+        },
+        "ask.deny": {
+          "enabled": true
+        },
+        "form.open": {
+          "enabled": true
+        },
+        "job.cancel": {
+          "enabled": false,
+          "reason": "no job is running: every job's row has ended"
+        },
+        "model.select": {
+          "enabled": true
+        },
+        "prompt.submit": {
+          "enabled": true
+        },
+        "reasoning.cycle": {
+          "enabled": false,
+          "reason": "the chat model has no levels to climb and no switch to flip"
+        },
+        "reasoning.set": {
+          "enabled": false,
+          "reason": "the chat model does not control its reasoning: it has no level to set"
+        },
+        "run.background": {
+          "enabled": false,
+          "reason": "no call can move to the background: none of the session's calls is eligible"
+        },
+        "run.cancel": {
+          "enabled": true
+        },
+        "run.steer": {
+          "enabled": true
+        }
+      },
+      "routes": [
+        {
+          "intent": "prompt.submit",
+          "args": {
+            "text": "  a prompt  "
+          },
+          "method": "run/prompt",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "  a prompt  "
+          }
+        },
+        {
+          "intent": "run.steer",
+          "args": {
+            "text": "a message"
+          },
+          "method": "run/message",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "a message",
+            "mode": "steer"
+          }
+        },
+        {
+          "intent": "run.cancel",
+          "args": {},
+          "method": "run/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": "01jz9r5arun0000000000000ac"
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {},
+          "error": {
+            "code": -32602,
+            "message": "run.background names \"\", which is no call of this session's that can move to the background",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "run.background names \"\", which is no call of this session's that can move to the background"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "missing-job"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"missing-job\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"missing-job\", which is no running job of this session's"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "fixture": "restarting-feed.json",
+      "ask_outstanding": false,
+      "conditions": {
+        "call_backgroundable": false,
+        "jobs_running": true,
+        "prompt_available": false,
+        "reasoning_cyclable": true,
+        "reasoning_levels": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "reasoning_settable": true,
+        "run_active": true,
+        "steer_available": true
+      },
+      "availability": {
+        "ask.allow": {
+          "enabled": false,
+          "reason": "no permission ask is waiting for an answer"
+        },
+        "ask.deny": {
+          "enabled": false,
+          "reason": "no permission ask is waiting for an answer"
+        },
+        "form.open": {
+          "enabled": true
+        },
+        "job.cancel": {
+          "enabled": true
+        },
+        "model.select": {
+          "enabled": false,
+          "reason": "the session is not between runs: a model switch happens between them"
+        },
+        "prompt.submit": {
+          "enabled": false,
+          "reason": "the session is not taking prompts: a prompt goes in between runs"
+        },
+        "reasoning.cycle": {
+          "enabled": false,
+          "reason": "the session is not between runs: a level is cycled between them"
+        },
+        "reasoning.set": {
+          "enabled": false,
+          "reason": "the session is not between runs: a level is set between them"
+        },
+        "run.background": {
+          "enabled": false,
+          "reason": "no call can move to the background: none of the session's calls is eligible"
+        },
+        "run.cancel": {
+          "enabled": true
+        },
+        "run.steer": {
+          "enabled": true
+        }
+      },
+      "routes": [
+        {
+          "intent": "prompt.submit",
+          "args": {
+            "text": "  a prompt  "
+          },
+          "method": "run/prompt",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "  a prompt  "
+          }
+        },
+        {
+          "intent": "run.steer",
+          "args": {
+            "text": "a message"
+          },
+          "method": "run/message",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "a message",
+            "mode": "steer"
+          }
+        },
+        {
+          "intent": "run.cancel",
+          "args": {},
+          "method": "run/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": "01jz9r5arun0000000000000ac"
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {},
+          "error": {
+            "code": -32602,
+            "message": "run.background names \"\", which is no call of this session's that can move to the background",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "run.background names \"\", which is no call of this session's that can move to the background"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "missing-job"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"missing-job\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"missing-job\", which is no running job of this session's"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "01jz9r6afeed0000000000000a"
+          },
+          "method": "job/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "job": "01jz9r6afeed0000000000000a"
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "01jz9r6aheld0000000000000c"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"01jz9r6aheld0000000000000c\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"01jz9r6aheld0000000000000c\", which is no running job of this session's"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "01jz9r6asusp0000000000000b"
+          },
+          "method": "job/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "job": "01jz9r6asusp0000000000000b"
+          }
+        }
+      ]
+    },
+    {
+      "fixture": "restarting-feed.json",
+      "ask_outstanding": true,
+      "conditions": {
+        "call_backgroundable": false,
+        "jobs_running": true,
+        "prompt_available": false,
+        "reasoning_cyclable": true,
+        "reasoning_levels": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "reasoning_settable": true,
+        "run_active": true,
+        "steer_available": true
+      },
+      "availability": {
+        "ask.allow": {
+          "enabled": true
+        },
+        "ask.deny": {
+          "enabled": true
+        },
+        "form.open": {
+          "enabled": true
+        },
+        "job.cancel": {
+          "enabled": true
+        },
+        "model.select": {
+          "enabled": false,
+          "reason": "the session is not between runs: a model switch happens between them"
+        },
+        "prompt.submit": {
+          "enabled": false,
+          "reason": "the session is not taking prompts: a prompt goes in between runs"
+        },
+        "reasoning.cycle": {
+          "enabled": false,
+          "reason": "the session is not between runs: a level is cycled between them"
+        },
+        "reasoning.set": {
+          "enabled": false,
+          "reason": "the session is not between runs: a level is set between them"
+        },
+        "run.background": {
+          "enabled": false,
+          "reason": "no call can move to the background: none of the session's calls is eligible"
+        },
+        "run.cancel": {
+          "enabled": true
+        },
+        "run.steer": {
+          "enabled": true
+        }
+      },
+      "routes": [
+        {
+          "intent": "prompt.submit",
+          "args": {
+            "text": "  a prompt  "
+          },
+          "method": "run/prompt",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "  a prompt  "
+          }
+        },
+        {
+          "intent": "run.steer",
+          "args": {
+            "text": "a message"
+          },
+          "method": "run/message",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "a message",
+            "mode": "steer"
+          }
+        },
+        {
+          "intent": "run.cancel",
+          "args": {},
+          "method": "run/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": "01jz9r5arun0000000000000ac"
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {},
+          "error": {
+            "code": -32602,
+            "message": "run.background names \"\", which is no call of this session's that can move to the background",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "run.background names \"\", which is no call of this session's that can move to the background"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "missing-job"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"missing-job\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"missing-job\", which is no running job of this session's"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "01jz9r6afeed0000000000000a"
+          },
+          "method": "job/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "job": "01jz9r6afeed0000000000000a"
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "01jz9r6aheld0000000000000c"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"01jz9r6aheld0000000000000c\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"01jz9r6aheld0000000000000c\", which is no running job of this session's"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "01jz9r6asusp0000000000000b"
+          },
+          "method": "job/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "job": "01jz9r6asusp0000000000000b"
+          }
+        }
+      ]
+    },
+    {
+      "fixture": "settling-run.json",
+      "ask_outstanding": false,
+      "conditions": {
+        "call_backgroundable": true,
+        "jobs_running": true,
+        "prompt_available": false,
+        "reasoning_cyclable": true,
+        "reasoning_levels": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "reasoning_settable": true,
+        "run_active": false,
+        "steer_available": false
+      },
+      "availability": {
+        "ask.allow": {
+          "enabled": false,
+          "reason": "no permission ask is waiting for an answer"
+        },
+        "ask.deny": {
+          "enabled": false,
+          "reason": "no permission ask is waiting for an answer"
+        },
+        "form.open": {
+          "enabled": true
+        },
+        "job.cancel": {
+          "enabled": true
+        },
+        "model.select": {
+          "enabled": false,
+          "reason": "the session is not between runs: a model switch happens between them"
+        },
+        "prompt.submit": {
+          "enabled": false,
+          "reason": "the session is not taking prompts: a prompt goes in between runs"
+        },
+        "reasoning.cycle": {
+          "enabled": false,
+          "reason": "the session is not between runs: a level is cycled between them"
+        },
+        "reasoning.set": {
+          "enabled": false,
+          "reason": "the session is not between runs: a level is set between them"
+        },
+        "run.background": {
+          "enabled": true
+        },
+        "run.cancel": {
+          "enabled": false,
+          "reason": "no run is running: there is nothing to cancel"
+        },
+        "run.steer": {
+          "enabled": false,
+          "reason": "no run is under way: a steer is a message into one that is"
+        }
+      },
+      "routes": [
+        {
+          "intent": "prompt.submit",
+          "args": {
+            "text": "  a prompt  "
+          },
+          "method": "run/prompt",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "  a prompt  "
+          }
+        },
+        {
+          "intent": "run.steer",
+          "args": {
+            "text": "a message"
+          },
+          "method": "run/message",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "a message",
+            "mode": "steer"
+          }
+        },
+        {
+          "intent": "run.cancel",
+          "args": {},
+          "method": "run/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": "01jz9r5arun0000000000000ab"
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {},
+          "method": "run/background",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": "01jz9r5arun0000000000000ab",
+            "handle": "call-bash-1"
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {
+            "handle": "call-bash-1"
+          },
+          "method": "run/background",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": "01jz9r5arun0000000000000ab",
+            "handle": "call-bash-1"
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "missing-job"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"missing-job\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"missing-job\", which is no running job of this session's"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "job-bash-1"
+          },
+          "method": "job/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "job": "job-bash-1"
+          }
+        }
+      ]
+    },
+    {
+      "fixture": "settling-run.json",
+      "ask_outstanding": true,
+      "conditions": {
+        "call_backgroundable": true,
+        "jobs_running": true,
+        "prompt_available": false,
+        "reasoning_cyclable": true,
+        "reasoning_levels": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "reasoning_settable": true,
+        "run_active": false,
+        "steer_available": false
+      },
+      "availability": {
+        "ask.allow": {
+          "enabled": true
+        },
+        "ask.deny": {
+          "enabled": true
+        },
+        "form.open": {
+          "enabled": true
+        },
+        "job.cancel": {
+          "enabled": true
+        },
+        "model.select": {
+          "enabled": false,
+          "reason": "the session is not between runs: a model switch happens between them"
+        },
+        "prompt.submit": {
+          "enabled": false,
+          "reason": "the session is not taking prompts: a prompt goes in between runs"
+        },
+        "reasoning.cycle": {
+          "enabled": false,
+          "reason": "the session is not between runs: a level is cycled between them"
+        },
+        "reasoning.set": {
+          "enabled": false,
+          "reason": "the session is not between runs: a level is set between them"
+        },
+        "run.background": {
+          "enabled": true
+        },
+        "run.cancel": {
+          "enabled": false,
+          "reason": "no run is running: there is nothing to cancel"
+        },
+        "run.steer": {
+          "enabled": false,
+          "reason": "no run is under way: a steer is a message into one that is"
+        }
+      },
+      "routes": [
+        {
+          "intent": "prompt.submit",
+          "args": {
+            "text": "  a prompt  "
+          },
+          "method": "run/prompt",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "  a prompt  "
+          }
+        },
+        {
+          "intent": "run.steer",
+          "args": {
+            "text": "a message"
+          },
+          "method": "run/message",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "a message",
+            "mode": "steer"
+          }
+        },
+        {
+          "intent": "run.cancel",
+          "args": {},
+          "method": "run/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": "01jz9r5arun0000000000000ab"
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {},
+          "method": "run/background",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": "01jz9r5arun0000000000000ab",
+            "handle": "call-bash-1"
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {
+            "handle": "call-bash-1"
+          },
+          "method": "run/background",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": "01jz9r5arun0000000000000ab",
+            "handle": "call-bash-1"
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "missing-job"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"missing-job\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"missing-job\", which is no running job of this session's"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "job-bash-1"
+          },
+          "method": "job/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "job": "job-bash-1"
+          }
+        }
+      ]
+    },
+    {
+      "fixture": "summary-without-catalog.json",
+      "ask_outstanding": false,
+      "conditions": {
+        "call_backgroundable": false,
+        "jobs_running": false,
+        "prompt_available": true,
+        "reasoning_cyclable": false,
+        "reasoning_levels": [],
+        "reasoning_settable": true,
+        "run_active": true,
+        "steer_available": true
+      },
+      "availability": {
+        "ask.allow": {
+          "enabled": false,
+          "reason": "no permission ask is waiting for an answer"
+        },
+        "ask.deny": {
+          "enabled": false,
+          "reason": "no permission ask is waiting for an answer"
+        },
+        "form.open": {
+          "enabled": true
+        },
+        "job.cancel": {
+          "enabled": false,
+          "reason": "no job is running: every job's row has ended"
+        },
+        "model.select": {
+          "enabled": true
+        },
+        "prompt.submit": {
+          "enabled": true
+        },
+        "reasoning.cycle": {
+          "enabled": false,
+          "reason": "the chat model has no levels to climb and no switch to flip"
+        },
+        "reasoning.set": {
+          "enabled": true
+        },
+        "run.background": {
+          "enabled": false,
+          "reason": "no call can move to the background: none of the session's calls is eligible"
+        },
+        "run.cancel": {
+          "enabled": true
+        },
+        "run.steer": {
+          "enabled": true
+        }
+      },
+      "routes": [
+        {
+          "intent": "prompt.submit",
+          "args": {
+            "text": "  a prompt  "
+          },
+          "method": "run/prompt",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "  a prompt  "
+          }
+        },
+        {
+          "intent": "run.steer",
+          "args": {
+            "text": "a message"
+          },
+          "method": "run/message",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "a message",
+            "mode": "steer"
+          }
+        },
+        {
+          "intent": "run.cancel",
+          "args": {},
+          "method": "run/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": "01jz9r5arun0000000000000ac"
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {},
+          "error": {
+            "code": -32602,
+            "message": "run.background names \"\", which is no call of this session's that can move to the background",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "run.background names \"\", which is no call of this session's that can move to the background"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "missing-job"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"missing-job\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"missing-job\", which is no running job of this session's"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "fixture": "summary-without-catalog.json",
+      "ask_outstanding": true,
+      "conditions": {
+        "call_backgroundable": false,
+        "jobs_running": false,
+        "prompt_available": true,
+        "reasoning_cyclable": false,
+        "reasoning_levels": [],
+        "reasoning_settable": true,
+        "run_active": true,
+        "steer_available": true
+      },
+      "availability": {
+        "ask.allow": {
+          "enabled": true
+        },
+        "ask.deny": {
+          "enabled": true
+        },
+        "form.open": {
+          "enabled": true
+        },
+        "job.cancel": {
+          "enabled": false,
+          "reason": "no job is running: every job's row has ended"
+        },
+        "model.select": {
+          "enabled": true
+        },
+        "prompt.submit": {
+          "enabled": true
+        },
+        "reasoning.cycle": {
+          "enabled": false,
+          "reason": "the chat model has no levels to climb and no switch to flip"
+        },
+        "reasoning.set": {
+          "enabled": true
+        },
+        "run.background": {
+          "enabled": false,
+          "reason": "no call can move to the background: none of the session's calls is eligible"
+        },
+        "run.cancel": {
+          "enabled": true
+        },
+        "run.steer": {
+          "enabled": true
+        }
+      },
+      "routes": [
+        {
+          "intent": "prompt.submit",
+          "args": {
+            "text": "  a prompt  "
+          },
+          "method": "run/prompt",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "  a prompt  "
+          }
+        },
+        {
+          "intent": "run.steer",
+          "args": {
+            "text": "a message"
+          },
+          "method": "run/message",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "a message",
+            "mode": "steer"
+          }
+        },
+        {
+          "intent": "run.cancel",
+          "args": {},
+          "method": "run/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": "01jz9r5arun0000000000000ac"
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {},
+          "error": {
+            "code": -32602,
+            "message": "run.background names \"\", which is no call of this session's that can move to the background",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "run.background names \"\", which is no call of this session's that can move to the background"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "missing-job"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"missing-job\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"missing-job\", which is no running job of this session's"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "fixture": "summary.json",
+      "ask_outstanding": false,
+      "conditions": {
+        "call_backgroundable": false,
+        "jobs_running": false,
+        "prompt_available": false,
+        "reasoning_cyclable": true,
+        "reasoning_levels": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "reasoning_settable": true,
+        "run_active": false,
+        "steer_available": false
+      },
+      "availability": {
+        "ask.allow": {
+          "enabled": false,
+          "reason": "no permission ask is waiting for an answer"
+        },
+        "ask.deny": {
+          "enabled": false,
+          "reason": "no permission ask is waiting for an answer"
+        },
+        "form.open": {
+          "enabled": true
+        },
+        "job.cancel": {
+          "enabled": false,
+          "reason": "no job is running: every job's row has ended"
+        },
+        "model.select": {
+          "enabled": false,
+          "reason": "the session is not between runs: a model switch happens between them"
+        },
+        "prompt.submit": {
+          "enabled": false,
+          "reason": "the session is not taking prompts: a prompt goes in between runs"
+        },
+        "reasoning.cycle": {
+          "enabled": false,
+          "reason": "the session is not between runs: a level is cycled between them"
+        },
+        "reasoning.set": {
+          "enabled": false,
+          "reason": "the session is not between runs: a level is set between them"
+        },
+        "run.background": {
+          "enabled": false,
+          "reason": "no call can move to the background: none of the session's calls is eligible"
+        },
+        "run.cancel": {
+          "enabled": false,
+          "reason": "no run is running: there is nothing to cancel"
+        },
+        "run.steer": {
+          "enabled": false,
+          "reason": "no run is under way: a steer is a message into one that is"
+        }
+      },
+      "routes": [
+        {
+          "intent": "prompt.submit",
+          "args": {
+            "text": "  a prompt  "
+          },
+          "method": "run/prompt",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "  a prompt  "
+          }
+        },
+        {
+          "intent": "run.steer",
+          "args": {
+            "text": "a message"
+          },
+          "method": "run/message",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "a message",
+            "mode": "steer"
+          }
+        },
+        {
+          "intent": "run.cancel",
+          "args": {},
+          "method": "run/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": "01jz9r5arun0000000000000ac"
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {},
+          "error": {
+            "code": -32602,
+            "message": "run.background names \"\", which is no call of this session's that can move to the background",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "run.background names \"\", which is no call of this session's that can move to the background"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "missing-job"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"missing-job\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"missing-job\", which is no running job of this session's"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "fixture": "summary.json",
+      "ask_outstanding": true,
+      "conditions": {
+        "call_backgroundable": false,
+        "jobs_running": false,
+        "prompt_available": false,
+        "reasoning_cyclable": true,
+        "reasoning_levels": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "reasoning_settable": true,
+        "run_active": false,
+        "steer_available": false
+      },
+      "availability": {
+        "ask.allow": {
+          "enabled": true
+        },
+        "ask.deny": {
+          "enabled": true
+        },
+        "form.open": {
+          "enabled": true
+        },
+        "job.cancel": {
+          "enabled": false,
+          "reason": "no job is running: every job's row has ended"
+        },
+        "model.select": {
+          "enabled": false,
+          "reason": "the session is not between runs: a model switch happens between them"
+        },
+        "prompt.submit": {
+          "enabled": false,
+          "reason": "the session is not taking prompts: a prompt goes in between runs"
+        },
+        "reasoning.cycle": {
+          "enabled": false,
+          "reason": "the session is not between runs: a level is cycled between them"
+        },
+        "reasoning.set": {
+          "enabled": false,
+          "reason": "the session is not between runs: a level is set between them"
+        },
+        "run.background": {
+          "enabled": false,
+          "reason": "no call can move to the background: none of the session's calls is eligible"
+        },
+        "run.cancel": {
+          "enabled": false,
+          "reason": "no run is running: there is nothing to cancel"
+        },
+        "run.steer": {
+          "enabled": false,
+          "reason": "no run is under way: a steer is a message into one that is"
+        }
+      },
+      "routes": [
+        {
+          "intent": "prompt.submit",
+          "args": {
+            "text": "  a prompt  "
+          },
+          "method": "run/prompt",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "  a prompt  "
+          }
+        },
+        {
+          "intent": "run.steer",
+          "args": {
+            "text": "a message"
+          },
+          "method": "run/message",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "a message",
+            "mode": "steer"
+          }
+        },
+        {
+          "intent": "run.cancel",
+          "args": {},
+          "method": "run/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": "01jz9r5arun0000000000000ac"
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {},
+          "error": {
+            "code": -32602,
+            "message": "run.background names \"\", which is no call of this session's that can move to the background",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "run.background names \"\", which is no call of this session's that can move to the background"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "missing-job"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"missing-job\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"missing-job\", which is no running job of this session's"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "fixture": "toggle-model.json",
+      "ask_outstanding": false,
+      "conditions": {
+        "call_backgroundable": false,
+        "jobs_running": false,
+        "prompt_available": true,
+        "reasoning_cyclable": true,
+        "reasoning_levels": [],
+        "reasoning_settable": true,
+        "run_active": false,
+        "steer_available": false
+      },
+      "availability": {
+        "ask.allow": {
+          "enabled": false,
+          "reason": "no permission ask is waiting for an answer"
+        },
+        "ask.deny": {
+          "enabled": false,
+          "reason": "no permission ask is waiting for an answer"
+        },
+        "form.open": {
+          "enabled": true
+        },
+        "job.cancel": {
+          "enabled": false,
+          "reason": "no job is running: every job's row has ended"
+        },
+        "model.select": {
+          "enabled": true
+        },
+        "prompt.submit": {
+          "enabled": true
+        },
+        "reasoning.cycle": {
+          "enabled": true
+        },
+        "reasoning.set": {
+          "enabled": true
+        },
+        "run.background": {
+          "enabled": false,
+          "reason": "no call can move to the background: none of the session's calls is eligible"
+        },
+        "run.cancel": {
+          "enabled": false,
+          "reason": "no run is running: there is nothing to cancel"
+        },
+        "run.steer": {
+          "enabled": false,
+          "reason": "no run is under way: a steer is a message into one that is"
+        }
+      },
+      "routes": [
+        {
+          "intent": "prompt.submit",
+          "args": {
+            "text": "  a prompt  "
+          },
+          "method": "run/prompt",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "  a prompt  "
+          }
+        },
+        {
+          "intent": "run.steer",
+          "args": {
+            "text": "a message"
+          },
+          "method": "run/message",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "a message",
+            "mode": "steer"
+          }
+        },
+        {
+          "intent": "run.cancel",
+          "args": {},
+          "method": "run/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": ""
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {},
+          "error": {
+            "code": -32602,
+            "message": "run.background names \"\", which is no call of this session's that can move to the background",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "run.background names \"\", which is no call of this session's that can move to the background"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "missing-job"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"missing-job\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"missing-job\", which is no running job of this session's"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "fixture": "toggle-model.json",
+      "ask_outstanding": true,
+      "conditions": {
+        "call_backgroundable": false,
+        "jobs_running": false,
+        "prompt_available": true,
+        "reasoning_cyclable": true,
+        "reasoning_levels": [],
+        "reasoning_settable": true,
+        "run_active": false,
+        "steer_available": false
+      },
+      "availability": {
+        "ask.allow": {
+          "enabled": true
+        },
+        "ask.deny": {
+          "enabled": true
+        },
+        "form.open": {
+          "enabled": true
+        },
+        "job.cancel": {
+          "enabled": false,
+          "reason": "no job is running: every job's row has ended"
+        },
+        "model.select": {
+          "enabled": true
+        },
+        "prompt.submit": {
+          "enabled": true
+        },
+        "reasoning.cycle": {
+          "enabled": true
+        },
+        "reasoning.set": {
+          "enabled": true
+        },
+        "run.background": {
+          "enabled": false,
+          "reason": "no call can move to the background: none of the session's calls is eligible"
+        },
+        "run.cancel": {
+          "enabled": false,
+          "reason": "no run is running: there is nothing to cancel"
+        },
+        "run.steer": {
+          "enabled": false,
+          "reason": "no run is under way: a steer is a message into one that is"
+        }
+      },
+      "routes": [
+        {
+          "intent": "prompt.submit",
+          "args": {
+            "text": "  a prompt  "
+          },
+          "method": "run/prompt",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "  a prompt  "
+          }
+        },
+        {
+          "intent": "run.steer",
+          "args": {
+            "text": "a message"
+          },
+          "method": "run/message",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "text": "a message",
+            "mode": "steer"
+          }
+        },
+        {
+          "intent": "run.cancel",
+          "args": {},
+          "method": "run/cancel",
+          "params": {
+            "session_id": "01jz9r4xbcdefghjkmnpqrstvw",
+            "run_id": ""
+          }
+        },
+        {
+          "intent": "run.background",
+          "args": {},
+          "error": {
+            "code": -32602,
+            "message": "run.background names \"\", which is no call of this session's that can move to the background",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "run.background names \"\", which is no call of this session's that can move to the background"
+            }
+          }
+        },
+        {
+          "intent": "job.cancel",
+          "args": {
+            "job": "missing-job"
+          },
+          "error": {
+            "code": -32602,
+            "message": "job.cancel names \"missing-job\", which is no running job of this session's",
+            "data": {
+              "code": "view_args_invalid",
+              "detail": "job.cancel names \"missing-job\", which is no running job of this session's"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,69 @@
+{
+  "about": "a fitted summary snapshot: the collections are gone and counted, so the conditions they answer read false, while the model's and the client's own fields still answer",
+  "state": {
+    "session": {
+      "id": "01jz9r4xbcdefghjkmnpqrstvw",
+      "mode": "new",
+      "working_dir": "/home/me/Code/poo",
+      "records_dir": "/home/me/.local/share/poo/sessions/01jz9r4xbcdefghjkmnpqrstvw"
+    },
+    "admission": "busy",
+    "run": {
+      "id": "01jz9r5arun0000000000000ac",
+      "phase": "reserved"
+    },
+    "model": {
+      "chat": "deepseek-v4.1-flash",
+      "reasoning": "medium",
+      "reasoning_mode": "effort",
+      "context_limit": 200000,
+      "input_limit": 180000,
+      "max_output": 8192
+    },
+    "context": {
+      "input_tokens": 95000,
+      "limit": 200000,
+      "estimated": true
+    },
+    "rev": 71,
+    "counts": {
+      "interrupted_runs": 0,
+      "asks": 1,
+      "calls": 3,
+      "jobs": 2,
+      "results": 4,
+      "feeds": 1,
+      "asides": 0
+    },
+    "truncated": true,
+    "catalog": {
+      "deepseek-v4.1-flash": {
+        "reasoning_mode": "effort",
+        "reasoning_levels": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "input_limit": 180000
+      }
+    }
+  },
+  "expect": {
+    "cache_hit_rate": 0,
+    "context_percent": 47.5
+  },
+  "conditions": {
+    "prompt_available": false,
+    "steer_available": false,
+    "run_active": false,
+    "call_backgroundable": false,
+    "jobs_running": false,
+    "reasoning_settable": true,
+    "reasoning_cyclable": true,
+    "reasoning_levels": [
+      "low",
+      "medium",
+      "high"
+    ]
+  }
+}

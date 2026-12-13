@@ -1,0 +1,48 @@
+{
+  "about": "a session whose only job is a feed waiting for its next attempt: restarting and suspended rows are alive, so the cancel stays available to them exactly as to a running job, while the held rows beside them say nothing",
+  "state": {
+    "session": {
+      "id": "01jz9r4xbcdefghjkmnpqrstvw",
+      "mode": "new",
+      "working_dir": "/home/me/Code/poo",
+      "records_dir": "/home/me/.local/share/poo/sessions/01jz9r4xbcdefghjkmnpqrstvw"
+    },
+    "admission": "busy",
+    "run": { "id": "01jz9r5arun0000000000000ac", "phase": "active" },
+    "model": {
+      "chat": "deepseek-v4.1-flash",
+      "reasoning": "medium",
+      "reasoning_mode": "effort",
+      "context_limit": 200000,
+      "input_limit": 180000,
+      "max_output": 8192
+    },
+    "calls": {},
+    "jobs": {
+      "01jz9r6afeed0000000000000a": { "id": "01jz9r6afeed0000000000000a", "tool": "subscribe_feed", "status": "restarting", "summary": "the status feed", "run_id": "01jz9r5arun0000000000000ac" },
+      "01jz9r6asusp0000000000000b": { "id": "01jz9r6asusp0000000000000b", "tool": "subscribe_feed", "status": "suspended", "summary": "the paused feed", "run_id": "01jz9r5arun0000000000000ac" },
+      "01jz9r6aheld0000000000000c": { "id": "01jz9r6aheld0000000000000c", "tool": "bash", "status": "held", "summary": "a finished job's result", "run_id": "01jz9r5arun0000000000000ab" }
+    },
+    "results": {},
+    "feeds": {},
+    "rev": 74,
+    "catalog": {
+      "deepseek-v4.1-flash": {
+        "reasoning_mode": "effort",
+        "reasoning_levels": ["low", "medium", "high"],
+        "input_limit": 180000
+      }
+    }
+  },
+  "expect": { "cache_hit_rate": 0, "context_percent": 0 },
+  "conditions": {
+    "prompt_available": false,
+    "steer_available": true,
+    "run_active": true,
+    "call_backgroundable": false,
+    "jobs_running": true,
+    "reasoning_settable": true,
+    "reasoning_cyclable": true,
+    "reasoning_levels": ["low", "medium", "high"]
+  }
+}

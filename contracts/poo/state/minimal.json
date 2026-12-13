@@ -1,0 +1,40 @@
+{
+  "about": "a fitted minimal snapshot: the model row is gone entirely, so the chat model's reasoning conditions read false even though the catalog still holds an entry \u2014 unlike the summary form, whose model name survives",
+  "state": {
+    "session": {
+      "id": "01jz9r4xbcdefghjkmnpqrstvw"
+    },
+    "admission": "open",
+    "run": {
+      "id": "01jz9r5arun0000000000000ac",
+      "phase": "active"
+    },
+    "rev": 72,
+    "truncated": true,
+    "catalog": {
+      "deepseek-v4.1-flash": {
+        "reasoning_mode": "effort",
+        "reasoning_levels": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "input_limit": 180000
+      }
+    }
+  },
+  "expect": {
+    "cache_hit_rate": 0,
+    "context_percent": 0
+  },
+  "conditions": {
+    "prompt_available": true,
+    "steer_available": true,
+    "run_active": true,
+    "call_backgroundable": false,
+    "jobs_running": false,
+    "reasoning_settable": false,
+    "reasoning_cyclable": false,
+    "reasoning_levels": []
+  }
+}

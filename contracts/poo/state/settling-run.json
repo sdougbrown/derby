@@ -1,0 +1,89 @@
+{
+  "about": "a run settling: its phase is no longer active, so nothing is offered that would go into it, while its job and call rows still answer",
+  "state": {
+    "session": {
+      "id": "01jz9r4xbcdefghjkmnpqrstvw",
+      "mode": "new",
+      "working_dir": "/home/me/Code/poo",
+      "records_dir": "/home/me/.local/share/poo/sessions/01jz9r4xbcdefghjkmnpqrstvw"
+    },
+    "admission": "busy",
+    "run": {
+      "id": "01jz9r5arun0000000000000ab",
+      "phase": "settling"
+    },
+    "interrupted_runs": [],
+    "asks": {},
+    "calls": {
+      "call-bash-1": {
+        "tool": "bash",
+        "eligible": true,
+        "live": false
+      }
+    },
+    "jobs": {
+      "job-bash-1": {
+        "tool": "bash",
+        "handle": "call-bash-2",
+        "run_id": "01jz9r5arun0000000000000ab",
+        "started_at": "2026-12-03T10:06:00Z",
+        "status": "running"
+      }
+    },
+    "results": {},
+    "feeds": {},
+    "model": {
+      "chat": "deepseek-v4.1-flash",
+      "reasoning": "medium",
+      "reasoning_mode": "effort",
+      "reasoning_levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "context_limit": 200000
+    },
+    "context": {
+      "input_tokens": 20000,
+      "limit": 200000
+    },
+    "usage": {
+      "input": 20000,
+      "output": 4000,
+      "cache_read": 15000
+    },
+    "last_request": {
+      "input": 20000,
+      "cache_read": 15000
+    },
+    "rev": 38,
+    "catalog": {
+      "deepseek-v4.1-flash": {
+        "reasoning_mode": "effort",
+        "reasoning_levels": [
+          "low",
+          "medium",
+          "high"
+        ]
+      }
+    }
+  },
+  "expect": {
+    "cache_hit_rate": 0.75,
+    "context_percent": 10
+  },
+  "conditions": {
+    "prompt_available": false,
+    "steer_available": false,
+    "run_active": false,
+    "call_backgroundable": true,
+    "jobs_running": true,
+    "reasoning_settable": true,
+    "reasoning_cyclable": true,
+    "reasoning_levels": [
+      "low",
+      "medium",
+      "high"
+    ]
+  }
+}

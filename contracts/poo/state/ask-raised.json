@@ -1,0 +1,88 @@
+{
+  "about": "a run waiting on a permission ask: the ask row is what the client draws, and the run's own conditions are the ones that answer",
+  "state": {
+    "session": {
+      "id": "01jz9r4xbcdefghjkmnpqrstvw",
+      "mode": "new",
+      "working_dir": "/home/me/Code/poo",
+      "records_dir": "/home/me/.local/share/poo/sessions/01jz9r4xbcdefghjkmnpqrstvw"
+    },
+    "admission": "busy",
+    "run": {
+      "id": "01jz9r5arun0000000000000ab",
+      "phase": "active"
+    },
+    "interrupted_runs": [],
+    "asks": {
+      "ask-bash-1": {
+        "tool": "bash",
+        "summary": "rm -rf build",
+        "class": "write",
+        "deadline": "2026-12-03T10:01:04Z"
+      }
+    },
+    "calls": {
+      "call-bash-1": {
+        "tool": "bash",
+        "eligible": false,
+        "live": false
+      }
+    },
+    "jobs": {},
+    "results": {},
+    "feeds": {},
+    "model": {
+      "chat": "deepseek-v4.1-flash",
+      "reasoning": "medium",
+      "reasoning_mode": "effort",
+      "reasoning_levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "context_limit": 200000
+    },
+    "context": {
+      "input_tokens": 12000,
+      "limit": 200000
+    },
+    "usage": {
+      "input": 12000,
+      "output": 3000,
+      "cache_read": 6000
+    },
+    "last_request": {
+      "input": 12000,
+      "cache_read": 6000
+    },
+    "rev": 33,
+    "catalog": {
+      "deepseek-v4.1-flash": {
+        "reasoning_mode": "effort",
+        "reasoning_levels": [
+          "low",
+          "medium",
+          "high"
+        ]
+      }
+    }
+  },
+  "expect": {
+    "cache_hit_rate": 0.5,
+    "context_percent": 6
+  },
+  "conditions": {
+    "prompt_available": false,
+    "steer_available": true,
+    "run_active": true,
+    "call_backgroundable": false,
+    "jobs_running": false,
+    "reasoning_settable": true,
+    "reasoning_cyclable": true,
+    "reasoning_levels": [
+      "low",
+      "medium",
+      "high"
+    ]
+  }
+}
