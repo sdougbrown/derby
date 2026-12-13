@@ -222,4 +222,4 @@ python3 scripts/validate_contract_schemas.py
 ./scripts/durability-smoke.py .
 ```
 
-The Xcode build defaults to an unsigned generic iOS device build. iOS tests require an installed compatible simulator runtime; the currently frozen destination is iOS 18.2 and remains unavailable on this development host. Physical-device launch, Linux service-manager lifecycle, Tailscale reachability, live cross-host restore drills, and the unresolved Pi lifecycle behavior are not claimed by the current implementation.
+The Xcode build defaults to an unsigned generic iOS device build. iOS tests require an installed compatible simulator runtime; the default destination is iOS 18.5 (Xcode 16.4) and remains unavailable on this development host. Physical-device launch, Linux service-manager lifecycle, Tailscale reachability, live cross-host restore drills, and the unresolved Pi lifecycle behavior are not claimed by the current implementation.

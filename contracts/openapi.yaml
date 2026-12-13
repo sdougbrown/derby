@@ -430,7 +430,7 @@ paths:
                   - type: object
                     properties:
                       data:
-                        $ref: '#/components/schemas/ConversationView'
+                        $ref: '#/components/schemas/Conversation'
         '400':
           description: Typed Derby error response; exact codes are declared by x-derby-error-codes.
           content:

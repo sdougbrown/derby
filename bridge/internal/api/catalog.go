@@ -1656,9 +1656,9 @@ func mapRuntimeCapability(backend runconfig.BackendAvailabilityRecord, maxConcur
 		Available:     backend.Availability == runconfig.AvailabilityAvailable,
 		WorkflowKinds: workflowStrings(backend.Capabilities.SupportedWorkflows),
 		Supports: runtimeSupportsView{
-			AgentProfileSelection: backend.Capabilities.SupportsAgentProfiles,
-			ModelOverride:         true,
-			ReasoningOverride:     backend.BackendKind != runconfig.BackendDirect,
+			AgentProfileSelection:    backend.Capabilities.SupportsAgentProfiles,
+			ModelOverride:            true,
+			ReasoningOverride:        backend.BackendKind != runconfig.BackendDirect,
 			InSessionModelSwitch:     backend.Capabilities.SafeInSessionModelSwitch,
 			InSessionReasoningSwitch: backend.Capabilities.SafeInSessionReasoningSwitch,
 			SessionResume:            backend.Capabilities.SessionResume,
