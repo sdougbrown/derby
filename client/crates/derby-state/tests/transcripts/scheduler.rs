@@ -588,3 +588,98 @@ fn all_reply_and_notification_interleavings_preserve_operation_ownership() {
         println!("{scenario:?}: {count} orderings");
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SubmitStep {
+    Submit,
+    Switch,
+    Reply,
+    Update,
+}
+
+fn submit_switch_orderings(order: &mut Vec<SubmitStep>, ambiguous: bool) -> usize {
+    use SubmitStep::*;
+    if order.len() == 4 {
+        let mut client = settings::initialized();
+        settings::create_other(&mut client);
+        settings::ready_form(&mut client);
+        let mut submit = None;
+        let mut switched = false;
+        for step in order.iter() {
+            match step {
+                Submit => submit = Some(settings::start_submit(&mut client)),
+                Switch => {
+                    settings::switch_to_other_with_validation(&mut client);
+                    switched = true;
+                }
+                Reply => {
+                    let id = submit.unwrap();
+                    let commands = if ambiguous {
+                        settings::malformed_submit(&mut client, id)
+                    } else {
+                        client.result(id, json!({"reasoning":"high"}))
+                    };
+                    if switched {
+                        assert!(
+                            commands.is_empty(),
+                            "late submit started work after switch: {order:?}: {commands:?}"
+                        );
+                    } else if ambiguous {
+                        let read = client.expect(
+                            commands,
+                            Method::ViewForm,
+                            json!({"session_id":"s","form":"session"}),
+                        );
+                        assert!(client.result(read, settings::form("high")).is_empty());
+                    } else {
+                        let pull = client.expect(
+                            commands,
+                            Method::SessionLiveState,
+                            json!({"session_id":"s"}),
+                        );
+                        assert!(client.result(pull, minimal(2, 2)).is_empty());
+                    }
+                }
+                Update => {
+                    let commands = client.notify("view/update", json!({"session_id":"s","view":1,"full":false,"rev":2,
+                        "state":{"session":{"id":"s"},"rev":2,"model":{"chat":"fixture","reasoning":"high"}}}));
+                    assert!(commands.is_empty());
+                    assert_eq!(
+                        client.store.view().unwrap().rev,
+                        if switched { 1 } else { 2 }
+                    );
+                }
+            }
+        }
+        assert!(
+            client
+                .store
+                .session("other")
+                .unwrap()
+                .settings()
+                .error()
+                .is_some()
+        );
+        return 1;
+    }
+    let mut count = 0;
+    for step in [Submit, Switch, Reply, Update] {
+        // The reply needs a request, and the submit gesture belongs to A.
+        if order.contains(&step) || (matches!(step, Switch | Reply) && !order.contains(&Submit)) {
+            continue;
+        }
+        order.push(step);
+        count += submit_switch_orderings(order, ambiguous);
+        order.pop();
+    }
+    count
+}
+
+#[test]
+fn submit_reply_and_view_update_cannot_cross_the_session_switch() {
+    for ambiguous in [false, true] {
+        let count = submit_switch_orderings(&mut Vec::new(), ambiguous);
+        assert_eq!(count, 8);
+        println!("SubmitSwitch (ambiguous={ambiguous}): {count} orderings");
+    }
+}
