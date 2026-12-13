@@ -38,6 +38,8 @@ struct Schedule {
     steps: Vec<Option<Step>>,
     subscribed: HashSet<String>,
     retired_sessions: HashSet<String>,
+    /// Sessions whose close succeeded on the connection that sent it.
+    closed: HashSet<String>,
     original_load: Option<RequestId>,
     refused: Option<i64>,
     resolved: usize,
@@ -91,6 +93,7 @@ impl Schedule {
             steps: vec![Some(Step::Eof)],
             subscribed,
             retired_sessions: HashSet::new(),
+            closed: HashSet::new(),
             original_load: None,
             refused: None,
             resolved: 0,
@@ -296,6 +299,9 @@ impl Schedule {
             (Method::SessionClose | Method::SessionDetach, Ok(_)) => {
                 self.subscribed.remove(session);
                 self.retired_sessions.insert(session.into());
+                if method == Method::SessionClose {
+                    self.closed.insert(session.into());
+                }
             }
             (Method::SessionAttach | Method::SessionLoad, Ok(_))
                 if !self.retired_sessions.contains(session) =>
@@ -359,6 +365,15 @@ impl Schedule {
         }
         if self.scenario == Scenario::LoadEofClosed {
             assert!(self.client.store.load("s").is_some());
+        }
+        // A close whose success arrived leaves the session closed, so an
+        // explicit load is admitted, even when a detach of the same opening
+        // was confirmed first.
+        if self.scenario == Scenario::DetachClose && self.closed.contains("s") {
+            assert!(
+                self.client.store.load("s").is_some(),
+                "a confirmed close did not admit a load"
+            );
         }
         assert!(
             self.client.session().uncertain_load().is_none(),

@@ -791,8 +791,11 @@ impl Store {
                         s.uncertain_load = None;
                     }
                 }
+                // A load reply that cannot be trusted leaves the load's effect
+                // unknown, whether it failed to decode or names another session.
                 if reply.method == Method::SessionLoad
-                    && matches!(&outcome, Err(ReplyError::Decode(_)))
+                    && (matches!(&outcome, Err(ReplyError::Decode(_)))
+                        || matches!(&outcome, Ok(CallResult::SessionLoad(info)) if info.session_id != id))
                 {
                     s.uncertain_load = Some(UncertainLoad {
                         connection,

@@ -1002,6 +1002,30 @@ fn lost_load_ack_requires_read_reconciliation_before_another_load() {
 }
 
 #[test]
+fn load_success_naming_another_session_is_uncertain() {
+    let mut c = Client::new();
+    c.initialize(true);
+    c.create();
+    let close = c.send(Method::SessionClose, json!({"session_id":"s"}));
+    c.result(close, json!({}));
+    let command = c.store.load("s").unwrap();
+    let load = c.expect(
+        vec![command],
+        Method::SessionLoad,
+        json!({"session_id":"s"}),
+    );
+    let mut other = info(2);
+    other["session_id"] = json!("other-session");
+    other["history_before_seq"] = json!(30);
+    c.result(load, other);
+    assert!(c.session().uncertain_load().is_some());
+    assert!(
+        c.store.load("s").is_none(),
+        "an untrusted load reply admitted a retry"
+    );
+}
+
+#[test]
 fn close_still_applies_after_detaching_the_same_opening() {
     let mut c = Client::new();
     c.initialize(true);
