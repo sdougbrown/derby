@@ -31,12 +31,15 @@ jobs:
     runs-on: ubuntu-latest
     env:
       RUSTUP_TOOLCHAIN: stable
+      DERBY_REQUIRE_GO: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: scripts/gen-intent-parity/go.mod
-          cache-dependency-path: scripts/gen-intent-parity/go.sum
+          cache-dependency-path: |
+            scripts/gen-intent-parity/go.sum
+            client/testsupport/poo-ws-host/go.sum
       - name: Verify Go intent parity goldens
         run: ./scripts/refresh-poo-contract.sh --check
       - name: Install stable Rust

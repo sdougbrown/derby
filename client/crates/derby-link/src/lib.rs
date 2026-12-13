@@ -1,0 +1,174 @@
+//! WebSocket I/O for the sans-IO Derby store. The caller owns the driver and
+//! pumps it on its event loop; only the driver mutates the store.
+
+mod driver;
+mod machine;
+#[cfg(not(target_arch = "wasm32"))]
+mod native;
+#[cfg(target_arch = "wasm32")]
+mod web;
+
+pub use driver::{CallError, Driver, SubmitError, Ticket};
+pub use machine::{Keepalive, State, Timer};
+#[cfg(not(target_arch = "wasm32"))]
+pub use native::NativeLink;
+#[cfg(target_arch = "wasm32")]
+pub use web::WebLink;
+
+use std::{
+    collections::VecDeque,
+    num::NonZeroUsize,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+const MAX_TEXT: usize = 16 * 1024 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    Http(u16),
+    PolicyClose(u16),
+    UnverifiableUpgrade,
+    Initialize(Option<String>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Failure {
+    Transport(String),
+    Protocol(String),
+    Overflow,
+    MissedPong,
+    HandshakeTimeout,
+    Refused(Refusal),
+    Unsupported { received: Option<i64> },
+    Stopped,
+}
+
+pub struct Timing {
+    pub handshake: Duration,
+    pub backoff_base: Duration,
+    pub backoff_cap: Duration,
+    pub idle: Duration,
+    pub pong: Duration,
+}
+
+impl Default for Timing {
+    fn default() -> Self {
+        Self {
+            handshake: Duration::from_secs(15),
+            backoff_base: Duration::from_millis(250),
+            backoff_cap: Duration::from_secs(30),
+            idle: Duration::from_secs(30),
+            pong: Duration::from_secs(10),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum Outbound {
+    Text(String),
+    Ping([u8; 4]),
+}
+
+pub enum Inbound {
+    Upgrading,
+    Opened,
+    Text(String),
+    Pong([u8; 4]),
+    Activity,
+}
+
+/// A fresh inbox per upgrade fences all callbacks from retired attempts.
+#[derive(Clone)]
+pub struct Inbox(Arc<Mutex<Receive>>);
+
+struct Receive {
+    upgrading: bool,
+    opened: bool,
+    frames: VecDeque<Inbound>,
+    capacity: usize,
+    failure: Option<Failure>,
+}
+
+impl Inbox {
+    fn new(capacity: NonZeroUsize) -> Self {
+        Self(Arc::new(Mutex::new(Receive {
+            upgrading: false,
+            opened: false,
+            frames: VecDeque::new(),
+            capacity: capacity.get(),
+            failure: None,
+        })))
+    }
+
+    /// False means the transport must cease reading. The queued prefix remains readable.
+    pub fn push(&self, frame: Inbound) -> bool {
+        let mut queue = self.0.lock().unwrap();
+        if queue.failure.is_some() {
+            return false;
+        }
+        match frame {
+            Inbound::Upgrading => {
+                queue.upgrading = true;
+                return true;
+            }
+            Inbound::Opened => {
+                queue.opened = true;
+                return true;
+            }
+            _ => {}
+        }
+        if queue.frames.len() == queue.capacity {
+            queue.failure = Some(Failure::Overflow);
+            return false;
+        }
+        if matches!(&frame, Inbound::Text(text) if text.len() > MAX_TEXT) {
+            queue.failure = Some(Failure::Protocol("text frame too large".into()));
+            return false;
+        }
+        queue.frames.push_back(frame);
+        true
+    }
+
+    pub fn fail(&self, failure: Failure) {
+        self.0.lock().unwrap().failure.get_or_insert(failure);
+    }
+
+    fn failure(&self) -> Option<Failure> {
+        self.0.lock().unwrap().failure.clone()
+    }
+
+    fn pop(&self) -> Option<Inbound> {
+        let mut queue = self.0.lock().unwrap();
+        if std::mem::take(&mut queue.upgrading) {
+            Some(Inbound::Upgrading)
+        } else if std::mem::take(&mut queue.opened) {
+            Some(Inbound::Opened)
+        } else {
+            queue.frames.pop_front()
+        }
+    }
+}
+
+/// Report `Upgrading` when the handshake begins and `Opened` on success.
+/// Only the driver calls `open`, `send` and `close`. Once `writable` is true,
+/// the next `send` can fail only on transport loss, not on queue capacity.
+/// `close` retires all queued output; never carry it into a subsequent `open`.
+pub trait Link {
+    fn open(&mut self, inbox: Inbox) -> Result<(), Failure>;
+    fn writable(&self) -> bool;
+    fn send(&mut self, frame: Outbound) -> Result<(), Failure>;
+    fn close(&mut self);
+    fn supports_ping(&self) -> bool;
+}
+
+fn close_reason(code: u16) -> Failure {
+    if matches!(code, 1008 | 4401 | 4403 | 4404) {
+        Failure::Refused(Refusal::PolicyClose(code))
+    } else {
+        Failure::Transport(format!("WebSocket closed ({code})"))
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests;

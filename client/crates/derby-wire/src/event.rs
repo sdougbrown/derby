@@ -4,7 +4,7 @@ use serde_json::Value;
 macro_rules! events {
     ($($tag:literal => $variant:ident($ty:ident),)*) => {
         /// An event notification dispatched on `params.type`.
-        #[derive(Debug)]
+        #[derive(Debug, PartialEq)]
         pub enum Event {
             $($variant(poo::$ty),)*
             Unknown(Value),

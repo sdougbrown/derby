@@ -566,6 +566,15 @@ impl Store {
         self.connection == Some(connection) && self.operations.contains_key(&id)
     }
 
+    /// Whether this connection still awaits any attachment confirmation.
+    pub fn attaching(&self, connection: Connection) -> bool {
+        self.connection == Some(connection)
+            && self
+                .operations
+                .values()
+                .any(|op| matches!(op.kind, OperationKind::Attach { .. }))
+    }
+
     fn establishing(&self, id: &str) -> Option<RequestId> {
         self.operations.iter().find_map(|(&key, op)| {
             (op.targets(id)

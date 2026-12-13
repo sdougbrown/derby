@@ -16,7 +16,7 @@ macro_rules! methods {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum Method { $($variant,)* }
 
-        #[derive(Debug)]
+        #[derive(Clone, Debug)]
         pub enum CallResult { $($variant($ty),)* }
 
         impl Method {
