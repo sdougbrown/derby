@@ -7,6 +7,8 @@ use std::collections::HashMap;
 mod actions;
 #[path = "transcripts/scheduler.rs"]
 mod interleavings;
+#[path = "transcripts/settings.rs"]
+mod settings;
 
 struct Client {
     store: Store,
@@ -26,9 +28,17 @@ impl Client {
     }
 
     fn initialize(&mut self, live: bool) -> Vec<Command> {
-        let caps = serde_json::from_value(json!({"attach":true,"live_state":live,
-            "decider":false,"compaction":false,"feeds":true,"history_origin":true,"jobs":true}))
-        .unwrap();
+        self.initialize_caps(live, None)
+    }
+
+    fn initialize_caps(&mut self, live: bool, view: Option<i64>) -> Vec<Command> {
+        let mut caps = json!({"attach":true,"live_state":live,
+            "decider":false,"compaction":false,"feeds":true,"history_origin":true,"jobs":true});
+        if let Some(version) = view {
+            caps["view"] = json!({"version":version});
+            caps["fork"] = json!(true);
+        }
+        let caps = serde_json::from_value(caps).unwrap();
         self.store.initialized(self.connection, caps)
     }
 

@@ -6,7 +6,10 @@
 
 pub mod actions;
 mod live;
+pub mod settings;
 mod transcript;
+
+use settings::{OwnedView, Settings, ViewOperation};
 
 use derby_wire::{
     CallResult, Event, Incoming, Method, Notification, Reply, ReplyError, Request, RequestId,
@@ -83,6 +86,7 @@ pub struct Session {
     confirmed_by: Option<RequestId>,
     opened_by: Option<RequestId>,
     uncertain_load: Option<UncertainLoad>,
+    settings: Settings,
     seq: i64,
     phase: Phase,
     reconnect: bool,
@@ -113,6 +117,9 @@ impl Session {
     pub fn live(&self) -> &Live {
         &self.live
     }
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
     pub fn fault(&self) -> Option<&Fault> {
         self.fault.as_ref()
     }
@@ -137,6 +144,7 @@ impl Session {
             self.seq = 0;
             self.asks.clear();
             self.live = Live::default();
+            self.settings.retire();
             self.pages = boundary.filter(|&n| n > 0).map(|before| Pages {
                 before: Some(before),
                 pages: vec![],
@@ -266,6 +274,9 @@ pub struct Store {
     capabilities: Option<poo::Capabilities>,
     operations: HashMap<RequestId, Operation>,
     sessions: BTreeMap<String, Session>,
+    selected: Option<String>,
+    view: Option<OwnedView>,
+    view_fault: Option<Fault>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -327,6 +338,7 @@ enum OperationKind {
         recovery: bool,
     },
     List(HashMap<String, (Confirmation, Option<UncertainLoad>)>),
+    View(ViewOperation),
 }
 
 impl Operation {
@@ -382,18 +394,30 @@ impl Store {
         }
         let shared = self.capabilities.take().and_then(|c| c.attach) == Some(true);
         self.connection = None;
+        self.view = None;
+        self.view_fault = None;
         for (request, op) in self.operations.drain() {
-            if op.method == Method::SessionLoad
-                && let Some(target) = op.target
-                && let Some(s) = self.sessions.get_mut(&target.session)
-            {
-                s.uncertain_load = Some(UncertainLoad {
-                    connection,
-                    request,
-                });
+            let Some(s) = op
+                .target
+                .and_then(|target| self.sessions.get_mut(&target.session))
+            else {
+                continue;
+            };
+            match op.kind {
+                OperationKind::Load { .. } => {
+                    s.uncertain_load = Some(UncertainLoad {
+                        connection,
+                        request,
+                    })
+                }
+                OperationKind::View(ViewOperation::Submit) => {
+                    s.settings.lose_submit(connection, request)
+                }
+                _ => {}
             }
         }
         for session in self.sessions.values_mut() {
+            session.settings.retire();
             let phase = match session.phase {
                 Phase::Subscribed | Phase::Recovering(_) | Phase::Blocked if !shared => {
                     Phase::Closed
@@ -449,6 +473,7 @@ impl Store {
                 },
             ));
         }
+        commands.extend(self.drive_view());
         commands
     }
 
@@ -520,7 +545,13 @@ impl Store {
                 recovery,
             },
             Method::SessionHistory | Method::SessionLiveState => OperationKind::Other,
-            _ => return,
+            _ => {
+                let Some(view) = session.and_then(|id| self.view_operation(method, id, params))
+                else {
+                    return;
+                };
+                OperationKind::View(view)
+            }
         };
         self.operations.entry(id).or_insert(Operation {
             method,
@@ -624,6 +655,7 @@ impl Store {
                     }
                 }
             }
+            Incoming::Notification(Notification::ViewUpdate(update)) => self.view_update(*update),
             Incoming::Notification(Notification::LiveStateChanged(hint)) if live => {
                 if let Some(s) = self.sessions.get_mut(&hint.session_id)
                     && s.subscribed()
@@ -710,6 +742,35 @@ impl Store {
             return vec![];
         }
         let Operation { target, kind, .. } = self.operations.remove(&reply.id).unwrap();
+        let refresh = target
+            .as_ref()
+            .filter(|_| {
+                matches!(
+                    reply.method,
+                    Method::SessionLiveState | Method::SessionConfigure | Method::ViewFormSubmit
+                )
+            })
+            .map(|target| target.session.clone());
+        let mut commands = match kind {
+            OperationKind::View(op) => target
+                .map(|target| self.view_reply(connection, &target.session, op, reply))
+                .unwrap_or_default(),
+            kind => self.session_operation_reply(target, kind, reply, connection),
+        };
+        if let Some(id) = refresh {
+            self.refresh_settings_live(&id, &mut commands);
+        }
+        commands.extend(self.drive_view());
+        commands
+    }
+
+    fn session_operation_reply(
+        &mut self,
+        target: Option<Target>,
+        kind: OperationKind,
+        reply: Reply,
+        connection: Connection,
+    ) -> Commands {
         let call = reply.id;
         let live = self.live_enabled();
         match (kind, reply.outcome) {
@@ -1050,6 +1111,7 @@ fn live_reply(
         && live::session_id(&result.state) == id
         && Some(live::rev(&result.state)) >= s.live.applied_rev()
     {
+        s.settings.observe_live(&result.state);
         s.live.replace(result.state);
         if !recovering {
             if s.fault == Some(Fault::InvalidReply(Method::SessionLiveState))

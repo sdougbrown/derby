@@ -107,3 +107,11 @@ pub(crate) fn run(state: &LiveState) -> Option<&LiveRun> {
         LiveState::Minimal(s) => s.run.as_ref(),
     }
 }
+
+pub(crate) fn model(state: &LiveState) -> Option<(&str, Option<&str>)> {
+    match state {
+        LiveState::Full(s) => Some((&s.model.chat, s.model.reasoning.as_deref())),
+        LiveState::Summary(s) => Some((&s.model.chat, s.model.reasoning.as_deref())),
+        LiveState::Minimal(_) => None,
+    }
+}

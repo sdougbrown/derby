@@ -190,7 +190,10 @@ impl Actions {
             }
             "model.select" => {
                 let model = string_arg(args, Some("model"))?;
-                let current = model_row(snapshot).map(|m| m.0).unwrap_or_default();
+                let current = snapshot
+                    .and_then(live::model)
+                    .map(|m| m.0)
+                    .unwrap_or_default();
                 if model != current
                     && !catalog_entry(catalog, model)
                         .and_then(|entry| entry.ops.as_ref())
@@ -225,7 +228,10 @@ impl Actions {
             "reasoning.cycle" => {
                 string_arg(args, None)?;
                 let (mode, levels) = reasoning_of(snapshot, catalog);
-                let current = model_row(snapshot).and_then(|m| m.1).unwrap_or_default();
+                let current = snapshot
+                    .and_then(live::model)
+                    .and_then(|m| m.1)
+                    .unwrap_or_default();
                 let level = if levels.is_empty() {
                     if matches!(mode, "budget" | "none") {
                         return Err(Refusal::IntentUnavailable {
@@ -351,14 +357,6 @@ fn catalog_entry<'a>(
         .as_ref()?
         .iter()
         .rfind(|entry| entry.name == model)
-}
-
-fn model_row(state: Option<&poo::LiveState>) -> Option<(&str, Option<&str>)> {
-    match state? {
-        poo::LiveState::Full(s) => Some((&s.model.chat, s.model.reasoning.as_deref())),
-        poo::LiveState::Summary(s) => Some((&s.model.chat, s.model.reasoning.as_deref())),
-        poo::LiveState::Minimal(_) => None,
-    }
 }
 
 const LEVELS: &[&str] = &[
