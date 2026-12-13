@@ -82,6 +82,7 @@ fn routes_recorded_replies_to_their_requests() {
             Incoming::ServerRequest(request) => {
                 let method = match &request.request {
                     Request::PermissionAsk(_) => Method::PermissionAsk,
+                    Request::Derby(_) => panic!("Derby request in native fixture on line {number}"),
                     Request::Other { method, .. } => Method::from_name(method).unwrap(),
                 };
                 if method == Method::Initialize {

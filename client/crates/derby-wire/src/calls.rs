@@ -1,4 +1,4 @@
-use crate::{Response, ResponsePayload, WireError, poo::*};
+use crate::{Response, ResponsePayload, WireError, addendum, derby, poo::*};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{collections::HashMap, fmt};
@@ -31,7 +31,7 @@ macro_rules! methods {
                 match self { $(Self::$variant => $name,)* }
             }
 
-            fn decode(self, value: Value) -> Result<CallResult, WireError> {
+            fn decode(self, value: Value, require_derby: bool) -> Result<CallResult, WireError> {
                 if self.requires_object() && !value.is_object() {
                     return Err(WireError::InvalidMessage("result must be an object"));
                 }
@@ -43,6 +43,12 @@ macro_rules! methods {
                     if received != PROTOCOL_VERSION {
                         return Err(WireError::UnsupportedProtocolVersion { received });
                     }
+                    if require_derby {
+                        addendum::validate("DerbyCapability", &value["capabilities"]["derby"])?;
+                    }
+                }
+                if self.is_derby() {
+                    addendum::validate_method(self.name(), "result", &value)?;
                 }
                 Ok(match self {
                     $(Self::$variant => CallResult::$variant(serde_json::from_value(value)?),)*
@@ -94,6 +100,44 @@ methods! {
     "view/intent" => ViewIntent(Value),
     "view/open" => ViewOpen(Box<ViewSnapshot>),
     "view/resize" => ViewResize(Box<ViewResizeResult>),
+    "derby/conversations.bindings" => ConversationsBindings(derby::ConversationsBindingsResult),
+    "derby/conversations.delete" => ConversationsDelete(derby::ConversationsDeleteResult),
+    "derby/projects.list" => ProjectsList(derby::ProjectsListResult),
+    "derby/projects.get" => ProjectsGet(derby::ProjectsGetResult),
+    "derby/projects.status" => ProjectsStatus(derby::ProjectsStatusResult),
+    "derby/projects.list_ledger" => ProjectsListLedger(derby::ProjectsListLedgerResult),
+    "derby/projects.get_ledger" => ProjectsGetLedger(derby::ProjectsGetLedgerResult),
+    "derby/projects.list_tasks" => ProjectsListTasks(derby::ProjectsListTasksResult),
+    "derby/projects.list_automations" => ProjectsListAutomations(derby::ProjectsListAutomationsResult),
+    "derby/source.list" => SourceList(derby::SourceListResult),
+    "derby/source.read" => SourceRead(derby::SourceReadResult),
+    "derby/source.patch" => SourcePatch(derby::SourcePatchResult),
+    "derby/source.search" => SourceSearch(derby::SourceSearchResult),
+    "derby/git.status" => GitStatus(derby::GitStatusResult),
+    "derby/git.diff" => GitDiff(derby::GitDiffResult),
+    "derby/git.branches" => GitBranches(derby::GitBranchesResult),
+    "derby/git.log" => GitLog(derby::GitLogResult),
+    "derby/approvals.list" => ApprovalsList(derby::ApprovalsListResult),
+    "derby/approvals.request" => ApprovalsRequest(derby::ApprovalsRequestResult),
+    "derby/approvals.get" => ApprovalsGet(Box<derby::ApprovalsGetResult>),
+    "derby/approvals.decide" => ApprovalsDecide(derby::ApprovalsDecideResult),
+    "derby/approvals.execute" => ApprovalsExecute(Box<derby::ApprovalsExecuteResult>),
+}
+
+impl Method {
+    pub(crate) fn is_derby(self) -> bool {
+        self.name().starts_with("derby/")
+    }
+
+    fn decode_error(self, value: Value) -> Result<Error, WireError> {
+        if self.is_derby() {
+            addendum::validate("Error", &value)?;
+            if value["code"] == -32000 {
+                addendum::validate_method(self.name(), "error_code", &value["data"]["code"])?;
+            }
+        }
+        Ok(serde_json::from_value(value)?)
+    }
 }
 
 #[derive(Debug)]
@@ -130,9 +174,18 @@ impl std::error::Error for UnknownResponseId {}
 pub struct PendingCalls {
     last_id: u64,
     calls: HashMap<RequestId, Method>,
+    require_derby: bool,
 }
 
 impl PendingCalls {
+    /// Require the Derby capability in this connection's initialize reply.
+    pub fn requiring_derby() -> Self {
+        Self {
+            require_derby: true,
+            ..Self::default()
+        }
+    }
+
     /// Allocate the ID to send with this request. Panics rather than reusing
     /// an ID if the connection exhausts all `u64::MAX` IDs.
     pub fn register(&mut self, method: Method) -> RequestId {
@@ -144,7 +197,11 @@ impl PendingCalls {
 
     /// A matched response consumes the call once, including on malformed results.
     pub fn resolve(&mut self, response: Response) -> Result<Reply, UnknownResponseId> {
-        let Response { id, payload } = response;
+        let Response {
+            id,
+            payload,
+            extra_fields,
+        } = response;
         let Some((id, method)) = id
             .as_u64()
             .map(RequestId)
@@ -153,11 +210,16 @@ impl PendingCalls {
             return Err(UnknownResponseId(id));
         };
         let outcome = match payload {
-            ResponsePayload::Result(result) => method.decode(result).map_err(ReplyError::Decode),
+            _ if method.is_derby() && extra_fields => Err(ReplyError::Decode(
+                WireError::InvalidMessage("unexpected Derby response fields"),
+            )),
+            ResponsePayload::Result(result) => method
+                .decode(result, self.require_derby)
+                .map_err(ReplyError::Decode),
             ResponsePayload::Error(error) if error.is_object() => {
-                Err(match serde_json::from_value(error) {
+                Err(match method.decode_error(error) {
                     Ok(error) => ReplyError::Server(error),
-                    Err(error) => ReplyError::Decode(error.into()),
+                    Err(error) => ReplyError::Decode(error),
                 })
             }
             ResponsePayload::Error(_) => Err(ReplyError::Decode(WireError::InvalidMessage(
@@ -183,33 +245,45 @@ mod tests {
 
     #[test]
     fn maps_every_schema_method_with_a_result() {
-        let schema: Value = serde_json::from_str(include_str!(
-            "../../../../contracts/poo/poo-protocol-v1.schema.json"
-        ))
-        .unwrap();
-        let defs = &schema["$defs"];
-        let methods = defs["methods"].as_object().unwrap();
-        let expected: BTreeMap<_, _> = methods
+        let schemas = [
+            include_str!("../../../../contracts/poo/poo-protocol-v1.schema.json"),
+            include_str!("../../../../contracts/derby/derby-addendum-v1.schema.json"),
+        ]
+        .map(|schema| serde_json::from_str::<Value>(schema).unwrap());
+        let expected: BTreeMap<_, _> = schemas
             .iter()
-            .filter_map(|(name, shape)| {
-                let result = shape.get("result")?;
-                let ty = if let Some(reference) = result["$ref"].as_str() {
-                    reference.strip_prefix("#/$defs/").unwrap()
-                } else if *result == json!({"type": "object", "additionalProperties": false}) {
-                    "EmptyObject"
-                } else if *result == json!({"type": "object", "additionalProperties": {}}) {
-                    "OpenObject"
-                } else if *result == json!({}) {
-                    "Value"
-                } else {
-                    panic!("unmapped result schema for {name}: {result}");
-                };
-                let shape = if result.get("$ref").is_some() {
-                    &defs[ty]
-                } else {
-                    result
-                };
-                Some((name.as_str(), (ty, shape["type"] == "object")))
+            .flat_map(|schema| {
+                let defs = &schema["$defs"];
+                defs["methods"]
+                    .as_object()
+                    .unwrap()
+                    .iter()
+                    .filter_map(move |(name, shape)| {
+                        let result = shape.get("result")?;
+                        let ty = if let Some(reference) = result["$ref"].as_str() {
+                            reference.strip_prefix("#/$defs/").unwrap()
+                        } else if *result
+                            == json!({"type": "object", "additionalProperties": false})
+                        {
+                            "EmptyObject"
+                        } else if *result == json!({"type": "object", "additionalProperties": {}}) {
+                            "OpenObject"
+                        } else if *result == json!({}) {
+                            "Value"
+                        } else {
+                            panic!("unmapped result schema for {name}: {result}");
+                        };
+                        let shape = if result.get("$ref").is_some() {
+                            &defs[ty]
+                        } else {
+                            result
+                        };
+                        let object = shape["type"] == "object"
+                            || shape["oneOf"].as_array().is_some_and(|variants| {
+                                variants.iter().all(|branch| branch["type"] == "object")
+                            });
+                        Some((name.as_str(), (ty, object)))
+                    })
             })
             .collect();
         let actual: BTreeMap<_, _> = Method::RESULTS
@@ -218,9 +292,9 @@ mod tests {
                 (
                     name,
                     (
-                        ty.strip_prefix("Box<")
-                            .and_then(|s| s.strip_suffix('>'))
-                            .unwrap_or(ty),
+                        ty.trim_start_matches("Box<")
+                            .trim_end_matches('>')
+                            .trim_start_matches("derby::"),
                         Method::from_name(name).unwrap().requires_object(),
                     ),
                 )

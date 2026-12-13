@@ -1,6 +1,9 @@
-//! Typed Poo JSON-RPC messages. Transport and per-connection policy live in the caller.
+//! Typed Poo JSON-RPC messages and the Derby addendum.
 
+mod addendum;
 mod calls;
+#[path = "generated/derby.rs"]
+pub mod derby;
 mod event;
 #[path = "generated/poo.rs"]
 pub mod poo;
@@ -57,6 +60,7 @@ impl From<serde_json::Error> for WireError {
 pub struct Response {
     pub id: Value,
     payload: ResponsePayload,
+    extra_fields: bool,
 }
 
 #[derive(Debug)]
@@ -69,6 +73,7 @@ enum ResponsePayload {
 #[derive(Debug)]
 pub enum Request {
     PermissionAsk(poo::AskParams),
+    Derby(Box<derby::DerbyRequest>),
     Other {
         method: String,
         params: Option<Value>,
@@ -104,6 +109,7 @@ pub enum Notification {
     PermissionResolved(poo::ResolvedParams),
     LiveStateChanged(poo::LiveStateChangedParams),
     ViewUpdate(Box<poo::ViewUpdate>),
+    ApprovalsChanged(derby::ApprovalsChangedParams),
     Unknown {
         method: String,
         params: Option<Value>,
@@ -135,6 +141,8 @@ struct Envelope {
     result: Option<Value>,
     #[serde(default, deserialize_with = "present")]
     error: Option<Value>,
+    #[serde(flatten)]
+    extra: serde_json::Map<String, Value>,
 }
 
 impl Incoming {
@@ -158,13 +166,35 @@ impl Incoming {
                     (None, None, Some(error)) => ResponsePayload::Error(error),
                     _ => ResponsePayload::Invalid("expected exactly one of result or error"),
                 };
-                Ok(Self::Response(Response { id, payload }))
+                Ok(Self::Response(Response {
+                    id,
+                    payload,
+                    extra_fields: !msg.extra.is_empty(),
+                }))
             }
             (Some(Value::String(method)), id) if !method.is_empty() => {
                 if msg.result.is_some() || msg.error.is_some() {
                     return Err(WireError::InvalidMessage(
                         "method cannot carry result or error",
                     ));
+                }
+                if Method::from_name(&method).is_some_and(Method::is_derby) {
+                    let id = id.ok_or(WireError::InvalidMessage("Derby request needs an ID"))?;
+                    let value = serde_json::from_str(line)?;
+                    addendum::validate("DerbyRequest", &value)?;
+                    return Ok(Self::ServerRequest(ServerRequest {
+                        id,
+                        request: Request::Derby(Box::new(serde_json::from_value(value)?)),
+                    }));
+                }
+                if method == "derby/approvals.changed" {
+                    addendum::validate(
+                        "ApprovalsChangedNotification",
+                        &serde_json::from_str(line)?,
+                    )?;
+                    return Ok(Self::Notification(Notification::ApprovalsChanged(
+                        decode_params(msg.params)?,
+                    )));
                 }
                 match id {
                     Some(id) => {
