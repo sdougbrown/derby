@@ -35,6 +35,8 @@ pub enum Fault {
         code: Option<String>,
     },
     InvalidReply(Method),
+    ResumeUnsupported,
+    ReplayGap,
     RecoveryBlocked {
         session_id: String,
         reason: &'static str,
@@ -45,11 +47,15 @@ pub enum Fault {
 enum Phase {
     #[default]
     Idle,
-    Attaching(Vec<Event>),
+    Attaching {
+        events: Vec<Event>,
+        after: Option<i64>,
+    },
+    Restarting,
     Loading(Vec<Event>),
     Subscribed,
     Closed,
-    Recovering,
+    Recovering(Recovery),
     Blocked,
 }
 
@@ -59,9 +65,17 @@ struct Pages {
     pages: Vec<Vec<poo::HistoryItem>>,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum Recovery {
+    ReplayGap,
+    AttachReset,
+}
+
 #[derive(Debug, Default)]
 pub struct Session {
     opening: Option<i64>,
+    // Local generation: the same wire opening can be detached and attached again.
+    attachment: u64,
     seq: i64,
     phase: Phase,
     reconnect: bool,
@@ -104,8 +118,9 @@ impl Session {
     }
 
     fn open(&mut self, opening: Option<i64>, boundary: Option<i64>, new: bool) -> Vec<Event> {
-        let replay = match std::mem::replace(&mut self.phase, Phase::Subscribed) {
-            Phase::Attaching(events) | Phase::Loading(events) => events,
+        self.attachment += 1;
+        let replay = match std::mem::take(&mut self.phase) {
+            Phase::Attaching { events, .. } | Phase::Loading(events) => events,
             _ => Vec::new(),
         };
         if new {
@@ -116,7 +131,7 @@ impl Session {
                 before: Some(before),
                 pages: vec![],
             });
-            if self.pages.is_some() {
+            if self.pages.is_some() || self.opening.is_some() && opening != self.opening {
                 self.transcript = Transcript::default();
             }
         }
@@ -126,18 +141,33 @@ impl Session {
         replay
     }
 
-    fn attach(&mut self, id: &str) -> Command {
-        if matches!(self.phase, Phase::Closed) {
-            self.opening = None;
+    fn attach(&mut self, id: &str, live: bool) -> Option<Command> {
+        let closed = matches!(self.phase, Phase::Closed);
+        if !closed && (self.reconnect || self.seq > 0) && (!live || self.opening.is_none()) {
+            self.fault = Some(Fault::ResumeUnsupported);
+            return None;
         }
-        self.phase = Phase::Attaching(Vec::new());
-        request(
+        self.attachment += 1;
+        let after = self.opening.filter(|_| !closed).map(|_| self.seq);
+        self.phase = Phase::Attaching {
+            events: Vec::new(),
+            after,
+        };
+        Some(request(
             Method::SessionAttach,
             poo::AttachParams {
                 session_id: id.into(),
-                after_seq: self.opening.map(|_| self.seq),
+                after_seq: after,
             },
-        )
+        ))
+    }
+
+    fn close(&mut self) {
+        self.attachment += 1;
+        self.retire(Phase::Closed);
+        self.reconnect = false;
+        self.pages = None;
+        self.fault = None;
     }
 
     fn history(&self, id: &str) -> Option<Command> {
@@ -168,11 +198,14 @@ impl Session {
     /// `wire/replay.go:85–92` rejects after eviction and which can overflow
     /// the queue even without eviction (`wire/session.go:253–255`). Report
     /// poo#634 instead of claiming continuity or parsing the error prose.
-    fn recover(&mut self, id: &str) -> Commands {
+    fn recover(&mut self, id: &str, cause: Recovery) -> Commands {
         // An existing pull can still be in flight when a subscribed stream gaps.
         // Preserve its slot until its reply; recovery issues its own after history.
         let in_flight = self.live.pull == Pull::InFlight;
-        self.retire(Phase::Recovering);
+        self.retire(Phase::Recovering(cause));
+        if matches!(cause, Recovery::ReplayGap) {
+            self.fault = Some(Fault::ReplayGap);
+        }
         if in_flight {
             self.live.pull = Pull::Draining;
         }
@@ -181,10 +214,15 @@ impl Session {
     }
 
     fn block(&mut self, id: &str) {
+        let reset = matches!(self.phase, Phase::Recovering(Recovery::AttachReset));
         self.retire(Phase::Blocked);
-        self.fault = Some(Fault::RecoveryBlocked {
-            session_id: id.into(),
-            reason: "poo#634",
+        self.fault = Some(if reset {
+            Fault::RecoveryBlocked {
+                session_id: id.into(),
+                reason: "poo#634",
+            }
+        } else {
+            Fault::ReplayGap
         });
     }
 
@@ -216,8 +254,21 @@ pub struct Store {
     generation: u64,
     connection: Option<Connection>,
     capabilities: Option<poo::Capabilities>,
-    calls: HashMap<RequestId, (Method, String)>,
+    calls: HashMap<RequestId, (Method, Scope)>,
     sessions: BTreeMap<String, Session>,
+}
+
+#[derive(Debug)]
+enum Scope {
+    Connection,
+    Attachment(String, u64),
+    List(HashMap<String, u64>),
+}
+
+impl Scope {
+    fn belongs_to(&self, id: &str, attachment: u64) -> bool {
+        matches!(self, Self::Attachment(target, generation) if target == id && *generation == attachment)
+    }
 }
 
 impl Store {
@@ -247,12 +298,12 @@ impl Store {
         self.calls.clear();
         for session in self.sessions.values_mut() {
             let phase = match session.phase {
-                Phase::Subscribed | Phase::Loading(_) | Phase::Recovering | Phase::Blocked
+                Phase::Subscribed | Phase::Loading(_) | Phase::Recovering(_) | Phase::Blocked
                     if !shared =>
                 {
                     Phase::Closed
                 }
-                Phase::Recovering | Phase::Blocked | Phase::Closed => {
+                Phase::Recovering(_) | Phase::Blocked | Phase::Closed => {
                     std::mem::take(&mut session.phase)
                 }
                 _ => Phase::Idle,
@@ -270,15 +321,16 @@ impl Store {
             return vec![];
         }
         let attach = capabilities.attach == Some(true);
+        let live = capabilities.live_state == Some(true);
         self.capabilities = Some(capabilities);
         self.sessions
             .iter_mut()
             .filter_map(|(id, s)| match s.phase {
-                Phase::Recovering => {
+                Phase::Recovering(_) => {
                     s.pages = Some(Pages::default());
                     s.history(id)
                 }
-                Phase::Idle if attach && s.reconnect => Some(s.attach(id)),
+                Phase::Idle if attach && s.reconnect => s.attach(id, live),
                 _ => None,
             })
             .collect()
@@ -288,37 +340,46 @@ impl Store {
     /// observes create, close, list and fork requests initiated by the caller.
     /// Use `attach` and `load` to initiate those operations, not this hook.
     pub fn sent(&mut self, connection: Connection, id: RequestId, method: Method, params: &Value) {
-        if self.connection == Some(connection)
-            && matches!(
-                method,
-                Method::Initialize
-                    | Method::SessionCreate
-                    | Method::SessionFork
-                    | Method::SessionList
-                    | Method::SessionClose
-                    | Method::SessionDetach
-                    | Method::SessionLoad
-                    | Method::SessionAttach
-                    | Method::SessionHistory
-                    | Method::SessionLiveState
-            )
-        {
-            self.calls.insert(
-                id,
-                (
-                    method,
-                    params["session_id"].as_str().unwrap_or_default().into(),
-                ),
-            );
+        if self.connection != Some(connection) {
+            return;
         }
+        let scope = match method {
+            Method::Initialize | Method::SessionCreate | Method::SessionFork => Scope::Connection,
+            Method::SessionList => Scope::List(
+                self.sessions
+                    .iter()
+                    .map(|(id, s)| (id.clone(), s.attachment))
+                    .collect(),
+            ),
+            Method::SessionClose
+            | Method::SessionDetach
+            | Method::SessionLoad
+            | Method::SessionAttach
+            | Method::SessionHistory
+            | Method::SessionLiveState => {
+                let Some((id, s)) = params["session_id"]
+                    .as_str()
+                    .and_then(|id| self.sessions.get_key_value(id))
+                else {
+                    return;
+                };
+                Scope::Attachment(id.clone(), s.attachment)
+            }
+            _ => return,
+        };
+        self.calls.insert(id, (method, scope));
     }
 
     pub fn attach(&mut self, id: &str) -> Option<Command> {
         if self.capabilities.as_ref()?.attach != Some(true) {
             return None;
         }
+        let live = self.live_enabled();
         let session = self.sessions.entry(id.into()).or_default();
-        matches!(session.phase, Phase::Idle | Phase::Closed).then(|| session.attach(id))
+        if !matches!(session.phase, Phase::Idle | Phase::Closed) {
+            return None;
+        }
+        session.attach(id, live)
     }
 
     /// Explicitly open a durable session known closed (successful close, private
@@ -329,6 +390,7 @@ impl Store {
         if !session.durable || !matches!(session.phase, Phase::Closed) {
             return None;
         }
+        session.attachment += 1;
         session.phase = Phase::Loading(Vec::new());
         Some(request(
             Method::SessionLoad,
@@ -347,19 +409,32 @@ impl Store {
         let live = self.live_enabled();
         match frame {
             Incoming::Notification(Notification::Event(event)) => {
-                if let Some((id, seq)) = event.position()
+                let id = event
+                    .position()
+                    .map(|(id, _)| id)
+                    .or_else(|| match event.as_ref() {
+                        Event::Unknown(params) => params.get("session_id")?.as_str(),
+                        _ => None,
+                    });
+                if let Some(id) = id
                     && let Some(s) = self.sessions.get_mut(id)
                 {
                     match &mut s.phase {
                         // Poo v0.27.0 “Attach”: replay precedes the confirming reply.
-                        Phase::Attaching(events) | Phase::Loading(events) => events.push(*event),
+                        Phase::Attaching { events, .. } | Phase::Loading(events) => {
+                            events.push(*event)
+                        }
                         Phase::Subscribed => {
                             let id = id.to_owned();
-                            if !s.apply(event, seq) {
-                                self.calls.retain(|_, (method, target)| {
-                                    *method != Method::SessionHistory || target != &id
+                            if !event
+                                .position()
+                                .map(|(_, seq)| seq)
+                                .is_some_and(|seq| seq > 0 && s.apply(event, seq))
+                            {
+                                self.calls.retain(|_, (method, scope)| {
+                                    *method != Method::SessionHistory || !matches!(scope, Scope::Attachment(target, _) if target == &id)
                                 });
-                                return s.recover(&id);
+                                return s.recover(&id, Recovery::ReplayGap);
                             }
                         }
                         _ => {}
@@ -372,7 +447,12 @@ impl Store {
                     && s.opening == Some(hint.opening)
                 {
                     s.live.hinted_rev = s.live.hinted_rev.max(Some(hint.rev));
-                    if s.live.pull == Pull::Idle && s.live.hinted_rev > s.live.applied_rev() {
+                    let pullable = match s.live.pull {
+                        Pull::Idle => true,
+                        Pull::TooLarge(rev) => s.live.hinted_rev > rev,
+                        _ => false,
+                    };
+                    if pullable && s.live.hinted_rev > s.live.applied_rev() {
                         return vec![s.pull(&hint.session_id)];
                     }
                 }
@@ -441,30 +521,41 @@ impl Store {
         if self.connection != Some(connection) {
             return vec![];
         }
-        let Some((method, id)) = self.calls.remove(&reply.id) else {
+        let Some((method, scope)) = self.calls.remove(&reply.id) else {
             return vec![];
         };
         if method != reply.method {
             return vec![];
         }
         let live = self.live_enabled();
-        if matches!(method, Method::SessionClose | Method::SessionDetach) && reply.outcome.is_ok() {
-            self.calls.retain(|_, (_, target)| target != &id);
-        }
-        match reply.outcome {
-            Ok(CallResult::Initialize(result)) => {
+        match (scope, reply.outcome) {
+            (Scope::Connection, Ok(CallResult::Initialize(result))) => {
                 return self.initialized(connection, result.capabilities);
             }
-            Ok(CallResult::SessionList(result)) => {
+            (Scope::List(attachments), Ok(CallResult::SessionList(result))) => {
                 for row in result.sessions.into_iter().flatten() {
-                    let s = self.sessions.entry(row.session_id).or_default();
+                    // A list row has no opening; reconcile only if its attachment
+                    // has not changed since we sent the query.
+                    let current = self.sessions.get(&row.session_id).map(|s| s.attachment);
+                    if attachments.get(&row.session_id).copied() != current {
+                        continue;
+                    }
+                    let s = self.sessions.entry(row.session_id.clone()).or_default();
                     s.durable = row.mode != "ephemeral";
-                    if !row.open && matches!(s.phase, Phase::Idle | Phase::Blocked) {
-                        s.retire(Phase::Closed);
+                    if !row.open {
+                        s.close();
+                        if let Some(attachment) = current {
+                            self.calls.retain(|_, (_, scope)| {
+                                !scope.belongs_to(&row.session_id, attachment)
+                            });
+                        }
                     }
                 }
             }
-            Ok(CallResult::SessionCreate(info) | CallResult::SessionFork(info)) => {
+            (
+                Scope::Connection,
+                Ok(CallResult::SessionCreate(info) | CallResult::SessionFork(info)),
+            ) => {
                 let s = self.sessions.entry(info.session_id.clone()).or_default();
                 s.durable = info.mode != "ephemeral";
                 return opened(
@@ -476,11 +567,19 @@ impl Store {
                     live,
                 );
             }
-            outcome => {
-                if let Some(s) = self.sessions.get_mut(&id) {
-                    return session_reply(s, &id, method, outcome, live);
+            (Scope::Attachment(id, attachment), outcome) => {
+                if let Some(s) = self.sessions.get_mut(&id)
+                    && s.attachment == attachment
+                {
+                    let commands = session_reply(s, &id, method, outcome, live);
+                    if s.attachment != attachment {
+                        self.calls
+                            .retain(|_, (_, scope)| !scope.belongs_to(&id, attachment));
+                    }
+                    return commands;
                 }
             }
+            _ => {}
         }
         vec![]
     }
@@ -496,12 +595,25 @@ fn opened(
     new: bool,
     live: bool,
 ) -> Commands {
-    for event in s.open(opening, boundary, new) {
-        let seq = event.position().expect("buffered event has a position").1;
-        if !s.apply(Box::new(event), seq) {
-            return s.recover(id);
+    let replay = s.open(opening, boundary, new);
+    let mut cursor = s.seq;
+    if !replay.iter().all(|event| {
+        let Some((_, seq)) = event.position() else {
+            return false;
+        };
+        if seq <= 0 || (seq > cursor && cursor.checked_add(1) != Some(seq)) {
+            return false;
         }
+        cursor = cursor.max(seq);
+        true
+    }) {
+        return s.recover(id, Recovery::ReplayGap);
     }
+    for event in replay {
+        let seq = event.position().expect("validated replay position").1;
+        s.apply(Box::new(event), seq);
+    }
+    s.phase = Phase::Subscribed;
     let mut commands: Commands = s.history(id).into_iter().collect();
     if live && opening.is_some() {
         commands.push(s.pull(id));
@@ -516,26 +628,52 @@ fn session_reply(
     outcome: Result<CallResult, ReplyError>,
     live: bool,
 ) -> Commands {
+    if method == Method::SessionLiveState
+        && s.live.pull == Pull::Draining
+        && !matches!(&outcome, Err(error) if server_code(error) == Some("session_not_found"))
+    {
+        s.live.pull = Pull::Idle;
+        return if s.pages.is_none() {
+            vec![s.pull(id)]
+        } else {
+            vec![]
+        };
+    }
     match outcome {
-        Ok(CallResult::SessionAttach(attached)) if matches!(s.phase, Phase::Attaching(_)) => {
-            if attached.session_id == id {
-                let new = s.opening != Some(attached.opening);
-                // The old after_seq may have skipped even a wholly silent replay.
-                if new && s.opening.is_some() && s.seq > 0 {
-                    s.open(Some(attached.opening), attached.history_before_seq, true);
-                    return s.recover(id);
-                }
-                return opened(
-                    s,
-                    id,
-                    Some(attached.opening),
-                    attached.history_before_seq,
-                    new,
-                    live,
-                );
+        Ok(CallResult::SessionAttach(attached)) => {
+            let Phase::Attaching { events, after } = &s.phase else {
+                return vec![];
+            };
+            if attached.session_id != id {
+                s.retire(Phase::Idle);
+                s.fault = Some(Fault::InvalidReply(method));
+                return vec![];
             }
-            s.retire(Phase::Idle);
-            s.fault = Some(Fault::InvalidReply(method));
+            if i64::try_from(events.len()).ok() != Some(attached.replayed)
+                || events
+                    .iter()
+                    .any(|e| !e.position().is_some_and(|(_, seq)| seq > 0))
+            {
+                return s.recover(id, Recovery::ReplayGap);
+            }
+            let opening = Some(attached.opening);
+            let new = after.is_none() || s.opening != opening;
+            // An after_seq from another opening may have skipped a prefix.
+            // Detach first so the partial attachment cannot interleave live frames with replay.
+            if new && after.is_some_and(|seq| seq > 0) {
+                s.open(opening, attached.history_before_seq, true);
+                s.retire(Phase::Restarting);
+                return vec![request(
+                    Method::SessionDetach,
+                    poo::DetachParams {
+                        session_id: id.into(),
+                    },
+                )];
+            }
+            if after.is_none() && s.seq > 0 {
+                s.transcript = Transcript::default();
+            }
+            return opened(s, id, opening, attached.history_before_seq, new, live);
         }
         Ok(CallResult::SessionLoad(info)) if matches!(s.phase, Phase::Loading(_)) => {
             if info.session_id == id {
@@ -544,19 +682,24 @@ fn session_reply(
             s.retire(Phase::Idle);
             s.fault = Some(Fault::InvalidReply(method));
         }
-        Ok(CallResult::SessionClose(_)) => {
-            s.retire(Phase::Closed);
-            s.reconnect = false;
-        }
-        Ok(CallResult::SessionDetach(_)) => {
-            s.retire(Phase::Idle);
-            s.reconnect = false;
-        }
+        Ok(CallResult::SessionClose(_)) => s.close(),
+        Ok(CallResult::SessionDetach(_)) => return detached(s, id, live),
         Ok(CallResult::SessionHistory(result)) => return history_reply(s, id, result, live),
         Ok(CallResult::SessionLiveState(result)) => return live_reply(s, id, result),
         Err(error) => return refused(s, id, method, error, live),
         _ => {}
     }
+    vec![]
+}
+
+fn detached(s: &mut Session, id: &str, live: bool) -> Commands {
+    let restarting = matches!(s.phase, Phase::Restarting);
+    s.attachment += 1;
+    s.retire(Phase::Idle);
+    if restarting {
+        return s.attach(id, live).into_iter().collect();
+    }
+    s.reconnect = false;
     vec![]
 }
 
@@ -588,7 +731,7 @@ fn history_reply(s: &mut Session, id: &str, result: poo::HistoryResult, live: bo
 }
 
 fn history_finished(s: &mut Session, id: &str, live: bool) -> Commands {
-    if matches!(s.phase, Phase::Recovering) {
+    if matches!(s.phase, Phase::Recovering(_)) {
         if !live {
             s.block(id);
         } else if s.live.pull != Pull::Draining {
@@ -601,19 +744,11 @@ fn history_finished(s: &mut Session, id: &str, live: bool) -> Commands {
 /// Poo v0.27.0 “Live state”: the hint is a revision, not a patch; a newer
 /// hint can arrive during a pull. Only a snapshot can move the applied rev.
 fn live_reply(s: &mut Session, id: &str, result: poo::LiveStateResult) -> Commands {
-    if s.live.pull == Pull::Draining {
-        s.live.pull = Pull::Idle;
-        return if s.pages.is_none() {
-            vec![s.pull(id)]
-        } else {
-            vec![]
-        };
-    }
     if s.live.pull != Pull::InFlight {
         return vec![];
     }
     s.live.pull = Pull::Idle;
-    let recovering = matches!(s.phase, Phase::Recovering);
+    let recovering = matches!(s.phase, Phase::Recovering(_));
     if s.opening == Some(result.opening)
         && live::session_id(&result.state) == id
         && Some(live::rev(&result.state)) >= s.live.applied_rev()
@@ -642,6 +777,13 @@ fn live_reply(s: &mut Session, id: &str, result: poo::LiveStateResult) -> Comman
     vec![]
 }
 
+fn server_code(error: &ReplyError) -> Option<&str> {
+    let ReplyError::Server(error) = error else {
+        return None;
+    };
+    Some(&error.data.as_ref()?.code)
+}
+
 fn refused(s: &mut Session, id: &str, method: Method, error: ReplyError, live: bool) -> Commands {
     let fault = match error {
         ReplyError::Server(error) => Fault::Refused {
@@ -655,32 +797,34 @@ fn refused(s: &mut Session, id: &str, method: Method, error: ReplyError, live: b
         _ => None,
     };
     match method {
-        Method::SessionAttach | Method::SessionLoad => match code {
-            Some("attach_reset") => return s.recover(id),
-            Some("session_not_found") if method == Method::SessionAttach => s.retire(Phase::Closed),
+        Method::SessionAttach | Method::SessionLoad => match (&fault, code) {
+            (_, Some("attach_reset")) => return s.recover(id, Recovery::AttachReset),
+            (_, Some("session_not_found")) => s.close(),
+            (Fault::Refused { .. }, _) if method == Method::SessionLoad => s.close(),
             _ => s.retire(Phase::Idle),
         },
+        Method::SessionDetach if matches!(s.phase, Phase::Restarting) => {
+            if code == Some("not_attached") {
+                return detached(s, id, live);
+            }
+            s.retire(Phase::Blocked);
+        }
         Method::SessionHistory if s.pages.take().is_some() => {
             s.fault = Some(fault);
             return history_finished(s, id, live);
         }
-        Method::SessionLiveState if s.live.pull == Pull::Draining => {
-            s.live.pull = Pull::Idle;
-            return if s.pages.is_none() {
-                vec![s.pull(id)]
-            } else {
-                vec![]
-            };
-        }
+        Method::SessionLiveState if code == Some("session_not_found") => s.close(),
         Method::SessionLiveState if s.live.pull == Pull::InFlight => {
             s.live.fresh = false;
             // Only a machine-readable transient refusal is eligible for a tick.
-            s.live.pull = if code == Some("busy") {
-                Pull::RetryDue
-            } else {
-                Pull::Refused
+            s.live.pull = match code {
+                Some("busy") => Pull::RetryDue,
+                // The error carries no revision. Suppress the hints already
+                // seen; only a newer hint can restart this pull.
+                Some("live_state_too_large") => Pull::TooLarge(s.live.hinted_rev),
+                _ => Pull::Refused,
             };
-            if matches!(s.phase, Phase::Recovering) && s.live.pull == Pull::Refused {
+            if matches!(s.phase, Phase::Recovering(_)) && s.live.pull != Pull::RetryDue {
                 s.block(id);
                 return vec![];
             }

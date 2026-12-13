@@ -18,6 +18,7 @@ pub(crate) enum Pull {
     InFlight,
     Draining,
     RetryDue,
+    TooLarge(Option<i64>),
     Refused,
 }
 

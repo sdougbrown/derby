@@ -137,11 +137,11 @@ fn attached(opening: i64, replayed: i64) -> Value {
 #[test]
 fn attach_buffers_overlap_and_a_gap_rebuilds_without_advancing() {
     let mut c = Client::new();
-    assert!(c.initialize(false).is_empty());
-    assert!(c.create().is_empty());
+    assert!(c.initialize(true).is_empty());
+    c.create();
     assert!(c.event(1, "extension.test", json!({})).is_empty());
     c.reconnect();
-    let commands = c.initialize(false);
+    let commands = c.initialize(true);
     let attach = c.expect(
         commands,
         Method::SessionAttach,
@@ -152,7 +152,12 @@ fn attach_buffers_overlap_and_a_gap_rebuilds_without_advancing() {
     }
     assert!(!c.session().subscribed());
     assert_eq!((c.session().seq(), c.session().rows().len()), (1, 1));
-    assert!(c.result(attach, attached(2, 4)).is_empty());
+    let commands = c.result(attach, attached(2, 4));
+    let pull = c.expect(
+        commands,
+        Method::SessionLiveState,
+        json!({"session_id":"s"}),
+    );
     assert!(c.session().subscribed());
     assert_eq!((c.session().seq(), c.session().rows().len()), (3, 3));
     let commands = c.event(5, "extension.test", json!({}));
@@ -163,10 +168,14 @@ fn attach_buffers_overlap_and_a_gap_rebuilds_without_advancing() {
         c.result(history, json!({"items":[],"has_more":false}))
             .is_empty()
     );
-    assert!(matches!(
-        c.session().fault(),
-        Some(Fault::RecoveryBlocked { .. })
-    ));
+    let commands = c.result(pull, minimal(2, 1));
+    let pull = c.expect(
+        commands,
+        Method::SessionLiveState,
+        json!({"session_id":"s"}),
+    );
+    assert!(c.result(pull, minimal(2, 2)).is_empty());
+    assert_eq!(c.session().fault(), Some(&Fault::ReplayGap));
 }
 
 #[test]
@@ -413,7 +422,7 @@ fn live_refresh_waits_for_tick_discards_foreign_and_replaces_projection() {
     );
     assert!(c.error(pull, "live_state_too_large").is_empty());
     assert!(c.store.retry_due(c.connection).is_empty());
-    assert!(c.hint(2, 9).is_empty());
+    assert!(c.hint(2, 8).is_empty());
 }
 
 #[test]
@@ -518,6 +527,7 @@ fn plays_recorded_session_exchanges() {
     let mut c = Client::new();
     let mut recorded = HashMap::new();
     let mut asks = HashMap::new();
+    let mut owners = HashMap::new();
     let (mut events, mut answers, mut loaded) = (0, 0, 0);
     for (n, line) in include_str!("../../../../contracts/poo/conformance.ndjson")
         .lines()
@@ -536,17 +546,15 @@ fn plays_recorded_session_exchanges() {
                         frame["params"]["session_id"].as_str().unwrap().to_owned(),
                         frame["params"]["seq"].as_i64().unwrap(),
                     );
-                    c.recv(frame);
+                    // The capture multiplexes delayed events from older streams.
+                    let owner = owners[&sid];
+                    let before = c.store.session(&sid).unwrap().seq();
+                    let frame = Incoming::decode(line).unwrap();
+                    assert!(c.store.incoming(owner, frame).is_empty());
                     let s = c.store.session(&sid).unwrap();
                     assert!(s.fault().is_none(), "line {}: {:?}", n + 1, s.fault());
-                    // The capture multiplexes delayed events from older streams here.
-                    // They decode, but must not advance those now-unsubscribed sessions.
-                    if (1267..=1272).contains(&(n + 1)) {
-                        assert!(!s.subscribed());
-                        assert!(s.seq() < seq);
-                    } else {
-                        assert_eq!(s.seq(), seq, "line {}", n + 1);
-                    }
+                    let expected = if owner == c.connection { seq } else { before };
+                    assert_eq!(s.seq(), expected, "line {}", n + 1);
                     events += 1;
                 }
                 (_, true) => {
@@ -598,6 +606,14 @@ fn plays_recorded_session_exchanges() {
                 "line {}: {reply:?}",
                 n + 1
             );
+            if let Ok(
+                derby_wire::CallResult::SessionCreate(info)
+                | derby_wire::CallResult::SessionLoad(info)
+                | derby_wire::CallResult::SessionFork(info),
+            ) = &reply.outcome
+            {
+                owners.insert(info.session_id.clone(), c.connection);
+            }
             c.store.reply(c.connection, reply);
         }
     }
@@ -605,4 +621,229 @@ fn plays_recorded_session_exchanges() {
         events > 600 && answers > 5 && loaded > 5,
         "{events} events, {answers} answers, {loaded} loads"
     );
+}
+
+#[test]
+fn changed_opening_detaches_then_replays_from_zero() {
+    let mut c = Client::new();
+    c.initialize(true);
+    c.create();
+    c.event(1, "extension.old", json!({}));
+    c.reconnect();
+    let commands = c.initialize(true);
+    let attach = c.expect(
+        commands,
+        Method::SessionAttach,
+        json!({"session_id":"s","after_seq":1}),
+    );
+    let mut changed = attached(3, 0);
+    changed["history_before_seq"] = json!(30);
+    let commands = c.result(attach, changed.clone());
+    assert_eq!(c.session().seq(), 0);
+    assert!(!c.session().subscribed());
+    let detach = c.expect(commands, Method::SessionDetach, json!({"session_id":"s"}));
+    assert!(c.event(1, "extension.discard", json!({})).is_empty());
+    let commands = c.result(detach, json!({}));
+    let attach = c.expect(
+        commands,
+        Method::SessionAttach,
+        json!({"session_id":"s","after_seq":0}),
+    );
+    assert!(c.event(1, "extension.replayed", json!({})).is_empty());
+    assert!(!c.session().subscribed());
+    changed["replayed"] = json!(1);
+    let mut commands = c.result(attach, changed);
+    assert!(matches!(
+        commands.pop(),
+        Some(Command::Request {
+            method: Method::SessionLiveState,
+            ..
+        })
+    ));
+    let page = c.expect(
+        commands,
+        Method::SessionHistory,
+        json!({"session_id":"s","before_seq":30}),
+    );
+    assert!(
+        c.result(
+            page,
+            json!({"items":[{"seq":29,"type":"message"}],"has_more":false})
+        )
+        .is_empty()
+    );
+    assert!(c.session().subscribed());
+    assert_eq!(
+        (
+            c.session().opening(),
+            c.session().seq(),
+            c.session().rows().len()
+        ),
+        (Some(3), 1, 2)
+    );
+    assert!(
+        matches!(&c.session().rows()[1][0], Entry::Event(e) if matches!(e.as_ref(), Event::Unknown(v) if v["type"] == "extension.replayed"))
+    );
+}
+
+#[test]
+fn reconnect_without_live_state_refuses_to_guess_a_cursor() {
+    let mut c = Client::new();
+    c.initialize(false);
+    let create = c.send(Method::SessionCreate, json!({}));
+    let mut legacy = info(2);
+    legacy.as_object_mut().unwrap().remove("opening");
+    c.result(create, legacy);
+    c.event(1, "extension.one", json!({}));
+    c.reconnect();
+    assert!(c.initialize(false).is_empty());
+    assert!(c.store.attach("s").is_none());
+    assert_eq!(c.session().fault(), Some(&Fault::ResumeUnsupported));
+    assert!(!c.session().subscribed());
+    assert_eq!((c.session().seq(), c.session().rows().len()), (1, 1));
+}
+
+#[test]
+fn incomplete_replay_never_publishes_a_subscription() {
+    for (malformed, count) in [(true, 2), (true, 1), (false, 2)] {
+        let mut c = Client::new();
+        c.initialize(true);
+        let command = c.store.attach("s").unwrap();
+        let attach = c.expect(
+            vec![command],
+            Method::SessionAttach,
+            json!({"session_id":"s"}),
+        );
+        c.event(1, "extension.one", json!({}));
+        if malformed {
+            c.notify(
+                "event",
+                json!({"session_id":"s","type":"extension.bad","seq":null}),
+            );
+        }
+        let commands = c.result(attach, attached(2, count));
+        assert!(
+            !c.session().subscribed(),
+            "malformed={malformed}, count={count}"
+        );
+        assert_eq!((c.session().seq(), c.session().rows().len()), (0, 0));
+        assert_eq!(c.session().fault(), Some(&Fault::ReplayGap));
+        c.expect(commands, Method::SessionHistory, json!({"session_id":"s"}));
+    }
+}
+
+#[test]
+fn confirmed_remote_close_retires_the_attachment_and_admits_load() {
+    let closed = json!({"sessions":[{"session_id":"s","mode":"logged","open":false,"working_dir":"/","created_at":"2026-12-13"}],"has_more":false});
+    for missing_pull in [true, false] {
+        let mut c = Client::new();
+        c.initialize(true);
+        let commands = c.create();
+        let pull = c.expect(
+            commands,
+            Method::SessionLiveState,
+            json!({"session_id":"s"}),
+        );
+        c.ask(json!(91));
+        let old_list = c.send(Method::SessionList, json!({}));
+        if missing_pull {
+            assert!(c.error(pull, "session_not_found").is_empty());
+        } else {
+            let list = c.send(Method::SessionList, json!({}));
+            assert!(c.result(list, closed.clone()).is_empty());
+        }
+        assert!(!c.session().subscribed());
+        assert!(c.answer(json!(91)).is_none());
+        let command = c.store.load("s").unwrap();
+        let load = c.expect(
+            vec![command],
+            Method::SessionLoad,
+            json!({"session_id":"s"}),
+        );
+        let commands = c.result(load, info(3));
+        let new_pull = c.expect(
+            commands,
+            Method::SessionLiveState,
+            json!({"session_id":"s"}),
+        );
+        assert!(c.result(old_list, closed.clone()).is_empty());
+        if !missing_pull {
+            assert!(c.error(pull, "session_not_found").is_empty());
+        }
+        assert!(c.session().subscribed());
+        assert!(c.result(new_pull, minimal(3, 1)).is_empty());
+        assert_eq!(c.session().live().applied_rev(), Some(1));
+    }
+}
+
+#[test]
+fn refused_load_leaves_an_explicit_load_available() {
+    let mut c = Client::new();
+    c.initialize(true);
+    c.create();
+    let close = c.send(Method::SessionClose, json!({"session_id":"s"}));
+    c.result(close, json!({}));
+    let command = c.store.load("s").unwrap();
+    let load = c.expect(
+        vec![command],
+        Method::SessionLoad,
+        json!({"session_id":"s"}),
+    );
+    assert!(c.error(load, "session_locked").is_empty());
+    assert!(c.store.retry_due(c.connection).is_empty());
+    let command = c.store.load("s").unwrap();
+    let load = c.expect(
+        vec![command],
+        Method::SessionLoad,
+        json!({"session_id":"s"}),
+    );
+    assert_eq!(c.result(load, info(3)).len(), 1);
+    assert!(c.session().subscribed());
+}
+
+#[test]
+fn oversized_snapshot_waits_for_a_newer_hint() {
+    let mut c = Client::new();
+    c.initialize(true);
+    let commands = c.create();
+    let pull = c.expect(
+        commands,
+        Method::SessionLiveState,
+        json!({"session_id":"s"}),
+    );
+    assert!(c.hint(2, 1).is_empty());
+    assert!(c.error(pull, "live_state_too_large").is_empty());
+    assert!(c.store.retry_due(c.connection).is_empty());
+    assert!(c.hint(2, 1).is_empty());
+    assert!(c.hint(7, 2).is_empty());
+    let commands = c.hint(2, 2);
+    let pull = c.expect(
+        commands,
+        Method::SessionLiveState,
+        json!({"session_id":"s"}),
+    );
+    assert!(c.result(pull, minimal(2, 2)).is_empty());
+    assert_eq!(c.session().live().applied_rev(), Some(2));
+}
+
+#[test]
+fn fork_reply_outlives_source_close_or_detach() {
+    for method in [Method::SessionClose, Method::SessionDetach] {
+        let mut c = Client::new();
+        c.initialize(true);
+        c.create();
+        let fork = c.send(Method::SessionFork, json!({"session_id":"s"}));
+        let retire = c.send(method, json!({"session_id":"s"}));
+        c.result(retire, json!({}));
+        let mut child = info(3);
+        child["session_id"] = json!("child");
+        let commands = c.result(fork, child);
+        assert!(!c.session().subscribed());
+        assert!(c.store.session("child").is_some_and(Session::subscribed));
+        c.expect(
+            commands,
+            Method::SessionLiveState,
+            json!({"session_id":"child"}),
+        );
+    }
 }
