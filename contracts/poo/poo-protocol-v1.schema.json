@@ -2905,7 +2905,10 @@
     "PermissionAskRequest": {
       "additionalProperties": false,
       "properties": {
-        "id": {},
+        "id": {
+          "description": "Opaque transport ID unique on this connection. The client echoes it in the response. Logical identity is in params.",
+          "type": "string"
+        },
         "jsonrpc": {
           "const": "2.0"
         },
