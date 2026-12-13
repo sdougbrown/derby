@@ -1,0 +1,4064 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://derby.local/contracts/derby/derby-addendum-v1.schema.json",
+  "title": "DerbyAddendum",
+  "description": "Derby extension to poo protocol v1 (v0.27.2). poo/initialize advertises capabilities.derby using DerbyCapability; native methods are unchanged. Omit absent fields, never use null. Ingress handles identity before dispatch.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/DerbyRequest"
+    },
+    {
+      "$ref": "#/$defs/ApprovalsChangedNotification"
+    },
+    {
+      "$ref": "#/$defs/ErrorResponse"
+    },
+    {
+      "$ref": "#/$defs/SuccessResponse"
+    }
+  ],
+  "$defs": {
+    "Approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "state",
+        "operation_kind",
+        "project_id",
+        "created_at",
+        "expires_at",
+        "owner_credential_generation",
+        "activation_epoch"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/ApprovalId"
+        },
+        "state": {
+          "$ref": "#/$defs/ApprovalState"
+        },
+        "operation_kind": {
+          "$ref": "#/$defs/OperationKind"
+        },
+        "project_id": {
+          "$ref": "#/$defs/ProjectId"
+        },
+        "created_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "expires_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "approved_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "rejected_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "executed_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "invalidation_reason": {
+          "$ref": "#/$defs/ApprovalInvalidationReason"
+        },
+        "owner_credential_generation": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 18446744073709551615
+        },
+        "activation_epoch": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 18446744073709551615
+        },
+        "expected_head_sha": {
+          "$ref": "#/$defs/GitSha"
+        },
+        "expected_content_sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192
+        },
+        "context": {
+          "$ref": "#/$defs/ApprovalContext"
+        }
+      }
+    },
+    "ApprovalContext": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "request_source"
+          ],
+          "properties": {
+            "request_source": {
+              "const": "owner"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "request_source",
+            "session_id",
+            "run_id",
+            "ask_id"
+          ],
+          "properties": {
+            "request_source": {
+              "const": "tool"
+            },
+            "session_id": {
+              "$ref": "#/$defs/SessionId"
+            },
+            "run_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "ask_id": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      ]
+    },
+    "ApprovalDetail": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "state",
+        "operation_kind",
+        "project_id",
+        "created_at",
+        "expires_at",
+        "owner_credential_generation",
+        "activation_epoch"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/ApprovalId"
+        },
+        "state": {
+          "$ref": "#/$defs/ApprovalState"
+        },
+        "operation_kind": {
+          "$ref": "#/$defs/OperationKind"
+        },
+        "project_id": {
+          "$ref": "#/$defs/ProjectId"
+        },
+        "created_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "expires_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "approved_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "rejected_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "executed_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "invalidation_reason": {
+          "$ref": "#/$defs/ApprovalInvalidationReason"
+        },
+        "owner_credential_generation": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 18446744073709551615
+        },
+        "activation_epoch": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 18446744073709551615
+        },
+        "expected_head_sha": {
+          "$ref": "#/$defs/GitSha"
+        },
+        "expected_content_sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192
+        },
+        "context": {
+          "$ref": "#/$defs/ApprovalContext"
+        },
+        "execute_nonce": {
+          "$ref": "#/$defs/ExecuteNonce"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "execute_nonce"
+            ]
+          },
+          "then": {
+            "required": [],
+            "properties": {
+              "state": {
+                "const": "approved"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "ApprovalExecution": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "source_edit_result"
+          ],
+          "properties": {
+            "source_edit_result": {
+              "$ref": "#/$defs/SourceEditResult"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "staged_paths"
+          ],
+          "properties": {
+            "staged_paths": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RelativePath"
+              },
+              "minItems": 1,
+              "maxItems": 100,
+              "uniqueItems": true
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "unstaged_paths"
+          ],
+          "properties": {
+            "unstaged_paths": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RelativePath"
+              },
+              "minItems": 1,
+              "maxItems": 100,
+              "uniqueItems": true
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "git_commit_sha"
+          ],
+          "properties": {
+            "git_commit_sha": {
+              "$ref": "#/$defs/GitSha"
+            }
+          }
+        }
+      ]
+    },
+    "ApprovalId": {
+      "type": "string",
+      "pattern": "^apr_[a-z0-9]{16,32}$"
+    },
+    "ApprovalInvalidationReason": {
+      "type": "string",
+      "enum": [
+        "credential_generation_mismatch",
+        "activation_epoch_mismatch"
+      ]
+    },
+    "ApprovalReview": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/SourceEditReview"
+        },
+        {
+          "$ref": "#/$defs/GitStageReview"
+        },
+        {
+          "$ref": "#/$defs/GitCommitReview"
+        }
+      ],
+      "description": "Immutable exact arguments and diff. Include captured index hash for Git when available. payload_sha256 hashes the immutable prepared operation including project/target identity, snapshots and review. The complete review must fit the configured JSON body budget (default 1 MiB); otherwise refuse content_too_large. Never recompute or truncate it."
+    },
+    "ApprovalState": {
+      "type": "string",
+      "enum": [
+        "requested",
+        "approved",
+        "rejected",
+        "executed",
+        "expired",
+        "invalidated"
+      ]
+    },
+    "ApprovalsChangedNotification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/approvals.changed"
+        },
+        "params": {
+          "$ref": "#/$defs/ApprovalsChangedParams"
+        }
+      },
+      "description": "Send to admitted initialized Derby clients only after a durable new record or state/outcome change, including linked decisions, expiry, invalidation and recovery; not on a no-op/replay. Pull get/list after a hint, loss or reconnect. Never carries review, nonce or decision."
+    },
+    "ApprovalsChangedParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "approval_id"
+      ],
+      "properties": {
+        "approval_id": {
+          "$ref": "#/$defs/ApprovalId"
+        }
+      }
+    },
+    "ApprovalsDecideErrorCode": {
+      "type": "string",
+      "enum": [
+        "invalid_idempotency_key",
+        "invalid_request",
+        "not_found",
+        "idempotency_key_conflict",
+        "state_conflict",
+        "approval_expired",
+        "approval_consumed",
+        "approval_stale",
+        "capability_unavailable",
+        "content_too_large",
+        "path_not_allowed",
+        "service_unavailable"
+      ]
+    },
+    "ApprovalsDecideParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "approval_id",
+        "decision",
+        "idempotency_key"
+      ],
+      "properties": {
+        "approval_id": {
+          "$ref": "#/$defs/ApprovalId"
+        },
+        "decision": {
+          "type": "string",
+          "enum": [
+            "approve",
+            "reject"
+          ]
+        },
+        "idempotency_key": {
+          "$ref": "#/$defs/IdempotencyKey"
+        }
+      }
+    },
+    "ApprovalsDecideRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/approvals.decide"
+        },
+        "params": {
+          "$ref": "#/$defs/ApprovalsDecideParams"
+        }
+      },
+      "description": "Record an owner-created request decision without executing. Linked requests are decided only by the first valid live native answer. Same decision has no repeat effect; a new decision after execution is approval_consumed."
+    },
+    "ApprovalsDecideResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "state",
+        "operation_kind",
+        "project_id",
+        "created_at",
+        "expires_at",
+        "owner_credential_generation",
+        "activation_epoch",
+        "idempotency_replayed"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/ApprovalId"
+        },
+        "state": {
+          "$ref": "#/$defs/ApprovalState"
+        },
+        "operation_kind": {
+          "$ref": "#/$defs/OperationKind"
+        },
+        "project_id": {
+          "$ref": "#/$defs/ProjectId"
+        },
+        "created_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "expires_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "approved_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "rejected_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "executed_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "invalidation_reason": {
+          "$ref": "#/$defs/ApprovalInvalidationReason"
+        },
+        "owner_credential_generation": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 18446744073709551615
+        },
+        "activation_epoch": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 18446744073709551615
+        },
+        "expected_head_sha": {
+          "$ref": "#/$defs/GitSha"
+        },
+        "expected_content_sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192
+        },
+        "context": {
+          "$ref": "#/$defs/ApprovalContext"
+        },
+        "idempotency_replayed": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ApprovalsExecuteErrorCode": {
+      "type": "string",
+      "enum": [
+        "invalid_idempotency_key",
+        "invalid_request",
+        "not_found",
+        "idempotency_key_conflict",
+        "state_conflict",
+        "approval_expired",
+        "approval_consumed",
+        "approval_stale",
+        "stale_content",
+        "stale_head",
+        "capability_unavailable",
+        "content_too_large",
+        "path_not_allowed",
+        "service_unavailable",
+        "execution_uncertain",
+        "request_too_large"
+      ]
+    },
+    "ApprovalsExecuteParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "approval_id",
+        "execute_nonce",
+        "idempotency_key"
+      ],
+      "properties": {
+        "approval_id": {
+          "$ref": "#/$defs/ApprovalId"
+        },
+        "execute_nonce": {
+          "$ref": "#/$defs/ExecuteNonce"
+        },
+        "idempotency_key": {
+          "$ref": "#/$defs/IdempotencyKey"
+        }
+      }
+    },
+    "ApprovalsExecuteRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/approvals.execute"
+        },
+        "params": {
+          "$ref": "#/$defs/ApprovalsExecuteParams"
+        }
+      },
+      "description": "One execution per approval. Under lock recheck nonce, expiry, owner generation, activation epoch, target, content, HEAD and index. Persist intent then outcome; an uncertain effect blocks reruns until reconciliation. A matching replay returns the recorded result without using the nonce again. Measure compact UTF-8 JSON of the business params object (excluding idempotency_key and the outer frame) against the configured JSON body budget (default 1 MiB); excess is request_too_large."
+    },
+    "ApprovalsExecuteResult": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "approval",
+            "source_edit_result",
+            "idempotency_replayed"
+          ],
+          "properties": {
+            "approval": {
+              "$ref": "#/$defs/Approval"
+            },
+            "source_edit_result": {
+              "$ref": "#/$defs/SourceEditResult"
+            },
+            "idempotency_replayed": {
+              "type": "boolean"
+            }
+          },
+          "allOf": [
+            {
+              "required": [],
+              "properties": {
+                "approval": {
+                  "required": [],
+                  "properties": {
+                    "state": {
+                      "const": "executed"
+                    },
+                    "operation_kind": {
+                      "const": "source_edit"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "approval",
+            "staged_paths",
+            "idempotency_replayed"
+          ],
+          "properties": {
+            "approval": {
+              "$ref": "#/$defs/Approval"
+            },
+            "staged_paths": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RelativePath"
+              },
+              "minItems": 1,
+              "maxItems": 100,
+              "uniqueItems": true
+            },
+            "idempotency_replayed": {
+              "type": "boolean"
+            }
+          },
+          "allOf": [
+            {
+              "required": [],
+              "properties": {
+                "approval": {
+                  "required": [],
+                  "properties": {
+                    "state": {
+                      "const": "executed"
+                    },
+                    "operation_kind": {
+                      "const": "git_stage"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "approval",
+            "unstaged_paths",
+            "idempotency_replayed"
+          ],
+          "properties": {
+            "approval": {
+              "$ref": "#/$defs/Approval"
+            },
+            "unstaged_paths": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RelativePath"
+              },
+              "minItems": 1,
+              "maxItems": 100,
+              "uniqueItems": true
+            },
+            "idempotency_replayed": {
+              "type": "boolean"
+            }
+          },
+          "allOf": [
+            {
+              "required": [],
+              "properties": {
+                "approval": {
+                  "required": [],
+                  "properties": {
+                    "state": {
+                      "const": "executed"
+                    },
+                    "operation_kind": {
+                      "const": "git_unstage"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "approval",
+            "git_commit_sha",
+            "idempotency_replayed"
+          ],
+          "properties": {
+            "approval": {
+              "$ref": "#/$defs/Approval"
+            },
+            "git_commit_sha": {
+              "$ref": "#/$defs/GitSha"
+            },
+            "idempotency_replayed": {
+              "type": "boolean"
+            }
+          },
+          "allOf": [
+            {
+              "required": [],
+              "properties": {
+                "approval": {
+                  "required": [],
+                  "properties": {
+                    "state": {
+                      "const": "executed"
+                    },
+                    "operation_kind": {
+                      "const": "git_commit"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "ApprovalsGetErrorCode": {
+      "type": "string",
+      "enum": [
+        "invalid_request",
+        "not_found",
+        "service_unavailable",
+        "content_too_large"
+      ]
+    },
+    "ApprovalsGetParams": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "approval_id"
+          ],
+          "properties": {
+            "approval_id": {
+              "$ref": "#/$defs/ApprovalId"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "session_id",
+            "run_id",
+            "ask_id"
+          ],
+          "properties": {
+            "session_id": {
+              "$ref": "#/$defs/SessionId"
+            },
+            "run_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "ask_id": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      ]
+    },
+    "ApprovalsGetRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/approvals.get"
+        },
+        "params": {
+          "$ref": "#/$defs/ApprovalsGetParams"
+        }
+      },
+      "description": "Pull exact review and durable outcome. A missing, mismatched or decided live ask is not_found; use approval ID for recovery. No summary-only authorization. Report execution_state only after intent: pending, uncertain, succeeded with execution, or failed with definitive error_code. Nonce only on still-executable approved detail with exact review."
+    },
+    "ApprovalsGetResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "approval"
+      ],
+      "properties": {
+        "approval": {
+          "$ref": "#/$defs/ApprovalDetail"
+        },
+        "review": {
+          "$ref": "#/$defs/ApprovalReview"
+        },
+        "execution": {
+          "$ref": "#/$defs/ApprovalExecution"
+        },
+        "execution_state": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "uncertain",
+            "succeeded",
+            "failed"
+          ]
+        },
+        "error_code": {
+          "$ref": "#/$defs/ExecutionErrorCode"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "execution_state"
+            ],
+            "properties": {
+              "execution_state": {
+                "const": "succeeded"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "execution"
+            ],
+            "properties": {
+              "approval": {
+                "required": [],
+                "properties": {
+                  "state": {
+                    "const": "executed"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "execution"
+            ]
+          },
+          "then": {
+            "required": [
+              "execution_state"
+            ],
+            "properties": {
+              "execution_state": {
+                "const": "succeeded"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "execution_state"
+            ],
+            "properties": {
+              "execution_state": {
+                "const": "failed"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "error_code"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "error_code"
+            ]
+          },
+          "then": {
+            "required": [
+              "execution_state"
+            ],
+            "properties": {
+              "execution_state": {
+                "const": "failed"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [],
+            "properties": {
+              "approval": {
+                "required": [
+                  "execute_nonce"
+                ]
+              }
+            }
+          },
+          "then": {
+            "allOf": [
+              {
+                "required": [
+                  "review"
+                ]
+              },
+              {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "execution_state"
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [],
+            "properties": {
+              "approval": {
+                "required": [],
+                "properties": {
+                  "operation_kind": {
+                    "const": "source_edit"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [],
+            "properties": {
+              "execution": {
+                "required": [
+                  "source_edit_result"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [],
+            "properties": {
+              "approval": {
+                "required": [],
+                "properties": {
+                  "operation_kind": {
+                    "const": "git_stage"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [],
+            "properties": {
+              "execution": {
+                "required": [
+                  "staged_paths"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [],
+            "properties": {
+              "approval": {
+                "required": [],
+                "properties": {
+                  "operation_kind": {
+                    "const": "git_unstage"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [],
+            "properties": {
+              "execution": {
+                "required": [
+                  "unstaged_paths"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [],
+            "properties": {
+              "approval": {
+                "required": [],
+                "properties": {
+                  "operation_kind": {
+                    "const": "git_commit"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [],
+            "properties": {
+              "execution": {
+                "required": [
+                  "git_commit_sha"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "allOf": [
+              {
+                "required": [
+                  "review"
+                ]
+              },
+              {
+                "required": [],
+                "properties": {
+                  "approval": {
+                    "required": [],
+                    "properties": {
+                      "operation_kind": {
+                        "const": "source_edit"
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "then": {
+            "required": [],
+            "properties": {
+              "review": {
+                "$ref": "#/$defs/SourceEditReview"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "allOf": [
+              {
+                "required": [
+                  "review"
+                ]
+              },
+              {
+                "required": [],
+                "properties": {
+                  "approval": {
+                    "required": [],
+                    "properties": {
+                      "operation_kind": {
+                        "const": "git_stage"
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "then": {
+            "required": [],
+            "properties": {
+              "review": {
+                "$ref": "#/$defs/GitStageReview"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "allOf": [
+              {
+                "required": [
+                  "review"
+                ]
+              },
+              {
+                "required": [],
+                "properties": {
+                  "approval": {
+                    "required": [],
+                    "properties": {
+                      "operation_kind": {
+                        "const": "git_unstage"
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "then": {
+            "required": [],
+            "properties": {
+              "review": {
+                "$ref": "#/$defs/GitStageReview"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "allOf": [
+              {
+                "required": [
+                  "review"
+                ]
+              },
+              {
+                "required": [],
+                "properties": {
+                  "approval": {
+                    "required": [],
+                    "properties": {
+                      "operation_kind": {
+                        "const": "git_commit"
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "then": {
+            "required": [],
+            "properties": {
+              "review": {
+                "$ref": "#/$defs/GitCommitReview"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "ApprovalsListErrorCode": {
+      "type": "string",
+      "enum": [
+        "invalid_request",
+        "invalid_pagination",
+        "service_unavailable"
+      ]
+    },
+    "ApprovalsListParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/ApprovalState"
+        },
+        "page_size": {
+          "$ref": "#/$defs/PageSize"
+        },
+        "page_token": {
+          "$ref": "#/$defs/PageToken"
+        }
+      },
+      "description": "Filter before slicing. Default page size 50, reduced by lower configured default/max; hard maximum 100. Bad size is invalid_request."
+    },
+    "ApprovalsListRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/approvals.list"
+        },
+        "params": {
+          "$ref": "#/$defs/ApprovalsListParams"
+        }
+      },
+      "description": "Filter optional approval state before newest-first paging; no nonce or review."
+    },
+    "ApprovalsListResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items",
+        "page"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Approval"
+          },
+          "maxItems": 100
+        },
+        "page": {
+          "$ref": "#/$defs/Page"
+        }
+      }
+    },
+    "ApprovalsRequestErrorCode": {
+      "type": "string",
+      "enum": [
+        "invalid_idempotency_key",
+        "invalid_request",
+        "not_found",
+        "idempotency_key_conflict",
+        "stale_content",
+        "stale_head",
+        "capability_unavailable",
+        "request_too_large",
+        "content_too_large",
+        "path_not_allowed",
+        "service_unavailable"
+      ]
+    },
+    "ApprovalsRequestParams": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "project_id",
+            "operation_kind",
+            "path",
+            "original_sha256",
+            "new_text",
+            "idempotency_key"
+          ],
+          "properties": {
+            "project_id": {
+              "type": "string",
+              "description": "Registered project ID. Malformed or unregistered IDs are not_found."
+            },
+            "operation_kind": {
+              "const": "source_edit"
+            },
+            "path": {
+              "$ref": "#/$defs/RelativePath"
+            },
+            "original_sha256": {
+              "$ref": "#/$defs/Sha256"
+            },
+            "new_text": {
+              "type": "string",
+              "maxLength": 1048576,
+              "pattern": "^[^\\u0000]*$"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/IdempotencyKey"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "project_id",
+            "operation_kind",
+            "paths",
+            "expected_head_sha",
+            "idempotency_key"
+          ],
+          "properties": {
+            "project_id": {
+              "type": "string",
+              "description": "Registered project ID. Malformed or unregistered IDs are not_found."
+            },
+            "operation_kind": {
+              "const": "git_stage"
+            },
+            "paths": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RelativePath"
+              },
+              "minItems": 1,
+              "maxItems": 100,
+              "uniqueItems": true
+            },
+            "expected_head_sha": {
+              "$ref": "#/$defs/GitSha"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/IdempotencyKey"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "project_id",
+            "operation_kind",
+            "paths",
+            "expected_head_sha",
+            "idempotency_key"
+          ],
+          "properties": {
+            "project_id": {
+              "type": "string",
+              "description": "Registered project ID. Malformed or unregistered IDs are not_found."
+            },
+            "operation_kind": {
+              "const": "git_unstage"
+            },
+            "paths": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RelativePath"
+              },
+              "minItems": 1,
+              "maxItems": 100,
+              "uniqueItems": true
+            },
+            "expected_head_sha": {
+              "$ref": "#/$defs/GitSha"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/IdempotencyKey"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "project_id",
+            "operation_kind",
+            "expected_head_sha",
+            "message",
+            "idempotency_key"
+          ],
+          "properties": {
+            "project_id": {
+              "type": "string",
+              "description": "Registered project ID. Malformed or unregistered IDs are not_found."
+            },
+            "operation_kind": {
+              "const": "git_commit"
+            },
+            "expected_head_sha": {
+              "$ref": "#/$defs/GitSha"
+            },
+            "message": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096,
+              "pattern": "^[^\\u0000]+$"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/IdempotencyKey"
+            }
+          }
+        }
+      ]
+    },
+    "ApprovalsRequestRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/approvals.request"
+        },
+        "params": {
+          "$ref": "#/$defs/ApprovalsRequestParams"
+        }
+      },
+      "description": "Prepare an immutable operation with a 15-minute expiry; do not decide or execute. Only the server supplies linked tool context. Reject unrelated variant fields. Measure compact UTF-8 JSON of the business params object (excluding idempotency_key and the outer frame) against the configured JSON body budget (default 1 MiB); excess is request_too_large."
+    },
+    "ApprovalsRequestResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "state",
+        "operation_kind",
+        "project_id",
+        "created_at",
+        "expires_at",
+        "owner_credential_generation",
+        "activation_epoch",
+        "idempotency_replayed"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/ApprovalId"
+        },
+        "state": {
+          "$ref": "#/$defs/ApprovalState"
+        },
+        "operation_kind": {
+          "$ref": "#/$defs/OperationKind"
+        },
+        "project_id": {
+          "$ref": "#/$defs/ProjectId"
+        },
+        "created_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "expires_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "approved_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "rejected_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "executed_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "invalidation_reason": {
+          "$ref": "#/$defs/ApprovalInvalidationReason"
+        },
+        "owner_credential_generation": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 18446744073709551615
+        },
+        "activation_epoch": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 18446744073709551615
+        },
+        "expected_head_sha": {
+          "$ref": "#/$defs/GitSha"
+        },
+        "expected_content_sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192
+        },
+        "context": {
+          "$ref": "#/$defs/ApprovalContext"
+        },
+        "idempotency_replayed": {
+          "type": "boolean"
+        }
+      }
+    },
+    "Automation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "mode"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^auto_[a-z0-9]{16,32}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "mode": {
+          "type": "string",
+          "const": "display_only"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "enabled",
+            "disabled",
+            "paused"
+          ]
+        }
+      }
+    },
+    "Binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session_id"
+      ],
+      "properties": {
+        "session_id": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "project_id": {
+          "$ref": "#/$defs/ProjectId"
+        }
+      }
+    },
+    "ConversationsBindingsErrorCode": {
+      "type": "string",
+      "enum": [
+        "invalid_request",
+        "service_unavailable"
+      ]
+    },
+    "ConversationsBindingsParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session_ids"
+      ],
+      "properties": {
+        "session_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SessionId"
+          },
+          "maxItems": 500
+        }
+      }
+    },
+    "ConversationsBindingsRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/conversations.bindings"
+        },
+        "params": {
+          "$ref": "#/$defs/ConversationsBindingsParams"
+        }
+      },
+      "description": "One native list page. Omit unknown or invisible IDs; omit project_id on an unbound session."
+    },
+    "ConversationsBindingsResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bindings"
+      ],
+      "properties": {
+        "bindings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Binding"
+          },
+          "maxItems": 500
+        }
+      }
+    },
+    "ConversationsDeleteErrorCode": {
+      "type": "string",
+      "enum": [
+        "not_found",
+        "service_unavailable"
+      ]
+    },
+    "ConversationsDeleteParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session_id"
+      ],
+      "properties": {
+        "session_id": {
+          "$ref": "#/$defs/SessionId"
+        }
+      }
+    },
+    "ConversationsDeleteRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/conversations.delete"
+        },
+        "params": {
+          "$ref": "#/$defs/ConversationsDeleteParams"
+        }
+      },
+      "description": "Tombstone before closing; immediately block admission and recover unfinished close. A repeated delete succeeds without repeating effects; a never-known ID is not_found. Forced close does not guarantee a terminal run event."
+    },
+    "ConversationsDeleteResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {}
+    },
+    "DerbyCapability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version"
+      ],
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1,
+          "description": "First addendum version. Clients that require Derby fail closed on absence or unsupported version."
+        }
+      }
+    },
+    "DiffScope": {
+      "type": "string",
+      "enum": [
+        "working",
+        "staged"
+      ]
+    },
+    "Error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message",
+        "data"
+      ],
+      "properties": {
+        "code": {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647
+        },
+        "message": {
+          "type": "string"
+        },
+        "data": {
+          "$ref": "#/$defs/ErrorData"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [],
+            "properties": {
+              "data": {
+                "required": [],
+                "properties": {
+                  "code": {
+                    "const": "invalid_params"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [],
+            "properties": {
+              "code": {
+                "const": -32602
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [],
+            "properties": {
+              "data": {
+                "required": [],
+                "properties": {
+                  "code": {
+                    "const": "unknown_field"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [],
+            "properties": {
+              "code": {
+                "const": -32602
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [],
+            "properties": {
+              "data": {
+                "required": [],
+                "properties": {
+                  "code": {
+                    "const": "method_not_found"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [],
+            "properties": {
+              "code": {
+                "const": -32601
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [],
+            "properties": {
+              "data": {
+                "required": [],
+                "properties": {
+                  "code": {
+                    "const": "internal_error"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [],
+            "properties": {
+              "code": {
+                "const": -32603
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [],
+            "properties": {
+              "data": {
+                "required": [],
+                "properties": {
+                  "code": {
+                    "const": "not_initialized"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [],
+            "properties": {
+              "code": {
+                "const": -32002
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "data": {
+                "properties": {
+                  "code": {
+                    "enum": [
+                      "approval_consumed",
+                      "approval_expired",
+                      "approval_stale",
+                      "capability_unavailable",
+                      "content_too_large",
+                      "execution_uncertain",
+                      "idempotency_key_conflict",
+                      "invalid_idempotency_key",
+                      "invalid_pagination",
+                      "invalid_request",
+                      "invalid_search_pattern",
+                      "not_found",
+                      "path_not_allowed",
+                      "request_too_large",
+                      "service_unavailable",
+                      "stale_content",
+                      "stale_head",
+                      "state_conflict"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "code": {
+                "const": -32000
+              }
+            }
+          }
+        }
+      ]
+    },
+    "ErrorCode": {
+      "type": "string",
+      "enum": [
+        "approval_consumed",
+        "approval_expired",
+        "approval_stale",
+        "capability_unavailable",
+        "content_too_large",
+        "execution_uncertain",
+        "idempotency_key_conflict",
+        "internal_error",
+        "invalid_idempotency_key",
+        "invalid_pagination",
+        "invalid_params",
+        "invalid_request",
+        "invalid_search_pattern",
+        "method_not_found",
+        "not_found",
+        "not_initialized",
+        "path_not_allowed",
+        "request_too_large",
+        "service_unavailable",
+        "stale_content",
+        "stale_head",
+        "state_conflict",
+        "unknown_field"
+      ]
+    },
+    "ErrorData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code"
+      ],
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/ErrorCode"
+        },
+        "detail": {
+          "type": "string"
+        }
+      }
+    },
+    "ErrorResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jsonrpc",
+        "id",
+        "error"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "error": {
+          "$ref": "#/$defs/Error"
+        }
+      }
+    },
+    "ExecuteNonce": {
+      "type": "string",
+      "pattern": "^nonce_[A-Za-z0-9._:-]{16,128}$"
+    },
+    "ExecutionErrorCode": {
+      "type": "string",
+      "enum": [
+        "invalid_idempotency_key",
+        "invalid_request",
+        "not_found",
+        "idempotency_key_conflict",
+        "state_conflict",
+        "approval_expired",
+        "approval_consumed",
+        "approval_stale",
+        "stale_content",
+        "stale_head",
+        "capability_unavailable",
+        "content_too_large",
+        "path_not_allowed",
+        "request_too_large"
+      ]
+    },
+    "GitBranch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "is_head",
+        "last_commit_sha"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "is_head": {
+          "type": "boolean"
+        },
+        "last_commit_sha": {
+          "$ref": "#/$defs/GitSha"
+        }
+      }
+    },
+    "GitBranchesErrorCode": {
+      "type": "string",
+      "enum": [
+        "not_found",
+        "service_unavailable"
+      ]
+    },
+    "GitBranchesParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project_id"
+      ],
+      "properties": {
+        "project_id": {
+          "type": "string",
+          "description": "Registered project ID. Malformed or unregistered IDs are not_found."
+        }
+      }
+    },
+    "GitBranchesRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/git.branches"
+        },
+        "params": {
+          "$ref": "#/$defs/GitBranchesParams"
+        }
+      },
+      "description": "Read bounded local branch refs; 5 s read-command budget. No remote fetch."
+    },
+    "GitBranchesResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "current",
+        "items"
+      ],
+      "properties": {
+        "current": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GitBranch"
+          }
+        }
+      }
+    },
+    "GitCommitReview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "expected_head_sha",
+        "message",
+        "diff",
+        "payload_sha256"
+      ],
+      "properties": {
+        "expected_head_sha": {
+          "$ref": "#/$defs/GitSha"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^[^\\u0000]+$"
+        },
+        "diff": {
+          "type": "string",
+          "maxLength": 1048576
+        },
+        "payload_sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "expected_index_sha256": {
+          "$ref": "#/$defs/Sha256"
+        }
+      }
+    },
+    "GitDiffErrorCode": {
+      "type": "string",
+      "enum": [
+        "invalid_request",
+        "not_found",
+        "capability_unavailable",
+        "path_not_allowed",
+        "service_unavailable"
+      ]
+    },
+    "GitDiffParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project_id",
+        "scope"
+      ],
+      "properties": {
+        "project_id": {
+          "type": "string",
+          "description": "Registered project ID. Malformed or unregistered IDs are not_found."
+        },
+        "scope": {
+          "$ref": "#/$defs/DiffScope"
+        },
+        "path": {
+          "$ref": "#/$defs/RelativePath"
+        }
+      }
+    },
+    "GitDiffRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/git.diff"
+        },
+        "params": {
+          "$ref": "#/$defs/GitDiffParams"
+        }
+      },
+      "description": "Filtered, sanitized Git output, 1 MiB with truncation flag and 10 s read-command budget. No external diff or textconv."
+    },
+    "GitDiffResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scope",
+        "head_sha",
+        "text",
+        "truncated"
+      ],
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/DiffScope"
+        },
+        "path": {
+          "$ref": "#/$defs/RelativePath"
+        },
+        "head_sha": {
+          "$ref": "#/$defs/GitSha"
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 1048576
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      }
+    },
+    "GitLogEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "commit_sha",
+        "committed_at",
+        "subject"
+      ],
+      "properties": {
+        "commit_sha": {
+          "$ref": "#/$defs/GitSha"
+        },
+        "author_name": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "committed_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      }
+    },
+    "GitLogErrorCode": {
+      "type": "string",
+      "enum": [
+        "invalid_request",
+        "invalid_pagination",
+        "service_unavailable",
+        "not_found"
+      ]
+    },
+    "GitLogParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project_id"
+      ],
+      "properties": {
+        "project_id": {
+          "type": "string",
+          "description": "Registered project ID. Malformed or unregistered IDs are not_found."
+        },
+        "page_size": {
+          "$ref": "#/$defs/PageSize"
+        },
+        "page_token": {
+          "$ref": "#/$defs/PageToken"
+        }
+      },
+      "description": "Filter before slicing. Default page size 50, reduced by lower configured default/max; hard maximum 100. Bad size is invalid_request."
+    },
+    "GitLogRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/git.log"
+        },
+        "params": {
+          "$ref": "#/$defs/GitLogParams"
+        }
+      },
+      "description": "Page current history with one lookahead, not a snapshot across requests; 5 s read-command budget."
+    },
+    "GitLogResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items",
+        "page"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GitLogEntry"
+          },
+          "maxItems": 100
+        },
+        "page": {
+          "$ref": "#/$defs/Page"
+        }
+      }
+    },
+    "GitPathStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "status"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/RelativePath"
+        },
+        "status": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8
+        }
+      }
+    },
+    "GitSha": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "GitStageReview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "paths",
+        "expected_head_sha",
+        "diff",
+        "payload_sha256"
+      ],
+      "properties": {
+        "paths": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RelativePath"
+          },
+          "minItems": 1,
+          "maxItems": 100,
+          "uniqueItems": true
+        },
+        "expected_head_sha": {
+          "$ref": "#/$defs/GitSha"
+        },
+        "diff": {
+          "type": "string",
+          "maxLength": 1048576
+        },
+        "payload_sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "expected_index_sha256": {
+          "$ref": "#/$defs/Sha256"
+        }
+      }
+    },
+    "GitStatusErrorCode": {
+      "type": "string",
+      "enum": [
+        "not_found",
+        "capability_unavailable",
+        "path_not_allowed",
+        "service_unavailable"
+      ]
+    },
+    "GitStatusParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project_id"
+      ],
+      "properties": {
+        "project_id": {
+          "type": "string",
+          "description": "Registered project ID. Malformed or unregistered IDs are not_found."
+        }
+      }
+    },
+    "GitStatusRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/git.status"
+        },
+        "params": {
+          "$ref": "#/$defs/GitStatusParams"
+        }
+      },
+      "description": "Fixed local Git runner; project lock and repository identity checks, 5 s read-command budget and at most 5,000 paths total."
+    },
+    "GitStatusResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "head",
+        "staged",
+        "unstaged",
+        "untracked"
+      ],
+      "properties": {
+        "head": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "branch",
+            "commit_sha",
+            "dirty"
+          ],
+          "properties": {
+            "branch": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "commit_sha": {
+              "$ref": "#/$defs/GitSha"
+            },
+            "dirty": {
+              "type": "boolean"
+            }
+          }
+        },
+        "staged": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GitPathStatus"
+          },
+          "maxItems": 5000
+        },
+        "unstaged": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GitPathStatus"
+          },
+          "maxItems": 5000
+        },
+        "untracked": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RelativePath"
+          },
+          "maxItems": 5000
+        }
+      }
+    },
+    "IdempotencyKey": {
+      "type": "string",
+      "pattern": "^\\s*[A-Za-z0-9][A-Za-z0-9._:-]{7,127}\\s*$",
+      "description": "Trim before comparison. Bind the key to the canonical operation, target and complete payload. A matching replay returns stored success without another effect or notification; any different target/payload with that key is idempotency_key_conflict. The JSON-RPC ID is independent."
+    },
+    "LedgerEntryRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "date",
+        "updated_at"
+      ],
+      "properties": {
+        "date": {
+          "type": "string",
+          "format": "date"
+        },
+        "updated_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "objective": {
+          "type": "string",
+          "maxLength": 8192
+        }
+      }
+    },
+    "OperationKind": {
+      "type": "string",
+      "enum": [
+        "source_edit",
+        "git_stage",
+        "git_unstage",
+        "git_commit"
+      ]
+    },
+    "Page": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "page_size"
+      ],
+      "properties": {
+        "page_size": {
+          "$ref": "#/$defs/PageSize"
+        },
+        "next_page_token": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "^[0-9]+$"
+        }
+      }
+    },
+    "PageSize": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100
+    },
+    "PageToken": {
+      "type": "string",
+      "maxLength": 512,
+      "pattern": "^\\s*(?:[0-9]+\\s*)?$",
+      "description": "Trim before parsing as a nonnegative decimal offset in the signed 64-bit range. Omitted or blank starts at zero; bad token is invalid_pagination. An offset beyond the end yields an empty page without a continuation."
+    },
+    "ProjectId": {
+      "type": "string",
+      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
+    },
+    "ProjectSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "source_path_display",
+        "created_at",
+        "updated_at"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/ProjectId"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "source_path_display": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "created_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "updated_at": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      }
+    },
+    "ProjectsGetErrorCode": {
+      "type": "string",
+      "enum": [
+        "not_found",
+        "service_unavailable"
+      ]
+    },
+    "ProjectsGetLedgerErrorCode": {
+      "type": "string",
+      "enum": [
+        "not_found",
+        "service_unavailable"
+      ]
+    },
+    "ProjectsGetLedgerParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project_id",
+        "date"
+      ],
+      "properties": {
+        "project_id": {
+          "type": "string",
+          "description": "Registered project ID. Malformed or unregistered IDs are not_found."
+        },
+        "date": {
+          "type": "string",
+          "format": "date"
+        }
+      }
+    },
+    "ProjectsGetLedgerRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/projects.get_ledger"
+        },
+        "params": {
+          "$ref": "#/$defs/ProjectsGetLedgerParams"
+        }
+      },
+      "description": "Read a verified ledger entry (managed file at most 1 MiB). Bad or missing dates are not_found."
+    },
+    "ProjectsGetLedgerResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project_id",
+        "date",
+        "markdown",
+        "updated_at"
+      ],
+      "properties": {
+        "project_id": {
+          "$ref": "#/$defs/ProjectId"
+        },
+        "date": {
+          "type": "string",
+          "format": "date"
+        },
+        "markdown": {
+          "type": "string"
+        },
+        "updated_at": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      }
+    },
+    "ProjectsGetParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project_id"
+      ],
+      "properties": {
+        "project_id": {
+          "type": "string",
+          "description": "Registered project ID. Malformed or unregistered IDs are not_found."
+        }
+      }
+    },
+    "ProjectsGetRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/projects.get"
+        },
+        "params": {
+          "$ref": "#/$defs/ProjectsGetParams"
+        }
+      },
+      "description": "Read verified registered detail, ledger focus and Git HEAD."
+    },
+    "ProjectsGetResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "source_path_display",
+        "created_at",
+        "updated_at"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/ProjectId"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "source_path_display": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "status_summary": {
+          "type": "string",
+          "maxLength": 8192
+        },
+        "git_head_sha": {
+          "$ref": "#/$defs/GitSha"
+        },
+        "created_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "updated_at": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      }
+    },
+    "ProjectsListAutomationsErrorCode": {
+      "type": "string",
+      "enum": [
+        "not_found",
+        "invalid_request",
+        "invalid_pagination",
+        "service_unavailable"
+      ]
+    },
+    "ProjectsListAutomationsParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project_id"
+      ],
+      "properties": {
+        "project_id": {
+          "type": "string",
+          "description": "Registered project ID. Malformed or unregistered IDs are not_found."
+        },
+        "page_size": {
+          "$ref": "#/$defs/PageSize"
+        },
+        "page_token": {
+          "$ref": "#/$defs/PageToken"
+        }
+      },
+      "description": "Filter before slicing. Default page size 50, reduced by lower configured default/max; hard maximum 100. Bad size is invalid_request."
+    },
+    "ProjectsListAutomationsRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/projects.list_automations"
+        },
+        "params": {
+          "$ref": "#/$defs/ProjectsListAutomationsParams"
+        }
+      },
+      "description": "Filter by project before slicing in automation ID order. Display only; never starts work."
+    },
+    "ProjectsListAutomationsResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items",
+        "page"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Automation"
+          },
+          "maxItems": 100
+        },
+        "page": {
+          "$ref": "#/$defs/Page"
+        }
+      }
+    },
+    "ProjectsListErrorCode": {
+      "type": "string",
+      "enum": [
+        "invalid_request",
+        "invalid_pagination",
+        "service_unavailable"
+      ]
+    },
+    "ProjectsListLedgerErrorCode": {
+      "type": "string",
+      "enum": [
+        "not_found",
+        "invalid_request",
+        "invalid_pagination",
+        "service_unavailable"
+      ]
+    },
+    "ProjectsListLedgerParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project_id"
+      ],
+      "properties": {
+        "project_id": {
+          "type": "string",
+          "description": "Registered project ID. Malformed or unregistered IDs are not_found."
+        },
+        "page_size": {
+          "$ref": "#/$defs/PageSize"
+        },
+        "page_token": {
+          "$ref": "#/$defs/PageToken"
+        }
+      },
+      "description": "Filter before slicing. Default page size 50, reduced by lower configured default/max; hard maximum 100. Bad size is invalid_request."
+    },
+    "ProjectsListLedgerRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/projects.list_ledger"
+        },
+        "params": {
+          "$ref": "#/$defs/ProjectsListLedgerParams"
+        }
+      },
+      "description": "Page verified day references in ledger order."
+    },
+    "ProjectsListLedgerResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items",
+        "page"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LedgerEntryRef"
+          },
+          "maxItems": 100
+        },
+        "page": {
+          "$ref": "#/$defs/Page"
+        }
+      }
+    },
+    "ProjectsListParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "page_size": {
+          "$ref": "#/$defs/PageSize"
+        },
+        "page_token": {
+          "$ref": "#/$defs/PageToken"
+        }
+      },
+      "description": "Filter before slicing. Default page size 50, reduced by lower configured default/max; hard maximum 100. Bad size is invalid_request."
+    },
+    "ProjectsListRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/projects.list"
+        },
+        "params": {
+          "$ref": "#/$defs/ProjectsListParams"
+        }
+      },
+      "description": "Page registered projects only."
+    },
+    "ProjectsListResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items",
+        "page"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProjectSummary"
+          },
+          "maxItems": 100
+        },
+        "page": {
+          "$ref": "#/$defs/Page"
+        }
+      }
+    },
+    "ProjectsListTasksErrorCode": {
+      "type": "string",
+      "enum": [
+        "not_found",
+        "invalid_request",
+        "invalid_pagination",
+        "service_unavailable"
+      ]
+    },
+    "ProjectsListTasksParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project_id"
+      ],
+      "properties": {
+        "project_id": {
+          "type": "string",
+          "description": "Registered project ID. Malformed or unregistered IDs are not_found."
+        },
+        "page_size": {
+          "$ref": "#/$defs/PageSize"
+        },
+        "page_token": {
+          "$ref": "#/$defs/PageToken"
+        }
+      },
+      "description": "Filter before slicing. Default page size 50, reduced by lower configured default/max; hard maximum 100. Bad size is invalid_request."
+    },
+    "ProjectsListTasksRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/projects.list_tasks"
+        },
+        "params": {
+          "$ref": "#/$defs/ProjectsListTasksParams"
+        }
+      },
+      "description": "Filter by project before slicing in task ID order."
+    },
+    "ProjectsListTasksResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items",
+        "page"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Task"
+          },
+          "maxItems": 100
+        },
+        "page": {
+          "$ref": "#/$defs/Page"
+        }
+      }
+    },
+    "ProjectsStatusErrorCode": {
+      "type": "string",
+      "enum": [
+        "not_found",
+        "service_unavailable"
+      ]
+    },
+    "ProjectsStatusParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project_id"
+      ],
+      "properties": {
+        "project_id": {
+          "type": "string",
+          "description": "Registered project ID. Malformed or unregistered IDs are not_found."
+        }
+      }
+    },
+    "ProjectsStatusRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/projects.status"
+        },
+        "params": {
+          "$ref": "#/$defs/ProjectsStatusParams"
+        }
+      },
+      "description": "Read verified ledger status, without replacing it with the summary."
+    },
+    "ProjectsStatusResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project_id",
+        "state",
+        "priority",
+        "source_path",
+        "updated_at"
+      ],
+      "properties": {
+        "project_id": {
+          "$ref": "#/$defs/ProjectId"
+        },
+        "state": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "priority": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "source_path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "focus": {
+          "type": "string",
+          "maxLength": 8192
+        },
+        "next_actions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 8192
+          }
+        },
+        "risks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 8192
+          }
+        },
+        "blockers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 8192
+          }
+        },
+        "updated_at": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      }
+    },
+    "RelativePath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "description": "Clean relative UTF-8 path, at most 4,096 bytes. Runtime validation rejects dot/traversal, controls, absolute paths, backslashes, doubled/trailing separators, symlinks, special files, .derby-edit-* and configured forbidden segments/prefixes. Resolve under a verified descriptor-rooted registered checkout.",
+      "pattern": "^(?!/)(?!.*//)(?!.*(?:^|/)(?:\\.|\\.\\.|\\.git|node_modules|dist|build|vendor|Pods|DerivedData|\\.build|\\.gradle|\\.ssh|\\.aws)(?:/|$))(?!.*(?:^|/)(?:\\.env(?:\\.[^/]*)?|\\.npmrc|\\.pypirc|\\.netrc|\\.derby-edit-[^/]*)(?:/|$))[^\\\\\\u0000-\\u001f\\u007f]*[^/\\\\\\u0000-\\u001f\\u007f]$"
+    },
+    "RequestId": {
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        }
+      ]
+    },
+    "SearchMatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "line",
+        "column",
+        "text"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/RelativePath"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 8192
+        }
+      }
+    },
+    "SessionId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "Sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "SourceEditResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256",
+        "size_bytes",
+        "updated_at"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/RelativePath"
+        },
+        "sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1048576
+        },
+        "updated_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "audit_record_id": {
+          "type": "string",
+          "pattern": "^audit_[a-z0-9]{16,32}$"
+        }
+      }
+    },
+    "SourceEditReview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "original_sha256",
+        "new_text",
+        "diff",
+        "payload_sha256"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/RelativePath"
+        },
+        "original_sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "new_text": {
+          "type": "string",
+          "maxLength": 1048576,
+          "pattern": "^[^\\u0000]*$"
+        },
+        "diff": {
+          "type": "string",
+          "maxLength": 1048576
+        },
+        "payload_sha256": {
+          "$ref": "#/$defs/Sha256"
+        }
+      }
+    },
+    "SourceEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "name",
+        "kind"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/RelativePath"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "file",
+            "directory"
+          ]
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "modified_at": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      }
+    },
+    "SourceListErrorCode": {
+      "type": "string",
+      "enum": [
+        "invalid_request",
+        "invalid_pagination",
+        "not_found",
+        "path_not_allowed",
+        "service_unavailable"
+      ]
+    },
+    "SourceListParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project_id"
+      ],
+      "properties": {
+        "project_id": {
+          "type": "string",
+          "description": "Registered project ID. Malformed or unregistered IDs are not_found."
+        },
+        "path": {
+          "oneOf": [
+            {
+              "const": ""
+            },
+            {
+              "$ref": "#/$defs/RelativePath"
+            }
+          ]
+        },
+        "page_size": {
+          "$ref": "#/$defs/PageSize"
+        },
+        "page_token": {
+          "$ref": "#/$defs/PageToken"
+        }
+      },
+      "description": "Filter before slicing. Default page size 50, reduced by lower configured default/max; hard maximum 100. Bad size is invalid_request."
+    },
+    "SourceListRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/source.list"
+        },
+        "params": {
+          "$ref": "#/$defs/SourceListParams"
+        }
+      },
+      "description": "Page safe files and directories in path order. Omitted or empty path selects the root."
+    },
+    "SourceListResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items",
+        "page"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SourceEntry"
+          },
+          "maxItems": 100
+        },
+        "page": {
+          "$ref": "#/$defs/Page"
+        }
+      }
+    },
+    "SourcePatchErrorCode": {
+      "type": "string",
+      "enum": [
+        "invalid_idempotency_key",
+        "invalid_request",
+        "not_found",
+        "idempotency_key_conflict",
+        "stale_content",
+        "request_too_large",
+        "content_too_large",
+        "path_not_allowed",
+        "service_unavailable",
+        "execution_uncertain"
+      ]
+    },
+    "SourcePatchParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project_id",
+        "path",
+        "original_sha256",
+        "new_text",
+        "idempotency_key"
+      ],
+      "properties": {
+        "project_id": {
+          "type": "string",
+          "description": "Registered project ID. Malformed or unregistered IDs are not_found."
+        },
+        "path": {
+          "$ref": "#/$defs/RelativePath"
+        },
+        "original_sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "new_text": {
+          "type": "string",
+          "maxLength": 1048576,
+          "pattern": "^[^\\u0000]*$"
+        },
+        "idempotency_key": {
+          "$ref": "#/$defs/IdempotencyKey"
+        }
+      }
+    },
+    "SourcePatchRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/source.patch"
+        },
+        "params": {
+          "$ref": "#/$defs/SourcePatchParams"
+        }
+      },
+      "description": "Owner-direct optimistic replacement under the project lock; recheck original SHA and enforce the text cap. An uncertain effect is not a storage outage; reconcile by key and audit evidence without repeating the mutation. Measure compact UTF-8 JSON of the business params object (excluding idempotency_key and the outer frame) against the configured JSON body budget (default 1 MiB); excess is request_too_large."
+    },
+    "SourcePatchResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256",
+        "size_bytes",
+        "updated_at",
+        "idempotency_replayed"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/RelativePath"
+        },
+        "sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1048576
+        },
+        "updated_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "audit_record_id": {
+          "type": "string",
+          "pattern": "^audit_[a-z0-9]{16,32}$"
+        },
+        "idempotency_replayed": {
+          "type": "boolean"
+        }
+      }
+    },
+    "SourceReadErrorCode": {
+      "type": "string",
+      "enum": [
+        "invalid_request",
+        "not_found",
+        "content_too_large",
+        "path_not_allowed",
+        "service_unavailable"
+      ]
+    },
+    "SourceReadParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project_id",
+        "path"
+      ],
+      "properties": {
+        "project_id": {
+          "type": "string",
+          "description": "Registered project ID. Malformed or unregistered IDs are not_found."
+        },
+        "path": {
+          "$ref": "#/$defs/RelativePath"
+        }
+      }
+    },
+    "SourceReadRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/source.read"
+        },
+        "params": {
+          "$ref": "#/$defs/SourceReadParams"
+        }
+      },
+      "description": "Read bounded UTF-8 without NUL; honor the lower of configured text cap and 1 MiB. No truncated success."
+    },
+    "SourceReadResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "media_type",
+        "size_bytes",
+        "sha256",
+        "preview_text",
+        "truncated"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/RelativePath"
+        },
+        "media_type": {
+          "type": "string",
+          "const": "text/plain; charset=utf-8"
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1048576
+        },
+        "sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "preview_text": {
+          "type": "string",
+          "maxLength": 1048576
+        },
+        "truncated": {
+          "const": false
+        },
+        "line_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        }
+      }
+    },
+    "SourceSearchErrorCode": {
+      "type": "string",
+      "enum": [
+        "invalid_request",
+        "not_found",
+        "invalid_search_pattern",
+        "request_too_large",
+        "content_too_large",
+        "path_not_allowed",
+        "service_unavailable"
+      ]
+    },
+    "SourceSearchParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "query",
+        "project_id"
+      ],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "literal",
+            "regex"
+          ]
+        },
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "path": {
+          "$ref": "#/$defs/RelativePath"
+        },
+        "file_glob": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "project_id": {
+          "type": "string",
+          "description": "Registered project ID. Malformed or unregistered IDs are not_found."
+        }
+      }
+    },
+    "SourceSearchRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/source.search"
+        },
+        "params": {
+          "$ref": "#/$defs/SourceSearchParams"
+        }
+      },
+      "description": "Bound the walk to 2 s, 10,000 entries and depth 64; cap matches at the configured limit (at most 200). Match a glob against path or basename; Go regexp/glob failure is invalid_search_pattern. One-based line and rune column. Timeout returns partial results with timed_out, not limit_hit. A directly targeted oversized file is content_too_large; recursive search skips forbidden, non-text, oversized and changed files. Measure compact UTF-8 JSON of the business params object (excluding idempotency_key and the outer frame) against the configured JSON body budget (default 1 MiB); excess is request_too_large."
+    },
+    "SourceSearchResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "matches",
+        "timed_out",
+        "limit_hit"
+      ],
+      "properties": {
+        "matches": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/SearchMatch"
+          }
+        },
+        "timed_out": {
+          "type": "boolean"
+        },
+        "limit_hit": {
+          "type": "boolean"
+        }
+      }
+    },
+    "SuccessResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jsonrpc",
+        "id",
+        "result"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "result": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConversationsBindingsResult"
+            },
+            {
+              "$ref": "#/$defs/ConversationsDeleteResult"
+            },
+            {
+              "$ref": "#/$defs/ProjectsListResult"
+            },
+            {
+              "$ref": "#/$defs/ProjectsGetResult"
+            },
+            {
+              "$ref": "#/$defs/ProjectsStatusResult"
+            },
+            {
+              "$ref": "#/$defs/ProjectsListLedgerResult"
+            },
+            {
+              "$ref": "#/$defs/ProjectsGetLedgerResult"
+            },
+            {
+              "$ref": "#/$defs/ProjectsListTasksResult"
+            },
+            {
+              "$ref": "#/$defs/ProjectsListAutomationsResult"
+            },
+            {
+              "$ref": "#/$defs/SourceListResult"
+            },
+            {
+              "$ref": "#/$defs/SourceReadResult"
+            },
+            {
+              "$ref": "#/$defs/SourcePatchResult"
+            },
+            {
+              "$ref": "#/$defs/SourceSearchResult"
+            },
+            {
+              "$ref": "#/$defs/GitStatusResult"
+            },
+            {
+              "$ref": "#/$defs/GitDiffResult"
+            },
+            {
+              "$ref": "#/$defs/GitBranchesResult"
+            },
+            {
+              "$ref": "#/$defs/GitLogResult"
+            },
+            {
+              "$ref": "#/$defs/ApprovalsListResult"
+            },
+            {
+              "$ref": "#/$defs/ApprovalsRequestResult"
+            },
+            {
+              "$ref": "#/$defs/ApprovalsGetResult"
+            },
+            {
+              "$ref": "#/$defs/ApprovalsDecideResult"
+            },
+            {
+              "$ref": "#/$defs/ApprovalsExecuteResult"
+            }
+          ]
+        }
+      },
+      "description": "Select the exact result schema using the pending request method and ID. A result may structurally match more than one method."
+    },
+    "Task": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "state",
+        "created_at",
+        "updated_at"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^task_[a-z0-9]{16,32}$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "open",
+            "in_progress",
+            "blocked",
+            "done"
+          ]
+        },
+        "priority": {
+          "type": "string",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "created_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "updated_at": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      }
+    },
+    "Timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "methods": {
+      "derby/conversations.bindings": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/ConversationsBindingsParams"
+        },
+        "result": {
+          "$ref": "#/$defs/ConversationsBindingsResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/ConversationsBindingsErrorCode"
+        }
+      },
+      "derby/conversations.delete": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/ConversationsDeleteParams"
+        },
+        "result": {
+          "$ref": "#/$defs/ConversationsDeleteResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/ConversationsDeleteErrorCode"
+        }
+      },
+      "derby/projects.list": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/ProjectsListParams"
+        },
+        "result": {
+          "$ref": "#/$defs/ProjectsListResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/ProjectsListErrorCode"
+        }
+      },
+      "derby/projects.get": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/ProjectsGetParams"
+        },
+        "result": {
+          "$ref": "#/$defs/ProjectsGetResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/ProjectsGetErrorCode"
+        }
+      },
+      "derby/projects.status": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/ProjectsStatusParams"
+        },
+        "result": {
+          "$ref": "#/$defs/ProjectsStatusResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/ProjectsStatusErrorCode"
+        }
+      },
+      "derby/projects.list_ledger": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/ProjectsListLedgerParams"
+        },
+        "result": {
+          "$ref": "#/$defs/ProjectsListLedgerResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/ProjectsListLedgerErrorCode"
+        }
+      },
+      "derby/projects.get_ledger": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/ProjectsGetLedgerParams"
+        },
+        "result": {
+          "$ref": "#/$defs/ProjectsGetLedgerResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/ProjectsGetLedgerErrorCode"
+        }
+      },
+      "derby/projects.list_tasks": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/ProjectsListTasksParams"
+        },
+        "result": {
+          "$ref": "#/$defs/ProjectsListTasksResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/ProjectsListTasksErrorCode"
+        }
+      },
+      "derby/projects.list_automations": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/ProjectsListAutomationsParams"
+        },
+        "result": {
+          "$ref": "#/$defs/ProjectsListAutomationsResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/ProjectsListAutomationsErrorCode"
+        }
+      },
+      "derby/source.list": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/SourceListParams"
+        },
+        "result": {
+          "$ref": "#/$defs/SourceListResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/SourceListErrorCode"
+        }
+      },
+      "derby/source.read": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/SourceReadParams"
+        },
+        "result": {
+          "$ref": "#/$defs/SourceReadResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/SourceReadErrorCode"
+        }
+      },
+      "derby/source.patch": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/SourcePatchParams"
+        },
+        "result": {
+          "$ref": "#/$defs/SourcePatchResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/SourcePatchErrorCode"
+        }
+      },
+      "derby/source.search": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/SourceSearchParams"
+        },
+        "result": {
+          "$ref": "#/$defs/SourceSearchResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/SourceSearchErrorCode"
+        }
+      },
+      "derby/git.status": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/GitStatusParams"
+        },
+        "result": {
+          "$ref": "#/$defs/GitStatusResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/GitStatusErrorCode"
+        }
+      },
+      "derby/git.diff": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/GitDiffParams"
+        },
+        "result": {
+          "$ref": "#/$defs/GitDiffResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/GitDiffErrorCode"
+        }
+      },
+      "derby/git.branches": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/GitBranchesParams"
+        },
+        "result": {
+          "$ref": "#/$defs/GitBranchesResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/GitBranchesErrorCode"
+        }
+      },
+      "derby/git.log": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/GitLogParams"
+        },
+        "result": {
+          "$ref": "#/$defs/GitLogResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/GitLogErrorCode"
+        }
+      },
+      "derby/approvals.list": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/ApprovalsListParams"
+        },
+        "result": {
+          "$ref": "#/$defs/ApprovalsListResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/ApprovalsListErrorCode"
+        }
+      },
+      "derby/approvals.request": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/ApprovalsRequestParams"
+        },
+        "result": {
+          "$ref": "#/$defs/ApprovalsRequestResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/ApprovalsRequestErrorCode"
+        }
+      },
+      "derby/approvals.get": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/ApprovalsGetParams"
+        },
+        "result": {
+          "$ref": "#/$defs/ApprovalsGetResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/ApprovalsGetErrorCode"
+        }
+      },
+      "derby/approvals.decide": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/ApprovalsDecideParams"
+        },
+        "result": {
+          "$ref": "#/$defs/ApprovalsDecideResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/ApprovalsDecideErrorCode"
+        }
+      },
+      "derby/approvals.execute": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/ApprovalsExecuteParams"
+        },
+        "result": {
+          "$ref": "#/$defs/ApprovalsExecuteResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/ApprovalsExecuteErrorCode"
+        }
+      },
+      "derby/approvals.changed": {
+        "direction": "server_to_client",
+        "params": {
+          "$ref": "#/$defs/ApprovalsChangedParams"
+        }
+      }
+    },
+    "DerbyRequest": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ConversationsBindingsRequest"
+        },
+        {
+          "$ref": "#/$defs/ConversationsDeleteRequest"
+        },
+        {
+          "$ref": "#/$defs/ProjectsListRequest"
+        },
+        {
+          "$ref": "#/$defs/ProjectsGetRequest"
+        },
+        {
+          "$ref": "#/$defs/ProjectsStatusRequest"
+        },
+        {
+          "$ref": "#/$defs/ProjectsListLedgerRequest"
+        },
+        {
+          "$ref": "#/$defs/ProjectsGetLedgerRequest"
+        },
+        {
+          "$ref": "#/$defs/ProjectsListTasksRequest"
+        },
+        {
+          "$ref": "#/$defs/ProjectsListAutomationsRequest"
+        },
+        {
+          "$ref": "#/$defs/SourceListRequest"
+        },
+        {
+          "$ref": "#/$defs/SourceReadRequest"
+        },
+        {
+          "$ref": "#/$defs/SourcePatchRequest"
+        },
+        {
+          "$ref": "#/$defs/SourceSearchRequest"
+        },
+        {
+          "$ref": "#/$defs/GitStatusRequest"
+        },
+        {
+          "$ref": "#/$defs/GitDiffRequest"
+        },
+        {
+          "$ref": "#/$defs/GitBranchesRequest"
+        },
+        {
+          "$ref": "#/$defs/GitLogRequest"
+        },
+        {
+          "$ref": "#/$defs/ApprovalsListRequest"
+        },
+        {
+          "$ref": "#/$defs/ApprovalsRequestRequest"
+        },
+        {
+          "$ref": "#/$defs/ApprovalsGetRequest"
+        },
+        {
+          "$ref": "#/$defs/ApprovalsDecideRequest"
+        },
+        {
+          "$ref": "#/$defs/ApprovalsExecuteRequest"
+        }
+      ]
+    }
+  }
+}
