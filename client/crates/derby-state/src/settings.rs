@@ -2,7 +2,7 @@
 
 use crate::{
     CallResult, Command, Commands, Connection, Fault, Method, Reply, ReplyError, RequestId, Store,
-    fault, live, poo, pull_pending, request, server_code,
+    Target, fault, go_quote::is_quoted, live, poo, pull_pending, request, server_code,
 };
 use serde_json::{Value, json};
 
@@ -153,9 +153,16 @@ impl View {
 #[derive(Debug)]
 pub(crate) struct OwnedView {
     session: String,
+    attachment: Option<RequestId>,
     retiring: bool,
     opened_by: Option<RequestId>,
     snapshot: Option<View>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FormScope {
+    opened_by: RequestId,
+    generation: i64,
 }
 
 #[derive(Debug)]
@@ -163,10 +170,11 @@ pub(crate) enum ViewOperation {
     Open(Option<View>, bool),
     Close,
     Form {
-        opened_by: RequestId,
+        scope: FormScope,
         reconcile: Option<UncertainSubmit>,
+        model_rev: Option<i64>,
     },
-    Submit,
+    Submit(FormScope),
     Configure,
 }
 
@@ -233,11 +241,14 @@ impl Store {
 
     pub fn read_settings(&self) -> Result<Command, Unavailable> {
         let id = self.view_session()?;
-        self.view()?;
+        let scope = self.form_scope(id).ok_or(Unavailable::ViewPending)?;
         if self.view_pending(id, Method::ViewForm) {
             return Err(Unavailable::FormPending);
         }
-        if self.view_pending(id, Method::ViewFormSubmit) {
+        if self.operations.values().any(|op| {
+            matches!(op.kind, crate::OperationKind::View(ViewOperation::Submit(owner)) if owner == scope)
+                && op.targets(id)
+        }) {
             return Err(Unavailable::SubmitPending);
         }
         Ok(form_request(id))
@@ -308,7 +319,33 @@ impl Store {
             .any(|op| op.method == method && op.targets(id))
     }
 
+    fn form_scope(&self, id: &str) -> Option<FormScope> {
+        if self.view_session().ok()? != id {
+            return None;
+        }
+        Some(FormScope {
+            opened_by: self.view.as_ref()?.opened_by?,
+            generation: self.view().ok()?.generation,
+        })
+    }
+
+    fn read_settings_for(&self, id: &str) -> Commands {
+        if self.view_session().ok() != Some(id) {
+            return vec![];
+        }
+        self.read_settings().ok().into_iter().collect()
+    }
+
     pub(crate) fn drive_view(&mut self) -> Option<Command> {
+        // Detach already retires the host projection (Poo v0.27.0 wire/methods.go:626–630).
+        if let Some(view) = &self.view
+            && let Some(session) = self.sessions.get_mut(&view.session)
+            && view.attachment != session.confirmed_by
+        {
+            session.settings.snapshot = None;
+            self.view = None;
+            self.view_fault = None;
+        }
         if self.view_fault.is_some() {
             return None;
         }
@@ -322,7 +359,12 @@ impl Store {
             {
                 return None;
             }
-            if self.view_pending(id, Method::ViewOpen) || self.view_pending(id, Method::ViewClose) {
+            if self.operations.values().any(|op| {
+                matches!(op.method, Method::ViewOpen | Method::ViewClose)
+                    && op.target.as_ref().is_some_and(|target| {
+                        target.session == *id && target.confirmed.by == view.attachment
+                    })
+            }) {
                 return None;
             }
             return Some(close_request(id));
@@ -333,6 +375,7 @@ impl Store {
         }
         let session_id = id.to_owned();
         self.view = Some(OwnedView {
+            attachment: self.sessions[id].confirmed_by,
             session: session_id.clone(),
             retiring: false,
             opened_by: None,
@@ -358,37 +401,40 @@ impl Store {
         Some(match method {
             Method::ViewOpen => ViewOperation::Open(None, false),
             Method::ViewClose => ViewOperation::Close,
-            Method::ViewForm if params["form"] == FORM && self.view_session().ok() == Some(id) => {
-                self.view().ok()?;
-                ViewOperation::Form {
-                    opened_by: self.view.as_ref()?.opened_by?,
-                    reconcile: self.sessions[id].settings.uncertain,
-                }
+            Method::ViewForm if params["form"] == FORM => ViewOperation::Form {
+                scope: self.form_scope(id)?,
+                reconcile: self.sessions[id].settings.uncertain,
+                model_rev: self.sessions[id].settings.rev,
+            },
+            Method::ViewFormSubmit if params["form"] == FORM => {
+                ViewOperation::Submit(self.form_scope(id)?)
             }
-            Method::ViewFormSubmit if params["form"] == FORM => ViewOperation::Submit,
             Method::SessionConfigure => ViewOperation::Configure,
             _ => return None,
         })
     }
 
-    pub(crate) fn view_update(&mut self, update: poo::ViewUpdate) {
+    pub(crate) fn view_update(&mut self, update: poo::ViewUpdate) -> Commands {
         let Some(view) = &mut self.view else {
-            return;
+            return vec![];
         };
         if view.session != update.session_id || view.retiring {
-            return;
+            return vec![];
         }
         if let Some(snapshot) = &mut view.snapshot {
+            let generation = snapshot.generation;
             snapshot.apply(update);
-            self.sessions
-                .get_mut(&view.session)
-                .unwrap()
-                .settings
-                .observe_view(&view.session, snapshot);
+            let settings = &mut self.sessions.get_mut(&view.session).unwrap().settings;
+            settings.observe_view(&view.session, snapshot);
+            if snapshot.generation != generation {
+                settings.snapshot = None;
+                return self.read_settings().ok().into_iter().collect();
+            }
         } else if let Some((early, replaces)) = self.operations.values_mut().find_map(|op| {
-            if op.targets(&view.session)
-                && let crate::OperationKind::View(ViewOperation::Open(early, replaces)) =
-                    &mut op.kind
+            if op.target.as_ref().is_some_and(|target| {
+                target.session == view.session && target.confirmed.by == view.attachment
+            }) && let crate::OperationKind::View(ViewOperation::Open(early, replaces)) =
+                &mut op.kind
             {
                 Some((early, replaces))
             } else {
@@ -405,16 +451,26 @@ impl Store {
             }
             *replaces |= snapshot.apply(update);
         }
+        vec![]
     }
 
     pub(crate) fn view_reply(
         &mut self,
         connection: Connection,
-        id: &str,
+        target: Target,
         op: ViewOperation,
         reply: Reply,
     ) -> Commands {
         let method = reply.method;
+        let id = target.session.as_str();
+        if matches!(op, ViewOperation::Open(..) | ViewOperation::Close)
+            && !self
+                .view
+                .as_ref()
+                .is_some_and(|view| view.session == id && view.attachment == target.confirmed.by)
+        {
+            return vec![];
+        }
         match op {
             ViewOperation::Open(early, replaces) => {
                 let Some(view) = &mut self.view else {
@@ -480,21 +536,20 @@ impl Store {
                 Err(error) => self.view_fault = Some(fault(method, error)),
             },
             ViewOperation::Form {
-                opened_by,
+                scope,
                 reconcile,
+                model_rev,
             } => {
-                if self.view_session().ok() != Some(id) {
-                    return vec![];
-                }
-                if self.view().is_err()
-                    || self.view.as_ref().and_then(|v| v.opened_by) != Some(opened_by)
-                {
-                    return self.read_settings().ok().into_iter().collect();
+                if self.form_scope(id) != Some(scope) {
+                    return self.read_settings_for(id);
                 }
                 let settings = &mut self.sessions.get_mut(id).unwrap().settings;
+                let reconciled = reconcile.is_some() && settings.uncertain == reconcile;
+                if reconciled && settings.rev > model_rev {
+                    return self.read_settings_for(id);
+                }
                 match reply.outcome {
                     Ok(CallResult::ViewForm(snapshot)) if snapshot.form == FORM => {
-                        let reconciled = reconcile.is_some() && settings.uncertain == reconcile;
                         if reconciled || settings.effective.is_none() {
                             let value = |name| {
                                 snapshot
@@ -519,27 +574,33 @@ impl Store {
                     _ => settings.error = Some(SettingsError::Wire(Fault::InvalidReply(method))),
                 }
             }
-            ViewOperation::Submit | ViewOperation::Configure => {
-                let submit = matches!(op, ViewOperation::Submit);
+            ViewOperation::Submit(scope) => {
+                let current = self.form_scope(id) == Some(scope);
                 let settings = &mut self.sessions.get_mut(id).unwrap().settings;
                 match reply.outcome {
-                    Ok(_) => {
-                        if submit {
-                            settings.draft = None;
-                        }
+                    Ok(_) if current => {
+                        settings.draft = None;
                         settings.error = None;
                         settings.refresh_live = true;
                     }
-                    Err(ReplyError::Decode(_)) if submit => {
+                    Err(ReplyError::Decode(_)) => {
                         settings.lose_submit(connection, reply.id);
-                        return self.read_settings().ok().into_iter().collect();
+                        if current {
+                            return self.read_settings_for(id);
+                        }
+                    }
+                    Err(error) if current => settings.error = Some(settings_error(method, error)),
+                    _ => {}
+                }
+            }
+            ViewOperation::Configure => {
+                let settings = &mut self.sessions.get_mut(id).unwrap().settings;
+                match reply.outcome {
+                    Ok(_) => {
+                        settings.error = None;
+                        settings.refresh_live = true;
                     }
                     Err(error) => settings.error = Some(settings_error(method, error)),
-                }
-                // A view may have opened while this submit was in flight, in
-                // which case its initial form read had to wait for this reply.
-                if submit && settings.snapshot.is_none() {
-                    return self.read_settings().ok().into_iter().collect();
                 }
             }
         }
@@ -585,6 +646,22 @@ fn form_request(id: &str) -> Command {
     )
 }
 
+fn stock_validation_field(message: &str) -> Option<Field> {
+    match message {
+        // Poo v0.27.0 ui/viewhost/forms.go:281 (only the two known fields).
+        "models.chat takes a string" => Some(Field::ChatModel),
+        "reasoning takes a string" => Some(Field::Reasoning),
+        // forms.go:325 + forms/session.umpire.json:22,28 (the only field with rules).
+        "reasoning: the chat model does not control its reasoning: it has no level to set"
+        | "reasoning: the chat model does not declare this level" => Some(Field::Reasoning),
+        // forms.go:296 uses %q for the entire model name.
+        _ => message
+            .strip_suffix(" is no chat model of the catalog's")
+            .filter(|model| is_quoted(model))
+            .map(|_| Field::ChatModel),
+    }
+}
+
 fn settings_error(method: Method, error: ReplyError) -> SettingsError {
     if let ReplyError::Server(server) = &error {
         match server_code(&error) {
@@ -597,17 +674,7 @@ fn settings_error(method: Method, error: ReplyError) -> SettingsError {
             Some("form_invalid") => {
                 // v1 reports one validation failure at a time and has no structured field key.
                 let message = &server.message;
-                let field = if message.starts_with("models.chat:")
-                    || message == "models.chat takes a string"
-                    || message.ends_with(" is no chat model of the catalog's")
-                {
-                    Some(Field::ChatModel)
-                } else if message.starts_with("reasoning:") || message == "reasoning takes a string"
-                {
-                    Some(Field::Reasoning)
-                } else {
-                    None
-                };
+                let field = stock_validation_field(message);
                 return match field {
                     Some(field) => SettingsError::Field {
                         field,

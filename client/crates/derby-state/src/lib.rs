@@ -5,6 +5,7 @@
 //! On transport loss, retire that table after draining input.
 
 pub mod actions;
+mod go_quote;
 mod live;
 pub mod settings;
 mod transcript;
@@ -410,7 +411,7 @@ impl Store {
                         request,
                     })
                 }
-                OperationKind::View(ViewOperation::Submit) => {
+                OperationKind::View(ViewOperation::Submit(_)) => {
                     s.settings.lose_submit(connection, request)
                 }
                 _ => {}
@@ -655,7 +656,9 @@ impl Store {
                     }
                 }
             }
-            Incoming::Notification(Notification::ViewUpdate(update)) => self.view_update(*update),
+            Incoming::Notification(Notification::ViewUpdate(update)) => {
+                return self.view_update(*update);
+            }
             Incoming::Notification(Notification::LiveStateChanged(hint)) if live => {
                 if let Some(s) = self.sessions.get_mut(&hint.session_id)
                     && s.subscribed()
@@ -753,7 +756,7 @@ impl Store {
             .map(|target| target.session.clone());
         let mut commands = match kind {
             OperationKind::View(op) => target
-                .map(|target| self.view_reply(connection, &target.session, op, reply))
+                .map(|target| self.view_reply(connection, target, op, reply))
                 .unwrap_or_default(),
             kind => self.session_operation_reply(target, kind, reply, connection),
         };

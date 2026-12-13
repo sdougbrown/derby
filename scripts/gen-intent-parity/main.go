@@ -132,12 +132,15 @@ func routesFor(state client.State) []route {
 	}
 	arg("model.select", "model", state.Model.Chat)
 	arg("model.select", "model", "missing-model")
+	arg("model.select", "model", "\x01\x7f\a\b\f\n\r\t\v\"\\")
+	arg("model.select", "model", "模型 café\u0301 🎃 \uFFFD\u00a0\u200d\U000e0001")
 	arg("model.select", "model", "parity-chat")
 	arg("model.select", "model", "parity-decider")
 	for _, level := range client.Conditions(state)["reasoning_levels"].([]string) {
 		arg("reasoning.set", "level", strings.ToUpper(level))
 	}
 	arg("reasoning.set", "level", "missing-level")
+	arg("reasoning.set", "level", "\x01非対応")
 	add("reasoning.set", `{}`)
 	add("reasoning.set", `{"level":null}`)
 	add("reasoning.cycle", `{}`)
@@ -146,5 +149,6 @@ func routesFor(state client.State) []route {
 	arg("form.open", "form", "settings")
 	add("form.open", `{}`)
 	add("form.open", `{"form":false}`)
+	arg("form.open", "\x02未知", "session")
 	return routes
 }

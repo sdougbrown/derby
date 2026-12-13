@@ -1,6 +1,6 @@
 //! Availability and command routing for the pinned Poo intent table.
 
-use crate::{Command, Session, Store, live, request};
+use crate::{Command, Session, Store, go_quote::quote, live, request};
 use derby_wire::{Method, poo};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
@@ -154,7 +154,8 @@ impl Actions {
                     .is_some_and(|call| call.eligible)
                 {
                     return Err(Refusal::InvalidArguments(format!(
-                        "run.background names {handle:?}, which is no call of this session's that can move to the background"
+                        "run.background names {}, which is no call of this session's that can move to the background",
+                        quote(handle)
                     )));
                 }
                 request(
@@ -176,8 +177,8 @@ impl Actions {
                     .is_some_and(job_alive)
                 {
                     return Err(Refusal::InvalidArguments(format!(
-                        "job.cancel names {:?}, which is no running job of this session's",
-                        args.job
+                        "job.cancel names {}, which is no running job of this session's",
+                        quote(&args.job)
                     )));
                 }
                 request(
@@ -200,7 +201,8 @@ impl Actions {
                         .is_some_and(|ops| ops.iter().any(|op| op == "chat"))
                 {
                     return Err(Refusal::InvalidArguments(format!(
-                        "model.select names {model:?}, which is no chat model of the catalog's"
+                        "model.select names {}, which is no chat model of the catalog's",
+                        quote(model)
                     )));
                 }
                 configure(
@@ -219,7 +221,8 @@ impl Actions {
                     || (!levels.is_empty() && !levels.iter().any(|name| equal_fold(name, level)))
                 {
                     return Err(Refusal::InvalidArguments(format!(
-                        "reasoning.set names {level:?}, which is not one of the chat model's levels [{}]",
+                        "reasoning.set names {}, which is not one of the chat model's levels [{}]",
+                        quote(level),
                         levels.join(" ")
                     )));
                 }
@@ -440,10 +443,10 @@ fn string_arg<'a>(args: &'a Value, field: Option<&str>) -> Result<&'a str, Refus
     let mut arg = "";
     for (name, value) in object {
         if Some(name.as_str()) != field {
-            return bad(format!("json: unknown field {name:?}"));
+            return bad(format!("json: unknown field {}", quote(name)));
         }
         if value.is_null() {
-            return bad(format!("the field {name:?} is null"));
+            return bad(format!("the field {} is null", quote(name)));
         }
         let Some(text) = value.as_str() else {
             return bad(format!(

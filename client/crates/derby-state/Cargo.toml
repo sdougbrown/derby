@@ -10,3 +10,4 @@ regex-syntax = { version = "=0.8.12", default-features = false, features = ["uni
 serde.workspace = true
 serde_json.workspace = true
 umpire-core = "=0.2.0"
+unicode-general-category = "=0.6.0"

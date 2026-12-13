@@ -42,7 +42,7 @@ pub(super) fn draft() -> Values {
     }
 }
 
-fn initialized() -> Client {
+pub(super) fn initialized() -> Client {
     let mut c = Client::new();
     assert!(c.initialize_caps(true, Some(1)).is_empty());
     let commands = c.create();
@@ -148,9 +148,7 @@ fn view_orders_generation_and_revision_across_early_updates_and_reopen() {
     );
 }
 
-#[test]
-fn switch_closes_the_old_view_before_opening_the_new_one() {
-    let mut c = initialized();
+pub(super) fn create_other(c: &mut Client) {
     let create = c.send(Method::SessionCreate, json!({}));
     let mut other = info(3);
     other["session_id"] = json!("other");
@@ -162,7 +160,13 @@ fn switch_closes_the_old_view_before_opening_the_new_one() {
     );
     let mut state = minimal(3, 0);
     state["state"]["session"]["id"] = json!("other");
-    c.result(pull, state);
+    assert!(c.result(pull, state).is_empty());
+}
+
+#[test]
+fn switch_closes_the_old_view_before_opening_the_new_one() {
+    let mut c = initialized();
+    create_other(&mut c);
     ready_form(&mut c);
     let commands = c.store.select_session(Some("other"));
     let close = c.expect(commands, Method::ViewClose, json!({"session_id":"s"}));
@@ -184,10 +188,10 @@ fn validation_and_incompatibility_preserve_the_draft_and_effective_settings() {
     for (code, message, expected) in [
         (
             "form_invalid",
-            "reasoning: the model has no such level",
+            "reasoning: the chat model does not declare this level",
             SettingsError::Field {
                 field: Field::Reasoning,
-                message: "reasoning: the model has no such level".into(),
+                message: "reasoning: the chat model does not declare this level".into(),
             },
         ),
         (
@@ -299,4 +303,216 @@ fn uncertain_submit_needs_a_successful_matching_form_read() {
         Some("high")
     );
     assert!(c.store.submit_settings().is_ok());
+}
+
+pub(super) fn start_submit(c: &mut Client) -> RequestId {
+    c.store.edit_settings(draft()).unwrap();
+    let submit = c.store.submit_settings().unwrap();
+    c.dispatch(&submit)
+}
+
+pub(super) fn malformed_submit(c: &mut Client, submit: RequestId) -> Vec<Command> {
+    let reply = c.resolve(json!({"jsonrpc":"2.0","id":submit,"error":
+        {"code":-32602,"message":"malformed","data":{"code":123}}}));
+    assert!(matches!(
+        reply.outcome,
+        Err(derby_wire::ReplyError::Decode(_))
+    ));
+    c.store.reply(c.connection, reply)
+}
+
+fn uncertain_read(c: &mut Client) -> (UncertainSubmit, RequestId) {
+    ready_form(c);
+    let submit = start_submit(c);
+    let commands = malformed_submit(c, submit);
+    let read = c.expect(
+        commands,
+        Method::ViewForm,
+        json!({"session_id":"s","form":"session"}),
+    );
+    (
+        UncertainSubmit {
+            connection: c.connection,
+            request: submit,
+        },
+        read,
+    )
+}
+
+fn assert_uncertain(c: &Client, id: UncertainSubmit, level: &str) {
+    assert_eq!(c.session().settings().uncertain(), Some(id));
+    assert_eq!(
+        c.session()
+            .settings()
+            .effective()
+            .unwrap()
+            .reasoning
+            .as_deref(),
+        Some(level)
+    );
+    assert!(
+        matches!(c.store.submit_settings(), Err(Unavailable::Uncertain(current)) if current == id)
+    );
+}
+
+#[test]
+fn old_generation_form_cannot_reconcile_a_submit() {
+    let mut c = initialized();
+    let (uncertain, read) = uncertain_read(&mut c);
+    // The view rev advances but the model observation does not. Only the generation fences this read.
+    assert!(
+        c.notify(
+            "view/update",
+            json!({"session_id":"s","view":2,"rev":2,"full":true,
+        "state":view_state(1, "low")})
+        )
+        .is_empty()
+    );
+    let commands = c.result(read, form("obsolete-generation"));
+    assert_uncertain(&c, uncertain, "low");
+    let read = c.expect(
+        commands,
+        Method::ViewForm,
+        json!({"session_id":"s","form":"session"}),
+    );
+    assert!(c.result(read, form("high")).is_empty());
+    assert!(c.session().settings().uncertain().is_none());
+}
+
+#[test]
+fn reconciliation_read_cannot_overwrite_a_newer_model_observation() {
+    let mut c = initialized();
+    let (uncertain, read) = uncertain_read(&mut c);
+    update(&mut c, 1, 2, "newer");
+    let commands = c.result(read, form("low"));
+    assert_eq!(
+        c.session()
+            .settings()
+            .effective()
+            .unwrap()
+            .reasoning
+            .as_deref(),
+        Some("newer")
+    );
+    assert_uncertain(&c, uncertain, "newer");
+    let read = c.expect(
+        commands,
+        Method::ViewForm,
+        json!({"session_id":"s","form":"session"}),
+    );
+    assert!(c.result(read, form("newer")).is_empty());
+    assert!(c.session().settings().uncertain().is_none());
+}
+
+#[test]
+fn detach_retires_the_view_and_reattach_opens_only_the_selection() {
+    for selected in [true, false] {
+        let mut c = initialized();
+        ready_form(&mut c);
+        let detach = c.send(Method::SessionDetach, json!({"session_id":"s"}));
+        assert!(c.result(detach, json!({})).is_empty());
+        assert!(c.store.view().is_err());
+        assert!(c.session().settings().snapshot().is_none());
+        if !selected {
+            assert!(c.store.select_session(None).is_empty());
+        }
+        let attach = c.store.attach("s").unwrap();
+        let attach = c.dispatch(&attach);
+        let commands = c.result(attach, attached(2, 0));
+        assert_eq!(
+            commands
+                .iter()
+                .filter(|cmd| matches!(
+                    cmd,
+                    Command::Request {
+                        method: Method::ViewOpen,
+                        ..
+                    }
+                ))
+                .count(),
+            usize::from(selected)
+        );
+    }
+}
+
+#[test]
+fn replacing_an_attachment_retires_its_pending_view_open() {
+    let mut c = initialized();
+    let first = start_view(&mut c);
+    let attach = c.send(Method::SessionAttach, json!({"session_id":"s"}));
+    let commands = c.result(attach, attached(3, 0));
+    assert!(commands.iter().any(|cmd| matches!(
+        cmd,
+        Command::Request {
+            method: Method::ViewOpen,
+            ..
+        }
+    )));
+    for command in commands {
+        c.dispatch(&command);
+    }
+    assert!(c.result(first, view_open(8, 1, "retired")).is_empty());
+    assert!(c.store.view().is_err());
+}
+
+pub(super) fn switch_to_other_with_validation(c: &mut Client) {
+    let commands = c.store.select_session(Some("other"));
+    let close = c.expect(commands, Method::ViewClose, json!({"session_id":"s"}));
+    let commands = c.result(close, json!({}));
+    let open = c.expect(
+        commands,
+        Method::ViewOpen,
+        json!({"session_id":"other","width":80,"height":24}),
+    );
+    let commands = c.result(open, view_open(1, 1, "low"));
+    let read = c.expect(
+        commands,
+        Method::ViewForm,
+        json!({"session_id":"other","form":"session"}),
+    );
+    assert!(c.result(read, form("low")).is_empty());
+    let other = start_submit(c);
+    assert!(c.error(other, "form_invalid").is_empty());
+}
+
+#[test]
+fn late_submit_does_not_read_or_clear_the_new_selection() {
+    for ambiguous in [false, true] {
+        let mut c = initialized();
+        create_other(&mut c);
+        ready_form(&mut c);
+        let submit = start_submit(&mut c);
+        switch_to_other_with_validation(&mut c);
+        let commands = if ambiguous {
+            malformed_submit(&mut c, submit)
+        } else {
+            c.result(submit, json!({"reasoning":"high"}))
+        };
+        assert!(commands.is_empty(), "{commands:?}");
+        assert!(
+            c.store
+                .session("other")
+                .unwrap()
+                .settings()
+                .error()
+                .is_some()
+        );
+        assert_eq!(c.session().settings().uncertain().is_some(), ambiguous);
+    }
+}
+
+#[test]
+fn unknown_validation_prose_with_a_stock_suffix_is_form_level() {
+    let mut c = initialized();
+    ready_form(&mut c);
+    let submit = start_submit(&mut c);
+    let message = "provider check failed: default is no chat model of the catalog's";
+    let reply = c.resolve(json!({"jsonrpc":"2.0","id":submit,"error":{"code":-32602,"message":message,"data":{"code":"form_invalid"}}}));
+    assert!(c.store.reply(c.connection, reply).is_empty());
+    assert_eq!(
+        c.session().settings().error(),
+        Some(&SettingsError::InvalidForm {
+            message: message.into()
+        })
+    );
 }
