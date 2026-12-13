@@ -5427,7 +5427,7 @@ pub struct RunSettledEvent {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub at: ::std::option::Option<::std::string::String>,
-    pub detail: SettleDetail,
+    pub detail: Box<SettleDetail>,
     pub reason: ::std::string::String,
     pub run_id: ::std::string::String,
     pub seq: i64,

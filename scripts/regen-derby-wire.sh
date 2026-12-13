@@ -22,7 +22,7 @@ if [[ ! -x "$typify" ]] || [[ $("$typify" typify --version) != "cargo-typify $ve
 fi
 "$typify" typify -B -o "$tmp/raw.rs" "$schema"
 # Poo can add optional fields within v1. Remove Serde's rejection of unknown
-# fields, and box the two large LiveState variants without changing their JSON.
+# fields, and box large payloads without changing their JSON.
 python3 - "$tmp/raw.rs" >"$tmp/processed.rs" <<'PY'
 import re
 import sys
@@ -70,6 +70,13 @@ for variant, ty in variants.items():
         rf"\g<1>        Self::{variant}(Box::new(value))\n\g<2>",
         f"LiveState From<{ty}> conversion",
     )
+
+def box_settle_detail(match):
+    return replace_one(match[0], r"^    pub detail: SettleDetail,$",
+                       "    pub detail: Box<SettleDetail>,", "RunSettledEvent detail")
+
+text = replace_one(text, r"^pub struct RunSettledEvent \{\n[^}]*^\}",
+                   box_settle_detail, "RunSettledEvent struct")
 sys.stdout.write(text)
 PY
 hash="$(shasum -a 256 <"$schema")"

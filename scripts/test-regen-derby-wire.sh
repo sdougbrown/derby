@@ -21,7 +21,7 @@ chmod +x "$tmp/client/.tools/bin/cargo-typify"
 export TYPIFY_FIXTURE="$tmp/raw.rs"
 output="$tmp/client/crates/derby-wire/src/generated/poo.rs"
 
-accepts_reordered_serde_attributes_and_only_boxes_live_state() {
+accepts_reordered_serde_attributes_and_boxes_only_named_payloads() {
   cat >"$TYPIFY_FIXTURE" <<'EOF'
 #[serde(deny_unknown_fields, tag = "kind")]
 pub enum Other {
@@ -42,6 +42,12 @@ impl ::std::convert::From<LiveStateSummary> for LiveState {
         Self::Summary(value)
     }
 }
+pub struct OtherSettledEvent {
+    pub detail: SettleDetail,
+}
+pub struct RunSettledEvent {
+    pub detail: SettleDetail,
+}
 EOF
   "$tmp/scripts/regen-derby-wire.sh"
   if grep -n 'deny_unknown_fields' "$output"; then
@@ -52,6 +58,8 @@ EOF
   grep -A 1 -Fx 'pub enum Other {' "$output" | grep -Fx '    Full(LiveStateFull),'
   grep -A 2 -Fx 'pub enum LiveState {' "$output" | grep -Fx '    Full(Box<LiveStateFull>),'
   grep -A 2 -Fx 'pub enum LiveState {' "$output" | grep -Fx '    Summary(Box<LiveStateSummary>),'
+  grep -A 1 -Fx 'pub struct OtherSettledEvent {' "$output" | grep -Fx '    pub detail: SettleDetail,'
+  grep -A 1 -Fx 'pub struct RunSettledEvent {' "$output" | grep -Fx '    pub detail: Box<SettleDetail>,'
 }
 
 rejects_missing_live_state_variant() {
@@ -75,6 +83,6 @@ rejects_unhandled_deny_unknown_fields_layout() {
   grep -F 'unhandled deny_unknown_fields' "$tmp/failure"
 }
 
-accepts_reordered_serde_attributes_and_only_boxes_live_state
+accepts_reordered_serde_attributes_and_boxes_only_named_payloads
 rejects_missing_live_state_variant
 rejects_unhandled_deny_unknown_fields_layout
