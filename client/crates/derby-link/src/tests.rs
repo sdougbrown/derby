@@ -441,7 +441,10 @@ fn attach_error_does_not_reset_backoff() {
 
 #[test]
 fn native_writer_progresses_while_one_text_frame_is_still_arriving() {
-    use std::{io::Write, net::TcpListener, sync::mpsc, thread, time::Instant};
+    use std::{io::Write, net::TcpListener, sync::mpsc, thread};
+    // Ordering, not timing: the server holds an inbound text frame unfinished
+    // until the client's ping reaches it. The deadline only guards a hang.
+    const HANG: Duration = Duration::from_secs(10);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = format!("ws://{}", listener.local_addr().unwrap());
     let (started, ready) = mpsc::channel();
@@ -449,38 +452,26 @@ fn native_writer_progresses_while_one_text_frame_is_still_arriving() {
         let (tcp, _) = listener.accept().unwrap();
         tcp.set_nodelay(true).unwrap();
         let mut ws = tungstenite::accept(tcp).unwrap();
-        // A valid 100-byte text frame, written a byte at a time.
+        // The first 8 bytes of a valid 100-byte text frame.
         ws.get_mut().write_all(&[0x81, 100, b' ']).unwrap();
-        for i in 0..99 {
-            thread::sleep(ms(2));
-            if i == 6 {
-                started.send(()).unwrap();
-            }
-            ws.get_mut().write_all(b" ").unwrap();
-        }
-        let frame_ended = Instant::now();
-        ws.get_mut().set_read_timeout(Some(ms(1000))).unwrap();
-        assert!(matches!(ws.read().unwrap(), tungstenite::Message::Ping(_)));
-        frame_ended
+        ws.get_mut().write_all(&[b' '; 5]).unwrap();
+        started.send(()).unwrap();
+        ws.get_mut().set_read_timeout(Some(HANG)).unwrap();
+        let during_frame = ws.read();
+        // Finish the frame so the client's reader sees a valid stream.
+        ws.get_mut().write_all(&[b' '; 92]).unwrap();
+        during_frame
     });
     let capacity = NonZeroUsize::new(1).unwrap();
     let inbox = Inbox::new(capacity);
     let mut link = NativeLink::for_loopback_test(&endpoint, capacity, None).unwrap();
     link.open(inbox).unwrap();
-    ready.recv_timeout(ms(1000)).unwrap();
+    ready.recv_timeout(HANG).unwrap();
     link.send(Outbound::Ping([1, 2, 3, 4])).unwrap();
-    let started = Instant::now();
-    while !link.writable() && started.elapsed() < ms(500) {
-        thread::sleep(ms(1));
-    }
-    assert!(link.writable(), "writer still blocked");
-    let write_completed = Instant::now();
-    let frame_ended = server.join().unwrap();
+    let during_frame = server.join().unwrap();
     assert!(
-        frame_ended > write_completed + ms(50),
-        "write took {:?}; frame ended at {:?}",
-        write_completed - started,
-        frame_ended - started
+        matches!(during_frame, Ok(tungstenite::Message::Ping(_))),
+        "the ping did not arrive while the inbound frame was incomplete: {during_frame:?}"
     );
 }
 

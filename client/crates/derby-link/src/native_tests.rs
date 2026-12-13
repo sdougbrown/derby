@@ -79,7 +79,8 @@ fn blocked_resolver_respects_deadline_and_drops_late_socket_after_stop() {
         if stop {
             control.stop();
         }
-        let observed = result.recv_timeout(Duration::from_millis(500));
+        // The outcome matters, not its latency: LIMIT only guards a hang.
+        let observed = result.recv_timeout(LIMIT);
         release.send(()).unwrap();
         dialer.join().unwrap();
         assert_eq!(
