@@ -1,10 +1,9 @@
 name: CI
 
+# Manual only while Derby is experimental and the Actions budget is tight.
+# Restore pull_request and push-to-main triggers when CI should gate again.
 on:
-  pull_request:
-  push:
-    branches:
-      - main
+  workflow_dispatch:
 
 jobs:
   contracts:
