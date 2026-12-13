@@ -34,6 +34,14 @@ enum Key {
     Tool(String, String),
     Ask(String),
     Input(InputKey),
+    Run(String, Lifecycle),
+    Job(String, Lifecycle),
+}
+
+#[derive(Debug, Eq, Hash, PartialEq)]
+enum Lifecycle {
+    Start,
+    End,
 }
 
 impl Entry {
@@ -62,15 +70,25 @@ impl Entry {
     }
 
     fn slot(&self) -> Option<(Key, u8)> {
+        use Lifecycle::{End, Start};
         let tool =
             |run: &str, handle: &str, slot| Some((Key::Tool(run.into(), handle.into()), slot));
         let ask = |id: &str, slot| Some((Key::Ask(id.into()), slot));
+        // The two lifecycle facets carry different data. Keep each in its own
+        // slot, and use the session-monotonic call handle for job history,
+        // which carries no job ID.
+        let run = |id: &str, stage, slot| Some((Key::Run(id.into(), stage), slot));
+        let job = |handle: &str, stage, slot| Some((Key::Job(handle.into(), stage), slot));
         match self {
             Self::Event(event) => match event.as_ref() {
                 Event::ToolCall(e) => tool(&e.run_id, &e.handle, 0),
                 Event::ToolResult(e) => tool(&e.run_id, &e.handle, 1),
                 Event::PermissionAsked(e) => ask(&e.ask_id, 0),
                 Event::PermissionAnswered(e) => ask(&e.ask_id, 1),
+                Event::RunStarted(e) => run(&e.run_id, Start, 1),
+                Event::RunSettled(e) => run(&e.run_id, End, 1),
+                Event::JobStarted(e) => job(&e.handle, Start, 1),
+                Event::JobEnded(e) => job(&e.handle, End, 1),
                 _ => None,
             },
             Self::History(item) => match item.type_.as_str() {
@@ -80,6 +98,10 @@ impl Entry {
                     u8::from(item.type_ == "tool_result"),
                 ),
                 "permission" => ask(item.ask_id.as_deref()?, u8::from(item.decision.is_some())),
+                "run_started" => run(item.run_id.as_deref()?, Start, 0),
+                "run_settled" => run(item.run_id.as_deref()?, End, 0),
+                "job_started" => job(item.handle.as_deref()?, Start, 0),
+                "job_ended" => job(item.handle.as_deref()?, End, 0),
                 _ => None,
             },
             Self::Ask(params) => ask(&params.ask_id, 2),
@@ -120,8 +142,8 @@ impl Transcript {
         self.rows.push(row);
     }
 
-    /// Poo v0.27.0, “Openings and the history boundary”: a continuation can
-    /// repeat a recorded call or ask. Merge its facets into the original row.
+    /// History and the wire stream use independent cursors. Merge repeated
+    /// logical entries without treating the two sequences as comparable.
     pub(crate) fn push(&mut self, entry: Entry) {
         if let Some((key, count)) = entry.counted_input() {
             self.push_input(

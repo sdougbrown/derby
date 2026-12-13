@@ -560,6 +560,146 @@ fn review_reset_durable_session_gone_during_reconnect_can_be_loaded() {
     assert!(c.session().subscribed());
 }
 
+fn replay_across_reset(items: Value, events: &[(&str, Value)]) -> Client {
+    let mut c = Client::new();
+    c.initialize(true);
+    c.create();
+    let attach = reconnect_attach(&mut c);
+    let commands = c.error_data(attach, reset_data(2, 48, 100));
+    let page = c.expect(
+        commands,
+        Method::SessionHistory,
+        json!({"session_id":"s","before_seq":48}),
+    );
+    let commands = c.result(page, json!({"has_more":false,"items":items}));
+    let pull = c.expect(
+        commands,
+        Method::SessionLiveState,
+        json!({"session_id":"s"}),
+    );
+    let commands = c.result(pull, minimal(2, 3));
+    let retry = c.expect(
+        commands,
+        Method::SessionAttach,
+        json!({"session_id":"s","after_seq":100}),
+    );
+    for (i, (tag, fields)) in events.iter().enumerate() {
+        assert!(c.event(101 + i as i64, tag, fields.clone()).is_empty());
+    }
+    let replayed = events.len() as i64;
+    assert!(c.result(retry, attached(2, replayed)).is_empty());
+    assert_eq!(c.session().seq(), 100 + replayed);
+    c
+}
+
+#[test]
+fn review_reset_reference_overlap_has_one_run_start() {
+    let start = json!({"prompt_hash":"hash","trigger":"prompt"});
+    let c = replay_across_reset(
+        json!([{"seq":47,"type":"run_started","run_id":"r"}]),
+        &[
+            ("run.started", start.clone()),
+            ("run.started", start),
+            (
+                "run.started",
+                json!({"run_id":"other","prompt_hash":"other","trigger":"prompt"}),
+            ),
+        ],
+    );
+    let [same_run, other_run] = c.session().rows() else {
+        panic!("duplicate run start: {:?}", c.session().rows())
+    };
+    assert!(
+        matches!(same_run.as_slice(), [Entry::History(item), Entry::Event(event)]
+        if item.run_id.as_deref() == Some("r") && matches!(event.as_ref(), Event::RunStarted(e) if e.run_id == "r" && e.seq == 102))
+    );
+    assert!(matches!(other_run.as_slice(), [Entry::Event(event)]
+        if matches!(event.as_ref(), Event::RunStarted(e) if e.run_id == "other")));
+}
+
+#[test]
+fn review_reset_run_settle_overlaps_without_merging_the_run_start() {
+    let c = replay_across_reset(
+        json!([{"seq":46,"type":"run_started","run_id":"r"},
+               {"seq":47,"type":"run_settled","run_id":"r","reason":"end_turn"}]),
+        &[(
+            "run.settled",
+            json!({"reason":"end_turn","detail":{"source":"end_turn"}}),
+        )],
+    );
+    let [start, settle] = c.session().rows() else {
+        panic!("run start and settle should have one row each")
+    };
+    assert!(matches!(start.as_slice(), [Entry::History(item)] if item.type_ == "run_started"));
+    assert!(
+        matches!(settle.as_slice(), [Entry::History(item), Entry::Event(event)]
+        if item.type_ == "run_settled" && matches!(event.as_ref(), Event::RunSettled(e) if e.run_id == "r"))
+    );
+}
+
+#[test]
+fn review_reset_job_start_overlaps_without_merging_the_tool_call() {
+    let c = replay_across_reset(
+        json!([{"seq":46,"type":"tool_call","run_id":"r","handle":"r2","tool":"bash"},
+               {"seq":47,"type":"job_started","run_id":"r","handle":"r2","tool":"bash"}]),
+        &[(
+            "job.started",
+            json!({"job":"j1","handle":"r2","tool":"bash"}),
+        )],
+    );
+    let [tool, start] = c.session().rows() else {
+        panic!("tool call and job start should have one row each")
+    };
+    assert!(matches!(tool.as_slice(), [Entry::History(item)] if item.type_ == "tool_call"));
+    assert!(
+        matches!(start.as_slice(), [Entry::History(item), Entry::Event(event)]
+        if item.type_ == "job_started" && matches!(event.as_ref(), Event::JobStarted(e) if e.job == "j1"))
+    );
+}
+
+#[test]
+fn review_reset_job_end_overlaps_and_keeps_recorded_result_text() {
+    let c = replay_across_reset(
+        json!([{"seq":46,"type":"job_started","run_id":"r","handle":"r2","tool":"bash"},
+               {"seq":47,"type":"job_ended","run_id":"r","handle":"r2","tool":"bash","text":"job result"}]),
+        &[(
+            "job.ended",
+            json!({"job":"j1","handle":"r2","tool":"bash","input_id":"i1","outcome":"ok","run_id":null}),
+        )],
+    );
+    let [start, end] = c.session().rows() else {
+        panic!("job start and end should have one row each")
+    };
+    assert!(matches!(start.as_slice(), [Entry::History(item)] if item.type_ == "job_started"));
+    assert!(
+        matches!(end.as_slice(), [Entry::History(item), Entry::Event(event)]
+        if item.text.as_deref() == Some("job result") && matches!(event.as_ref(), Event::JobEnded(e) if e.job == "j1"))
+    );
+}
+
+#[test]
+fn review_reset_input_replay_does_not_replace_unkeyed_history_messages() {
+    let c = replay_across_reset(
+        json!([{"seq":47,"type":"message","run_id":"r","role":"user","text":"delivered text"}]),
+        &[
+            ("input.queued", json!({"input_id":"i1","mode":"steer"})),
+            ("input.delivered", json!({"input_id":"i1","mode":"steer"})),
+        ],
+    );
+    let [message, queued, delivered] = c.session().rows() else {
+        panic!("message, queue, and delivery are distinct wire entries")
+    };
+    assert!(
+        matches!(message.as_slice(), [Entry::History(item)] if item.text.as_deref() == Some("delivered text"))
+    );
+    assert!(
+        matches!(queued.as_slice(), [Entry::Event(event)] if matches!(event.as_ref(), Event::InputQueued(e) if e.input_id == "i1"))
+    );
+    assert!(
+        matches!(delivered.as_slice(), [Entry::Event(event)] if matches!(event.as_ref(), Event::InputDelivered(e) if e.input_id == "i1"))
+    );
+}
+
 fn minimal(opening: i64, rev: i64) -> Value {
     json!({"opening":opening,"state":{"rev":rev,"truncated":true,"admission":"idle","session":{"id":"s"}}})
 }
