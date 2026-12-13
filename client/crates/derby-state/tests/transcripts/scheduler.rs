@@ -1,0 +1,418 @@
+use super::*;
+use std::collections::HashSet;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Scenario {
+    AttachClose,
+    AttachDetach,
+    LoadList,
+    PullHint,
+    ForkClose,
+    AttachResetHistory,
+    LoadEofOpen,
+    LoadEofClosed,
+    DetachClose,
+    RecoveryHistory,
+}
+
+#[derive(Clone, Debug)]
+enum Step {
+    Eof,
+    Hint,
+    Resolved,
+    Reply {
+        connection: Connection,
+        id: RequestId,
+        method: Method,
+        session: String,
+        opening: Option<i64>,
+        outcome: Result<Value, &'static str>,
+    },
+}
+
+struct Schedule {
+    client: Client,
+    scenario: Scenario,
+    root: Connection,
+    retired: Option<PendingCalls>,
+    steps: Vec<Option<Step>>,
+    subscribed: HashSet<String>,
+    retired_sessions: HashSet<String>,
+    original_load: Option<RequestId>,
+    refused: Option<i64>,
+    resolved: usize,
+    abandoned: usize,
+    issued: usize,
+}
+
+impl Schedule {
+    fn new(scenario: Scenario) -> Self {
+        use Scenario::*;
+        let mut client = Client::new();
+        client.initialize(true);
+        let commands = client.create();
+        let pull = client.expect(
+            commands,
+            Method::SessionLiveState,
+            json!({"session_id":"s"}),
+        );
+        assert!(client.result(pull, minimal(2, 0)).is_empty());
+        let mut subscribed = HashSet::from(["s".into()]);
+        let mut commands = Vec::new();
+        match scenario {
+            AttachClose | AttachDetach | AttachResetHistory => {
+                client.reconnect();
+                commands = client.initialize(true);
+                subscribed.clear();
+            }
+            LoadList | LoadEofOpen | LoadEofClosed => {
+                let close = client.send(Method::SessionClose, json!({"session_id":"s"}));
+                assert!(client.result(close, json!({})).is_empty());
+                commands.push(client.store.load("s").unwrap());
+                subscribed.clear();
+            }
+            PullHint => {
+                client.ask(json!(11));
+                commands = client.hint(2, 1);
+            }
+            ForkClose => client.ask(json!(11)),
+            RecoveryHistory => {
+                client.event(1, "extension.one", json!({}));
+                commands = client.event(3, "extension.gap", json!({}));
+                subscribed.clear();
+            }
+            DetachClose => {}
+        }
+        let mut s = Self {
+            root: client.connection,
+            client,
+            scenario,
+            retired: None,
+            steps: vec![Some(Step::Eof)],
+            subscribed,
+            retired_sessions: HashSet::new(),
+            original_load: None,
+            refused: None,
+            resolved: 0,
+            abandoned: 0,
+            issued: 0,
+        };
+        s.dispatch(commands);
+        match scenario {
+            AttachClose => {
+                s.send(Method::SessionClose);
+                s.steps.push(Some(Step::Hint));
+            }
+            AttachDetach => {
+                s.send(Method::SessionDetach);
+                s.steps.push(Some(Step::Hint));
+            }
+            LoadList => {
+                s.send(Method::SessionList);
+                s.steps.push(Some(Step::Hint));
+            }
+            PullHint => s.steps.extend([Some(Step::Hint), Some(Step::Resolved)]),
+            ForkClose => {
+                s.send(Method::SessionFork);
+                s.send(Method::SessionClose);
+                s.steps.push(Some(Step::Resolved));
+            }
+            AttachResetHistory | RecoveryHistory => s.send(Method::SessionHistory),
+            DetachClose => {
+                s.send(Method::SessionDetach);
+                s.send(Method::SessionClose);
+            }
+            LoadEofOpen | LoadEofClosed => {}
+        }
+        s.check();
+        s
+    }
+
+    fn send(&mut self, method: Method) {
+        let body = match method {
+            Method::SessionList => json!({}),
+            Method::SessionHistory => json!({"session_id":"s","limit":-1}),
+            _ => json!({"session_id":"s"}),
+        };
+        let id = self.client.send(method, body.clone());
+        self.queue(id, method, &body, false);
+    }
+
+    fn dispatch(&mut self, commands: Vec<Command>) {
+        for command in commands {
+            let Command::Request { method, params } = &command else {
+                panic!("unexpected automatic answer");
+            };
+            let id = self.client.dispatch(&command);
+            self.queue(id, *method, params, true);
+        }
+    }
+
+    fn queue(&mut self, id: RequestId, method: Method, params: &Value, emitted: bool) {
+        use Scenario::*;
+        let connection = self.client.connection;
+        let session = params["session_id"].as_str().unwrap_or_default().to_owned();
+        let state = self.client.store.session(&session);
+        let opening = state.and_then(Session::opening);
+        let same_connection = connection == self.root;
+        let outcome = match method {
+            Method::SessionAttach => match (self.scenario, same_connection) {
+                (AttachResetHistory, _) => Err("attach_reset"),
+                (AttachClose | ForkClose | DetachClose | LoadEofClosed, false) => {
+                    Err("session_not_found")
+                }
+                (LoadList | LoadEofOpen, false) => Ok(attached(3, 0)),
+                _ => Ok(attached(opening.unwrap_or(2), 0)),
+            },
+            Method::SessionList => Ok(closed_list()),
+            Method::SessionClose | Method::SessionDetach => Ok(json!({})),
+            Method::SessionLoad => {
+                assert!(
+                    self.original_load.replace(id).is_none(),
+                    "load was replayed"
+                );
+                assert!(state.unwrap().uncertain_load().is_none());
+                if self.scenario == LoadEofClosed {
+                    Err("session_locked")
+                } else {
+                    Ok(info(3))
+                }
+            }
+            Method::SessionFork => {
+                let mut child = info(3);
+                child["session_id"] = json!("child");
+                Ok(child)
+            }
+            Method::SessionHistory if emitted => Ok(
+                json!({"has_more":false,"items":[{"seq":12,"type":"message","text":"recovery"}]}),
+            ),
+            Method::SessionHistory => Err("invalid_params"),
+            Method::SessionLiveState => {
+                assert!(!self.steps.iter().flatten().any(|step| matches!(step,
+                    Step::Reply { connection: old, method: Method::SessionLiveState, session: sid, opening: generation, .. }
+                    if *old == connection && sid == &session && *generation == opening)), "second pull for {session}/{opening:?}");
+                if self.scenario == PullHint
+                    && same_connection
+                    && state.unwrap().live().hinted_rev() == Some(1)
+                {
+                    Err("live_state_too_large")
+                } else {
+                    let mut result = minimal(opening.unwrap_or(2), 2);
+                    result["state"]["session"]["id"] = json!(session);
+                    Ok(result)
+                }
+            }
+            method => panic!("no response scripted for {method:?}"),
+        };
+        self.steps.push(Some(Step::Reply {
+            connection,
+            id,
+            method,
+            session,
+            opening,
+            outcome,
+        }));
+        self.issued += 1;
+    }
+
+    fn apply(&mut self, index: usize) {
+        let commands = match self.steps[index].take().unwrap() {
+            Step::Eof => {
+                self.abandoned += self.steps.iter().flatten().filter(|step| matches!(step, Step::Reply { connection, .. } if *connection == self.root)).count();
+                self.retired = Some(std::mem::take(&mut self.client.pending));
+                self.client.reconnect();
+                self.subscribed.clear();
+                self.retired_sessions.clear();
+                self.refused = None;
+                assert!(!self.client.session().subscribed());
+                if let Some(request) = self.original_load.filter(|id| self.steps.iter().flatten().any(|step|
+                    matches!(step, Step::Reply { id: pending, method: Method::SessionLoad, .. } if pending == id))) {
+                    assert_eq!(self.client.session().uncertain_load(), Some(derby_state::UncertainLoad { connection: self.root, request }));
+                }
+                self.client.initialize(true)
+            }
+            Step::Hint => {
+                let opening = if self.scenario == Scenario::LoadList {
+                    3
+                } else {
+                    2
+                };
+                self.client.hint(opening, 2)
+            }
+            Step::Resolved => {
+                let commands = self.client.notify(
+                    "permission/resolved",
+                    json!({"session_id":"s","ask_id":"a","decision":"allow"}),
+                );
+                assert!(self.client.answer(json!(11)).is_none());
+                commands
+            }
+            Step::Reply {
+                connection,
+                id,
+                method,
+                session,
+                outcome,
+                ..
+            } => {
+                let current = connection == self.client.connection;
+                assert_eq!(self.client.store.is_pending(connection, id), current);
+                if current {
+                    self.resolved += 1;
+                    self.observe(method, &session, &outcome);
+                }
+                let mut frame = json!({"jsonrpc":"2.0","id":id});
+                match outcome {
+                    Ok(result) => frame["result"] = result,
+                    Err(code) => {
+                        frame["error"] =
+                            json!({"code":-32000,"message":"scripted","data":{"code":code}})
+                    }
+                }
+                let Incoming::Response(response) = Incoming::decode(&frame.to_string()).unwrap()
+                else {
+                    unreachable!();
+                };
+                let pending = if current {
+                    &mut self.client.pending
+                } else {
+                    self.retired.as_mut().unwrap()
+                };
+                let reply = pending.resolve(response).unwrap();
+                let commands = self.client.store.reply(connection, reply);
+                assert!(!self.client.store.is_pending(connection, id));
+                if !current {
+                    assert!(commands.is_empty());
+                }
+                commands
+            }
+        };
+        self.dispatch(commands);
+        self.check();
+    }
+
+    fn observe(&mut self, method: Method, session: &str, outcome: &Result<Value, &str>) {
+        match (method, outcome) {
+            (Method::SessionClose | Method::SessionDetach, Ok(_)) => {
+                self.subscribed.remove(session);
+                self.retired_sessions.insert(session.into());
+            }
+            (Method::SessionAttach | Method::SessionLoad, Ok(_))
+                if !self.retired_sessions.contains(session) =>
+            {
+                self.subscribed.insert(session.into());
+            }
+            (Method::SessionFork, Ok(child)) => {
+                self.subscribed
+                    .insert(child["session_id"].as_str().unwrap().into());
+            }
+            (Method::SessionLiveState, Err("live_state_too_large")) => self.refused = Some(1),
+            _ => {}
+        }
+    }
+
+    fn check(&mut self) {
+        for step in self.steps.iter().flatten() {
+            if let Step::Reply { connection, id, .. } = step {
+                assert_eq!(
+                    self.client.store.is_pending(*connection, *id),
+                    *connection == self.client.connection,
+                    "unrelated operation consumed {step:?}"
+                );
+            }
+        }
+        for id in ["s", "child"] {
+            assert_eq!(
+                self.client
+                    .store
+                    .session(id)
+                    .is_some_and(Session::subscribed),
+                self.subscribed.contains(id),
+                "{id}: missing or premature subscription"
+            );
+        }
+        if self.client.session().uncertain_load().is_some() {
+            assert!(
+                self.client.store.load("s").is_none(),
+                "unreconciled load can be retried"
+            );
+        }
+    }
+
+    fn finish(&mut self) {
+        assert_eq!(self.issued, self.resolved + self.abandoned);
+        let s = self.client.session();
+        if s.subscribed() && s.live().hinted_rev() > s.live().applied_rev() {
+            assert_eq!(s.live().hinted_rev(), self.refused, "unserviced hint");
+        }
+        if matches!(
+            self.scenario,
+            Scenario::AttachResetHistory | Scenario::RecoveryHistory
+        ) {
+            assert!(
+                matches!(&s.rows()[0][0], Entry::History(item) if item.text.as_deref() == Some("recovery"))
+            );
+            assert!(matches!(
+                s.fault(),
+                Some(Fault::RecoveryBlocked { .. } | Fault::ReplayGap)
+            ));
+        }
+        if self.scenario == Scenario::LoadEofClosed {
+            assert!(self.client.store.load("s").is_some());
+        }
+        assert!(
+            self.client.session().uncertain_load().is_none(),
+            "reconciliation did not settle"
+        );
+    }
+}
+
+fn explore(scenario: Scenario, order: &mut Vec<usize>) -> usize {
+    let mut run = Schedule::new(scenario);
+    for &step in order.iter() {
+        run.apply(step);
+    }
+    let choices: Vec<_> = run
+        .steps
+        .iter()
+        .enumerate()
+        .filter_map(|(i, step)| step.as_ref().map(|_| i))
+        .collect();
+    if choices.is_empty() {
+        run.finish();
+        return 1;
+    }
+    assert!(
+        order.len() < 9,
+        "scenario exceeded nine steps: {scenario:?} {order:?}"
+    );
+    choices
+        .into_iter()
+        .map(|step| {
+            order.push(step);
+            let n = explore(scenario, order);
+            order.pop();
+            n
+        })
+        .sum()
+}
+
+#[test]
+fn all_reply_and_notification_interleavings_preserve_operation_ownership() {
+    use Scenario::*;
+    for scenario in [
+        AttachClose,
+        AttachDetach,
+        LoadList,
+        PullHint,
+        ForkClose,
+        AttachResetHistory,
+        LoadEofOpen,
+        LoadEofClosed,
+        DetachClose,
+        RecoveryHistory,
+    ] {
+        let count = explore(scenario, &mut Vec::new());
+        println!("{scenario:?}: {count} orderings");
+    }
+}

@@ -3,7 +3,7 @@ use derby_wire::{Event, Incoming, Method, PendingCalls, Reply, RequestId, poo};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
-#[path = "transcripts/interleavings.rs"]
+#[path = "transcripts/scheduler.rs"]
 mod interleavings;
 
 struct Client {
@@ -43,17 +43,25 @@ impl Client {
     }
 
     fn expect(&mut self, commands: Vec<Command>, method: Method, params: Value) -> RequestId {
-        let [
-            Command::Request {
-                method: sent,
-                params: body,
-            },
-        ]: [_; 1] = commands.try_into().ok().unwrap()
+        let [command]: [_; 1] = commands.try_into().ok().unwrap();
+        let Command::Request {
+            method: sent,
+            params: body,
+        } = &command
         else {
             panic!("expected request {method:?}");
         };
-        assert_eq!((sent, &body), (method, &params));
-        self.send(sent, body)
+        assert_eq!((*sent, body), (method, &params));
+        self.dispatch(&command)
+    }
+
+    fn dispatch(&mut self, command: &Command) -> RequestId {
+        let Command::Request { method, .. } = command else {
+            panic!("not a request");
+        };
+        let id = self.pending.register(*method);
+        self.store.sent_command(self.connection, id, command);
+        id
     }
 
     fn resolve(&mut self, response: Value) -> Reply {
@@ -531,6 +539,7 @@ fn plays_recorded_session_exchanges() {
     let mut recorded = HashMap::new();
     let mut asks = HashMap::new();
     let mut owners = HashMap::new();
+    let mut followups = Vec::new();
     let (mut events, mut answers, mut loaded) = (0, 0, 0);
     for (n, line) in include_str!("../../../../contracts/poo/conformance.ndjson")
         .lines()
@@ -569,6 +578,7 @@ fn plays_recorded_session_exchanges() {
                         c.reconnect();
                         recorded.clear();
                         asks.clear();
+                        followups.clear();
                     }
                     if method == Method::SessionLoad
                         && let Some(cmd) = c
@@ -584,7 +594,19 @@ fn plays_recorded_session_exchanges() {
                         ));
                         loaded += 1;
                     }
-                    recorded.insert(id, c.send(method, frame["params"].clone()));
+                    let params = &frame["params"];
+                    let emitted = followups.iter().position(|command| {
+                        matches!(command,
+                        Command::Request { method: sent, params: body } if *sent == method
+                            && body["session_id"] == params["session_id"]
+                            && body["before_seq"] == params["before_seq"])
+                    });
+                    let call = if let Some(index) = emitted {
+                        c.dispatch(&followups.remove(index))
+                    } else {
+                        c.send(method, params.clone())
+                    };
+                    recorded.insert(id, call);
                 }
             }
         } else if let Some(ask) = asks.remove(&id) {
@@ -617,7 +639,7 @@ fn plays_recorded_session_exchanges() {
             {
                 owners.insert(info.session_id.clone(), c.connection);
             }
-            c.store.reply(c.connection, reply);
+            followups.extend(c.store.reply(c.connection, reply));
         }
     }
     assert!(
@@ -941,6 +963,77 @@ fn confirmed_attach_keeps_pending_close_for_the_same_opening() {
 
 fn closed_list() -> Value {
     json!({"sessions":[{"session_id":"s","mode":"logged","open":false,"working_dir":"/","created_at":"2026-12-13"}],"has_more":false})
+}
+
+#[test]
+fn lost_load_ack_requires_read_reconciliation_before_another_load() {
+    for landed in [false, true] {
+        let mut c = Client::new();
+        c.initialize(true);
+        c.create();
+        let close = c.send(Method::SessionClose, json!({"session_id":"s"}));
+        c.result(close, json!({}));
+        let command = c.store.load("s").unwrap();
+        let load = c.expect(
+            vec![command],
+            Method::SessionLoad,
+            json!({"session_id":"s"}),
+        );
+        assert!(c.store.is_pending(c.connection, load));
+        let original = derby_state::UncertainLoad {
+            connection: c.connection,
+            request: load,
+        };
+        c.reconnect();
+        let commands = c.initialize(true);
+        assert_eq!(c.session().uncertain_load(), Some(original));
+        assert!(c.store.load("s").is_none());
+        let attach = c.expect(commands, Method::SessionAttach, json!({"session_id":"s"}));
+        if landed {
+            c.result(attach, attached(3, 0));
+            assert!(c.session().subscribed());
+            assert!(c.store.load("s").is_none());
+        } else {
+            assert!(c.error(attach, "session_not_found").is_empty());
+            assert!(c.store.load("s").is_some());
+        }
+        assert_eq!(c.session().uncertain_load(), None);
+    }
+}
+
+#[test]
+fn close_still_applies_after_detaching_the_same_opening() {
+    let mut c = Client::new();
+    c.initialize(true);
+    c.create();
+    let detach = c.send(Method::SessionDetach, json!({"session_id":"s"}));
+    let close = c.send(Method::SessionClose, json!({"session_id":"s"}));
+    c.result(detach, json!({}));
+    assert!(c.store.is_pending(c.connection, close));
+    c.result(close, json!({}));
+    assert!(!c.store.is_pending(c.connection, close));
+    assert!(c.store.load("s").is_some());
+}
+
+#[test]
+fn unrelated_history_failure_cannot_consume_recovery_page() {
+    let mut c = Client::new();
+    c.initialize(false);
+    c.create();
+    c.event(1, "extension.one", json!({}));
+    let commands = c.event(3, "extension.three", json!({}));
+    let page = c.expect(commands, Method::SessionHistory, json!({"session_id":"s"}));
+    // Match the generated wire parameters exactly: ownership is not inferred from them.
+    let other = c.send(Method::SessionHistory, json!({"session_id":"s"}));
+    assert!(c.error(other, "invalid_params").is_empty());
+    assert!(c.store.is_pending(c.connection, page));
+    c.result(
+        page,
+        json!({"items":[{"seq":3,"type":"message","text":"recovery page"}],"has_more":false}),
+    );
+    assert!(
+        matches!(&c.session().rows()[0][0], Entry::History(item) if item.text.as_deref() == Some("recovery page"))
+    );
 }
 
 #[test]

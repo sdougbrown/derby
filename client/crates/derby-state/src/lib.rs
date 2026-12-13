@@ -1,6 +1,7 @@
 //! Sans-IO session projection. Feed frames in receive order, and register each
-//! request with the same connection's `PendingCalls` and `Store::sent` before
-//! writing it. Dispatch returned commands before delivering the next input.
+//! request with the same connection's `PendingCalls` before writing it. Use
+//! `Store::sent_command` for returned commands and `Store::sent` for caller
+//! requests. Dispatch returned commands before delivering the next input.
 //! On transport loss, retire that table after draining input.
 
 mod live;
@@ -20,6 +21,13 @@ use transcript::Transcript;
 /// A store-issued token. Request IDs from distinct connections can coincide.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Connection(u64);
+
+/// A durable load whose outcome was not confirmed on its original connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UncertainLoad {
+    pub connection: Connection,
+    pub request: RequestId,
+}
 
 #[derive(Debug)]
 pub enum Command {
@@ -72,6 +80,8 @@ pub struct Session {
     opening: Option<i64>,
     // The reply that confirmed or retired the attachment on this connection.
     confirmed_by: Option<RequestId>,
+    opened_by: Option<RequestId>,
+    uncertain_load: Option<UncertainLoad>,
     seq: i64,
     phase: Phase,
     reconnect: bool,
@@ -106,6 +116,10 @@ impl Session {
         self.fault.as_ref()
     }
 
+    pub fn uncertain_load(&self) -> Option<UncertainLoad> {
+        self.uncertain_load
+    }
+
     fn retire(&mut self, phase: Phase) {
         self.phase = phase;
         self.asks.clear();
@@ -115,6 +129,9 @@ impl Session {
 
     fn confirm(&mut self, call: RequestId, opening: Option<i64>, boundary: Option<i64>, new: bool) {
         self.confirmed_by = Some(call);
+        if new || self.opened_by.is_none() {
+            self.opened_by = Some(call);
+        }
         if new {
             self.seq = 0;
             self.asks.clear();
@@ -223,6 +240,17 @@ impl Session {
     }
 }
 
+fn reconcile_attach(id: &str) -> Command {
+    // A successful attach adopts the opening; not_found confirms absence.
+    request(
+        Method::SessionAttach,
+        poo::AttachParams {
+            session_id: id.into(),
+            after_seq: None,
+        },
+    )
+}
+
 fn request(method: Method, params: impl serde::Serialize) -> Command {
     Command::Request {
         method,
@@ -243,6 +271,7 @@ pub struct Store {
 struct Confirmation {
     opening: Option<i64>,
     by: Option<RequestId>,
+    opened_by: Option<RequestId>,
 }
 
 impl Session {
@@ -250,6 +279,7 @@ impl Session {
         Confirmation {
             opening: self.opening,
             by: self.confirmed_by,
+            opened_by: self.opened_by,
         }
     }
 
@@ -279,6 +309,7 @@ enum OperationKind {
     Attach {
         after: Option<i64>,
         replay: Vec<Event>,
+        reconcile: Option<UncertainLoad>,
     },
     Load {
         replay: Vec<Event>,
@@ -294,7 +325,7 @@ enum OperationKind {
         rev: Option<i64>,
         recovery: bool,
     },
-    List(HashMap<String, Confirmation>),
+    List(HashMap<String, (Confirmation, Option<UncertainLoad>)>),
 }
 
 impl Operation {
@@ -318,7 +349,7 @@ fn pull_pending(
     opening: Option<i64>,
 ) -> bool {
     operations.values().any(|op| {
-        op.method == Method::SessionLiveState
+        matches!(op.kind, OperationKind::Pull { .. })
             && op
                 .target
                 .as_ref()
@@ -350,7 +381,17 @@ impl Store {
         }
         let shared = self.capabilities.take().and_then(|c| c.attach) == Some(true);
         self.connection = None;
-        self.operations.clear();
+        for (request, op) in self.operations.drain() {
+            if op.method == Method::SessionLoad
+                && let Some(target) = op.target
+                && let Some(s) = self.sessions.get_mut(&target.session)
+            {
+                s.uncertain_load = Some(UncertainLoad {
+                    connection,
+                    request,
+                });
+            }
+        }
         for session in self.sessions.values_mut() {
             let phase = match session.phase {
                 Phase::Subscribed | Phase::Recovering(_) | Phase::Blocked if !shared => {
@@ -362,6 +403,7 @@ impl Store {
                 _ => Phase::Idle,
             };
             session.confirmed_by = None;
+            session.opened_by = None;
             session.retire(phase);
         }
     }
@@ -377,23 +419,60 @@ impl Store {
         let attach = capabilities.attach == Some(true);
         let live = capabilities.live_state == Some(true);
         self.capabilities = Some(capabilities);
-        self.sessions
-            .iter_mut()
-            .filter_map(|(id, s)| match s.phase {
+        let mut commands = Vec::new();
+        let mut list = false;
+        for (id, s) in &mut self.sessions {
+            if s.uncertain_load.is_some() {
+                if attach {
+                    commands.push(reconcile_attach(id));
+                } else {
+                    list = true;
+                }
+                continue;
+            }
+            commands.extend(match s.phase {
                 Phase::Recovering(_) => {
                     s.pages = Some(Pages::default());
                     s.history(id)
                 }
                 Phase::Idle if attach && s.reconnect => s.attach(id, live),
                 _ => None,
-            })
-            .collect()
+            });
+        }
+        if list {
+            commands.push(request(
+                Method::SessionList,
+                poo::ListParams {
+                    before: None,
+                    limit: None,
+                },
+            ));
+        }
+        commands
     }
 
     /// Associate a caller-registered request ID and its target. This also
     /// observes create, close, list and fork requests initiated by the caller.
     /// Use `attach` and `load` to initiate those operations, not this hook.
     pub fn sent(&mut self, connection: Connection, id: RequestId, method: Method, params: &Value) {
+        self.register(connection, id, method, params, false);
+    }
+
+    /// Bind a returned request to its own ID; unrelated reads do not own its work.
+    pub fn sent_command(&mut self, connection: Connection, id: RequestId, command: &Command) {
+        if let Command::Request { method, params } = command {
+            self.register(connection, id, *method, params, true);
+        }
+    }
+
+    fn register(
+        &mut self,
+        connection: Connection,
+        id: RequestId,
+        method: Method,
+        params: &Value,
+        emitted: bool,
+    ) {
         if self.connection != Some(connection) {
             return;
         }
@@ -419,25 +498,27 @@ impl Store {
             Method::SessionList => OperationKind::List(
                 self.sessions
                     .iter()
-                    .map(|(id, s)| (id.clone(), s.confirmation()))
+                    .map(|(id, s)| (id.clone(), (s.confirmation(), s.uncertain_load)))
                     .collect(),
             ),
             Method::SessionAttach => OperationKind::Attach {
                 after: params["after_seq"].as_i64(),
                 replay: Vec::new(),
+                reconcile: s.and_then(|s| s.uncertain_load).filter(|_| emitted),
             },
             Method::SessionLoad => OperationKind::Load { replay: Vec::new() },
             Method::SessionDetach => OperationKind::Detach {
-                restart: s.is_some_and(|s| matches!(s.phase, Phase::Restarting)),
+                restart: emitted && s.is_some_and(|s| matches!(s.phase, Phase::Restarting)),
             },
-            Method::SessionHistory => OperationKind::History {
+            Method::SessionHistory if emitted => OperationKind::History {
                 before: params["before_seq"].as_i64(),
                 recovery,
             },
-            Method::SessionLiveState => OperationKind::Pull {
+            Method::SessionLiveState if emitted => OperationKind::Pull {
                 rev: s.and_then(|s| s.live.hinted_rev.max(s.live.applied_rev())),
                 recovery,
             },
+            Method::SessionHistory | Method::SessionLiveState => OperationKind::Other,
             _ => return,
         };
         self.operations.entry(id).or_insert(Operation {
@@ -472,6 +553,9 @@ impl Store {
         }
         let live = self.live_enabled();
         let session = self.sessions.entry(id.into()).or_default();
+        if session.uncertain_load.is_some() {
+            return Some(reconcile_attach(id));
+        }
         if !matches!(session.phase, Phase::Idle | Phase::Closed) {
             return None;
         }
@@ -486,7 +570,10 @@ impl Store {
             return None;
         }
         let session = self.sessions.get_mut(id)?;
-        if !session.durable || !matches!(session.phase, Phase::Closed) {
+        if !session.durable
+            || session.uncertain_load.is_some()
+            || !matches!(session.phase, Phase::Closed)
+        {
             return None;
         }
         Some(request(
@@ -631,7 +718,10 @@ impl Store {
             (OperationKind::List(observed), Ok(CallResult::SessionList(result))) => {
                 for row in result.sessions.into_iter().flatten() {
                     let id = row.session_id;
-                    let current = self.sessions.get(&id).map(Session::confirmation);
+                    let current = self
+                        .sessions
+                        .get(&id)
+                        .map(|s| (s.confirmation(), s.uncertain_load));
                     if observed.get(&id).copied() != current {
                         continue;
                     }
@@ -639,6 +729,7 @@ impl Store {
                     let s = self.sessions.entry(id).or_default();
                     s.durable = row.mode != "ephemeral";
                     if !row.open && !establishing {
+                        s.uncertain_load = None;
                         s.close(call);
                     }
                 }
@@ -656,15 +747,21 @@ impl Store {
                 let Some(target) = target else {
                     return vec![];
                 };
-                let id = &target.session;
+                let id = target.session.as_str();
                 let Some(s) = self.sessions.get_mut(id) else {
                     return vec![];
                 };
-                // A close/detach can target the attach it raced. All replies
-                // resolve their own entries even if their facts are obsolete.
-                if s.confirmation() != target.confirmed
-                    && (target.establishing.is_none() || target.establishing != s.confirmed_by)
-                {
+                // Close ends the opening, even if a detach already retired its subscription.
+                let same_opening = s.opening == target.confirmed.opening
+                    && s.opened_by == target.confirmed.opened_by;
+                let raced_open = target.establishing.is_some()
+                    && (target.establishing == s.confirmed_by
+                        || reply.method == Method::SessionClose
+                            && target.establishing == s.opened_by);
+                let same_scope = s.confirmation() == target.confirmed
+                    || raced_open
+                    || reply.method == Method::SessionClose && same_opening;
+                if !same_scope {
                     // A previous attachment's pull can still occupy this opening's slot.
                     if live
                         && reply.method == Method::SessionLiveState
@@ -679,6 +776,28 @@ impl Store {
                         }
                     }
                     return vec![];
+                }
+                if let OperationKind::Attach {
+                    reconcile: Some(original),
+                    ..
+                } = &kind
+                {
+                    if s.uncertain_load != Some(*original) {
+                        return vec![];
+                    }
+                    if matches!(&outcome, Ok(CallResult::SessionAttach(info)) if info.session_id == id)
+                        || matches!(&outcome, Err(error) if matches!(server_code(error), Some("session_not_found" | "attach_reset")))
+                    {
+                        s.uncertain_load = None;
+                    }
+                }
+                if reply.method == Method::SessionLoad
+                    && matches!(&outcome, Err(ReplyError::Decode(_)))
+                {
+                    s.uncertain_load = Some(UncertainLoad {
+                        connection,
+                        request: call,
+                    });
                 }
                 let reply = Reply {
                     id: call,
@@ -739,7 +858,7 @@ fn session_reply(
         outcome,
     } = reply;
     match (kind, outcome) {
-        (OperationKind::Attach { after, replay }, Ok(CallResult::SessionAttach(attached)))
+        (OperationKind::Attach { after, replay, .. }, Ok(CallResult::SessionAttach(attached)))
             if attached.session_id == id =>
         {
             let opening = Some(attached.opening);
@@ -825,6 +944,11 @@ fn session_reply(
                     _ => {}
                 }
             }
+            vec![]
+        }
+        (OperationKind::Other, _)
+            if matches!(method, Method::SessionHistory | Method::SessionLiveState) =>
+        {
             vec![]
         }
         (_, Err(error)) => {
