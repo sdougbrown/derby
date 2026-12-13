@@ -361,6 +361,7 @@ func main() {
 		row{ID: "derby-addendum-valid", Category: "derby_v2", Key: "method-results-typed-failures-replay-and-pages", Fixture: "contracts/derby/fixtures/valid.ndjson", Test: "scripts/validate_contract_schemas.py"},
 		row{ID: "derby-addendum-invalid", Category: "derby_v2", Key: "malformed-exchanges-rejected-by-method", Fixture: "contracts/derby/fixtures/invalid.ndjson", Test: "scripts/validate_contract_schemas.py"},
 		row{ID: "derby-blobs-openapi", Category: "derby_v2", Key: "https-blob-transfer-contract", Fixture: "contracts/derby/blobs.openapi.yaml", Test: "scripts/validate_contract_schemas.py"},
+		row{ID: "derby-blobs-reserve-media-type", Category: "derby_v2", Key: "reservation-accepts-mixed-case-mime-and-returns-normalized-media-type", Fixture: "contracts/derby/fixtures/reserve-mixed-case-media.json", Test: "scripts/validate_contract_schemas.py"},
 	)
 	sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
 

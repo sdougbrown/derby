@@ -25,9 +25,14 @@ export TYPIFY_FIXTURE="$tmp/raw.rs"
 export TYPIFY_DERBY_FIXTURE="$tmp/derby-raw.rs"
 output="$tmp/client/crates/derby-wire/src/generated/poo.rs"
 derby_output="${output%/*}/derby.rs"
-for name in DerbyCapability ApprovalsChangedNotification ErrorResponse SuccessResponse; do
-  printf '#[serde(deny_unknown_fields)]\npub struct %s {\n    pub value: u32,\n}\n' "$name"
-done >"$TYPIFY_DERBY_FIXTURE"
+python3 - "$tmp/contracts/derby/derby-addendum-v1.schema.json" >"$TYPIFY_DERBY_FIXTURE" <<'PY'
+import json
+import sys
+
+for name, shape in json.load(open(sys.argv[1]))["$defs"].items():
+    if shape.get("additionalProperties") is False:
+        print(f"#[serde(deny_unknown_fields)]\npub struct {name} {{\n    pub value: u32,\n}}")
+PY
 
 accepts_reordered_serde_attributes_and_boxes_only_named_payloads() {
   cat >"$TYPIFY_FIXTURE" <<'EOF'
@@ -61,7 +66,7 @@ pub struct ErrorData {
 }
 EOF
   "$tmp/scripts/regen-derby-wire.sh"
-  if grep -n 'deny_unknown_fields' "$output"; then
+  if grep -n 'deny_unknown_fields' "$output" "$derby_output"; then
     echo 'unexpected deny_unknown_fields in generated output' >&2
     return 1
   fi
@@ -95,13 +100,13 @@ rejects_unhandled_deny_unknown_fields_layout() {
   grep -F 'unhandled deny_unknown_fields' "$tmp/failure"
 }
 
-rejects_permissive_derby_notification() {
-  sed '/^#\[serde(deny_unknown_fields)\]$/{N;/ApprovalsChangedNotification/s/^[^\n]*\n//;}' "$TYPIFY_DERBY_FIXTURE" >"$tmp/derby-bad.rs"
+rejects_permissive_derby_source_entry() {
+  sed '/^#\[serde(deny_unknown_fields)\]$/{N;/pub struct SourceEntry {/s/^[^\n]*\n//;}' "$TYPIFY_DERBY_FIXTURE" >"$tmp/derby-bad.rs"
   if TYPIFY_DERBY_FIXTURE="$tmp/derby-bad.rs" "$tmp/scripts/regen-derby-wire.sh" >"$tmp/failure" 2>&1; then
-    echo 'regeneration accepted a permissive Derby notification' >&2
+    echo 'regeneration accepted a permissive generated SourceEntry' >&2
     return 1
   fi
-  grep -F 'expected exactly one strict ApprovalsChangedNotification' "$tmp/failure"
+  grep -F 'expected exactly one strict SourceEntry' "$tmp/failure"
 }
 
 check_detects_derby_only_drift() {
@@ -117,5 +122,5 @@ check_detects_derby_only_drift() {
 accepts_reordered_serde_attributes_and_boxes_only_named_payloads
 rejects_missing_live_state_variant
 rejects_unhandled_deny_unknown_fields_layout
-rejects_permissive_derby_notification
+rejects_permissive_derby_source_entry
 check_detects_derby_only_drift

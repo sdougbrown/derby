@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://derby.local/contracts/derby/derby-addendum-v1.schema.json",
   "title": "DerbyAddendum",
-  "description": "Derby extension to poo protocol v1 (v0.27.2). poo/initialize advertises capabilities.derby using DerbyCapability; native methods are unchanged. Omit absent fields, never use null. Ingress handles identity before dispatch.",
+  "description": "Derby extension to poo protocol v1 (v0.27.2). poo/initialize advertises capabilities.derby using DerbyCapability; native methods are unchanged. Omit absent fields, never use null. Ingress handles identity before dispatch. Request validation is decode, then structural checks, then typed domain checks. For a native live ask, derbyd MUST resolve (session_id, run_id, ask_id) to its immutable prepared review before honoring the answer. No fallback allow is possible, including missing, mismatched, stale or unanswerable asks.",
   "oneOf": [
     {
       "$ref": "#/$defs/DerbyRequest"
@@ -307,7 +307,7 @@
           "$ref": "#/$defs/GitCommitReview"
         }
       ],
-      "description": "Immutable exact arguments and diff. Include captured index hash for Git when available. payload_sha256 hashes the immutable prepared operation including project/target identity, snapshots and review. The complete review must fit the configured JSON body budget (default 1 MiB); otherwise refuse content_too_large. Never recompute or truncate it."
+      "description": "Immutable exact arguments and diff. Include captured index hash for Git when available. review_digest hashes the immutable prepared operation including project/target identity, snapshots and review. The complete review must fit the configured JSON body budget (default 1 MiB); otherwise refuse content_too_large. Never recompute or truncate it."
     },
     "ApprovalState": {
       "type": "string",
@@ -376,21 +376,21 @@
       "required": [
         "approval_id",
         "decision",
-        "idempotency_key"
+        "idempotency_key",
+        "review_digest"
       ],
       "properties": {
         "approval_id": {
-          "$ref": "#/$defs/ApprovalId"
+          "type": "string"
         },
         "decision": {
-          "type": "string",
-          "enum": [
-            "approve",
-            "reject"
-          ]
+          "type": "string"
         },
         "idempotency_key": {
           "$ref": "#/$defs/IdempotencyKey"
+        },
+        "review_digest": {
+          "type": "string"
         }
       }
     },
@@ -417,7 +417,7 @@
           "$ref": "#/$defs/ApprovalsDecideParams"
         }
       },
-      "description": "Record an owner-created request decision without executing. Linked requests are decided only by the first valid live native answer. Same decision has no repeat effect; a new decision after execution is approval_consumed."
+      "description": "Only decide an owner-created request, never execute. Approve and reject require review_digest from approvals.get for that exact review. A mismatched or stale digest returns approval_stale and never records a decision or grants authority. Bind replay to the digest as part of the complete payload. Same decision has no repeat effect; a new decision after execution is approval_consumed. For a native live ask, derbyd MUST resolve (session_id, run_id, ask_id) to its immutable prepared review before honoring the answer. No fallback allow is possible, including missing, mismatched, stale or unanswerable asks."
     },
     "ApprovalsDecideResult": {
       "type": "object",
@@ -524,10 +524,10 @@
       ],
       "properties": {
         "approval_id": {
-          "$ref": "#/$defs/ApprovalId"
+          "type": "string"
         },
         "execute_nonce": {
-          "$ref": "#/$defs/ExecuteNonce"
+          "type": "string"
         },
         "idempotency_key": {
           "$ref": "#/$defs/IdempotencyKey"
@@ -557,7 +557,7 @@
           "$ref": "#/$defs/ApprovalsExecuteParams"
         }
       },
-      "description": "One execution per approval. Under lock recheck nonce, expiry, owner generation, activation epoch, target, content, HEAD and index. Persist intent then outcome; an uncertain effect blocks reruns until reconciliation. A matching replay returns the recorded result without using the nonce again. Measure compact UTF-8 JSON of the business params object (excluding idempotency_key and the outer frame) against the configured JSON body budget (default 1 MiB); excess is request_too_large."
+      "description": "One execution per approval. Under lock recheck nonce, expiry, owner generation, activation epoch, target, content, HEAD and index. Persist intent then outcome; an uncertain effect blocks reruns until reconciliation. A matching replay returns the recorded result without using the nonce again. Measure compact UTF-8 JSON of the business params object (excluding idempotency_key and the outer frame) against the configured JSON body budget (default 1 MiB); excess is request_too_large. A malformed nonce is invalid_request; a wrong well-formed nonce is state_conflict."
     },
     "ApprovalsExecuteResult": {
       "oneOf": [
@@ -746,7 +746,7 @@
           ],
           "properties": {
             "approval_id": {
-              "$ref": "#/$defs/ApprovalId"
+              "type": "string"
             }
           }
         },
@@ -760,15 +760,13 @@
           ],
           "properties": {
             "session_id": {
-              "$ref": "#/$defs/SessionId"
+              "type": "string"
             },
             "run_id": {
-              "type": "string",
-              "minLength": 1
+              "type": "string"
             },
             "ask_id": {
-              "type": "string",
-              "minLength": 1
+              "type": "string"
             }
           }
         }
@@ -797,7 +795,7 @@
           "$ref": "#/$defs/ApprovalsGetParams"
         }
       },
-      "description": "Pull exact review and durable outcome. A missing, mismatched or decided live ask is not_found; use approval ID for recovery. No summary-only authorization. Report execution_state only after intent: pending, uncertain, succeeded with execution, or failed with definitive error_code. Nonce only on still-executable approved detail with exact review."
+      "description": "Pull exact review and durable outcome. A missing, mismatched or decided live ask is not_found; use approval ID for recovery. No summary-only authorization. Report execution_state only after intent: pending, uncertain, succeeded with execution, or failed with definitive error_code. Nonce only on still-executable approved detail with exact review. For a native live ask, derbyd MUST resolve (session_id, run_id, ask_id) to its immutable prepared review before honoring the answer. No fallback allow is possible, including missing, mismatched, stale or unanswerable asks."
     },
     "ApprovalsGetResult": {
       "type": "object",
@@ -1183,10 +1181,10 @@
       "required": [],
       "properties": {
         "state": {
-          "$ref": "#/$defs/ApprovalState"
+          "type": "string"
         },
         "page_size": {
-          "$ref": "#/$defs/PageSize"
+          "$ref": "#/$defs/PageSizeInput"
         },
         "page_token": {
           "$ref": "#/$defs/PageToken"
@@ -1217,7 +1215,7 @@
           "$ref": "#/$defs/ApprovalsListParams"
         }
       },
-      "description": "Filter optional approval state before newest-first paging; no nonce or review."
+      "description": "Filter optional approval state before newest-first paging; no nonce or review. A state outside the approval lifecycle enum is invalid_request."
     },
     "ApprovalsListResult": {
       "type": "object",
@@ -1256,145 +1254,46 @@
       ]
     },
     "ApprovalsRequestParams": {
-      "oneOf": [
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "project_id",
-            "operation_kind",
-            "path",
-            "original_sha256",
-            "new_text",
-            "idempotency_key"
-          ],
-          "properties": {
-            "project_id": {
-              "type": "string",
-              "description": "Registered project ID. Malformed or unregistered IDs are not_found."
-            },
-            "operation_kind": {
-              "const": "source_edit"
-            },
-            "path": {
-              "$ref": "#/$defs/RelativePath"
-            },
-            "original_sha256": {
-              "$ref": "#/$defs/Sha256"
-            },
-            "new_text": {
-              "type": "string",
-              "maxLength": 1048576,
-              "pattern": "^[^\\u0000]*$"
-            },
-            "idempotency_key": {
-              "$ref": "#/$defs/IdempotencyKey"
-            }
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project_id",
+        "operation_kind",
+        "idempotency_key"
+      ],
+      "properties": {
+        "project_id": {
+          "type": "string",
+          "description": "Registered project ID. Malformed or unregistered IDs are not_found."
+        },
+        "operation_kind": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "original_sha256": {
+          "type": "string"
+        },
+        "new_text": {
+          "type": "string"
+        },
+        "idempotency_key": {
+          "$ref": "#/$defs/IdempotencyKey"
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
           }
         },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "project_id",
-            "operation_kind",
-            "paths",
-            "expected_head_sha",
-            "idempotency_key"
-          ],
-          "properties": {
-            "project_id": {
-              "type": "string",
-              "description": "Registered project ID. Malformed or unregistered IDs are not_found."
-            },
-            "operation_kind": {
-              "const": "git_stage"
-            },
-            "paths": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/RelativePath"
-              },
-              "minItems": 1,
-              "maxItems": 100,
-              "uniqueItems": true
-            },
-            "expected_head_sha": {
-              "$ref": "#/$defs/GitSha"
-            },
-            "idempotency_key": {
-              "$ref": "#/$defs/IdempotencyKey"
-            }
-          }
+        "expected_head_sha": {
+          "type": "string"
         },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "project_id",
-            "operation_kind",
-            "paths",
-            "expected_head_sha",
-            "idempotency_key"
-          ],
-          "properties": {
-            "project_id": {
-              "type": "string",
-              "description": "Registered project ID. Malformed or unregistered IDs are not_found."
-            },
-            "operation_kind": {
-              "const": "git_unstage"
-            },
-            "paths": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/RelativePath"
-              },
-              "minItems": 1,
-              "maxItems": 100,
-              "uniqueItems": true
-            },
-            "expected_head_sha": {
-              "$ref": "#/$defs/GitSha"
-            },
-            "idempotency_key": {
-              "$ref": "#/$defs/IdempotencyKey"
-            }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "project_id",
-            "operation_kind",
-            "expected_head_sha",
-            "message",
-            "idempotency_key"
-          ],
-          "properties": {
-            "project_id": {
-              "type": "string",
-              "description": "Registered project ID. Malformed or unregistered IDs are not_found."
-            },
-            "operation_kind": {
-              "const": "git_commit"
-            },
-            "expected_head_sha": {
-              "$ref": "#/$defs/GitSha"
-            },
-            "message": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 4096,
-              "pattern": "^[^\\u0000]+$"
-            },
-            "idempotency_key": {
-              "$ref": "#/$defs/IdempotencyKey"
-            }
-          }
+        "message": {
+          "type": "string"
         }
-      ]
+      }
     },
     "ApprovalsRequestRequest": {
       "type": "object",
@@ -1419,7 +1318,7 @@
           "$ref": "#/$defs/ApprovalsRequestParams"
         }
       },
-      "description": "Prepare an immutable operation with a 15-minute expiry; do not decide or execute. Only the server supplies linked tool context. Reject unrelated variant fields. Measure compact UTF-8 JSON of the business params object (excluding idempotency_key and the outer frame) against the configured JSON body budget (default 1 MiB); excess is request_too_large."
+      "description": "Prepare an immutable operation with a 15-minute expiry; do not decide or execute. Only the server supplies linked tool context. For source_edit require path, original_sha256 and new_text; for git_stage or git_unstage require paths and expected_head_sha; for git_commit require expected_head_sha and message. Missing or unrelated operation arguments are invalid_request. Measure compact UTF-8 JSON of the business params object (excluding idempotency_key and the outer frame) against the configured JSON body budget (default 1 MiB); excess is request_too_large. Unsupported operation_kind is invalid_request. Source paths and UTF-8 text must be allowed, without NUL, with lower-case SHA-256 digests and configured text caps. Git stage/unstage require 1\u2013100 unique allowed paths; commit requires a UTF-8 message without NUL and within the configured byte bounds (hard cap 4,096). Git writes use a 40-character lowercase HEAD SHA."
     },
     "ApprovalsRequestResult": {
       "type": "object",
@@ -1559,7 +1458,7 @@
         "session_ids": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/SessionId"
+            "type": "string"
           },
           "maxItems": 500
         }
@@ -1588,7 +1487,7 @@
           "$ref": "#/$defs/ConversationsBindingsParams"
         }
       },
-      "description": "One native list page. Omit unknown or invisible IDs; omit project_id on an unbound session."
+      "description": "One native list page. Omit unknown or invisible IDs; omit project_id on an unbound session. An empty session ID is invalid_request."
     },
     "ConversationsBindingsResult": {
       "type": "object",
@@ -1621,7 +1520,7 @@
       ],
       "properties": {
         "session_id": {
-          "$ref": "#/$defs/SessionId"
+          "type": "string"
         }
       }
     },
@@ -1669,6 +1568,76 @@
           "description": "First addendum version. Clients that require Derby fail closed on absence or unsupported version."
         }
       }
+    },
+    "DerbyRequest": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ConversationsBindingsRequest"
+        },
+        {
+          "$ref": "#/$defs/ConversationsDeleteRequest"
+        },
+        {
+          "$ref": "#/$defs/ProjectsListRequest"
+        },
+        {
+          "$ref": "#/$defs/ProjectsGetRequest"
+        },
+        {
+          "$ref": "#/$defs/ProjectsStatusRequest"
+        },
+        {
+          "$ref": "#/$defs/ProjectsListLedgerRequest"
+        },
+        {
+          "$ref": "#/$defs/ProjectsGetLedgerRequest"
+        },
+        {
+          "$ref": "#/$defs/ProjectsListTasksRequest"
+        },
+        {
+          "$ref": "#/$defs/ProjectsListAutomationsRequest"
+        },
+        {
+          "$ref": "#/$defs/SourceListRequest"
+        },
+        {
+          "$ref": "#/$defs/SourceReadRequest"
+        },
+        {
+          "$ref": "#/$defs/SourcePatchRequest"
+        },
+        {
+          "$ref": "#/$defs/SourceSearchRequest"
+        },
+        {
+          "$ref": "#/$defs/GitStatusRequest"
+        },
+        {
+          "$ref": "#/$defs/GitDiffRequest"
+        },
+        {
+          "$ref": "#/$defs/GitBranchesRequest"
+        },
+        {
+          "$ref": "#/$defs/GitLogRequest"
+        },
+        {
+          "$ref": "#/$defs/ApprovalsListRequest"
+        },
+        {
+          "$ref": "#/$defs/ApprovalsRequestRequest"
+        },
+        {
+          "$ref": "#/$defs/ApprovalsGetRequest"
+        },
+        {
+          "$ref": "#/$defs/ApprovalsDecideRequest"
+        },
+        {
+          "$ref": "#/$defs/ApprovalsExecuteRequest"
+        }
+      ]
     },
     "DiffScope": {
       "type": "string",
@@ -2036,7 +2005,7 @@
         "expected_head_sha",
         "message",
         "diff",
-        "payload_sha256"
+        "review_digest"
       ],
       "properties": {
         "expected_head_sha": {
@@ -2052,10 +2021,10 @@
           "type": "string",
           "maxLength": 1048576
         },
-        "payload_sha256": {
+        "expected_index_sha256": {
           "$ref": "#/$defs/Sha256"
         },
-        "expected_index_sha256": {
+        "review_digest": {
           "$ref": "#/$defs/Sha256"
         }
       }
@@ -2083,10 +2052,10 @@
           "description": "Registered project ID. Malformed or unregistered IDs are not_found."
         },
         "scope": {
-          "$ref": "#/$defs/DiffScope"
+          "type": "string"
         },
         "path": {
-          "$ref": "#/$defs/RelativePath"
+          "type": "string"
         }
       }
     },
@@ -2113,7 +2082,7 @@
           "$ref": "#/$defs/GitDiffParams"
         }
       },
-      "description": "Filtered, sanitized Git output, 1 MiB with truncation flag and 10 s read-command budget. No external diff or textconv."
+      "description": "Filtered, sanitized Git output, 1 MiB with truncation flag and 10 s read-command budget. No external diff or textconv. Domain validation requires working or staged scope and an allowed nonempty path when present."
     },
     "GitDiffResult": {
       "type": "object",
@@ -2190,7 +2159,7 @@
           "description": "Registered project ID. Malformed or unregistered IDs are not_found."
         },
         "page_size": {
-          "$ref": "#/$defs/PageSize"
+          "$ref": "#/$defs/PageSizeInput"
         },
         "page_token": {
           "$ref": "#/$defs/PageToken"
@@ -2272,7 +2241,7 @@
         "paths",
         "expected_head_sha",
         "diff",
-        "payload_sha256"
+        "review_digest"
       ],
       "properties": {
         "paths": {
@@ -2291,10 +2260,10 @@
           "type": "string",
           "maxLength": 1048576
         },
-        "payload_sha256": {
+        "expected_index_sha256": {
           "$ref": "#/$defs/Sha256"
         },
-        "expected_index_sha256": {
+        "review_digest": {
           "$ref": "#/$defs/Sha256"
         }
       }
@@ -2403,8 +2372,7 @@
     },
     "IdempotencyKey": {
       "type": "string",
-      "pattern": "^\\s*[A-Za-z0-9][A-Za-z0-9._:-]{7,127}\\s*$",
-      "description": "Trim before comparison. Bind the key to the canonical operation, target and complete payload. A matching replay returns stored success without another effect or notification; any different target/payload with that key is idempotency_key_conflict. The JSON-RPC ID is independent."
+      "description": "Trim before applying the 8\u2013128 ASCII key grammar (^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$); a bad key is invalid_idempotency_key. Bind the key to canonical operation, target and complete payload. Matching replay returns stored success without another effect or notification; a different target/payload with that key is idempotency_key_conflict. The JSON-RPC ID is independent."
     },
     "LedgerEntryRef": {
       "type": "object",
@@ -2459,11 +2427,15 @@
       "minimum": 1,
       "maximum": 100
     },
+    "PageSizeInput": {
+      "type": "integer",
+      "minimum": -9223372036854775808,
+      "maximum": 9223372036854775807,
+      "description": "The server enforces the configured page limit and published range 1\u2013100, returning invalid_request for an out-of-range size."
+    },
     "PageToken": {
       "type": "string",
-      "maxLength": 512,
-      "pattern": "^\\s*(?:[0-9]+\\s*)?$",
-      "description": "Trim before parsing as a nonnegative decimal offset in the signed 64-bit range. Omitted or blank starts at zero; bad token is invalid_pagination. An offset beyond the end yields an empty page without a continuation."
+      "description": "Trim before parsing as a nonnegative decimal offset in the signed 64-bit range; at most 512 characters. Omitted or blank starts at zero. Invalid token returns invalid_pagination; beyond the end yields an empty page with no continuation."
     },
     "ProjectId": {
       "type": "string",
@@ -2528,8 +2500,7 @@
           "description": "Registered project ID. Malformed or unregistered IDs are not_found."
         },
         "date": {
-          "type": "string",
-          "format": "date"
+          "type": "string"
         }
       }
     },
@@ -2681,7 +2652,7 @@
           "description": "Registered project ID. Malformed or unregistered IDs are not_found."
         },
         "page_size": {
-          "$ref": "#/$defs/PageSize"
+          "$ref": "#/$defs/PageSizeInput"
         },
         "page_token": {
           "$ref": "#/$defs/PageToken"
@@ -2763,7 +2734,7 @@
           "description": "Registered project ID. Malformed or unregistered IDs are not_found."
         },
         "page_size": {
-          "$ref": "#/$defs/PageSize"
+          "$ref": "#/$defs/PageSizeInput"
         },
         "page_token": {
           "$ref": "#/$defs/PageToken"
@@ -2822,7 +2793,7 @@
       "required": [],
       "properties": {
         "page_size": {
-          "$ref": "#/$defs/PageSize"
+          "$ref": "#/$defs/PageSizeInput"
         },
         "page_token": {
           "$ref": "#/$defs/PageToken"
@@ -2896,7 +2867,7 @@
           "description": "Registered project ID. Malformed or unregistered IDs are not_found."
         },
         "page_size": {
-          "$ref": "#/$defs/PageSize"
+          "$ref": "#/$defs/PageSizeInput"
         },
         "page_token": {
           "$ref": "#/$defs/PageToken"
@@ -3001,7 +2972,7 @@
         "project_id",
         "state",
         "priority",
-        "source_path",
+        "source_path_display",
         "updated_at"
       ],
       "properties": {
@@ -3017,11 +2988,6 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 64
-        },
-        "source_path": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 4096
         },
         "focus": {
           "type": "string",
@@ -3050,6 +3016,11 @@
         },
         "updated_at": {
           "$ref": "#/$defs/Timestamp"
+        },
+        "source_path_display": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
         }
       }
     },
@@ -3147,7 +3118,7 @@
         "original_sha256",
         "new_text",
         "diff",
-        "payload_sha256"
+        "review_digest"
       ],
       "properties": {
         "path": {
@@ -3165,7 +3136,7 @@
           "type": "string",
           "maxLength": 1048576
         },
-        "payload_sha256": {
+        "review_digest": {
           "$ref": "#/$defs/Sha256"
         }
       }
@@ -3225,17 +3196,10 @@
           "description": "Registered project ID. Malformed or unregistered IDs are not_found."
         },
         "path": {
-          "oneOf": [
-            {
-              "const": ""
-            },
-            {
-              "$ref": "#/$defs/RelativePath"
-            }
-          ]
+          "type": "string"
         },
         "page_size": {
-          "$ref": "#/$defs/PageSize"
+          "$ref": "#/$defs/PageSizeInput"
         },
         "page_token": {
           "$ref": "#/$defs/PageToken"
@@ -3319,15 +3283,13 @@
           "description": "Registered project ID. Malformed or unregistered IDs are not_found."
         },
         "path": {
-          "$ref": "#/$defs/RelativePath"
+          "type": "string"
         },
         "original_sha256": {
-          "$ref": "#/$defs/Sha256"
+          "type": "string"
         },
         "new_text": {
-          "type": "string",
-          "maxLength": 1048576,
-          "pattern": "^[^\\u0000]*$"
+          "type": "string"
         },
         "idempotency_key": {
           "$ref": "#/$defs/IdempotencyKey"
@@ -3416,7 +3378,7 @@
           "description": "Registered project ID. Malformed or unregistered IDs are not_found."
         },
         "path": {
-          "$ref": "#/$defs/RelativePath"
+          "type": "string"
         }
       }
     },
@@ -3508,23 +3470,16 @@
       ],
       "properties": {
         "mode": {
-          "type": "string",
-          "enum": [
-            "literal",
-            "regex"
-          ]
+          "type": "string"
         },
         "query": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 4096
+          "type": "string"
         },
         "path": {
-          "$ref": "#/$defs/RelativePath"
+          "type": "string"
         },
         "file_glob": {
-          "type": "string",
-          "maxLength": 256
+          "type": "string"
         },
         "project_id": {
           "type": "string",
@@ -3555,7 +3510,7 @@
           "$ref": "#/$defs/SourceSearchParams"
         }
       },
-      "description": "Bound the walk to 2 s, 10,000 entries and depth 64; cap matches at the configured limit (at most 200). Match a glob against path or basename; Go regexp/glob failure is invalid_search_pattern. One-based line and rune column. Timeout returns partial results with timed_out, not limit_hit. A directly targeted oversized file is content_too_large; recursive search skips forbidden, non-text, oversized and changed files. Measure compact UTF-8 JSON of the business params object (excluding idempotency_key and the outer frame) against the configured JSON body budget (default 1 MiB); excess is request_too_large."
+      "description": "Bound the walk to 2 s, 10,000 entries and depth 64; cap matches at the configured limit (at most 200). Match a glob against path or basename; Go regexp/glob failure is invalid_search_pattern. One-based line and rune column. Timeout returns partial results with timed_out, not limit_hit. A directly targeted oversized file is content_too_large; recursive search skips forbidden, non-text, oversized and changed files. Measure compact UTF-8 JSON of the business params object (excluding idempotency_key and the outer frame) against the configured JSON body budget (default 1 MiB); excess is request_too_large. Domain validation requires literal or regex mode, a query of 1\u20134096 runes, a glob of at most 256 runes, and a nonempty path when present."
     },
     "SourceSearchResult": {
       "type": "object",
@@ -3989,76 +3944,6 @@
           "$ref": "#/$defs/ApprovalsChangedParams"
         }
       }
-    },
-    "DerbyRequest": {
-      "oneOf": [
-        {
-          "$ref": "#/$defs/ConversationsBindingsRequest"
-        },
-        {
-          "$ref": "#/$defs/ConversationsDeleteRequest"
-        },
-        {
-          "$ref": "#/$defs/ProjectsListRequest"
-        },
-        {
-          "$ref": "#/$defs/ProjectsGetRequest"
-        },
-        {
-          "$ref": "#/$defs/ProjectsStatusRequest"
-        },
-        {
-          "$ref": "#/$defs/ProjectsListLedgerRequest"
-        },
-        {
-          "$ref": "#/$defs/ProjectsGetLedgerRequest"
-        },
-        {
-          "$ref": "#/$defs/ProjectsListTasksRequest"
-        },
-        {
-          "$ref": "#/$defs/ProjectsListAutomationsRequest"
-        },
-        {
-          "$ref": "#/$defs/SourceListRequest"
-        },
-        {
-          "$ref": "#/$defs/SourceReadRequest"
-        },
-        {
-          "$ref": "#/$defs/SourcePatchRequest"
-        },
-        {
-          "$ref": "#/$defs/SourceSearchRequest"
-        },
-        {
-          "$ref": "#/$defs/GitStatusRequest"
-        },
-        {
-          "$ref": "#/$defs/GitDiffRequest"
-        },
-        {
-          "$ref": "#/$defs/GitBranchesRequest"
-        },
-        {
-          "$ref": "#/$defs/GitLogRequest"
-        },
-        {
-          "$ref": "#/$defs/ApprovalsListRequest"
-        },
-        {
-          "$ref": "#/$defs/ApprovalsRequestRequest"
-        },
-        {
-          "$ref": "#/$defs/ApprovalsGetRequest"
-        },
-        {
-          "$ref": "#/$defs/ApprovalsDecideRequest"
-        },
-        {
-          "$ref": "#/$defs/ApprovalsExecuteRequest"
-        }
-      ]
     }
   }
 }

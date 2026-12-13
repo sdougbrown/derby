@@ -1,6 +1,6 @@
 use derby_wire::{
-    CallResult, Event, Incoming, Method, Notification, PendingCalls, ReplyError, Request,
-    RequestId, Response, UnknownResponseId, WireError, poo,
+    CallResult, Event, Incoming, Method, Notification, PendingCalls, ReplyError, RequestId,
+    Response, UnknownResponseId, WireError, poo,
 };
 use serde_json::{Value, json};
 
@@ -167,10 +167,7 @@ fn server_request_reply_echoes_envelope_id_not_ask_id() {
     let Incoming::ServerRequest(request) = Incoming::decode(line).unwrap() else {
         panic!("expected a server request");
     };
-    let Request::PermissionAsk(ref ask) = request.request else {
-        panic!("expected a permission ask");
-    };
-    assert_eq!(ask.ask_id, "ask-4");
+    assert_eq!(request.params.ask_id, "ask-4");
     assert_eq!(request.id(), "srv-29");
     let result = serde_json::to_value(poo::AskResult {
         decision: "allow".into(),

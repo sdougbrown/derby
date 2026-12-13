@@ -694,7 +694,8 @@ components:
           maxLength: 255
         media_type:
           type: string
-          pattern: ^[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+$
+          description: Case-insensitive with surrounding whitespace allowed; Derby trims and lowercases it. Parameters are not accepted.
+          pattern: '^\s*[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+\s*$'
         size_bytes:
           type: integer
           minimum: 1

@@ -71,11 +71,14 @@ enum ResponsePayload {
 }
 
 #[derive(Debug)]
-pub enum Request {
-    PermissionAsk(poo::AskParams),
-    Derby(Box<derby::DerbyRequest>),
-    Other {
-        method: String,
+pub enum ClientRequest {
+    Derby {
+        id: Value,
+        request: Box<derby::DerbyRequest>,
+    },
+    Poo {
+        id: Value,
+        method: Method,
         params: Option<Value>,
     },
 }
@@ -83,7 +86,7 @@ pub enum Request {
 #[derive(Debug)]
 pub struct ServerRequest {
     id: Value,
-    pub request: Request,
+    pub params: poo::AskParams,
 }
 
 impl ServerRequest {
@@ -120,6 +123,12 @@ pub enum Notification {
 pub enum Incoming {
     Response(Response),
     ServerRequest(ServerRequest),
+    ClientRequest(ClientRequest),
+    UnknownRequest {
+        id: Value,
+        method: String,
+        params: Option<Value>,
+    },
     Notification(Notification),
 }
 
@@ -146,8 +155,8 @@ struct Envelope {
 }
 
 impl Incoming {
-    /// Decode one JSON-RPC line. Direction is the caller's concern: a method
-    /// with an ID is a request even when reading the client half of a capture.
+    /// Decode one JSON-RPC line, including either direction of a capture.
+    /// Unknown request methods have no inferred direction.
     pub fn decode(line: &str) -> Result<Self, WireError> {
         // Deserialize as an object, not the positional struct representation.
         if !line.trim_start().starts_with('{') {
@@ -178,13 +187,14 @@ impl Incoming {
                         "method cannot carry result or error",
                     ));
                 }
-                if Method::from_name(&method).is_some_and(Method::is_derby) {
+                let known_method = Method::from_name(&method);
+                if known_method.is_some_and(Method::is_derby) {
                     let id = id.ok_or(WireError::InvalidMessage("Derby request needs an ID"))?;
                     let value = serde_json::from_str(line)?;
                     addendum::validate("DerbyRequest", &value)?;
-                    return Ok(Self::ServerRequest(ServerRequest {
+                    return Ok(Self::ClientRequest(ClientRequest::Derby {
                         id,
-                        request: Request::Derby(Box::new(serde_json::from_value(value)?)),
+                        request: Box::new(serde_json::from_value(value)?),
                     }));
                 }
                 if method == "derby/approvals.changed" {
@@ -197,16 +207,22 @@ impl Incoming {
                     )));
                 }
                 match id {
-                    Some(id) => {
-                        let request = match method.as_str() {
-                            "permission/ask" => Request::PermissionAsk(decode_params(msg.params)?),
-                            _ => Request::Other {
-                                method,
-                                params: msg.params,
-                            },
-                        };
-                        Ok(Self::ServerRequest(ServerRequest { id, request }))
-                    }
+                    Some(id) => match known_method {
+                        Some(Method::PermissionAsk) => Ok(Self::ServerRequest(ServerRequest {
+                            id,
+                            params: decode_params(msg.params)?,
+                        })),
+                        Some(method) => Ok(Self::ClientRequest(ClientRequest::Poo {
+                            id,
+                            method,
+                            params: msg.params,
+                        })),
+                        None => Ok(Self::UnknownRequest {
+                            id,
+                            method,
+                            params: msg.params,
+                        }),
+                    },
                     None => {
                         let notification = match method.as_str() {
                             "event" => Notification::Event(Box::new(Event::decode(msg.params)?)),

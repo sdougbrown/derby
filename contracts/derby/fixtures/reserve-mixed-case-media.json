@@ -1,0 +1,23 @@
+{
+  "operation_id": "reserveUpload",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/uploads",
+    "headers": {"Idempotency-Key": "reserve-mixed-case"}
+  },
+  "request_body": {"filename": "image.png", "media_type": " Image/PNG ", "size_bytes": 42},
+  "response": {
+    "status": 201,
+    "body": {
+      "data": {
+        "id": "upl_0123456789abcdef",
+        "filename": "image.png",
+        "media_type": "image/png",
+        "size_bytes": 42,
+        "state": "reserved",
+        "created_at": "2026-12-13T17:00:00Z",
+        "expires_at": "2026-12-14T17:00:00Z"
+      }
+    }
+  }
+}

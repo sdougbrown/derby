@@ -3,6 +3,7 @@ import json
 import pathlib
 import re
 import sys
+from copy import deepcopy
 from urllib.parse import parse_qs, urlsplit
 
 import yaml
@@ -213,73 +214,139 @@ def validate_openapi_and_fixtures() -> None:
     validate_api_fixtures(spec)
 
 
+def validate_derby_exchanges(directory: pathlib.Path, schema: dict) -> tuple[int, int, int]:
+    validator = Draft202012Validator(schema, format_checker=FormatChecker())
+    methods = schema["$defs"]["methods"]
+    outcomes = {name: set() for name, spec in methods.items() if "result" in spec}
+    notifications = set(methods) - outcomes.keys()
+    requests_rejected = set()
+    counts = []
+
+    def check(frame, expected, location, error):
+        if expected and error is not None:
+            raise ValueError(f"{location} unexpectedly failed schema: {error.message}")
+        if not expected and error is None:
+            raise ValueError(f"{location} unexpectedly passed schema ({frame.get('id', frame.get('method'))})")
+
+    def shape_error(frame, method=None):
+        error = next(validator.iter_errors(frame), None)
+        if error is not None or method is None:
+            return error
+        if "result" in frame:
+            body = frame["result"]
+            spec = methods[method]["result"]
+        elif frame["error"]["code"] == -32000:
+            body = frame["error"]["data"]["code"]
+            spec = methods[method]["error_code"]
+        else:
+            return None
+        return next(validator.evolve(schema=spec).iter_errors(body), None)
+
+    for label in ("valid", "invalid"):
+        path = directory / "fixtures" / f"{label}.ndjson"
+        lines = [json.loads(line) for line in path.read_text().splitlines()]
+        seen_notifications, seen_ids = set(), set()
+        index = rejected = 0
+        while index < len(lines):
+            frame = lines[index]
+            method = frame.get("method")
+            location = f"{path}:{index + 1}"
+            index += 1
+            if method in notifications:
+                check(frame, label == "valid", location, shape_error(frame))
+                if label == "invalid":
+                    repaired = deepcopy(frame)
+                    repaired["params"].pop("unknown_field")
+                    check(repaired, True, location, shape_error(repaired))
+                    rejected += 1
+                seen_notifications.add(method)
+                continue
+            request_id = frame.get("id")
+            if method not in outcomes or request_id is None or request_id in seen_ids:
+                raise ValueError(f"{location}: expected a known request with a unique ID")
+            seen_ids.add(request_id)
+            if index == len(lines) or lines[index].get("id") != request_id or "method" in lines[index]:
+                raise ValueError(f"{location}: expected the paired response next")
+            response = lines[index]
+            index += 1
+            reply_location = f"{path}:{index}"
+            error = shape_error(frame)
+            reply_error = shape_error(response, method)
+            if label == "valid":
+                check(frame, True, location, error)
+                check(response, True, reply_location, reply_error)
+                outcomes[method].add(response.get("error", {}).get("data", {}).get("code", "result"))
+                continue
+            expected = request_id.rsplit("/", 1)[-1]
+            rejected += 1
+            if expected == "invalid_reply":
+                check(frame, True, location, error)
+                check(response, False, reply_location, reply_error)
+                continue
+            if expected not in ("unknown_field", "invalid_params"):
+                raise ValueError(f"{location}: invalid fixture must name the expected refusal")
+            check(frame, False, location, error)
+            check(response, True, reply_location, reply_error)
+            if response.get("error", {}).get("data", {}).get("code") != expected:
+                raise ValueError(f"{reply_location}: expected {expected}")
+            if expected == "unknown_field":
+                repaired = deepcopy(frame)
+                repaired["params"].pop("unknown_field")
+                check(repaired, True, location, shape_error(repaired))
+            requests_rejected.add(method)
+        if seen_notifications != notifications:
+            raise ValueError(f"{path}: missing notifications {notifications - seen_notifications}")
+        counts.append(len(lines))
+    for method, seen in outcomes.items():
+        code_def = methods[method]["error_code"]["$ref"].removeprefix("#/$defs/")
+        expected = {"result", *schema["$defs"][code_def]["enum"]}
+        if not expected <= seen or method not in requests_rejected:
+            raise ValueError(f"{method}: missing valid outcomes {expected - seen} or malformed request")
+    return counts[0], counts[1], rejected
+
+
+def rejects_permissive_source_entry(directory: pathlib.Path, schema: dict) -> None:
+    mutant = deepcopy(schema)
+    mutant["$defs"]["SourceEntry"]["additionalProperties"] = True
+    try:
+        validate_derby_exchanges(directory, mutant)
+    except ValueError as error:
+        if "unexpectedly passed schema (source.list/extra-entry-field/invalid_reply)" in str(error):
+            return
+        fail(f"SourceEntry mutation failed for the wrong reason: {error}")
+    fail("SourceEntry additionalProperties mutation survived")
+
+
 def validate_derby_addendum() -> None:
     directory = ROOT / "derby"
     schema = json.loads((directory / "derby-addendum-v1.schema.json").read_text())
     Draft202012Validator.check_schema(schema)
-    validator = Draft202012Validator(schema, format_checker=FormatChecker())
-    methods = schema["$defs"]["methods"]
-    replies = {method: set() for method, spec in methods.items() if "result" in spec}
-    rejected = set()
-    notifications = {method for method in methods if method not in replies}
-    notifications_seen = {True: set(), False: set()}
-    counts = []
-    for should_pass, label in [(True, "valid"), (False, "invalid")]:
-        path = directory / "fixtures" / f"{label}.ndjson"
-        pending = {}
-        lines = path.read_text().splitlines()
-        if not lines:
-            fail(f"empty fixture: {path}")
-        for number, line in enumerate(lines, 1):
-            frame = json.loads(line)
-            location = f"{path}:{number}"
-            error = next(validator.iter_errors(frame), None)
-            if "method" in frame:
-                method = frame["method"]
-                if method in notifications:
-                    notifications_seen[should_pass].add(method)
-                elif method in replies and "id" in frame and frame["id"] not in pending:
-                    pending[frame["id"]] = method
-                else:
-                    fail(f"{location}: unexpected, duplicate or unpaired request method {method!r}")
-            else:
-                method = pending.pop(frame.get("id"), None)
-                if method is None:
-                    fail(f"{location}: reply has no paired request")
-                outcome = None
-                if error is None and "result" in frame:
-                    error = next(validator.evolve(schema=methods[method]["result"]).iter_errors(frame["result"]), None)
-                    outcome = "result"
-                elif error is None:
-                    outcome = frame["error"]["data"]["code"]
-                    if frame["error"]["code"] == -32000:
-                        allowed = validator.evolve(schema=methods[method]["error_code"])
-                        error = next(allowed.iter_errors(outcome), None)
-                if should_pass:
-                    replies[method].add(outcome)
-                else:
-                    rejected.add(method)
-            if should_pass and error is not None:
-                fail(f"{location} unexpectedly failed schema: {error.message}")
-            if not should_pass and error is None:
-                fail(f"{location} unexpectedly passed schema")
-        if pending:
-            fail(f"{path}: missing replies for {pending}")
-        counts.append(len(lines))
-    for method, outcomes in replies.items():
-        code_def = methods[method]["error_code"]["$ref"].removeprefix("#/$defs/")
-        expected = {"result", *schema["$defs"][code_def]["enum"]}
-        if not expected <= outcomes or method not in rejected:
-            fail(f"{method}: missing valid outcomes {expected - outcomes} or negative exchange")
-    for label, seen in notifications_seen.items():
-        if seen != notifications:
-            fail(f"notification fixture coverage (valid={label}): missing {notifications - seen}")
-    print(f"Derby addendum: {counts[0]} valid and {counts[1]} invalid fixture lines")
+    try:
+        valid, invalid, rejected = validate_derby_exchanges(directory, schema)
+    except ValueError as error:
+        fail(str(error))
+    rejects_permissive_source_entry(directory, schema)
+    print(f"Derby addendum: {valid} valid lines; {rejected} malformed frames among {invalid} negative corpus lines")
 
 
 def validate_derby_blobs() -> None:
     path = ROOT / "derby" / "blobs.openapi.yaml"
-    validate_openapi(yaml.safe_load(path.read_text()), base_uri=path.as_uri())
+    spec = yaml.safe_load(path.read_text())
+    validate_openapi(spec, base_uri=path.as_uri())
+    fixture_path = path.parent / "fixtures" / "reserve-mixed-case-media.json"
+    fixture = json.loads(fixture_path.read_text())
+    method, route, path_item, operation = operation_index(spec)[fixture["operation_id"]]
+    request = fixture["request"]
+    if (request["method"], request["path"]) != (method, route):
+        fail(f"{fixture_path}: wrong reservation route")
+    validate_required_parameters(spec, path_item, operation, request, {})
+    request_body = fixture["request_body"]
+    response = fixture["response"]
+    media = "application/json"
+    validate_instance_against_openapi_schema(spec, operation["requestBody"]["content"][media]["schema"], request_body, str(fixture_path))
+    validate_instance_against_openapi_schema(spec, operation["responses"][str(response["status"])]["content"][media]["schema"], response["body"], str(fixture_path))
+    if response["body"]["data"]["media_type"] != request_body["media_type"].strip().lower():
+        fail(f"{fixture_path}: reservation must return normalized media_type")
 
 
 validate_json_schema_fixtures()

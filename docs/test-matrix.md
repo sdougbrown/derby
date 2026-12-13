@@ -2483,6 +2483,13 @@ Each object below is one traceability row. `key` is the frozen operation/status/
     "test": "scripts/validate_contract_schemas.py"
   },
   {
+    "id": "derby-blobs-reserve-media-type",
+    "category": "derby_v2",
+    "key": "reservation-accepts-mixed-case-mime-and-returns-normalized-media-type",
+    "fixture": "contracts/derby/fixtures/reserve-mixed-case-media.json",
+    "test": "scripts/validate_contract_schemas.py"
+  },
+  {
     "id": "event-events-invalid-hidden-reasoning-json",
     "category": "event",
     "key": "events/invalid/hidden-reasoning.json",

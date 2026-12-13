@@ -43,7 +43,8 @@ json.dump(schema, sys.stdout)
 PY_SCHEMA
   fi
   "$typify" typify -B -o "$tmp/raw.rs" "$input"
-  python3 - "$tmp/raw.rs" "$name" >"$tmp/processed.rs" <<'PY'
+  python3 - "$tmp/raw.rs" "$name" "$input" >"$tmp/processed.rs" <<'PY'
+import json
 import re
 import sys
 from pathlib import Path
@@ -57,15 +58,17 @@ def replace_one(text, pattern, replacement, label):
     return text
 
 if sys.argv[2] == "derby":
-    # Unlike native Poo v1, the Derby v1 addendum is closed.
-    for name in ("DerbyCapability", "ApprovalsChangedNotification", "ErrorResponse", "SuccessResponse"):
-        body = re.findall(rf"^#\[serde\(deny_unknown_fields\)\]\npub struct {name} \{{", text, re.MULTILINE)
-        if len(body) != 1:
-            sys.exit(f"expected exactly one strict {name} in typify output, found {len(body)}")
-    sys.stdout.write(text)
-    sys.exit()
+    defs = json.loads(Path(sys.argv[3]).read_text(encoding="utf-8"))["$defs"]
+    for name, shape in defs.items():
+        if shape.get("additionalProperties") is not False:
+            continue
+        attrs = re.findall(rf"^#\[serde\(([^\n]*)\)\]\npub struct {name} \{{", text, re.MULTILINE)
+        count = sum("deny_unknown_fields" in attr.split(", ") for attr in attrs)
+        if count != 1:
+            sys.exit(f"expected exactly one strict {name} in typify output, found {count}")
 
-# Native Poo v1 can add optional fields. Keep those types permissive.
+# The Derby decoder enforces its closed schema before Serde; native Poo v1 can
+# add optional fields. Neither generated module owns wire policy.
 def strip_unknown_fields(match):
     indent, args = match.groups()
     args = args.strip()
@@ -80,6 +83,9 @@ text = re.sub(r"^([ \t]*)#\[serde\(([^\n]*deny_unknown_fields[^\n]*)\)\]\n",
               strip_unknown_fields, text, flags=re.MULTILINE)
 if "deny_unknown_fields" in text:
     sys.exit("typify emitted unhandled deny_unknown_fields; inspect the Serde attribute")
+if sys.argv[2] == "derby":
+    sys.stdout.write(text)
+    sys.exit()
 
 variants = {"Full": "LiveStateFull", "Summary": "LiveStateSummary"}
 

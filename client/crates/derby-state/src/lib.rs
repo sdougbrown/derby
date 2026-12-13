@@ -13,8 +13,8 @@ mod transcript;
 use settings::{OwnedView, Settings, ViewOperation};
 
 use derby_wire::{
-    CallResult, Event, Incoming, Method, Notification, Reply, ReplyError, Request, RequestId,
-    ServerRequest, poo,
+    CallResult, Event, Incoming, Method, Notification, Reply, ReplyError, RequestId, ServerRequest,
+    poo,
 };
 use live::Refresh;
 pub use live::{AvenorStatus, Live};
@@ -791,8 +791,8 @@ impl Store {
                 }
             }
             Incoming::ServerRequest(request) => {
-                if let Request::PermissionAsk(params) = &request.request
-                    && let Some(s) = self.sessions.get_mut(&params.session_id)
+                let params = &request.params;
+                if let Some(s) = self.sessions.get_mut(&params.session_id)
                     && s.subscribed()
                 {
                     let id = params.ask_id.clone();

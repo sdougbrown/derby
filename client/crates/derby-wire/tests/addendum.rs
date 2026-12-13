@@ -1,4 +1,4 @@
-use derby_wire::{Incoming, Method, Notification, PendingCalls, ReplyError, Request};
+use derby_wire::{ClientRequest, Incoming, Method, Notification, PendingCalls, ReplyError};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -13,15 +13,11 @@ fn routes_every_valid_derby_fixture_line() {
         let number = index + 1;
         let mut frame: Value = serde_json::from_str(line).unwrap();
         match Incoming::decode(line).unwrap_or_else(|error| panic!("valid:{number}: {error}")) {
-            Incoming::ServerRequest(request) => {
-                assert!(
-                    matches!(request.request, Request::Derby(_)),
-                    "valid:{number}"
-                );
+            Incoming::ClientRequest(ClientRequest::Derby { id, .. }) => {
                 let method = Method::from_name(frame["method"].as_str().unwrap()).unwrap();
                 assert!(
                     pending
-                        .insert(request.id().to_string(), (calls.register(method), method))
+                        .insert(id.to_string(), (calls.register(method), method))
                         .is_none()
                 );
             }
@@ -54,52 +50,56 @@ fn routes_every_valid_derby_fixture_line() {
 }
 
 #[test]
-fn rejects_every_invalid_derby_fixture_line() {
+fn rejects_only_the_labelled_derby_frame() {
     let mut calls = PendingCalls::default();
-    let mut pending = HashMap::new();
-    for (index, line) in INVALID.lines().enumerate() {
-        let number = index + 1;
-        let mut frame: Value = serde_json::from_str(line).unwrap();
-        if let Some(name) = frame["method"].as_str() {
-            if let Some(method) = Method::from_name(name) {
-                assert!(
-                    pending
-                        .insert(frame["id"].to_string(), calls.register(method))
-                        .is_none()
-                );
-            }
+    let mut lines = INVALID.lines().enumerate();
+    while let Some((index, line)) = lines.next() {
+        let frame: Value = serde_json::from_str(line).unwrap();
+        let Some(id) = frame.get("id") else {
+            assert_eq!(frame["method"], "derby/approvals.changed");
             assert!(
                 Incoming::decode(line).is_err(),
-                "invalid:{number}: accepted {line}"
+                "invalid:{}: accepted notification",
+                index + 1
+            );
+            continue;
+        };
+        let id = id.as_str().unwrap();
+        let expected = id.rsplit('/').next().unwrap();
+        let method = Method::from_name(frame["method"].as_str().unwrap()).unwrap();
+        let request = Incoming::decode(line);
+        if expected == "invalid_reply" {
+            assert!(
+                matches!(
+                    request,
+                    Ok(Incoming::ClientRequest(ClientRequest::Derby { .. }))
+                ),
+                "{id}: {request:?}"
             );
         } else {
-            let id = pending.remove(&frame["id"].to_string()).unwrap();
-            // Non-numeric capture IDs need translation to client-issued IDs.
-            // Keep invalid numeric IDs as-is to exercise the correlation check.
-            if frame["id"].is_string() {
-                frame["id"] = json!(id);
-            }
-            match Incoming::decode(&frame.to_string()) {
-                Err(_) => {}
-                Ok(Incoming::Response(response)) => {
-                    if frame["id"] == json!(id) {
-                        let reply = calls.resolve(response).unwrap();
-                        assert!(
-                            matches!(reply.outcome, Err(ReplyError::Decode(_))),
-                            "invalid:{number}: accepted {reply:?}"
-                        );
-                    } else {
-                        assert!(
-                            calls.resolve(response).is_err(),
-                            "invalid:{number}: matched invalid ID"
-                        );
-                    }
-                }
-                other => panic!("invalid:{number}: {other:?}"),
-            }
+            assert!(request.is_err(), "{id}: accepted request");
+        }
+        let (_, response) = lines.next().expect("paired response");
+        let mut frame: Value = serde_json::from_str(response).unwrap();
+        assert_eq!(frame["id"], id);
+        frame["id"] = json!(calls.register(method));
+        let Incoming::Response(response) = Incoming::decode(&frame.to_string()).unwrap() else {
+            panic!("{id}: expected response envelope");
+        };
+        let reply = calls.resolve(response).unwrap();
+        if expected == "invalid_reply" {
+            assert!(
+                matches!(reply.outcome, Err(ReplyError::Decode(_))),
+                "{id}: accepted {reply:?}"
+            );
+        } else {
+            let Err(ReplyError::Server(error)) = reply.outcome else {
+                panic!("{id}: expected server refusal, got {reply:?}");
+            };
+            assert_eq!(error.code, -32602, "{id}");
+            assert_eq!(error.data.unwrap().code, expected, "{id}");
         }
     }
-    assert!(pending.is_empty());
 }
 
 #[test]
