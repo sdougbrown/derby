@@ -27,7 +27,10 @@ pub enum State {
     Authenticating(Negotiation),
     Initializing(Negotiation),
     Attaching(Negotiation),
-    Attached(Keepalive),
+    Attached {
+        keepalive: Keepalive,
+        retries: u32,
+    },
     BackingOff {
         retries: u32,
         timer: Timer,
@@ -46,7 +49,10 @@ impl State {
     pub fn timer(&self) -> Option<Timer> {
         match *self {
             Self::BackingOff { timer, .. }
-            | Self::Attached(Keepalive::Idle(timer) | Keepalive::Pong(timer)) => Some(timer),
+            | Self::Attached {
+                keepalive: Keepalive::Idle(timer) | Keepalive::Pong(timer),
+                ..
+            } => Some(timer),
             Self::Connecting(n)
             | Self::Authenticating(n)
             | Self::Initializing(n)
@@ -62,6 +68,7 @@ pub(crate) enum Event {
     Opened,
     Initialized,
     Attached { ping: bool },
+    Subscribed,
     Activity,
     Pong([u8; 4]),
     Failed(Failure),
@@ -121,32 +128,73 @@ pub(crate) fn step(
             *state = State::Attaching(*n);
             Effects::none()
         }
-        (State::Attaching(_), Attached { ping }) => {
-            *state = State::Attached(if ping {
+        (State::Attaching(n), Attached { ping }) => {
+            let keepalive = if ping {
                 Keepalive::Idle(timer(seq, now.saturating_add(timing.idle)))
             } else {
                 Keepalive::Browser
-            });
+            };
+            *state = State::Attached {
+                keepalive,
+                retries: n.retries,
+            };
             Effects::none()
         }
-        (State::Attached(Keepalive::Idle(_)), Activity) => {
-            *state = State::Attached(Keepalive::Idle(timer(seq, now.saturating_add(timing.idle))));
+        (State::Attaching(_) | State::Attached { .. }, Subscribed) => {
+            match state {
+                State::Attaching(n) => n.retries = 0,
+                State::Attached { retries, .. } => *retries = 0,
+                _ => unreachable!(),
+            }
             Effects::none()
         }
-        (State::Attached(Keepalive::Idle(_)), Timer(_)) => {
+        (
+            State::Attached {
+                keepalive: Keepalive::Idle(_),
+                retries,
+            },
+            Activity,
+        ) => {
+            *state = State::Attached {
+                keepalive: Keepalive::Idle(timer(seq, now.saturating_add(timing.idle))),
+                retries: *retries,
+            };
+            Effects::none()
+        }
+        (
+            State::Attached {
+                keepalive: Keepalive::Idle(_),
+                retries,
+            },
+            Timer(_),
+        ) => {
             let pong = timer(seq, now.saturating_add(timing.pong));
-            *state = State::Attached(Keepalive::Pong(pong));
+            *state = State::Attached {
+                keepalive: Keepalive::Pong(pong),
+                retries: *retries,
+            };
             Effects::one(Ping(pong.token.0.to_be_bytes()))
         }
-        (State::Attached(Keepalive::Pong(t)), Pong(payload))
-            if payload == t.token.0.to_be_bytes() =>
-        {
-            *state = State::Attached(Keepalive::Idle(timer(seq, now.saturating_add(timing.idle))));
+        (
+            State::Attached {
+                keepalive: Keepalive::Pong(t),
+                retries,
+            },
+            Pong(payload),
+        ) if payload == t.token.0.to_be_bytes() => {
+            *state = State::Attached {
+                keepalive: Keepalive::Idle(timer(seq, now.saturating_add(timing.idle))),
+                retries: *retries,
+            };
             Effects::none()
         }
-        (State::Attached(Keepalive::Pong(_)), Timer(_)) => {
-            step(state, seq, Failed(Failure::MissedPong), now, timing, random)
-        }
+        (
+            State::Attached {
+                keepalive: Keepalive::Pong(_),
+                ..
+            },
+            Timer(_),
+        ) => step(state, seq, Failed(Failure::MissedPong), now, timing, random),
         (
             State::Connecting(_)
             | State::Authenticating(_)
@@ -166,7 +214,7 @@ pub(crate) fn step(
             | State::Authenticating(_)
             | State::Initializing(_)
             | State::Attaching(_)
-            | State::Attached(_),
+            | State::Attached { .. },
             Failed(cause),
         ) => {
             *state = match cause {
@@ -180,7 +228,8 @@ pub(crate) fn step(
                         | State::Authenticating(n)
                         | State::Initializing(n)
                         | State::Attaching(n) => n.retries,
-                        _ => 0,
+                        State::Attached { retries, .. } => retries,
+                        _ => unreachable!(),
                     };
                     let ceiling = timing
                         .backoff_base

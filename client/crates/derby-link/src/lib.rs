@@ -27,7 +27,7 @@ const MAX_TEXT: usize = 16 * 1024 * 1024;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
     Http(u16),
-    PolicyClose(u16),
+    PolicyClose { code: u16, reason: String },
     UnverifiableUpgrade,
     Initialize(Option<String>),
 }
@@ -101,7 +101,8 @@ impl Inbox {
         })))
     }
 
-    /// False means the transport must cease reading. The queued prefix remains readable.
+    /// False seals the inbox. On overflow the triggering frame is retained in
+    /// one extra slot, so the driver can drain the complete accepted prefix.
     pub fn push(&self, frame: Inbound) -> bool {
         let mut queue = self.0.lock().unwrap();
         if queue.failure.is_some() {
@@ -118,16 +119,17 @@ impl Inbox {
             }
             _ => {}
         }
-        if queue.frames.len() == queue.capacity {
-            queue.failure = Some(Failure::Overflow);
-            return false;
-        }
         if matches!(&frame, Inbound::Text(text) if text.len() > MAX_TEXT) {
             queue.failure = Some(Failure::Protocol("text frame too large".into()));
             return false;
         }
         queue.frames.push_back(frame);
-        true
+        if queue.frames.len() > queue.capacity {
+            queue.failure = Some(Failure::Overflow);
+            false
+        } else {
+            true
+        }
     }
 
     pub fn fail(&self, failure: Failure) {
@@ -136,6 +138,15 @@ impl Inbox {
 
     fn failure(&self) -> Option<Failure> {
         self.0.lock().unwrap().failure.clone()
+    }
+
+    fn at_idle_deadline(&self, failure: Option<Failure>) -> bool {
+        let mut queue = self.0.lock().unwrap();
+        if queue.failure.is_some() || queue.upgrading || queue.opened || !queue.frames.is_empty() {
+            return false;
+        }
+        queue.failure = failure;
+        true
     }
 
     fn pop(&self) -> Option<Inbound> {
@@ -153,7 +164,8 @@ impl Inbox {
 /// Report `Upgrading` when the handshake begins and `Opened` on success.
 /// Only the driver calls `open`, `send` and `close`. Once `writable` is true,
 /// the next `send` can fail only on transport loss, not on queue capacity.
-/// `close` retires all queued output; never carry it into a subsequent `open`.
+/// `close` retires all output for this attempt. A transport may still flush
+/// frames it already accepted; never send them on a subsequent `open`.
 pub trait Link {
     fn open(&mut self, inbox: Inbox) -> Result<(), Failure>;
     fn writable(&self) -> bool;
@@ -162,11 +174,16 @@ pub trait Link {
     fn supports_ping(&self) -> bool;
 }
 
-fn close_reason(code: u16) -> Failure {
+fn close_reason(code: u16, reason: String) -> Failure {
     if matches!(code, 1008 | 4401 | 4403 | 4404) {
-        Failure::Refused(Refusal::PolicyClose(code))
+        Failure::Refused(Refusal::PolicyClose { code, reason })
     } else {
-        Failure::Transport(format!("WebSocket closed ({code})"))
+        let suffix = if reason.is_empty() {
+            String::new()
+        } else {
+            format!(": {reason}")
+        };
+        Failure::Transport(format!("WebSocket closed ({code}){suffix}"))
     }
 }
 

@@ -566,13 +566,18 @@ impl Store {
         self.connection == Some(connection) && self.operations.contains_key(&id)
     }
 
-    /// Whether this connection still awaits any attachment confirmation.
-    pub fn attaching(&self, connection: Connection) -> bool {
+    /// Whether this connection has any pending attach requests.
+    pub fn has_pending_attach(&self, connection: Connection) -> bool {
         self.connection == Some(connection)
             && self
                 .operations
                 .values()
                 .any(|op| matches!(op.kind, OperationKind::Attach { .. }))
+    }
+
+    /// Whether the store has confirmed any session subscription on this connection.
+    pub fn has_subscription(&self, connection: Connection) -> bool {
+        self.connection == Some(connection) && self.sessions.values().any(Session::subscribed)
     }
 
     fn establishing(&self, id: &str) -> Option<RequestId> {

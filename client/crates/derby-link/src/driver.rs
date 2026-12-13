@@ -41,7 +41,7 @@ pub struct Ticket {
     pub result: Receiver<Outcome>,
 }
 
-struct Session {
+struct AttemptCalls {
     connection: Connection,
     calls: PendingCalls,
     tickets: HashMap<RequestId, Sender<Outcome>>,
@@ -57,7 +57,7 @@ pub struct Driver<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> {
     state: State,
     store: Store,
     inbox: Option<Inbox>,
-    session: Option<Session>,
+    attempt_calls: Option<AttemptCalls>,
     commands: IntoIter<Command>,
     ping: Option<[u8; 4]>,
 }
@@ -83,7 +83,7 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
             state,
             store,
             inbox: None,
-            session: None,
+            attempt_calls: None,
             commands: Vec::new().into_iter(),
             ping: None,
         };
@@ -98,7 +98,7 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
         &self.store
     }
     pub fn connection(&self) -> Option<Connection> {
-        self.session.as_ref().map(|s| s.connection)
+        self.attempt_calls.as_ref().map(|s| s.connection)
     }
 
     /// Register and queue one caller-owned request. `Busy` has no store or wire effects.
@@ -113,7 +113,7 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
             return Err(SubmitError::ManagedMethod);
         }
         self.admit()?;
-        let s = self.session.as_mut().unwrap();
+        let s = self.attempt_calls.as_mut().unwrap();
         if s.tickets.len() == self.capacity.get() {
             return Err(SubmitError::Busy);
         }
@@ -141,14 +141,17 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
         action: impl FnOnce(&mut Store, Connection) -> (T, Vec<Command>),
     ) -> Result<T, SubmitError> {
         self.admit()?;
-        let (result, commands) = action(&mut self.store, self.session.as_ref().unwrap().connection);
+        let (result, commands) = action(
+            &mut self.store,
+            self.attempt_calls.as_ref().unwrap().connection,
+        );
         self.commands = commands.into_iter();
         self.flush();
         Ok(result)
     }
 
     fn admit(&self) -> Result<(), SubmitError> {
-        if !matches!(self.state, State::Attached(_))
+        if !matches!(self.state, State::Attached { .. })
             || self.inbox.as_ref().and_then(Inbox::failure).is_some()
         {
             return Err(SubmitError::NotAttached);
@@ -162,15 +165,25 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
     /// Process a bounded slice of transport work and the clock. A caller with
     /// a scheduled wake can also deliver the exact timer via `wake`.
     pub fn pump(&mut self) {
-        for _ in 0..64 {
+        self.pump_observed(|_, _| {});
+    }
+
+    /// Observe received text before decoding or reducing it. The observation
+    /// is scoped to this pump call and includes an accepted overflow prefix.
+    pub fn pump_observed(&mut self, mut observe: impl FnMut(Connection, &str)) {
+        const SLICE: usize = 64;
+        for i in 0..SLICE.saturating_add(self.capacity.get()).saturating_add(3) {
             if let Some(cause) = self.inbox.as_ref().and_then(Inbox::failure) {
-                let reply_failure = self.drain();
+                let reply_failure = self.drain(&mut observe);
                 let cause = match cause {
                     Failure::Refused(_) | Failure::Unsupported { .. } => cause,
                     _ => reply_failure.unwrap_or(cause),
                 };
                 self.advance(Event::Failed(cause));
                 return;
+            }
+            if i >= SLICE && !self.keepalive_due() {
+                break;
             }
             self.flush();
             if self.inbox.as_ref().and_then(Inbox::failure).is_some() {
@@ -182,7 +195,7 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
             if matches!(self.state, State::Attaching(_))
                 && !self
                     .store
-                    .attaching(self.session.as_ref().unwrap().connection)
+                    .has_pending_attach(self.attempt_calls.as_ref().unwrap().connection)
             {
                 self.advance(Event::Attached {
                     ping: self.link.supports_ping(),
@@ -197,13 +210,19 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
                 Inbound::Activity => self.advance(Event::Activity),
                 Inbound::Pong(token) => {
                     self.advance(Event::Pong(token));
-                    if matches!(self.state, State::Attached(crate::Keepalive::Idle(_))) {
+                    if matches!(
+                        self.state,
+                        State::Attached {
+                            keepalive: crate::Keepalive::Idle(_),
+                            ..
+                        }
+                    ) {
                         self.ping = None;
                     }
                 }
                 Inbound::Text(text) => {
                     self.advance(Event::Activity);
-                    match self.receive(&text) {
+                    match self.receive(&text, &mut observe) {
                         Ok(commands) => self.commands = commands.into_iter(),
                         Err(cause) => {
                             self.advance(Event::Failed(cause));
@@ -213,9 +232,23 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
                 }
             }
         }
-        if let Some(t) = self.state.timer() {
+        if let Some(t) = self.state.timer()
+            && (self.clock)() >= t.due
+        {
+            if let State::Attached { keepalive, .. } = self.state {
+                let cause =
+                    matches!(keepalive, crate::Keepalive::Pong(_)).then_some(Failure::MissedPong);
+                if !self.inbox.as_ref().unwrap().at_idle_deadline(cause) {
+                    return;
+                }
+            }
             self.advance(Event::Timer(t));
         }
+    }
+
+    fn keepalive_due(&self) -> bool {
+        matches!(self.state, State::Attached { .. })
+            && self.state.timer().is_some_and(|t| (self.clock)() >= t.due)
     }
 
     /// Ignore retired timers; otherwise process queued replies before the wake.
@@ -229,21 +262,22 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
         if let Some(inbox) = &self.inbox {
             inbox.fail(Failure::Stopped);
         }
-        let _ = self.drain();
+        let _ = self.drain(&mut |_, _| {});
         self.advance(Event::Stop);
     }
 
-    fn drain(&mut self) -> Option<Failure> {
+    fn drain(&mut self, observe: &mut impl FnMut(Connection, &str)) -> Option<Failure> {
+        let mut terminal = None;
         while let Some(frame) = self.inbox.as_ref().and_then(Inbox::pop) {
             if let Inbound::Text(text) = frame
                 // Nothing emitted during a drain may reach this socket or the next.
                 && let Err(cause @ (Failure::Unsupported { .. } | Failure::Refused(_))) =
-                    self.receive(&text)
+                    self.receive(&text, observe)
             {
-                return Some(cause);
+                terminal.get_or_insert(cause);
             }
         }
-        None
+        terminal
     }
 
     fn advance(&mut self, event: Event) {
@@ -258,7 +292,7 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
             match effect {
                 Effect::Dial => self.dial(),
                 Effect::Initialize => {
-                    self.session = Some(Session {
+                    self.attempt_calls = Some(AttemptCalls {
                         connection: self.store.connected(),
                         calls: PendingCalls::default(),
                         tickets: HashMap::new(),
@@ -277,7 +311,7 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
                     self.link.close();
                     self.commands = Vec::new().into_iter();
                     self.ping = None;
-                    if let Some(s) = self.session.take() {
+                    if let Some(s) = self.attempt_calls.take() {
                         self.store.disconnected(s.connection);
                         for (_, ticket) in s.tickets {
                             let _ = ticket.send(Err(CallError::Disconnected(cause.clone())));
@@ -304,7 +338,7 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
                 let Some(command) = self.commands.next() else {
                     break;
                 };
-                let s = self.session.as_mut().unwrap();
+                let s = self.attempt_calls.as_mut().unwrap();
                 Outbound::Text(match command {
                     Command::Answer(response) => response.to_string(),
                     Command::Request { method, .. } => {
@@ -332,10 +366,15 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
         }
     }
 
-    fn receive(&mut self, text: &str) -> Result<Vec<Command>, Failure> {
-        let Some(s) = self.session.as_mut() else {
+    fn receive(
+        &mut self,
+        text: &str,
+        observe: &mut impl FnMut(Connection, &str),
+    ) -> Result<Vec<Command>, Failure> {
+        let Some(s) = self.attempt_calls.as_mut() else {
             return Ok(vec![]);
         };
+        observe(s.connection, text);
         let frame = Incoming::decode(text).map_err(protocol)?;
         let Incoming::Response(response) = frame else {
             return Ok(self.store.incoming(s.connection, frame));
@@ -371,12 +410,23 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
             Err(ReplyError::Server(error)) => Err(CallError::Server(error.clone())),
             Err(ReplyError::Decode(error)) => Err(CallError::InvalidReply(error.to_string())),
         });
+        let establishes = matches!(
+            reply.method,
+            Method::SessionAttach
+                | Method::SessionLoad
+                | Method::SessionCreate
+                | Method::SessionFork
+        ) && reply.outcome.is_ok();
         let commands = self.store.reply(s.connection, reply);
+        let subscribed = establishes && self.store.has_subscription(s.connection);
         if let Some((ticket, outcome)) = ticket.zip(outcome) {
             let _ = ticket.send(outcome);
         }
         if initializing {
             self.advance(Event::Initialized);
+        }
+        if subscribed {
+            self.advance(Event::Subscribed);
         }
         Ok(commands)
     }

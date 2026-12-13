@@ -91,7 +91,8 @@ impl Link for WebLink {
         };
         let close = Closure::new(move |event: Event| {
             inbox.fail(if opened.get() {
-                close_reason(event.unchecked_into::<CloseEvent>().code())
+                let event = event.unchecked_into::<CloseEvent>();
+                close_reason(event.code(), event.reason())
             } else {
                 Failure::Refused(Refusal::UnverifiableUpgrade)
             });
@@ -139,6 +140,8 @@ impl Link for WebLink {
             socket.set_onmessage(None);
             socket.set_onerror(None);
             socket.set_onclose(None);
+            // The browser can flush frames already handed to send_with_str.
+            // They are in flight, with uncertain outcomes, on the old socket.
             let _ = socket.close();
         }
     }

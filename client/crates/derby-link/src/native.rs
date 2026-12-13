@@ -1,14 +1,14 @@
 use crate::{Failure, Inbound, Inbox, Link, MAX_TEXT, Outbound, Refusal, close_reason};
 use rune_core::task;
 use std::{
-    io::ErrorKind,
-    net::{Shutdown, TcpStream, ToSocketAddrs},
+    io::{ErrorKind, Read, Write},
+    net::{TcpStream, ToSocketAddrs},
     num::NonZeroUsize,
     ops::ControlFlow,
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering::*},
-        mpsc::{self, SyncSender},
+        mpsc::{self, Receiver, SyncSender},
     },
     thread,
     time::{Duration, Instant},
@@ -25,33 +25,32 @@ use url::{Host, Url};
 
 type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 const DIAL: Duration = Duration::from_secs(10);
-const READ_SLICE: Duration = Duration::from_millis(10);
+const IO_IDLE: Duration = Duration::from_millis(2);
+const IO_BATCH: usize = 16;
 
 pub struct NativeLink {
     endpoint: Url,
     test_owner: Option<HeaderValue>,
     capacity: NonZeroUsize,
+    dial_busy: Arc<AtomicBool>,
     attempt: Option<Attempt>,
 }
 
 struct Attempt {
     control: Arc<Control>,
     tx: SyncSender<Outbound>,
+    owner: thread::Thread,
 }
 
 #[derive(Default)]
 struct Control {
     stopped: AtomicBool,
     queued: AtomicUsize,
-    tcp: Mutex<Option<TcpStream>>,
 }
 
 impl Control {
     fn stop(&self) {
         self.stopped.store(true, Release);
-        if let Some(tcp) = self.tcp.lock().unwrap().take() {
-            let _ = tcp.shutdown(Shutdown::Both);
-        }
     }
 }
 
@@ -103,6 +102,7 @@ impl NativeLink {
             endpoint,
             test_owner,
             capacity,
+            dial_busy: Arc::default(),
             attempt: None,
         })
     }
@@ -121,49 +121,49 @@ impl Link for NativeLink {
         }
         let endpoint = self.endpoint.clone();
         let control = Arc::new(Control::default());
-        let reader = control.clone();
+        let io_control = control.clone();
+        let attempt_inbox = inbox.clone();
+        let dial_busy = self.dial_busy.clone();
         let (tx, rx) = mpsc::sync_channel(self.capacity.get());
-        thread::Builder::new()
-            .name("derby-link reader".into())
+        let (to_owner, from_dispatcher) = mpsc::sync_channel(self.capacity.get());
+        let owner = thread::Builder::new()
+            .name("derby-link socket".into())
             .spawn(move || {
                 let run = || -> Result<(), Failure> {
-                    let socket =
-                        Arc::new(Mutex::new(upgrade(&endpoint, request, &reader, &inbox)?));
-                    let writer_socket = socket.clone();
-                    let writer = reader.clone();
-                    let writer_inbox = inbox.clone();
-                    task::serve("derby-link writer", rx, move |frame| {
-                        let result = {
-                            let mut socket = writer_socket.lock().unwrap();
-                            if writer.stopped.load(Acquire) {
-                                return ControlFlow::Break(());
-                            }
-                            socket.send(match frame {
-                                Outbound::Text(text) => Message::Text(text.into()),
-                                Outbound::Ping(token) => Message::Ping(token.to_vec().into()),
-                            })
-                        };
-                        writer.queued.fetch_sub(1, AcqRel);
-                        if let Err(error) = result {
-                            writer_inbox.fail(ws_failure(error));
-                            writer.stop();
-                            return ControlFlow::Break(());
-                        }
-                        ControlFlow::Continue(())
-                    })
-                    .map_err(transport)?;
+                    let deadline = Instant::now() + DIAL;
+                    let worker = io_control.clone();
+                    let tcp = dial(&io_control, dial_busy, deadline, move |deadline| {
+                        connect(&endpoint, &worker, deadline)
+                    })?;
+                    let socket = upgrade(tcp, request, &io_control, &inbox, deadline)?;
                     if inbox.push(Inbound::Opened) {
-                        read(&socket, &reader, &inbox)?;
+                        drive_socket(socket, &io_control, &inbox, &from_dispatcher)?;
                     }
                     Ok(())
                 };
                 if let Err(cause) = run() {
                     inbox.fail(cause);
                 }
-                reader.stop();
+                io_control.stop();
             })
             .map_err(transport)?;
-        self.attempt = Some(Attempt { control, tx });
+        let owner = owner.thread().clone();
+        let wake = owner.clone();
+        let dispatcher = control.clone();
+        if let Err(error) = task::serve("derby-link dispatch", rx, move |frame| {
+            if dispatcher.stopped.load(Acquire) || to_owner.try_send(frame).is_err() {
+                return ControlFlow::Break(());
+            }
+            wake.unpark();
+            ControlFlow::Continue(())
+        }) {
+            let cause = transport(error);
+            attempt_inbox.fail(cause.clone());
+            control.stop();
+            owner.unpark();
+            return Err(cause);
+        }
+        self.attempt = Some(Attempt { control, tx, owner });
         Ok(())
     }
 
@@ -188,6 +188,7 @@ impl Link for NativeLink {
     fn close(&mut self) {
         if let Some(attempt) = self.attempt.take() {
             attempt.control.stop();
+            attempt.owner.unpark();
         }
     }
 
@@ -202,98 +203,186 @@ impl Drop for NativeLink {
     }
 }
 
-fn upgrade(
-    url: &Url,
-    request: Request<()>,
+fn dial(
     control: &Control,
-    inbox: &Inbox,
-) -> Result<Socket, Failure> {
+    busy: Arc<AtomicBool>,
+    deadline: Instant,
+    work: impl FnOnce(Instant) -> Result<TcpStream, Failure> + Send + 'static,
+) -> Result<TcpStream, Failure> {
+    // The system resolver is not cancellable. Bound the owner's wait and
+    // allow at most one stranded resolver per link across attempts.
+    if busy.swap(true, AcqRel) {
+        return Err(transport("previous address lookup still running"));
+    }
+    let (send, result) = mpsc::sync_channel(1);
+    let worker = busy.clone();
+    if let Err(error) = thread::Builder::new()
+        .name("derby-link dial".into())
+        .spawn(move || {
+            let outcome = work(deadline);
+            worker.store(false, Release);
+            // If the owner stopped or timed out, the unclaimed socket is dropped.
+            let _ = send.send(outcome);
+        })
+    {
+        busy.store(false, Release);
+        return Err(transport(error));
+    }
+    loop {
+        let left = remaining(control, deadline)?;
+        match result.recv_timeout(left.min(IO_IDLE)) {
+            Ok(outcome) => {
+                remaining(control, deadline)?;
+                return outcome;
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(error) => return Err(transport(error)),
+        }
+    }
+}
+
+fn remaining(control: &Control, deadline: Instant) -> Result<Duration, Failure> {
+    if control.stopped.load(Acquire) {
+        return Err(Failure::Stopped);
+    }
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err(Failure::HandshakeTimeout);
+    }
+    Ok(left)
+}
+
+fn connect(url: &Url, control: &Control, deadline: Instant) -> Result<TcpStream, Failure> {
     let host = url.host_str().unwrap().trim_matches(['[', ']']);
     let port = url.port_or_known_default().unwrap();
-    let deadline = Instant::now() + DIAL;
     let mut last = transport("no socket addresses");
     for addr in (host, port).to_socket_addrs().map_err(transport)? {
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() || control.stopped.load(Acquire) {
-            break;
+        let left = remaining(control, deadline)?;
+        match TcpStream::connect_timeout(&addr, left.min(Duration::from_secs(3))) {
+            Ok(tcp) => return Ok(tcp),
+            Err(error) => last = transport(error),
         }
-        let tcp = match TcpStream::connect_timeout(&addr, left) {
-            Ok(tcp) => tcp,
-            Err(error) => {
-                last = transport(error);
-                continue;
-            }
-        };
-        tcp.set_nodelay(true).map_err(transport)?;
-        tcp.set_read_timeout(Some(DIAL)).map_err(transport)?;
-        tcp.set_write_timeout(Some(DIAL)).map_err(transport)?;
-        {
-            let mut slot = control.tcp.lock().unwrap();
-            if control.stopped.load(Acquire) {
-                return Err(Failure::Stopped);
-            }
-            *slot = Some(tcp.try_clone().map_err(transport)?);
-        }
-        if !inbox.push(Inbound::Upgrading) {
-            return Err(Failure::Stopped);
-        }
-        let config = WebSocketConfig::default()
-            .max_frame_size(Some(MAX_TEXT))
-            .max_message_size(Some(MAX_TEXT));
-        let (mut socket, _) = tungstenite::client_tls_with_config(request, tcp, Some(config), None)
-            .map_err(|error| match error {
-                HandshakeError::Failure(error) => ws_failure(error),
-                HandshakeError::Interrupted(_) => Failure::HandshakeTimeout,
-            })?;
-        let tcp = match socket.get_mut() {
-            MaybeTlsStream::Plain(tcp) => tcp,
-            MaybeTlsStream::Rustls(tls) => &mut tls.sock,
-            _ => unreachable!(),
-        };
-        tcp.set_read_timeout(Some(READ_SLICE)).map_err(transport)?;
-        tcp.set_write_timeout(Some(DIAL)).map_err(transport)?;
-        return Ok(socket);
     }
     Err(last)
 }
 
-fn read(socket: &Mutex<Socket>, control: &Control, inbox: &Inbox) -> Result<(), Failure> {
-    while !control.stopped.load(Acquire) {
-        // Tungstenite (and rustls underneath it) has one duplex codec. Let the
-        // writer take it between bounded blocking reads. Tungstenite itself
-        // also flushes automatic pong/close control replies from this codec.
-        let result = socket.lock().unwrap().read();
-        let frame = match result {
-            Ok(Message::Text(text)) => Inbound::Text(text.to_string()),
-            Ok(Message::Pong(payload)) => match payload.as_ref().try_into() {
-                Ok(token) => Inbound::Pong(token),
-                Err(_) => Inbound::Activity,
-            },
-            Ok(Message::Ping(_)) => Inbound::Activity,
-            Ok(Message::Binary(_)) => return Err(protocol("binary frame")),
-            Ok(Message::Close(frame)) => {
-                let _ = socket.lock().unwrap().flush();
-                return Err(close_reason(frame.map_or(1005, |f| f.code.into())));
+fn upgrade(
+    tcp: TcpStream,
+    request: Request<()>,
+    control: &Control,
+    inbox: &Inbox,
+    deadline: Instant,
+) -> Result<Socket, Failure> {
+    remaining(control, deadline)?;
+    tcp.set_nodelay(true).map_err(transport)?;
+    tcp.set_nonblocking(true).map_err(transport)?;
+    if !inbox.push(Inbound::Upgrading) {
+        return Err(Failure::Stopped);
+    }
+    let config = WebSocketConfig::default()
+        .max_frame_size(Some(MAX_TEXT))
+        .max_message_size(Some(MAX_TEXT));
+    let mut upgrade = tungstenite::client_tls_with_config(request, tcp, Some(config), None);
+    loop {
+        match upgrade {
+            Ok((socket, _)) => {
+                remaining(control, deadline)?;
+                return Ok(socket);
             }
-            Ok(Message::Frame(_)) => unreachable!(),
-            Err(Error::Io(ref e))
-                if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
-            {
-                if control.queued.load(Acquire) != 0 {
-                    thread::sleep(Duration::from_millis(1));
-                }
-                continue;
+            Err(HandshakeError::Failure(error)) => return Err(ws_failure(error)),
+            Err(HandshakeError::Interrupted(cursor)) => {
+                thread::park_timeout(remaining(control, deadline)?.min(IO_IDLE));
+                remaining(control, deadline)?;
+                upgrade = cursor.handshake();
             }
-            Err(e) => return Err(ws_failure(e)),
-        };
-        if !inbox.push(frame) {
-            break;
         }
-        if control.queued.load(Acquire) != 0 {
-            thread::yield_now();
+    }
+}
+
+fn drive_socket<S: Read + Write>(
+    mut socket: WebSocket<S>,
+    control: &Control,
+    inbox: &Inbox,
+    outbound: &Receiver<Outbound>,
+) -> Result<(), Failure> {
+    // A flush owns its queue slot until actual progress, including while the
+    // nonblocking codec buffers it. Only one application frame is in the codec.
+    let mut writing_since: Option<Instant> = None;
+    while !control.stopped.load(Acquire) && inbox.failure().is_none() {
+        let mut progress = false;
+        for _ in 0..IO_BATCH {
+            if control.stopped.load(Acquire) || inbox.failure().is_some() {
+                return Ok(());
+            }
+            if writing_since.is_none() {
+                let frame = match outbound.try_recv() {
+                    Ok(frame) => frame,
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => return Ok(()),
+                };
+                pending(socket.write(match frame {
+                    Outbound::Text(text) => Message::Text(text.into()),
+                    Outbound::Ping(token) => Message::Ping(token.to_vec().into()),
+                }))?;
+                writing_since = Some(Instant::now());
+                progress = true;
+            }
+            if pending(socket.flush())? {
+                control.queued.fetch_sub(1, AcqRel);
+                writing_since = None;
+                progress = true;
+            } else {
+                break;
+            }
+        }
+        for _ in 0..IO_BATCH {
+            if control.stopped.load(Acquire) || inbox.failure().is_some() {
+                return Ok(());
+            }
+            let frame = match socket.read() {
+                Ok(Message::Text(text)) => Inbound::Text(text.to_string()),
+                Ok(Message::Pong(payload)) => match payload.as_ref().try_into() {
+                    Ok(token) => Inbound::Pong(token),
+                    Err(_) => Inbound::Activity,
+                },
+                Ok(Message::Ping(_)) => Inbound::Activity,
+                Ok(Message::Binary(_)) => return Err(protocol("binary frame")),
+                Ok(Message::Close(frame)) => {
+                    let cause = frame.map_or_else(
+                        || close_reason(1005, String::new()),
+                        |f| close_reason(f.code.into(), f.reason.to_string()),
+                    );
+                    // Publish the peer decision before flushing its auto-reply;
+                    // no queued app write may replace it with SendAfterClosing.
+                    inbox.fail(cause);
+                    let _ = socket.flush();
+                    return Ok(());
+                }
+                Ok(Message::Frame(_)) => unreachable!(),
+                Err(Error::Io(ref e)) if e.kind() == ErrorKind::WouldBlock => break,
+                Err(e) => return Err(ws_failure(e)),
+            };
+            if !inbox.push(frame) {
+                return Ok(());
+            }
+            progress = true;
+        }
+        if writing_since.is_some_and(|started| started.elapsed() >= DIAL) {
+            return Err(transport("WebSocket write stalled"));
+        }
+        if !progress {
+            thread::park_timeout(IO_IDLE);
         }
     }
     Ok(())
+}
+
+fn pending(result: Result<(), Error>) -> Result<bool, Failure> {
+    match result {
+        Ok(()) => Ok(true),
+        Err(Error::Io(ref e)) if e.kind() == ErrorKind::WouldBlock => Ok(false),
+        Err(error) => Err(ws_failure(error)),
+    }
 }
 
 fn ws_failure(error: Error) -> Failure {
@@ -319,3 +408,7 @@ fn protocol(e: impl std::fmt::Display) -> Failure {
 fn transport(e: impl std::fmt::Display) -> Failure {
     Failure::Transport(e.to_string())
 }
+
+#[cfg(test)]
+#[path = "native_tests.rs"]
+mod tests;

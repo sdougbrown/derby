@@ -129,7 +129,7 @@ impl Test {
             "models":{}}));
         self.pump();
         assert!(
-            matches!(self.driver.state(), State::Attached(_)),
+            matches!(self.driver.state(), State::Attached { .. }),
             "{:?}",
             self.driver.state()
         );
@@ -176,11 +176,14 @@ fn upgrade_and_identity_refusals_are_terminal() {
         Refusal::Http(401),
         Refusal::Http(403),
         Refusal::Http(404),
-        Refusal::PolicyClose(1008),
+        Refusal::PolicyClose {
+            code: 1008,
+            reason: "test owner".into(),
+        },
     ] {
         let mut t = Test::new(4);
         t.pump();
-        if matches!(reason, Refusal::PolicyClose(_)) {
+        if matches!(reason, Refusal::PolicyClose { .. }) {
             t.socket.opened();
             t.pump();
         }
@@ -281,7 +284,10 @@ fn only_the_matching_pong_extends_an_idle_connection() {
     t.pump();
     assert!(matches!(
         t.driver.state(),
-        State::Attached(Keepalive::Idle(_))
+        State::Attached {
+            keepalive: Keepalive::Idle(_),
+            ..
+        }
     ));
     t.advance();
     t.pump();
@@ -316,9 +322,176 @@ fn uncertain_write_completes_once_and_is_not_resent_after_reconnect() {
         ticket.result.try_recv().unwrap_err(),
         std::sync::mpsc::TryRecvError::Disconnected
     );
+    let sent_before_loss = t.socket.frames();
+    assert_eq!(
+        t.driver.request(Method::RunPrompt, json!({})).unwrap_err(),
+        SubmitError::NotAttached
+    );
+    t.pump();
+    assert_eq!(t.socket.frames(), sent_before_loss);
     t.advance();
     t.attach();
     assert_ne!(t.driver.connection(), Some(ticket.connection));
     assert_eq!(t.socket.frames().len(), 1);
     assert_eq!(t.socket.frames()[0]["method"], "poo/initialize");
+}
+#[test]
+fn already_queued_pong_survives_an_expired_wake() {
+    let mut t = Test::new(128);
+    t.pump();
+    t.attach();
+    t.advance();
+    t.pump();
+    let token = match t.socket.0.borrow().sent.last().unwrap().last().unwrap() {
+        Outbound::Ping(token) => *token,
+        _ => panic!("expected ping"),
+    };
+    for _ in 0..64 {
+        assert!(t.socket.inbox().push(Inbound::Activity));
+    }
+    let ticket = t.driver.request(Method::RunCancel, json!({})).unwrap();
+    t.socket
+        .put(json!({"jsonrpc":"2.0","id":ticket.id,"result":{}}));
+    assert!(t.socket.inbox().push(Inbound::Pong(token)));
+    let timer = t.driver.state().timer().unwrap();
+    t.now.set(timer.due);
+    t.driver.wake(timer);
+    assert!(
+        matches!(
+            t.driver.state(),
+            State::Attached {
+                keepalive: Keepalive::Idle(_),
+                ..
+            }
+        ),
+        "{:?}",
+        t.driver.state()
+    );
+    assert!(matches!(
+        ticket.result.try_recv().unwrap(),
+        Ok(derby_wire::CallResult::RunCancel(_))
+    ));
+}
+
+#[test]
+fn overflow_triggering_reply_is_preserved() {
+    let mut t = Test::new(1);
+    t.pump();
+    t.attach();
+    let ticket = t.driver.request(Method::RunCancel, json!({})).unwrap();
+    assert!(t.socket.inbox().push(Inbound::Activity));
+    assert!(!t.socket.inbox().push(Inbound::Text(
+        json!({"jsonrpc":"2.0","id":ticket.id,"result":{}}).to_string()
+    )));
+    assert!(!t.socket.inbox().push(Inbound::Text("too late".into())));
+    t.pump();
+    assert!(matches!(
+        ticket.result.try_recv().unwrap(),
+        Ok(derby_wire::CallResult::RunCancel(_))
+    ));
+    assert!(matches!(
+        t.driver.state(),
+        State::BackingOff {
+            cause: Failure::Overflow,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn attach_error_does_not_reset_backoff() {
+    let mut t = Test::new(8);
+    let initialize = || {
+        json!({"protocol_version":1,
+        "build":{"name":"fake","version":"1","poo_version":"v0.27.0"},
+        "capabilities":{"attach":true,"live_state":true,"compaction":false,"decider":false,"feeds":false,"history_origin":false,"jobs":false},
+        "models":{}})
+    };
+    t.pump();
+    t.socket.opened();
+    t.pump();
+    t.socket.init(initialize());
+    t.pump();
+    let create = t.driver.request(Method::SessionCreate, json!({})).unwrap();
+    t.socket
+        .put(json!({"jsonrpc":"2.0","id":create.id,"result":{
+            "session_id":"s","opening":1,"mode":"durable","models":{"chat":"fixture"}
+        }}));
+    t.pump();
+    assert!(t.driver.store().session("s").unwrap().subscribed());
+    t.fail(Failure::Transport("first loss".into()));
+    t.advance();
+    t.socket.opened();
+    t.pump();
+    t.socket.init(initialize());
+    t.pump();
+    let outbound = t.socket.frames();
+    let attach = outbound
+        .iter()
+        .find(|f| f["method"] == "session/attach")
+        .unwrap();
+    t.socket.put(
+        json!({"jsonrpc":"2.0","id":attach["id"],"error":{"code":-32603,"message":"transient"}}),
+    );
+    t.pump();
+    assert!(!t.driver.store().session("s").unwrap().subscribed());
+    t.fail(Failure::Transport("second loss".into()));
+    assert_eq!(t.driver.state().timer().unwrap().due - t.now.get(), ms(20));
+}
+
+#[test]
+fn native_writer_progresses_while_one_text_frame_is_still_arriving() {
+    use std::{io::Write, net::TcpListener, sync::mpsc, thread, time::Instant};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("ws://{}", listener.local_addr().unwrap());
+    let (started, ready) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let (tcp, _) = listener.accept().unwrap();
+        tcp.set_nodelay(true).unwrap();
+        let mut ws = tungstenite::accept(tcp).unwrap();
+        // A valid 100-byte text frame, written a byte at a time.
+        ws.get_mut().write_all(&[0x81, 100, b' ']).unwrap();
+        for i in 0..99 {
+            thread::sleep(ms(2));
+            if i == 6 {
+                started.send(()).unwrap();
+            }
+            ws.get_mut().write_all(b" ").unwrap();
+        }
+        let frame_ended = Instant::now();
+        ws.get_mut().set_read_timeout(Some(ms(1000))).unwrap();
+        assert!(matches!(ws.read().unwrap(), tungstenite::Message::Ping(_)));
+        frame_ended
+    });
+    let capacity = NonZeroUsize::new(1).unwrap();
+    let inbox = Inbox::new(capacity);
+    let mut link = NativeLink::for_loopback_test(&endpoint, capacity, None).unwrap();
+    link.open(inbox).unwrap();
+    ready.recv_timeout(ms(1000)).unwrap();
+    link.send(Outbound::Ping([1, 2, 3, 4])).unwrap();
+    let started = Instant::now();
+    while !link.writable() && started.elapsed() < ms(500) {
+        thread::sleep(ms(1));
+    }
+    assert!(link.writable(), "writer still blocked");
+    let write_completed = Instant::now();
+    let frame_ended = server.join().unwrap();
+    assert!(
+        frame_ended > write_completed + ms(50),
+        "write took {:?}; frame ended at {:?}",
+        write_completed - started,
+        frame_ended - started
+    );
+}
+
+#[test]
+fn tcp_accept_then_upgrade_loss_keeps_retry_progress() {
+    let mut t = Test::new(4);
+    for delay in [ms(10), ms(20), ms(30)] {
+        t.pump();
+        assert!(matches!(t.driver.state(), State::Authenticating(_)));
+        t.fail(Failure::Transport("peer closed before upgrade".into()));
+        assert_eq!(t.driver.state().timer().unwrap().due - t.now.get(), delay);
+        t.advance();
+    }
 }
