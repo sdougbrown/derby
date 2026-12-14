@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"flag"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"sync"
 	"time"
@@ -127,9 +128,13 @@ func (c *control) observe(id int, text []byte) {
 
 func init() {
 	serveFixtureFlags = func(fs *flag.FlagSet) func(context.Context, *serveOptions) (context.Context, func(), error) {
+		testOwner := fs.String("loopback-test-owner", "", "test only: required X-Test-Owner header value")
 		dir := fs.String("e2e-fixture-dir", "", "enable the integration fixture in this disposable directory")
 		return func(ctx context.Context, opts *serveOptions) (context.Context, func(), error) {
-			if *dir == "" {
+			if *testOwner != "" {
+				opts.owner = loopbackTestOwnerCheck{value: *testOwner}
+			}
+			if *dir == "" || opts.owner == nil {
 				return ctx, func() {}, nil
 			}
 			ctx, cancel := context.WithTimeout(ctx, 8*time.Minute)
@@ -148,6 +153,14 @@ func init() {
 			return ctx, func() { cancel(); closeModel() }, nil
 		}
 	}
+}
+
+type loopbackTestOwnerCheck struct{ value string }
+
+func (a loopbackTestOwnerCheck) IsOwner(ctx context.Context, r *http.Request) bool {
+	peer, err := netip.ParseAddrPort(r.RemoteAddr)
+	values := r.Header.Values("X-Test-Owner")
+	return ctx.Err() == nil && err == nil && peer.Addr().IsLoopback() && a.value != "" && len(values) == 1 && values[0] == a.value
 }
 
 type observedOwner struct {

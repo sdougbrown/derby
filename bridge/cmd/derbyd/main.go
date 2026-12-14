@@ -78,14 +78,9 @@ func runServe(ctx context.Context, cfg config.Config, version string, args []str
 	fs := flag.NewFlagSet("derbyd serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	settings := fs.String("poo-settings", filepath.Join(cfg.Roots.ConfigRoot, "poo.json"), "explicit poo settings file")
-	testOwner := fs.String("loopback-test-owner", "", "test only: required X-Test-Owner header value")
 	setupFixture := serveFixtureFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return 2
-	}
-	if *testOwner == "" {
-		fmt.Fprintln(stderr, errTailnetOwnerCheckPending)
-		return 1
 	}
 	opts := serveOptions{addr: cfg.Network.BindAddr, settingsPath: *settings, idleTimeout: 30 * time.Second}
 	ctx, cleanup, err := setupFixture(ctx, &opts)
@@ -94,7 +89,7 @@ func runServe(ctx context.Context, cfg config.Config, version string, args []str
 		return 1
 	}
 	defer cleanup()
-	if err := serveV2(ctx, cfg, version, opts, loopbackTestOwnerCheck{value: *testOwner}, stdout); err != nil {
+	if err := serveV2(ctx, cfg, version, opts, stdout); err != nil {
 		fmt.Fprintf(stderr, "serve: %v\n", err)
 		return 1
 	}

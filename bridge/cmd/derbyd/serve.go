@@ -34,14 +34,6 @@ var (
 	errDraining                 = errors.New("derbyd is draining")
 )
 
-type loopbackTestOwnerCheck struct{ value string }
-
-func (a loopbackTestOwnerCheck) IsOwner(ctx context.Context, r *http.Request) bool {
-	peer, err := netip.ParseAddrPort(r.RemoteAddr)
-	values := r.Header.Values("X-Test-Owner")
-	return ctx.Err() == nil && err == nil && peer.Addr().IsLoopback() && a.value != "" && len(values) == 1 && values[0] == a.value
-}
-
 // admissions lets a write outlive the initiating socket without outliving
 // the process's root lock. Each admitted operation owns its own entry.
 type admissions struct {
@@ -89,6 +81,7 @@ func (s serveShutdown) run() error {
 type serveOptions struct {
 	addr, settingsPath string
 	idleTimeout        time.Duration
+	owner              OwnerCheck
 	decorate           func(*server.Options)
 	mount              func(*http.ServeMux, http.Handler, OwnerCheck)
 	checkOwner         func(OwnerCheck) OwnerCheck
@@ -100,7 +93,10 @@ var serveFixtureFlags = func(*flag.FlagSet) func(context.Context, *serveOptions)
 	}
 }
 
-func serveV2(ctx context.Context, cfg config.Config, version string, options serveOptions, owner OwnerCheck, stdout io.Writer) (err error) {
+func serveV2(ctx context.Context, cfg config.Config, version string, options serveOptions, stdout io.Writer) (err error) {
+	if options.owner == nil {
+		return errTailnetOwnerCheckPending
+	}
 	var factory *sessionFactory
 	var sessionDir string
 	lock, err := openV2(cfg, func(dir string) error {
@@ -136,7 +132,7 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 		}
 	}()
 	factory.requests = new(admissions)
-	return serveLoopback(ctx, options, stdout, owner, factory, version, func() error {
+	return serveLoopback(ctx, options, stdout, options.owner, factory, version, func() error {
 		return checkpointSessions(sessionDir)
 	}, func() error {
 		err := lock.Close()

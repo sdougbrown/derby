@@ -21,11 +21,11 @@ Related mutable catalogs and their idempotency record are committed through a pr
 
 ```sh
 DERBY_STATE_ROOT=/absolute/path/to/new-v2-state \
-  go run ./bridge/cmd/derbyd serve \
+  go run -tags=derby_e2e ./bridge/cmd/derbyd serve \
   --poo-settings /absolute/path/to/poo.json --loopback-test-owner fixture
 ```
 
-Run the real-daemon WebSocket integration from `client/` with `DERBY_REQUIRE_GO=1 cargo test --locked -p derby-link --test poo_ws -- --nocapture`. The test builds `derbyd` with the `derby_e2e` tag; the fake model and socket controls are not present in an ordinary build.
+Run the real-daemon WebSocket integration from `client/` with `DERBY_REQUIRE_GO=1 cargo test --locked -p derby-link --test poo_ws -- --nocapture`. The `derby_e2e` tag enables the loopback test owner check, fake model, and socket controls. An ordinary build refuses to serve until production owner authentication is available.
 
 Run presets are legacy v1 local-owner configuration. Print the versioned input template before creating a preset file, then manage presets under the same exclusive state-root lock used by the server:
 
