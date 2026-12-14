@@ -523,6 +523,10 @@ func writeNDJSONAtomicUnlocked[T any](path string, records []T) error {
 }
 
 func writeAtomic(path string, data []byte) error {
+	return writeAtomicWithRename(path, data, os.Rename)
+}
+
+func writeAtomicWithRename(path string, data []byte, rename func(string, string) error) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -550,7 +554,7 @@ func writeAtomic(path string, data []byte) error {
 		_ = os.Remove(tempPath)
 		return err
 	}
-	if err := os.Rename(tempPath, path); err != nil {
+	if err := rename(tempPath, path); err != nil {
 		_ = os.Remove(tempPath)
 		return err
 	}

@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -42,9 +44,20 @@ func PrepareV2Root(root string) error {
 		return err
 	}
 	for _, entry := range entries {
-		if entry.Name() != ".derby.lock" {
-			return fmt.Errorf("unmarked state root contains %q", entry.Name())
+		if entry.Name() == ".derby.lock" {
+			continue
 		}
+		// A process killed before the marker rename can leave private
+		// scratch from writeAtomic. It is not a published marker.
+		if suffix, ok := strings.CutPrefix(entry.Name(), ".tmp-"); ok {
+			if _, err := strconv.ParseUint(suffix, 10, 32); err == nil {
+				if err := verifyPrivateRegularFile(filepath.Join(root, entry.Name()), "atomic-write scratch"); err != nil {
+					return err
+				}
+				continue
+			}
+		}
+		return fmt.Errorf("unmarked state root contains %q", entry.Name())
 	}
 	var id [16]byte
 	rand.Read(id[:])
