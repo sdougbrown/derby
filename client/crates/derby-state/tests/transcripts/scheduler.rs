@@ -1121,9 +1121,7 @@ fn schedule_submission(outcome: SubmissionOutcome, order: &[SubmissionStep]) {
     } else if outcome == Refused {
         assert_eq!(
             c.session().submission().status(),
-            Some(&Status::Refused(Refusal::Server {
-                code: Some("invalid_params".into())
-            }))
+            Some(&Status::Refused(Refusal::InvalidParams))
         );
         assert_eq!(
             c.session().submission().draft().unwrap().submission_id(),

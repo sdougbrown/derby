@@ -64,6 +64,7 @@ pub enum Acceptance {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Refusal {
     SubmissionConflict,
+    InvalidParams,
     Server { code: Option<String> },
 }
 
@@ -71,6 +72,7 @@ impl Refusal {
     fn from_code(code: Option<&str>) -> Self {
         match code {
             Some("submission_conflict") => Self::SubmissionConflict,
+            Some("invalid_params") => Self::InvalidParams,
             code => Self::Server {
                 code: code.map(str::to_owned),
             },
@@ -333,7 +335,12 @@ impl Submission {
         })
     }
 
-    pub(crate) fn send_reply(&mut self, id: &str, reply: Reply) -> Option<Command> {
+    pub(crate) fn send_reply(
+        &mut self,
+        id: &str,
+        reply: Reply,
+        reconcile: impl FnOnce() -> Option<Command>,
+    ) -> Option<Command> {
         let entry = self.journal.get_mut(id)?;
         if !matches!(entry.status, Status::Sending) {
             return None;
@@ -351,9 +358,12 @@ impl Submission {
             Err(e) if server_code(&e) == Some("submission_conflict") => {
                 Some(self.settle(id, Status::Refused(Refusal::SubmissionConflict)))
             }
+            Err(e) if server_code(&e) == Some("invalid_params") => {
+                // Poo exposes terminality through lookup, not the direct error.
+                entry.uncertain();
+                reconcile()
+            }
             _ => {
-                // Only lookup reports whether an invalid_params refusal was retained.
-                // A direct refusal can be transient and says nothing about the original send.
                 entry.uncertain();
                 None
             }
@@ -401,7 +411,7 @@ impl Submission {
     }
 }
 
-fn lookup(
+pub(crate) fn lookup(
     session_id: &str,
     id: &str,
     connection: Connection,

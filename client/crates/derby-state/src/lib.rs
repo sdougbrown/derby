@@ -963,8 +963,20 @@ impl Store {
                 .map(|target| self.view_reply(connection, target, op, reply))
                 .unwrap_or_default(),
             OperationKind::SendInput { submission_id } => target
-                .and_then(|target| self.sessions.get_mut(&target.session))
-                .and_then(|s| s.submission.send_reply(&submission_id, reply))
+                .and_then(|target| {
+                    let s = self.sessions.get_mut(&target.session)?;
+                    let (subscribed, attachment) = (s.subscribed(), s.confirmed_by);
+                    s.submission.send_reply(&submission_id, reply, || {
+                        subscribed.then(|| {
+                            submission::lookup(
+                                &target.session,
+                                &submission_id,
+                                connection,
+                                attachment,
+                            )
+                        })
+                    })
+                })
                 .into_iter()
                 .collect(),
             OperationKind::Submission { submission_id } => target

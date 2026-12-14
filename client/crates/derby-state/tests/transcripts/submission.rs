@@ -308,17 +308,20 @@ fn transient_resend_refusal_does_not_prove_original_refused() {
     }
 }
 
-fn attachment_resend() -> (Client, String, RequestId) {
+fn invalid_params_send(params: Value, resend: bool) -> (Client, String, RequestId) {
     let mut c = open();
     let command = prepare(
         &mut c,
         Command::Request {
             method: Method::RunPrompt,
-            params: json!({"session_id":"s","text":"with image","attachments":[{"blob_id":"expired"}]}),
+            params,
         },
     );
     let id = submission_id(&command).to_owned();
-    c.dispatch(&command);
+    let request = c.dispatch(&command);
+    if !resend {
+        return (c, id, request);
+    }
     c.reconnect();
     let attach = reattach(&mut c);
     let commands = c.result(attach, attached(2, 0));
@@ -329,21 +332,65 @@ fn attachment_resend() -> (Client, String, RequestId) {
     (c, id, retry)
 }
 
-fn attachment_refusal(c: &mut Client, retry: RequestId) -> Vec<Command> {
-    let reply = c.resolve(json!({"jsonrpc":"2.0","id":retry,"error":{
-        "code":-32602,"message":"attachment expired","data":{"code":"invalid_params"}
+fn invalid_params_lookup(c: &mut Client, id: &str, request: RequestId) -> RequestId {
+    let reply = c.resolve(json!({"jsonrpc":"2.0","id":request,"error":{
+        "code":-32602,"message":"invalid input","data":{"code":"invalid_params"}
     }}));
-    c.store.reply(c.connection, reply)
+    let commands = c.store.reply(c.connection, reply);
+    assert!(matches!(c.session().submission().unresolved(id),
+        Some(Status::Uncertain(u)) if u.resolution == Resolution::Unconfirmed));
+    assert_eq!(
+        c.store.resend_input("s", id).unwrap_err(),
+        Unavailable::NotUnknown
+    );
+    assert_eq!(
+        commands.len(),
+        1,
+        "invalid_params must reconcile before settling: {commands:?}"
+    );
+    c.dispatch(find_lookup(&commands, id))
+}
+
+fn attachment_params() -> Value {
+    json!({"session_id":"s","text":"with image","attachments":[{"blob_id":"expired"}]})
+}
+
+#[test]
+fn terminal_invalid_params_settles_as_refused_and_keeps_the_draft() {
+    for resend in [false, true] {
+        let (mut c, id, request) = invalid_params_send(json!({"session_id":"s","text":""}), resend);
+        let lookup = invalid_params_lookup(&mut c, &id, request);
+        assert_forget(
+            &c.result(
+                lookup,
+                json!({"status":"refused","error_code":"invalid_params"}),
+            ),
+            &id,
+        );
+        let submission = c.session().submission();
+        assert_eq!(
+            submission.status(),
+            Some(&Status::Refused(Refusal::InvalidParams))
+        );
+        assert!(submission.unresolved(&id).is_none());
+        assert_eq!(submission.draft().unwrap().submission_id(), id);
+        assert_eq!(
+            c.store.resend_input("s", &id).unwrap_err(),
+            Unavailable::NotUnknown
+        );
+    }
 }
 
 #[test]
 fn non_terminal_invalid_params_does_not_settle_an_attachment_resend() {
-    let (mut c, id, retry) = attachment_resend();
-    assert!(attachment_refusal(&mut c, retry).is_empty());
+    let (mut c, id, retry) = invalid_params_send(attachment_params(), true);
+    let lookup = invalid_params_lookup(&mut c, &id, retry);
+    assert!(c.result(lookup, json!({"status":"unknown"})).is_empty());
     assert!(matches!(
         c.session().submission().unresolved(&id),
-        Some(Status::Uncertain(u)) if u.resolution == Resolution::Unconfirmed
+        Some(Status::Uncertain(u)) if u.resolution == Resolution::Unknown
     ));
+    assert_eq!(submission_id(&c.store.resend_input("s", &id).unwrap()), id);
     assert_eq!(
         c.session().submission().draft().unwrap().submission_id(),
         id
@@ -352,9 +399,10 @@ fn non_terminal_invalid_params_does_not_settle_an_attachment_resend() {
 
 #[test]
 fn acceptance_after_non_terminal_invalid_params_still_settles() {
-    let (mut c, id, retry) = attachment_resend();
-    attachment_refusal(&mut c, retry);
+    let (mut c, id, retry) = invalid_params_send(attachment_params(), true);
+    let lookup = invalid_params_lookup(&mut c, &id, retry);
     assert_forget(&receipt(&mut c, &id), &id);
+    assert!(c.result(lookup, json!({"status":"unknown"})).is_empty());
     let submission = c.session().submission();
     assert!(
         matches!(submission.status(), Some(Status::Accepted { submission_id, .. }) if submission_id == &id)
