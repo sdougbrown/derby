@@ -903,3 +903,76 @@ fn failed_recovery_does_not_block_unrelated_requests_or_discard() {
         request.err()
     );
 }
+
+#[test]
+fn reply_deadline_drains_buffered_receipts_and_ignores_late_replies() {
+    use derby_state::{Command, submission::Effect};
+    for buffered in [false, true] {
+        let mut t = Test::new(8);
+        t.socket.opened();
+        t.pump();
+        t.socket.init(json!({"protocol_version":1,
+            "build":{"name":"fake","version":"1","poo_version":"v0.27.3"},
+            "capabilities":{"attach":true,"input_submissions":true,"compaction":false,"decider":false,"feeds":false,"history_origin":false,"jobs":false},
+            "models":{}}));
+        t.pump();
+        let create = t.driver.request(Method::SessionCreate, json!({})).unwrap();
+        t.socket.put(json!({"jsonrpc":"2.0","id":create.id,"result":{"session_id":"s","mode":"durable","opening":1,"models":{"chat":"fixture"}}}));
+        t.pump();
+        t.driver
+            .dispatch(|s, _| {
+                (
+                    (),
+                    vec![
+                        s.send_input(Command::Request {
+                            method: Method::RunPrompt,
+                            params: json!({"session_id":"s","text":"one"}),
+                        })
+                        .unwrap(),
+                    ],
+                )
+            })
+            .unwrap();
+        let [effect]: [_; 1] = t.driver.take_submission_effects().try_into().unwrap();
+        let Effect::PersistSubmission(record) = effect else {
+            panic!("missing persist")
+        };
+        let submission = record.submission_id();
+        t.driver.submission_persisted(submission);
+        let frames = t.socket.frames();
+        let send = frames.last().unwrap();
+        assert_eq!(send["method"], Method::RunPrompt.name());
+        let reply = json!({"jsonrpc":"2.0","id":send["id"],"result":{"run_id":"r"}});
+        if buffered {
+            t.socket.put(reply.clone());
+        }
+        assert!(t.socket.inbox().push(Inbound::Activity));
+        t.now.set(Duration::from_secs(60));
+        t.pump();
+        if buffered {
+            assert_eq!(
+                t.driver.take_submission_effects(),
+                [Effect::ForgetSubmission(submission.into())]
+            );
+            assert_eq!(t.socket.frames(), frames);
+        } else {
+            let after_deadline = t.socket.frames();
+            let [lookup] = &after_deadline[frames.len()..] else {
+                panic!("lost reply did not release its owner: {after_deadline:?}")
+            };
+            assert_eq!(lookup["method"], Method::SessionSubmission.name());
+            assert_eq!(lookup["params"]["submission_id"], submission);
+            t.socket.put(reply);
+            t.pump();
+            assert!(t.driver.take_submission_effects().is_empty());
+            assert!(matches!(t.driver.state(), State::Attached { .. }));
+            t.socket.put(json!({"jsonrpc":"2.0","id":lookup["id"],"result":{"status":"accepted","run_id":"r"}}));
+            t.pump();
+            assert_eq!(
+                t.driver.take_submission_effects(),
+                [Effect::ForgetSubmission(submission.into())]
+            );
+        }
+        assert_eq!(t.socket.attempts(), 1);
+    }
+}

@@ -4,7 +4,7 @@ use crate::{
 };
 use derby_state::{Command, Connection, Store, submission};
 use derby_wire::{
-    CallResult, Incoming, Method, PendingCalls, ReplyError, RequestId, WireError, poo,
+    CallResult, Incoming, Method, PendingCalls, Reply, ReplyError, RequestId, WireError, poo,
 };
 use rune_core::machine::Seq;
 use serde_json::{Value, json};
@@ -27,6 +27,7 @@ pub enum SubmitError {
 pub enum CallError {
     Server(poo::Error),
     InvalidReply(String),
+    ReplyTimeout,
     Disconnected(Failure),
 }
 
@@ -44,12 +45,16 @@ struct AttemptCalls {
     connection: Connection,
     calls: PendingCalls,
     tickets: HashMap<RequestId, Sender<Outcome>>,
+    replies: HashMap<RequestId, (Method, Duration)>,
 }
 
 struct Deadline {
-    timer: Timer,
+    at: Duration,
+    timer: Option<Timer>,
     remaining: usize,
 }
+
+const REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub struct Driver<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> {
     link: L,
@@ -147,6 +152,8 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
         let connection = s.connection;
         let (send, result) = mpsc::channel();
         s.tickets.insert(id, send);
+        s.replies
+            .insert(id, (method, (self.clock)().saturating_add(REPLY_TIMEOUT)));
         self.store.sent(connection, id, method, &params);
         self.send(Outbound::Text(request(id, method, params)));
         Ok(Ticket {
@@ -229,6 +236,20 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
         self.pump_observed(|_, _| {});
     }
 
+    /// Schedule a call to `pump` at the earliest connection or reply deadline.
+    pub fn next_deadline(&self) -> Option<Duration> {
+        self.state
+            .timer()
+            .map(|t| t.due)
+            .into_iter()
+            .chain(
+                self.attempt_calls
+                    .iter()
+                    .flat_map(|s| s.replies.values().map(|&(_, due)| due)),
+            )
+            .min()
+    }
+
     /// Observe received text before decoding or reducing it. The observation
     /// is scoped to this pump call and includes an accepted overflow prefix.
     pub fn pump_observed(&mut self, mut observe: impl FnMut(Connection, &str)) {
@@ -247,9 +268,11 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
                 self.advance(Event::Failed(cause));
                 return;
             }
-            if let Some(timer) = self.state.timer().filter(|t| (self.clock)() >= t.due) {
+            let now = (self.clock)();
+            if self.next_deadline().is_some_and(|due| now >= due) {
                 self.deadline = Some(Deadline {
-                    timer,
+                    at: now,
+                    timer: self.state.timer().filter(|t| now >= t.due),
                     remaining: self.inbox.as_ref().map_or(0, Inbox::prefix_len),
                 });
                 self.finish_deadline(&mut observe);
@@ -293,9 +316,42 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
                 return;
             }
         }
+        self.expire_replies(deadline.at);
         self.prepare_input();
-        self.advance(Event::Timer(deadline.timer));
+        if let Some(timer) = deadline.timer {
+            self.advance(Event::Timer(timer));
+        }
         self.notify_input();
+    }
+
+    fn expire_replies(&mut self, at: Duration) {
+        let Some(s) = &mut self.attempt_calls else {
+            return;
+        };
+        let mut commands = vec![];
+        s.replies.retain(|&id, entry| {
+            let (method, due) = *entry;
+            if due > at {
+                return true;
+            }
+            s.calls.discard(id);
+            if let Some(ticket) = s.tickets.remove(&id) {
+                let _ = ticket.send(Err(CallError::ReplyTimeout));
+            }
+            // No reply is as inconclusive as an unreadable reply.
+            commands.extend(self.store.reply(
+                s.connection,
+                Reply {
+                    id,
+                    method,
+                    outcome: Err(ReplyError::Decode(WireError::InvalidMessage(
+                        "reply deadline elapsed",
+                    ))),
+                },
+            ));
+            false
+        });
+        self.enqueue(commands, false);
     }
 
     fn notify_input(&self) {
@@ -413,6 +469,7 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
                         connection: self.store.connected(),
                         calls: PendingCalls::default(),
                         tickets: HashMap::new(),
+                        replies: HashMap::new(),
                     });
                     self.commands.push_back(Store::initialize(
                         "derby".into(),
@@ -470,6 +527,10 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
                             s.calls.discard(id);
                             continue;
                         }
+                        if method != Method::Initialize {
+                            s.replies
+                                .insert(id, (method, (self.clock)().saturating_add(REPLY_TIMEOUT)));
+                        }
                         let (_, params) = command.into_request().unwrap();
                         request(id, method, params)
                     }
@@ -503,7 +564,12 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
         let Incoming::Response(response) = frame else {
             return Ok(self.store.incoming(s.connection, frame));
         };
-        let reply = s.calls.resolve(response).map_err(protocol)?;
+        let reply = match s.calls.resolve(response) {
+            Ok(reply) => reply,
+            Err(error) if s.calls.issued(&error.0) => return Ok(vec![]),
+            Err(error) => return Err(protocol(error)),
+        };
+        s.replies.remove(&reply.id);
         let initializing = reply.method == Method::Initialize;
         if initializing {
             match &reply.outcome {

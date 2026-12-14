@@ -201,6 +201,11 @@ impl PendingCalls {
         self.calls.remove(&id);
     }
 
+    /// Whether this connection ever allocated this response ID.
+    pub fn issued(&self, id: &Value) -> bool {
+        id.as_u64().is_some_and(|id| id != 0 && id <= self.last_id)
+    }
+
     /// A matched response consumes the call once, including on malformed results.
     pub fn resolve(&mut self, response: Response) -> Result<Reply, UnknownResponseId> {
         let Response {
