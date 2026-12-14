@@ -121,16 +121,18 @@ def resolve_local_ref(document: dict, value: object) -> object:
     return {**target, **{key: child for key, child in value.items() if key != "$ref"}}
 
 
-def validate_instance_against_openapi_schema(spec: dict, schema: dict, instance: object, context: str) -> None:
+def validate_instance_against_openapi_schema(spec: dict, schema: dict, instance: object, context: str, *, valid: bool = True) -> None:
     wrapper = {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "components": spec["components"],
         "allOf": [schema],
     }
     errors = list(Draft202012Validator(wrapper, format_checker=FormatChecker()).iter_errors(instance))
-    if errors:
+    if errors and valid:
         location = "/".join(str(part) for part in errors[0].absolute_path)
         fail(f"{context} failed OpenAPI schema at {location or '<root>'}: {errors[0].message}")
+    if not errors and not valid:
+        fail(f"{context} unexpectedly passed OpenAPI schema")
 
 
 def operation_index(spec: dict) -> dict[str, tuple[str, str, dict, dict]]:
@@ -347,6 +349,15 @@ def validate_derby_blobs() -> None:
     validate_instance_against_openapi_schema(spec, operation["responses"][str(response["status"])]["content"][media]["schema"], response["body"], str(fixture_path))
     if response["body"]["data"]["media_type"] != request_body["media_type"].strip().lower():
         fail(f"{fixture_path}: reservation must return normalized media_type")
+
+    fixture_path = path.parent / "fixtures" / "upload-submissions.json"
+    fixture = json.loads(fixture_path.read_text())
+    _, _, _, operation = operation_index(spec)["getUpload"]
+    schema = operation["responses"]["200"]["content"][media]["schema"]
+    for case in fixture["cases"]:
+        upload = fixture["upload"] | case["fields"]
+        validate_instance_against_openapi_schema(spec, schema, {"data": upload},
+                                                 f"{fixture_path}: {case['name']}", valid=case["valid"])
 
 
 validate_json_schema_fixtures()

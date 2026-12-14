@@ -181,10 +181,11 @@ paths:
             X-Request-ID:
               $ref: '#/components/headers/X-Request-ID'
       description: Use status after an interrupted PUT or before retry. Reserved or claimable uploads
-        expire at expires_at even before a sweep. Persist expiry and sweep private content without removing
-        writing, claimed, consumed, write_failed or already swept state. Expired or swept IDs return 410.
-        Never treat status, resolver success, or an HTTP write acknowledgment as a native submission receipt.
-        The optional pending fields are not a submission contract.
+        expire at expires_at even before a sweep. A claimed upload cannot be overwritten or claimed
+        again before its claim resolves or expires. When a claim expires, release it if the upload
+        itself is still live; otherwise expire the upload. Expired or swept IDs return 410.
+        Never infer native admission from a PUT or resolver success; a consumed upload reports the
+        acceptance Derby recorded for its bound submission.
     put:
       tags:
       - Uploads
@@ -616,6 +617,39 @@ components:
     Upload:
       type: object
       additionalProperties: false
+      description: A claim binds an upload to one native session and submission. Consume on acceptance,
+        release on definitive refusal, and retain on unknown until authoritative reconciliation or
+        claim expiry. Released uploads no longer expose the claim fields.
+      oneOf:
+      - properties:
+          state:
+            enum: [reserved, writing, claimable, write_failed]
+        not:
+          anyOf:
+          - required: [session_id]
+          - required: [submission_id]
+          - required: [submission_outcome]
+          - required: [run_id]
+          - required: [input_id]
+      - required: [session_id, submission_id, submission_outcome]
+        properties:
+          state:
+            const: claimed
+          submission_outcome:
+            enum: [pending, unknown]
+        not:
+          anyOf:
+          - required: [run_id]
+          - required: [input_id]
+      - required: [session_id, submission_id, submission_outcome]
+        properties:
+          state:
+            const: consumed
+          submission_outcome:
+            const: accepted
+        oneOf:
+        - required: [run_id]
+        - required: [input_id]
       required:
       - id
       - filename
@@ -640,16 +674,7 @@ components:
           maximum: 26214400
         state:
           type: string
-          oneOf:
-          - enum:
-            - reserved
-            - writing
-            - claimable
-            - write_failed
-          - enum:
-            - claimed
-            - consumed
-            x-derby-pending: poo#646
+          enum: [reserved, writing, claimable, write_failed, claimed, consumed]
         created_at:
           $ref: '#/components/schemas/Timestamp'
         expires_at:
@@ -661,25 +686,26 @@ components:
         session_id:
           type: string
           minLength: 1
-          x-derby-pending: poo#646
+          description: Poo session that owns the claim or consumed submission.
         submission_id:
           type: string
           minLength: 1
-          x-derby-pending: poo#646
+          maxLength: 128
+          pattern: '\S'
+          description: Native submission ID, nonblank and at most 128 UTF-8 bytes, not the JSON-RPC ID.
         run_id:
           type: string
           minLength: 1
-          x-derby-pending: poo#646
+          description: Original native run ID for a consumed prompt.
         input_id:
           type: string
           minLength: 1
-          x-derby-pending: poo#646
+          description: Original native input ID for a consumed message.
         submission_outcome:
           type: string
-          minLength: 1
-          x-derby-pending: poo#646
-          description: Provisional pending, accepted or rejected. Upstream values, retention and lookup
-            are not frozen.
+          enum: [pending, unknown, accepted]
+          description: Pending before an outcome is known; unknown after an inconclusive lookup;
+            accepted after authoritative admission. A definitive refusal releases the claim.
     CreateUploadRequest:
       type: object
       additionalProperties: false
