@@ -1,0 +1,96 @@
+package store
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"sync"
+
+	"github.com/sdougbrown/derby/bridge/internal/domain"
+	"github.com/sdougbrown/poo/session"
+)
+
+// Binding is Derby's visibility record for a native session. An empty ProjectID
+// means isolated, not unbound: absence of the record means unpublished.
+type Binding struct {
+	ProjectID string `json:"project_id,omitempty"`
+	Deleted   bool   `json:"deleted,omitempty"`
+}
+
+type Bindings struct {
+	path string
+	mu   sync.Mutex
+	rows map[string]Binding // immutable after publication
+}
+
+func OpenBindings(path string) (*Bindings, error) {
+	rows := make(map[string]Binding)
+	if err := verifyPrivateRegularFile(path, "session bindings"); err == nil {
+		rows, err = ReadJSON[map[string]Binding](path)
+		if err != nil {
+			return nil, err
+		}
+		if rows == nil {
+			return nil, errors.New("session bindings must be an object")
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	for id, row := range rows {
+		if err := session.ValidateID(id); err != nil {
+			return nil, err
+		}
+		if row.ProjectID != "" {
+			if err := domain.ValidateProjectID("project_id", row.ProjectID); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return &Bindings{path: path, rows: rows}, nil
+}
+
+// View pins one visibility snapshot for a list or batch. The returned lookup
+// stays valid without holding a lock across the caller's DAO operations.
+func (b *Bindings) View() func(string) (Binding, bool) {
+	b.mu.Lock()
+	rows := b.rows
+	b.mu.Unlock()
+	return func(id string) (Binding, bool) {
+		row, ok := rows[id]
+		return row, ok
+	}
+}
+
+func (b *Bindings) Lookup(id string) (Binding, bool) { return b.View()(id) }
+
+func (b *Bindings) Publish(id, projectID string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if _, ok := b.rows[id]; ok {
+		return fmt.Errorf("session %s already has a binding", id)
+	}
+	return b.write(id, Binding{ProjectID: projectID})
+}
+
+// Delete changes visibility without removing the native record or the binding.
+func (b *Bindings) Delete(id string) (known bool, err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	row, known := b.rows[id]
+	if !known || row.Deleted {
+		return known, nil
+	}
+	row.Deleted = true
+	return true, b.write(id, row)
+}
+
+func (b *Bindings) write(id string, row Binding) error {
+	next := maps.Clone(b.rows)
+	next[id] = row
+	if err := WriteJSONAtomic(b.path, next); err != nil {
+		return err
+	}
+	b.rows = next
+	return nil
+}
