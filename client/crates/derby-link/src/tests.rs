@@ -905,6 +905,194 @@ fn failed_recovery_does_not_block_unrelated_requests_or_discard() {
 }
 
 #[test]
+fn unanswered_recovery_load_does_not_renegotiate_forever() {
+    use derby_state::submission::{Effect, Status};
+
+    let mut store = Store::default();
+    store
+        .restore_submissions(["keep", "discard"].map(|id| {
+            serde_json::from_value(json!({
+                "submission_id":id,"kind":"prompt","params":{"session_id":"s","text":id}
+            }))
+            .unwrap()
+        }))
+        .unwrap();
+    let mut t = Test::with_store(8, store);
+
+    for attempt in 1..=3 {
+        assert_eq!(t.socket.attempts(), attempt);
+        open_for_recovery(&mut t);
+        let attach = last_request(&t, "session/attach");
+        t.socket
+            .put(json!({"jsonrpc":"2.0","id":attach["id"],"error":{
+                "code":-32000,"message":"not in hub","data":{"code":"session_not_found"}
+            }}));
+        t.pump();
+        let load = last_request(&t, "session/load");
+        list_during_recovery(&mut t);
+        assert!(t.socket.inbox().push(Inbound::Activity));
+        t.now.set(t.now.get() + ms(500));
+        t.pump();
+        list_during_recovery(&mut t);
+
+        if attempt == 1 {
+            t.driver
+                .dispatch(|s, _| ((), vec![s.discard_submission("s", "discard").unwrap()]))
+                .unwrap();
+            assert_eq!(
+                t.driver.take_submission_effects(),
+                [Effect::ForgetSubmission("discard".into())]
+            );
+        }
+        assert!(matches!(
+            t.driver
+                .store()
+                .session("s")
+                .unwrap()
+                .submission()
+                .unresolved("keep"),
+            Some(Status::Uncertain(_))
+        ));
+        assert!(t.driver.take_submission_effects().is_empty());
+
+        if attempt < 3 {
+            t.fail(Failure::Transport("peer dropped the connection".into()));
+            t.advance();
+        } else {
+            t.socket
+                .put(json!({"jsonrpc":"2.0","id":load["id"],"result":{
+                    "session_id":"s","opening":1,"mode":"durable","models":{}
+                }}));
+            t.pump();
+            let lookup = last_request(&t, "session/submission");
+            assert_eq!(lookup["params"]["submission_id"], "keep");
+            list_during_recovery(&mut t);
+            t.socket
+                .put(json!({"jsonrpc":"2.0","id":lookup["id"],"result":{
+                    "status":"accepted","run_id":"r"
+                }}));
+            t.pump();
+        }
+        assert!(
+            !t.socket
+                .frames()
+                .iter()
+                .any(|f| f["method"] == "run/prompt")
+        );
+    }
+    assert_eq!(
+        t.driver.take_submission_effects(),
+        [Effect::ForgetSubmission("keep".into())]
+    );
+    assert!(
+        t.driver
+            .store()
+            .session("s")
+            .unwrap()
+            .submission()
+            .unresolved("keep")
+            .is_none()
+    );
+}
+
+#[test]
+fn subscription_handshake_does_not_wait_for_recovery_attach() {
+    use derby_state::submission::{Effect, Status};
+
+    let mut store = Store::default();
+    store
+        .restore_submissions([serde_json::from_value(json!({
+            "submission_id":"restored","kind":"prompt","params":{"session_id":"s","text":"one"}
+        }))
+        .unwrap()])
+        .unwrap();
+    let mut t = Test::with_store(8, store);
+    open_for_recovery(&mut t);
+    let create = t.driver.request(Method::SessionCreate, json!({})).unwrap();
+    t.socket
+        .put(json!({"jsonrpc":"2.0","id":create.id,"result":{
+            "session_id":"subscription","opening":1,"mode":"durable","models":{}
+        }}));
+    t.pump();
+    t.fail(Failure::Transport("reconnect with a subscription".into()));
+    t.advance();
+    open_for_recovery(&mut t);
+
+    let subscription = last_request(&t, "session/attach");
+    assert_eq!(subscription["params"]["session_id"], "subscription");
+    assert_eq!(
+        t.socket.frames().len(),
+        2,
+        "recovery ran before the handshake"
+    );
+    assert_eq!(
+        t.driver
+            .request(Method::SessionList, json!({}))
+            .unwrap_err(),
+        SubmitError::NotAttached
+    );
+    t.socket
+        .put(json!({"jsonrpc":"2.0","id":subscription["id"],"result":{
+            "session_id":"subscription","opening":1,"replayed":0
+        }}));
+    t.pump();
+    let recovery = last_request(&t, "session/attach");
+    assert_eq!(recovery["params"]["session_id"], "s");
+    list_during_recovery(&mut t);
+
+    assert!(t.socket.inbox().push(Inbound::Activity));
+    t.now.set(t.now.get() + Duration::from_secs(30));
+    t.pump();
+    let retry = last_request(&t, "session/attach");
+    assert_eq!(retry["params"]["session_id"], "s");
+    assert_ne!(retry["id"], recovery["id"]);
+    assert_eq!(t.socket.attempts(), 2);
+    assert!(matches!(
+        t.driver
+            .store()
+            .session("s")
+            .unwrap()
+            .submission()
+            .unresolved("restored"),
+        Some(Status::Uncertain(_))
+    ));
+    t.driver
+        .dispatch(|s, _| ((), vec![s.discard_submission("s", "restored").unwrap()]))
+        .unwrap();
+    assert_eq!(
+        t.driver.take_submission_effects(),
+        [Effect::ForgetSubmission("restored".into())]
+    );
+}
+
+fn open_for_recovery(t: &mut Test) {
+    t.socket.opened();
+    t.pump();
+    t.socket.init(json!({"protocol_version":1,
+        "build":{"name":"fake","version":"1","poo_version":"v0.27.3"},
+        "capabilities":{"attach":true,"live_state":true,"input_submissions":true,"compaction":false,"decider":false,"feeds":false,"history_origin":false,"jobs":false},
+        "models":{}}));
+    t.pump();
+}
+
+fn last_request(t: &Test, method: &str) -> Value {
+    let request = t.socket.frames().pop().unwrap();
+    assert_eq!(request["method"], method);
+    request
+}
+
+fn list_during_recovery(t: &mut Test) {
+    let list = t.driver.request(Method::SessionList, json!({})).unwrap();
+    t.socket
+        .put(json!({"jsonrpc":"2.0","id":list.id,"result":{"has_more":false,"sessions":[]}}));
+    t.pump();
+    assert!(matches!(
+        list.result.try_recv().unwrap().unwrap(),
+        derby_wire::CallResult::SessionList(_)
+    ));
+}
+
+#[test]
 fn reply_deadline_drains_buffered_receipts_and_ignores_late_replies() {
     use derby_state::{Command, submission::Effect};
     for buffered in [false, true] {

@@ -71,14 +71,7 @@ impl Client {
 
     fn expect(&mut self, commands: Vec<Command>, method: Method, params: Value) -> RequestId {
         let [command]: [_; 1] = commands.try_into().ok().unwrap();
-        let Command::Request {
-            method: sent,
-            params: body,
-        } = &command
-        else {
-            panic!("expected request {method:?}");
-        };
-        assert_eq!((*sent, body), (method, &params));
+        assert_eq!(command.request_parts(), Some((method, &params)));
         self.dispatch(&command)
     }
 

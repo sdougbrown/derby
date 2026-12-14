@@ -46,6 +46,7 @@ struct AttemptCalls {
     calls: PendingCalls,
     tickets: HashMap<RequestId, Sender<Outcome>>,
     replies: HashMap<RequestId, (Method, Duration)>,
+    deferred_submissions: VecDeque<Command>,
 }
 
 struct Deadline {
@@ -207,12 +208,12 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
     pub fn submission_persisted(&mut self, id: &str) {
         self.pending_persistence.remove(id);
         if let Some(command) = self.store.submission_persisted(id) {
-            self.commands.push_back(command);
+            self.enqueue([command], false);
             self.flush();
         }
     }
 
-    fn enqueue(&mut self, commands: Vec<Command>, sealed: bool) {
+    fn enqueue(&mut self, commands: impl IntoIterator<Item = Command>, sealed: bool) {
         for command in commands {
             match command {
                 Command::SubmissionEffect(effect) => {
@@ -234,6 +235,13 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
                         }
                     }
                     self.submission_effects.push(effect);
+                }
+                Command::Submission(_) if !sealed && matches!(self.state, State::Attaching(_)) => {
+                    self.attempt_calls
+                        .as_mut()
+                        .unwrap()
+                        .deferred_submissions
+                        .push_back(command);
                 }
                 _ if !sealed => self.commands.push_back(command),
                 _ => {}
@@ -406,8 +414,7 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
         if !self.commands.is_empty() {
             return false;
         }
-        // Only initial establishment gates negotiation, not the replacement
-        // operations that retry_due is about to bind.
+        // Submission commands aren't bound until the subscription handshake ends.
         if matches!(self.state, State::Attaching(_))
             && !self
                 .store
@@ -416,8 +423,15 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
             self.advance(Event::Attached {
                 ping: self.link.supports_ping(),
             });
+            let calls = self.attempt_calls.as_mut().unwrap();
+            self.commands.append(&mut calls.deferred_submissions);
+            self.flush();
+            if !self.commands.is_empty() {
+                return false;
+            }
         }
-        if self.inbox.as_ref().and_then(Inbox::failure).is_none()
+        if matches!(self.state, State::Attached { .. })
+            && self.inbox.as_ref().and_then(Inbox::failure).is_none()
             && let Some(calls) = &self.attempt_calls
         {
             let commands = self.store.retry_due(calls.connection);
@@ -509,6 +523,7 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
                         calls: PendingCalls::default(),
                         tickets: HashMap::new(),
                         replies: HashMap::new(),
+                        deferred_submissions: VecDeque::new(),
                     });
                     self.commands.push_back(Store::initialize(
                         "derby".into(),

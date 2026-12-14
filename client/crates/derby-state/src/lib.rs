@@ -1183,7 +1183,10 @@ impl Store {
                 }
                 if probe_storage && matches!(s.phase, Phase::Closed) {
                     // An attach only checks the hub; one storage probe may still find it.
-                    commands.push(load_session(id));
+                    commands.push(submission::SubmissionRequest::establish(
+                        connection,
+                        load_session(id),
+                    ));
                 } else if s.subscribed() && (!was_subscribed || s.confirmed_by == Some(call)) {
                     s.submission.resume_missing();
                     commands.extend(self.resolve_submissions(Some(id), None));

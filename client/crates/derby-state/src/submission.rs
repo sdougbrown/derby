@@ -51,7 +51,8 @@ pub enum Effect {
     ForgetSubmission(String),
 }
 
-/// A single-use send or lookup bound to its connection and attachment.
+/// A submission operation bound to its connection and, for sends and lookups,
+/// to the session attachment it uses.
 #[derive(Clone, Debug)]
 pub struct SubmissionRequest {
     pub(crate) connection: Connection,
@@ -60,6 +61,20 @@ pub struct SubmissionRequest {
     _retry: Option<Arc<()>>,
     pub(crate) method: Method,
     pub(crate) params: Value,
+}
+
+impl SubmissionRequest {
+    pub(crate) fn establish(connection: Connection, command: Command) -> Command {
+        let (method, params) = command.into_request().expect("establishment request");
+        Command::Submission(Self {
+            connection,
+            attachment: None,
+            permit: Permit::Establish,
+            _retry: None,
+            method,
+            params,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -133,6 +148,7 @@ enum Permit {
     Ready,
     Resend(u64),
     Lookup,
+    Establish,
 }
 
 type Scope = (Connection, Option<RequestId>);
@@ -840,8 +856,8 @@ impl Store {
                         commands.push(lookup(id, submission_id, scope));
                     }
                 }
-            } else {
-                commands.extend(s.submission_attachment(id, attach, live));
+            } else if let Some(command) = s.submission_attachment(id, attach, live) {
+                commands.push(SubmissionRequest::establish(connection, command));
             }
         }
         commands
