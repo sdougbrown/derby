@@ -50,14 +50,14 @@ func TestPooCreateUsesConfiguredProfileUnlessExplicit(t *testing.T) {
 	defer model.Close()
 	root := privateTestRoot(t)
 	path := filepath.Join(root, "fixture.json")
-	if err := model.WriteSettings(path, "fixture", 32768, map[string]any{"profile": "owner"}); err != nil {
+	if err := model.WriteSettings(path, "fixture", 32768, map[string]any{"profile": "owner", "session": map[string]string{"dir": filepath.Join(root, "poo"), "mode": "ephemeral"}}); err != nil {
 		t.Fatal(err)
 	}
 	settings, err := loadPooSettings(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := baseServerOptions(settings, root, root, "test")
+	opts := baseServerOptions(settings, root, "test")
 	opts.Profiles = append(opts.Profiles, profile.Profile{Name: "owner"})
 	srv, err := server.New(opts)
 	if err != nil {

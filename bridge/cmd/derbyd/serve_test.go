@@ -35,17 +35,17 @@ func TestTimeoutRetainsRootLockUntilTeardown(t *testing.T) {
 		started, release, ended := make(chan struct{}), make(chan struct{}), make(chan struct{})
 		defer func() { close(release); <-ended }()
 		noop := func() error { return nil }
-		checkpointed := false
+		maintained := false
 		shutdown := serveShutdown{
 			stop: noop, drain: func() {}, stopSockets: noop,
 			hub: shutdownTestHub{
 				close: func() { go func() { close(started); <-release; close(ended) }() },
 				wait:  func(ctx context.Context) error { <-started; <-ctx.Done(); return ctx.Err() },
 			},
-			checkpoint: func() error { checkpointed = true; return nil }, unlock: lock.Close,
+			maintain: func() error { maintained = true; return nil }, unlock: lock.Close,
 		}
-		if err := shutdown.run(); !errors.Is(err, context.DeadlineExceeded) || checkpointed {
-			t.Fatalf("timeout result %v; checkpointed=%t", err, checkpointed)
+		if err := shutdown.run(); !errors.Is(err, context.DeadlineExceeded) || maintained {
+			t.Fatalf("timeout result %v; maintained=%t", err, maintained)
 		}
 		second, err := store.AcquireStateRootLock(root)
 		if err == nil {
@@ -111,7 +111,7 @@ func TestShutdownReportsRealHubSessionReleaseFailure(t *testing.T) {
 		t.Fatal("wire did not drain after EOF")
 	}
 	noop := func() error { return nil }
-	if err := (serveShutdown{stop: noop, drain: func() {}, hub: hub, stopSockets: noop, checkpoint: noop, unlock: noop}).run(); !errors.Is(err, failure) {
+	if err := (serveShutdown{stop: noop, drain: func() {}, hub: hub, stopSockets: noop, maintain: noop, unlock: noop}).run(); !errors.Is(err, failure) {
 		t.Fatalf("shutdown = %v, want release failure", err)
 	}
 }
@@ -139,7 +139,7 @@ func TestShutdownDrainsWritesDespiteSocketDrop(t *testing.T) {
 		dropped <- err
 	}()
 	sealed := make(chan struct{})
-	flushedErr := errors.New("checkpoint failed")
+	flushedErr := errors.New("maintenance failed")
 	closeErr := errors.New("session close failed")
 	result := make(chan error, 1)
 	go func() {
@@ -156,7 +156,7 @@ func TestShutdownDrainsWritesDespiteSocketDrop(t *testing.T) {
 				wait:  func(context.Context) error { steps <- "wait"; return closeErr },
 			},
 			stopSockets: func() error { clients.wait(); return nil },
-			checkpoint:  func() error { steps <- "checkpoint"; return flushedErr },
+			maintain:    func() error { steps <- "maintenance"; return flushedErr },
 			unlock:      func() error { steps <- "unlock"; return nil },
 		}).run()
 	}()
@@ -188,7 +188,7 @@ func TestShutdownDrainsWritesDespiteSocketDrop(t *testing.T) {
 		t.Fatal("client did not detach")
 	}
 	done()
-	for _, want := range []string{"drain", "close", "wait", "checkpoint", "unlock"} {
+	for _, want := range []string{"drain", "close", "wait", "maintenance", "unlock"} {
 		select {
 		case got := <-steps:
 			if got != want {

@@ -1,9 +1,13 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -39,10 +43,10 @@ func testFactory(t *testing.T) (*sessionFactory, *server.Server, string, string)
 	if err != nil {
 		t.Fatal(err)
 	}
-	model := conformance.NewFakeEndpoint()
+	model := conformance.NewFakeEndpoint(conformance.ScriptedAnswer{Text: "fixture answer"})
 	t.Cleanup(model.Close)
 	path := filepath.Join(settingsDir, "poo.json")
-	if err := model.WriteSettings(path, "fixture", 32768, map[string]any{"profile": "base"}); err != nil {
+	if err := model.WriteSettings(path, "fixture", 32768, map[string]any{"profile": "base", "session": map[string]string{"dir": filepath.Join(settingsDir, "poo")}}); err != nil {
 		t.Fatal(err)
 	}
 	settings, err := pooconfig.Load(path)
@@ -55,7 +59,7 @@ func testFactory(t *testing.T) (*sessionFactory, *server.Server, string, string)
 	if err := os.Mkdir(project, 0700); err != nil {
 		t.Fatal(err)
 	}
-	lock, err := openV2(cfg, func(dir string) error {
+	lock, err := openV2(cfg, func() error {
 		catalog, err := openV2Catalog(cfg, "test", true)
 		if err != nil {
 			return err
@@ -63,11 +67,11 @@ func testFactory(t *testing.T) (*sessionFactory, *server.Server, string, string)
 		if _, err := catalog.RegisterProject("demo", project, "Demo"); err != nil {
 			return err
 		}
-		srv, err = server.New(baseServerOptions(settings, root, dir, "test"))
+		srv, err = server.New(baseServerOptions(settings, root, "test"))
 		if err != nil {
 			return err
 		}
-		f, err = newSessionFactory(srv, srv, catalog.RegisteredProjects, root, dir)
+		f, err = newSessionFactory(srv, srv, catalog.RegisteredProjects, root)
 		return err
 	})
 	if err != nil {
@@ -136,10 +140,6 @@ func TestCreatePersistsBindingBeforeVisibility(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("native create never reached publication barrier")
 	}
-	page, err := f.ListSessions(ctx, protocol.ListParams{Limit: 10})
-	if err != nil || len(page.Sessions) != 0 {
-		t.Fatalf("native record without a binding was visible: %+v, %v", page, err)
-	}
 	close(publish)
 	select {
 	case err := <-done:
@@ -149,56 +149,61 @@ func TestCreatePersistsBindingBeforeVisibility(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("create did not finish")
 	}
-	reopened, err := store.OpenBindings(filepath.Join(root, "sessions", "bindings.json"))
+	reopened, err := store.OpenBindings(filepath.Join(root, "bindings.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if row, ok := reopened.Lookup(id); !ok || row.ProjectID != "demo" {
 		t.Fatalf("create binding isn't durable: %+v, %v", row, ok)
 	}
-	page, err = f.ListSessions(ctx, protocol.ListParams{Limit: 10})
+	page, err := f.ListSessions(ctx, protocol.ListParams{Limit: 10})
 	if err != nil || len(page.Sessions) != 1 || page.Sessions[0].SessionID != id {
 		t.Fatalf("bound record not visible: %+v, %v", page, err)
 	}
 }
 
-func TestRestartDoesNotExposeUnboundNativeRecord(t *testing.T) {
+func TestRestartListsAndLoadsUnboundNativeRecord(t *testing.T) {
 	f, srv, root, project := testFactory(t)
-	// Durably stop at the intermediate state of an interrupted create: native row, no binding.
-	sess, info, err := srv.Create(t.Context(), protocol.CreateParams{WorkingDir: project}, wire.FactoryEnv{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := errors.Join(sess.Close(), info.Release()); err != nil {
-		t.Fatal(err)
-	}
-	reopened, err := newSessionFactory(srv, srv, f.projects, root, filepath.Join(root, "sessions"))
+	id := createSession(t, srv, project)
+	reopened, err := newSessionFactory(srv, srv, f.projects, root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	page, err := reopened.ListSessions(t.Context(), protocol.ListParams{Limit: 10})
-	if err != nil || len(page.Sessions) != 0 {
-		t.Fatalf("restart exposed unbound session: %+v, %v", page, err)
+	if err != nil || len(page.Sessions) != 1 || page.Sessions[0].SessionID != id {
+		t.Fatalf("restart did not list poo's session: %+v, %v", page, err)
 	}
-	_, _, err = reopened.Load(t.Context(), protocol.LoadParams{SessionID: sess.ID()}, wire.FactoryEnv{})
-	if !errors.Is(err, session.ErrSessionNotFound) {
-		t.Fatalf("reopened unbound session by ID: %v", err)
+	opened, info, err := reopened.Load(t.Context(), protocol.LoadParams{SessionID: id}, wire.FactoryEnv{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(opened.Close(), info.Release()); err != nil {
+		t.Fatal(err)
+	}
+	if _, bound := reopened.bindings.Lookup(id); bound {
+		t.Fatal("loading a poo session created a Derby binding")
 	}
 }
 
 func TestForkInheritsSourceBinding(t *testing.T) {
-	f, srv, _, project := testFactory(t)
-	if _, ok := any(f).(wire.Forker); ok {
-		t.Fatal("SQLite advertised fork without native support")
+	f, _, _, _ := testFactory(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	source, opening, err := f.Create(ctx, protocol.CreateParams{WorkingDir: "demo"}, wire.FactoryEnv{})
+	if err != nil {
+		t.Fatal(err)
 	}
-	id := createSession(t, f, "demo")
-	forker := forkFactory{sessionFactory: f, delegate: forkFunc(func(ctx context.Context, p protocol.ForkParams, env wire.FactoryEnv) (*core.Session, *wire.Info, error) {
-		if p.SessionID != id {
-			t.Errorf("fork delegated the wrong source: %s", p.SessionID)
-		}
-		return srv.Create(ctx, protocol.CreateParams{WorkingDir: project}, env)
-	})}
-	sess, info, err := forker.Fork(t.Context(), protocol.ForkParams{SessionID: id}, wire.FactoryEnv{})
+	defer opening.Release()
+	defer source.Close()
+	run, err := source.Prompt(ctx, "make a branch point")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := source.WaitRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	id := source.ID()
+	sess, info, err := f.Fork(t.Context(), protocol.ForkParams{SessionID: id}, wire.FactoryEnv{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,6 +211,62 @@ func TestForkInheritsSourceBinding(t *testing.T) {
 	defer sess.Close()
 	if row, ok := f.bindings.Lookup(sess.ID()); !ok || row.ProjectID != "demo" {
 		t.Fatalf("fork didn't inherit binding: %+v, %v", row, ok)
+	}
+}
+
+func TestLoadRefusesSessionHeldByAnotherProcess(t *testing.T) {
+	const lockPath = "DERBY_TEST_POO_LOCK"
+	if path := os.Getenv(lockPath); path != "" {
+		owner, err := session.Acquire(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer owner.Release()
+		fmt.Println("held")
+		if _, err := io.Copy(io.Discard, os.Stdin); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	f, srv, _, project := testFactory(t)
+	sess, info, err := srv.Create(t.Context(), protocol.CreateParams{WorkingDir: project}, wire.FactoryEnv{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, path := sess.ID(), session.LockPath(info.SessionDir, sess.ID())
+	if err := errors.Join(sess.Close(), info.Release()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestLoadRefusesSessionHeldByAnotherProcess$")
+	cmd.Env = append(os.Environ(), lockPath+"="+path)
+	cmd.Stderr = os.Stderr
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = input.Close()
+		_, _ = io.Copy(io.Discard, output)
+		if err := cmd.Wait(); err != nil {
+			t.Errorf("flock holder: %v", err)
+		}
+	}()
+	reader := bufio.NewReader(output)
+	if line, err := reader.ReadString('\n'); line != "held\n" || err != nil {
+		t.Fatalf("flock holder did not signal: %q %v", line, err)
+	}
+	_, _, err = f.Load(ctx, protocol.LoadParams{SessionID: id}, wire.FactoryEnv{})
+	if code, _ := session.CodeOf(err); code != session.CodeSessionLocked {
+		t.Fatalf("Derby load returned %v, want session_locked", err)
 	}
 }
 
@@ -232,10 +293,4 @@ func (h createHook) Create(ctx context.Context, p protocol.CreateParams, env wir
 		h.after(sess.ID())
 	}
 	return sess, info, err
-}
-
-type forkFunc func(context.Context, protocol.ForkParams, wire.FactoryEnv) (*core.Session, *wire.Info, error)
-
-func (f forkFunc) Fork(ctx context.Context, p protocol.ForkParams, env wire.FactoryEnv) (*core.Session, *wire.Info, error) {
-	return f(ctx, p, env)
 }

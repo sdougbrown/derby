@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -20,7 +19,6 @@ import (
 	"github.com/sdougbrown/derby/bridge/internal/uploads"
 	pooconfig "github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/server"
-	"github.com/sdougbrown/poo/session/sqlite"
 	"github.com/sdougbrown/poo/ui/viewhost"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
@@ -81,7 +79,7 @@ type serveShutdown struct {
 	drain       func()
 	hub         closingHub
 	stopSockets func() error
-	checkpoint  func() error
+	maintain    func() error
 	unlock      func() error
 }
 
@@ -91,8 +89,6 @@ func (s serveShutdown) run() error {
 	_ = s.hub.Close() // Wait, not Close, owns the final result.
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	waitErr := s.hub.Wait(ctx)
-	// A completed close can fail. Checkpoint remaining writes then, but not
-	// when the hang guard fired and the hub may still be writing.
 	completed := ctx.Err() == nil || !errors.Is(waitErr, ctx.Err())
 	cancel()
 	if waitErr != nil {
@@ -102,7 +98,7 @@ func (s serveShutdown) run() error {
 	if !completed {
 		return errors.Join(stopErr, waitErr, socketErr, errHubTeardownPending)
 	}
-	return errors.Join(stopErr, waitErr, socketErr, s.checkpoint(), s.unlock())
+	return errors.Join(stopErr, waitErr, socketErr, s.maintain(), s.unlock())
 }
 
 type serveOptions struct {
@@ -130,21 +126,17 @@ var serveFixtureFlags = func(*flag.FlagSet, config.Config) func(context.Context,
 func serveV2(ctx context.Context, cfg config.Config, version string, options serveOptions, stdout io.Writer) (err error) {
 	var factory *sessionFactory
 	var catalog *api.CatalogService
-	var sessionDir string
-	lock, err := openV2(cfg, func(dir string) error {
+	lock, err := openV2(cfg, func() error {
 		settings, err := loadPooSettings(options.settingsPath)
 		if err != nil {
 			return err
 		}
-		opts := baseServerOptions(settings, cfg.Roots.StateRoot, dir, version)
+		opts := baseServerOptions(settings, cfg.Roots.StateRoot, version)
 		if options.decorate != nil {
 			options.decorate(&opts)
 		}
 		native, err := server.New(opts)
 		if err != nil {
-			return err
-		}
-		if err := openSessionDatabase(dir, settings, opts.Build); err != nil {
 			return err
 		}
 		catalog, err = openV2Catalog(cfg, version, true)
@@ -154,8 +146,7 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 		if err := catalog.ReconcileInterruptedUploads(); err != nil {
 			return fmt.Errorf("recover uploads: %w", err)
 		}
-		sessionDir = dir
-		factory, err = newSessionFactory(native, native, catalog.RegisteredProjects, cfg.Roots.StateRoot, dir)
+		factory, err = newSessionFactory(native, native, catalog.RegisteredProjects, cfg.Roots.StateRoot)
 		return err
 	})
 	if err != nil {
@@ -174,7 +165,7 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 	catalog.StartUploadMaintenance()
 	defer catalog.StopUploadMaintenance(context.Background())
 	flush := func() error {
-		return errors.Join(catalog.StopUploadMaintenance(context.Background()), checkpointSessions(sessionDir))
+		return catalog.StopUploadMaintenance(context.Background())
 	}
 	if ctx.Err() != nil {
 		return flush()
@@ -202,25 +193,6 @@ func loadPooSettings(explicit string) (*pooconfig.Settings, error) {
 		return pooconfig.LoadDefaults()
 	}
 	return pooconfig.Load(path)
-}
-
-func checkpointSessions(dir string) (err error) {
-	if err := validateSQLitePath(dir); err != nil {
-		return err
-	}
-	db, err := sqlite.Open(filepath.Join(dir, "sessions.db"))
-	if err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, db.Close()) }()
-	var busy, log, checkpointed int
-	if err := db.QueryRow("PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &log, &checkpointed); err != nil {
-		return err
-	}
-	if busy != 0 || log != checkpointed {
-		return fmt.Errorf("session database checkpoint incomplete (busy=%d, frames=%d/%d)", busy, checkpointed, log)
-	}
-	return nil
 }
 
 func serveHTTP(ctx context.Context, opts serveOptions, stdout io.Writer, entry ingress, factory *sessionFactory, catalog *api.CatalogService, version string, flush, unlock func() error) error {
@@ -339,8 +311,8 @@ func serveHTTP(ctx context.Context, opts serveOptions, stdout io.Writer, entry i
 			factory.openings.Wait()
 			return errors.Join(err, entry.closeNode())
 		},
-		checkpoint: flush,
-		unlock:     unlock,
+		maintain: flush,
+		unlock:   unlock,
 	}
 	shutdownErr := shutdown.run()
 	if errors.Is(serveErr, net.ErrClosed) || errors.Is(serveErr, http.ErrServerClosed) {

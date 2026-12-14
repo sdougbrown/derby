@@ -19,13 +19,15 @@ All global flags precede the command. `--config` accepts a strict JSON config ma
 
 ```sh
 DERBY_STATE_ROOT=/absolute/path/to/new-v2-state \
-  derbyd serve --poo-settings /absolute/path/to/poo.json \
+  derbyd serve \
   --tailnet-hostname derby-owner --owner-login owner@example.com \
   --auth-key-file /absolute/path/to/private-key-file \
   --tsnet-state-dir /absolute/path/to/private-node-state
 ```
 
 Keep the auth-key file private (mode `0600`) and the node state directory at mode `0700`, outside the Derby state and backup roots. Do not include node identity in portable backups. Use the HTTPS address printed at startup; the assigned certificate domain is authoritative for the browser's Origin. The legacy `service` and backup/restore commands below are not v2 deployment instructions.
+
+Derby uses poo's settings discovery (`POO_SETTINGS`, project `.poo`, then the user config) and the store those settings select. Use `--poo-settings` to override discovery explicitly. This build links only the base read/grep tool set; an owner profile that needs more tools or executors cannot run until poo exports its standard `serve` composition. The supported shared store is poo's JSONL file store. A CLI session appears in Derby without a project binding. Use native `session/load` to open it; `session/attach` joins a session already open in this server. For logged sessions another process that holds the session causes `session_locked` rather than a second writer.
 
 Related mutable catalogs and their idempotency record are committed through a private write-ahead log. After an interruption, Derby rolls a complete pending transaction forward under the exclusive state-root lock before validating catalogs or serving requests.
 

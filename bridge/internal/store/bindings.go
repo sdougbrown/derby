@@ -11,8 +11,8 @@ import (
 	"github.com/sdougbrown/poo/session"
 )
 
-// Binding is Derby's visibility record for a native session. An empty ProjectID
-// means isolated, not unbound: absence of the record means unpublished.
+// Binding records a Derby session's project and visibility. Sessions created
+// outside Derby have no binding.
 type Binding struct {
 	ProjectID string `json:"project_id,omitempty"`
 	Deleted   bool   `json:"deleted,omitempty"`

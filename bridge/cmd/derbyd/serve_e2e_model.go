@@ -25,7 +25,7 @@ func liveFixtureModel(dir string) (string, func(), error) {
 		return "", nil, os.ErrExist
 	}
 	model := conformance.NewFakeEndpoint(conformance.ScriptedAnswer{Text: "tailnet turn complete"})
-	if err := model.WriteSettings(path, "fixture", 32768, map[string]any{"profile": "base"}); err != nil {
+	if err := model.WriteSettings(path, "fixture", 32768, map[string]any{"profile": "base", "session": map[string]string{"dir": filepath.Join(dir, "poo")}}); err != nil {
 		model.Close()
 		return "", nil, err
 	}
@@ -73,6 +73,7 @@ func fixtureModel(ctx context.Context, dir string, c *control) (string, func(), 
 	close := func() { gate.Close(); model.Close() }
 	path := filepath.Join(dir, "e2e-poo.json")
 	if err := model.WriteSettings(path, "fixture", 32768, map[string]any{
+		"session":   map[string]string{"dir": filepath.Join(dir, "poo")},
 		"endpoints": map[string]any{"fake": map[string]string{"endpoint": gate.URL + "/v1"}},
 	}); err != nil {
 		close()

@@ -26,24 +26,19 @@ type sessionFactory struct {
 	bindings     *store.Bindings
 	requests     *admissions
 	openings     sync.WaitGroup
+	publication  sync.RWMutex
 }
 
-func newSessionFactory(factory wire.Factory, lister wire.SessionLister, projects func() ([]projects.ProjectRecord, error), root, sessionDir string) (*sessionFactory, error) {
+func newSessionFactory(factory wire.Factory, lister wire.SessionLister, projects func() ([]projects.ProjectRecord, error), root string) (*sessionFactory, error) {
 	workspaces := filepath.Join(root, "workspaces")
 	if err := store.EnsurePrivateDirectory(workspaces); err != nil {
 		return nil, err
 	}
-	bindings, err := store.OpenBindings(filepath.Join(sessionDir, "bindings.json"))
+	bindings, err := store.OpenBindings(filepath.Join(root, "bindings.json"))
 	if err != nil {
 		return nil, err
 	}
 	return &sessionFactory{Factory: factory, lister: lister, projects: projects, workspaces: workspaces, bindings: bindings}, nil
-}
-
-func (f *sessionFactory) Capabilities() protocol.Capabilities {
-	caps := f.Factory.Capabilities()
-	caps.Persistence = []string{string(session.ModeDurable)}
-	return caps
 }
 
 func (f *sessionFactory) Create(ctx context.Context, p protocol.CreateParams, env wire.FactoryEnv) (*core.Session, *wire.Info, error) {
@@ -54,9 +49,6 @@ func (f *sessionFactory) Create(ctx context.Context, p protocol.CreateParams, en
 	defer done()
 	if p.SessionDir != "" {
 		return nil, nil, sessionDirOverride
-	}
-	if p.Mode != "" && p.Mode != string(session.ModeDurable) {
-		return nil, nil, &session.Error{Code: protocol.DataUnsupportedMode, Message: "Derby sessions must be durable"}
 	}
 	var projectID string
 	if p.WorkingDir == "-" {
@@ -73,6 +65,8 @@ func (f *sessionFactory) Create(ctx context.Context, p protocol.CreateParams, en
 		}
 		p.WorkingDir = root
 	}
+	f.publication.Lock()
+	defer f.publication.Unlock()
 	sess, info, err := f.Factory.Create(ctx, p, env)
 	if err != nil {
 		if projectID == "" {
@@ -138,9 +132,6 @@ func (f *sessionFactory) Load(ctx context.Context, p protocol.LoadParams, env wi
 	if err := session.ValidateID(p.SessionID); err != nil {
 		return nil, nil, err
 	}
-	if _, ok := f.bindings.Lookup(p.SessionID); !ok {
-		return nil, nil, session.ErrSessionNotFound
-	}
 	sess, info, err := f.Factory.Load(ctx, p, env)
 	if err == nil {
 		f.trackOpening(info)
@@ -154,6 +145,9 @@ func (f *sessionFactory) ListSessions(ctx context.Context, p protocol.ListParams
 		return protocol.ListResult{}, unavailable(errDraining)
 	}
 	defer done()
+	// Native create and fork write the record before the project binding.
+	f.publication.RLock()
+	defer f.publication.RUnlock()
 	lookup := f.bindings.View()
 	// The native lister already reads and sorts the store once. Apply
 	// visibility to that range before taking the caller's page.
@@ -163,7 +157,7 @@ func (f *sessionFactory) ListSessions(ctx context.Context, p protocol.ListParams
 	}
 	visible := result.Sessions[:0]
 	for _, row := range result.Sessions {
-		if b, ok := lookup(row.SessionID); !ok || b.Deleted {
+		if b, ok := lookup(row.SessionID); ok && b.Deleted {
 			continue
 		}
 		if len(visible) == p.Limit {
@@ -174,14 +168,7 @@ func (f *sessionFactory) ListSessions(ctx context.Context, p protocol.ListParams
 	return protocol.ListResult{Sessions: visible}, nil
 }
 
-// forkFactory is used only with a verified native forker. Poo v0.27.2's
-// public forker copies JSONL, not SQLite; the SQLite host exposes sessionFactory.
-type forkFactory struct {
-	*sessionFactory
-	delegate wire.Forker
-}
-
-func (f forkFactory) Fork(ctx context.Context, p protocol.ForkParams, env wire.FactoryEnv) (*core.Session, *wire.Info, error) {
+func (f *sessionFactory) Fork(ctx context.Context, p protocol.ForkParams, env wire.FactoryEnv) (*core.Session, *wire.Info, error) {
 	done, admitted := f.requests.begin()
 	if !admitted {
 		return nil, nil, unavailable(errDraining)
@@ -190,11 +177,14 @@ func (f forkFactory) Fork(ctx context.Context, p protocol.ForkParams, env wire.F
 	if p.SessionDir != "" {
 		return nil, nil, sessionDirOverride
 	}
-	b, ok := f.bindings.Lookup(p.SessionID)
+	forker, ok := f.Factory.(wire.Forker)
 	if !ok {
-		return nil, nil, session.ErrSessionNotFound
+		return nil, nil, &session.Error{Code: protocol.DataUnsupportedMode, Message: "this session store does not support fork"}
 	}
-	sess, info, err := f.delegate.Fork(ctx, p, env)
+	f.publication.Lock()
+	defer f.publication.Unlock()
+	b, _ := f.bindings.Lookup(p.SessionID)
+	sess, info, err := forker.Fork(ctx, p, env)
 	if err != nil {
 		return nil, nil, err
 	}

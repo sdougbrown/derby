@@ -52,7 +52,7 @@ func TestSIGTERMDuringSettingsReadNeverBinds(t *testing.T) {
 	model := conformance.NewFakeEndpoint()
 	defer model.Close()
 	file := filepath.Join(input, "model.json")
-	if err := model.WriteSettings(file, "fixture", 32768, map[string]any{"profile": "base"}); err != nil {
+	if err := model.WriteSettings(file, "fixture", 32768, map[string]any{"profile": "base", "session": map[string]string{"dir": filepath.Join(input, "poo")}}); err != nil {
 		t.Fatal(err)
 	}
 	settings, err := os.ReadFile(file)
@@ -125,7 +125,7 @@ func TestSIGTERMDuringSettingsReadNeverBinds(t *testing.T) {
 		t.Fatalf("shutdown didn't release the state lock: %v", err)
 	}
 	defer lock.Close()
-	if _, err := os.Stat(filepath.Join(root, "sessions", "sessions.db")); err != nil {
+	if _, err := os.Stat(filepath.Join(root, "version.json")); err != nil {
 		t.Fatalf("storage setup did not complete: %v", err)
 	}
 }

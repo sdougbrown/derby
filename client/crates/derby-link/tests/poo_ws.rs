@@ -341,7 +341,7 @@ fn settled(store: &Store, session: &str, run: &str) -> Option<i64> {
 }
 
 #[test]
-fn derbyd_replays_durable_run_after_drop_and_never_retries_403() {
+fn derbyd_replays_run_after_drop_and_never_retries_403() {
     let (signal, wake) = mpsc::sync_channel(1);
     let wait = Wait {
         end: Instant::now() + BUDGET,
@@ -416,12 +416,17 @@ fn derbyd_replays_durable_run_after_drop_and_never_retries_403() {
         &wait,
         &mut main,
         Method::SessionCreate,
-        json!({"mode":"durable", "working_dir":"-"}),
+        json!({"working_dir":"-"}),
     ) else {
         panic!("create result")
     };
-    assert_eq!(info.mode, "durable");
-    assert!(data.join("sessions/sessions.db").is_file());
+    assert_eq!(info.mode, "logged");
+    assert!(
+        root.path()
+            .join("poo")
+            .join(format!("{}.jsonl", info.session_id))
+            .is_file()
+    );
     let id = &info.session_id;
     let CallResult::ConversationsBindings(bindings) = call(
         &wait,
@@ -773,9 +778,9 @@ fn derbyd_live_tailnet_owner_and_browser_origin() {
         &wait,
         &mut native,
         Method::SessionCreate,
-        json!({"mode":"durable", "working_dir":"-"}),
+        json!({"working_dir":"-"}),
     ) else {
-        panic!("expected durable session");
+        panic!("expected logged session");
     };
     let run = prompt(
         &wait,

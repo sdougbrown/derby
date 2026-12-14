@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"path/filepath"
 	"sort"
 	"testing"
 
@@ -37,7 +36,7 @@ func TestDeleteHidesBeforeListLimitsAndAcrossRestart(t *testing.T) {
 		}
 	}
 	assertPage(f, "", ids[2], true)
-	f, err := newSessionFactory(srv, srv, f.projects, root, filepath.Join(root, "sessions"))
+	f, err := newSessionFactory(srv, srv, f.projects, root)
 	if err != nil {
 		t.Fatal(err)
 	}
