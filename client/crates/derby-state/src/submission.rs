@@ -695,7 +695,10 @@ impl Store {
         if s.submission.journal.values().any(|e| {
             matches!(
                 e.lifecycle,
-                Lifecycle::InFlight { .. } | Lifecycle::Uncertain { .. }
+                Lifecycle::Persisting { .. }
+                    | Lifecycle::Ready { .. }
+                    | Lifecycle::InFlight { .. }
+                    | Lifecycle::Uncertain { .. }
             ) && e.record.kind == kind
                 && e.record.params == params
         }) {

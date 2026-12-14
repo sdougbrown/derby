@@ -1461,3 +1461,27 @@ fn submission_resolver_orderings_never_strand_or_wedge() {
         assert_eq!(count, expected);
     }
 }
+
+#[test]
+fn identical_input_is_fenced_before_and_after_persistence_ack() {
+    use derby_state::submission::Unavailable;
+    let input = || Command::Request {
+        method: Method::RunPrompt,
+        params: json!({"session_id":"s","text":"one"}),
+    };
+    for ack_first in [false, true] {
+        let mut c = super::submission_recovery::open_live();
+        let record = submission::persistence(c.store.send_input(input()).unwrap());
+        let id = record.submission_id();
+        if ack_first {
+            assert!(c.store.submission_persisted(id).is_some());
+        }
+        assert_eq!(
+            c.store.send_input(input()).unwrap_err(),
+            Unavailable::Uncertain,
+            "ack_first={ack_first}"
+        );
+        assert_eq!(c.session().submission().unresolved_records().count(), 1);
+    }
+    println!("SubmissionJournal IdenticalInput: 2 orderings");
+}
