@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sdougbrown/derby/bridge/internal/config"
+	"github.com/sdougbrown/derby/bridge/internal/store"
 	pooconfig "github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/server"
 	"github.com/sdougbrown/poo/session/sqlite"
@@ -32,7 +33,14 @@ type OwnerCheck interface {
 var (
 	errTailnetOwnerCheckPending = errors.New("tailnet_owner_check_pending: production owner identity is not configured")
 	errDraining                 = errors.New("derbyd is draining")
+	errHubTeardownPending       = errors.New("live session teardown did not complete; retaining the root lock until process exit")
 )
+
+// Keep descriptors reachable even if a GC runs before main exits.
+var retainedRootLocks struct {
+	sync.Mutex
+	locks []*store.StateRootLock
+}
 
 // admissions lets a write outlive the initiating socket without outliving
 // the process's root lock. Each admitted operation owns its own entry.
@@ -91,11 +99,10 @@ func (s serveShutdown) run() error {
 		waitErr = fmt.Errorf("closing live sessions: %w", waitErr)
 	}
 	socketErr := s.stopSockets()
-	var checkpointErr error
-	if completed {
-		checkpointErr = s.checkpoint()
+	if !completed {
+		return errors.Join(stopErr, waitErr, socketErr, errHubTeardownPending)
 	}
-	return errors.Join(stopErr, waitErr, socketErr, checkpointErr, s.unlock())
+	return errors.Join(stopErr, waitErr, socketErr, s.checkpoint(), s.unlock())
 }
 
 type serveOptions struct {
@@ -147,7 +154,11 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 		return err
 	}
 	defer func() {
-		if lock != nil {
+		if errors.Is(err, errHubTeardownPending) {
+			retainedRootLocks.Lock()
+			retainedRootLocks.locks = append(retainedRootLocks.locks, lock)
+			retainedRootLocks.Unlock()
+		} else if lock != nil {
 			err = errors.Join(err, lock.Close())
 		}
 	}()

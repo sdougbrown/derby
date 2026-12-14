@@ -7,8 +7,10 @@ import (
 	"io"
 	"net"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/sdougbrown/derby/bridge/internal/store"
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
@@ -21,6 +23,40 @@ type shutdownTestHub struct {
 
 func (h shutdownTestHub) Close() error                   { h.close(); return nil }
 func (h shutdownTestHub) Wait(ctx context.Context) error { return h.wait(ctx) }
+
+func TestTimeoutRetainsRootLockUntilTeardown(t *testing.T) {
+	root := t.TempDir()
+	lock, err := store.AcquireStateRootLock(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	synctest.Test(t, func(t *testing.T) {
+		started, release, ended := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		defer func() { close(release); <-ended }()
+		noop := func() error { return nil }
+		checkpointed := false
+		shutdown := serveShutdown{
+			stop: noop, drain: func() {}, stopSockets: noop,
+			hub: shutdownTestHub{
+				close: func() { go func() { close(started); <-release; close(ended) }() },
+				wait:  func(ctx context.Context) error { <-started; <-ctx.Done(); return ctx.Err() },
+			},
+			checkpoint: func() error { checkpointed = true; return nil }, unlock: lock.Close,
+		}
+		if err := shutdown.run(); !errors.Is(err, context.DeadlineExceeded) || checkpointed {
+			t.Fatalf("timeout result %v; checkpointed=%t", err, checkpointed)
+		}
+		second, err := store.AcquireStateRootLock(root)
+		if err == nil {
+			_ = second.Close()
+			t.Fatal("second owner acquired the root lock while teardown was still running")
+		}
+		if !errors.Is(err, store.ErrLockHeld) {
+			t.Fatal(err)
+		}
+	})
+}
 
 type releaseFailureFactory struct {
 	wire.Factory
