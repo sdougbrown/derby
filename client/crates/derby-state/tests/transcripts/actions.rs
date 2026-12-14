@@ -47,7 +47,7 @@ fn ask_availability_tracks_held_requests_not_live_state_rows() {
     for intent in ["ask.allow", "ask.deny"] {
         assert_eq!(
             actions
-                .route(&c.store, "s", None, intent, &json!({"id":"opaque"}))
+                .route(&mut c.store, "s", None, intent, &json!({"id":"opaque"}))
                 .unwrap_err(),
             Refusal::Protected
         );
@@ -67,38 +67,41 @@ fn run_cancel_refuses_an_unconfirmed_run_and_retargets_on_refresh() {
     let mut c = Client::new();
     let id = open(&mut c);
     let actions = Actions::new().unwrap();
-    let cancel = |c: &Client| actions.route(&c.store, "s", None, "run.cancel", &json!({}));
-    assert!(matches!(cancel(&c), Err(Refusal::Disabled { .. })));
+    let cancel = |c: &mut Client| actions.route(&mut c.store, "s", None, "run.cancel", &json!({}));
+    assert!(matches!(cancel(&mut c), Err(Refusal::Disabled { .. })));
     let snap = |rev, id| {
         let mut result = minimal(2, rev);
         result["state"]["run"] = json!({"id":id,"phase":"active"});
         result
     };
     assert!(c.result(id, snap(1, "")).is_empty());
-    assert_eq!(cancel(&c).unwrap_err(), Refusal::NoCurrentRun);
+    assert_eq!(cancel(&mut c).unwrap_err(), Refusal::NoCurrentRun);
     for (rev, expected) in [(2, "run-old"), (3, "run-new")] {
         let commands = c.hint(2, rev);
         let id = pull(&mut c, commands);
-        assert_eq!(cancel(&c).unwrap_err(), Refusal::NoCurrentRun);
+        assert_eq!(cancel(&mut c).unwrap_err(), Refusal::NoCurrentRun);
         assert!(c.result(id, snap(rev, expected)).is_empty());
         assert!(
-            matches!(cancel(&c), Ok(Command::Request { method: Method::RunCancel, params })
+            matches!(cancel(&mut c), Ok(Command::Request { method: Method::RunCancel, params })
             if params == json!({"session_id":"s","run_id":expected}))
         );
     }
     c.reconnect();
-    assert_eq!(cancel(&c).unwrap_err(), Refusal::NoCurrentRun);
+    assert_eq!(cancel(&mut c).unwrap_err(), Refusal::NoCurrentRun);
 }
 
 #[test]
 fn message_modes_share_one_gate_and_disabled_intents_do_not_decode_args() {
     let mut c = Client::new();
-    let id = open(&mut c);
+    c.initialize_features(true, None, true);
+    let commands = c.create();
+    let id = pull(&mut c, commands);
     let actions = Actions::new().unwrap();
-    let route = |c: &Client, intent, args: Value| actions.route(&c.store, "s", None, intent, &args);
+    let route =
+        |c: &mut Client, intent, args: Value| actions.route(&mut c.store, "s", None, intent, &args);
     for mode in ["steer", "interrupt", "follow_up", "invalid"] {
         assert_eq!(
-            route(&c, "run.steer", json!({"mode":mode})).unwrap_err(),
+            route(&mut c, "run.steer", json!({"mode":mode})).unwrap_err(),
             Refusal::Disabled {
                 reason: "no run is under way: a steer is a message into one that is".into(),
             }
@@ -109,10 +112,27 @@ fn message_modes_share_one_gate_and_disabled_intents_do_not_decode_args() {
     snapshot["state"]["admission"] = json!("busy");
     assert!(c.result(id, snapshot).is_empty());
     for mode in ["steer", "interrupt", "follow_up"] {
-        let command = route(&c, "run.steer", json!({"text":" keep spaces ","mode":mode}));
-        assert!(
-            matches!(command, Ok(Command::Request { method: Method::RunMessage, params })
-            if params == json!({"session_id":"s","text":" keep spaces ","mode":mode}))
+        let record = super::submission::persistence(
+            route(
+                &mut c,
+                "run.steer",
+                json!({"text":" keep spaces ","mode":mode}),
+            )
+            .unwrap(),
+        );
+        let command = c
+            .store
+            .submission_persisted(record.submission_id())
+            .unwrap();
+        let (method, params) = command.request_parts().unwrap();
+        assert_eq!(method, Method::RunMessage);
+        assert_eq!(params["session_id"], "s");
+        assert_eq!(params["text"], " keep spaces ");
+        assert_eq!(params["mode"].as_str().unwrap_or("steer"), mode);
+        let send = c.dispatch(&command);
+        super::submission::assert_forget(
+            &c.result(send, json!({"input_id":"i"})),
+            record.submission_id(),
         );
     }
     for args in [
@@ -121,13 +141,13 @@ fn message_modes_share_one_gate_and_disabled_intents_do_not_decode_args() {
         json!({"text":"  "}),
     ] {
         assert!(matches!(
-            route(&c, "run.steer", args),
+            route(&mut c, "run.steer", args),
             Err(Refusal::InvalidArguments(_))
         ));
     }
     assert_eq!(
         route(
-            &c,
+            &mut c,
             "prompt.submit",
             json!({"text":"would be valid if open"})
         )

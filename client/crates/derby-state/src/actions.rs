@@ -29,6 +29,7 @@ pub enum Refusal {
     Protected,
     NoCurrentRun,
     InvalidArguments(String),
+    Submission(crate::submission::Unavailable),
 }
 
 impl Actions {
@@ -64,10 +65,10 @@ impl Actions {
 
     /// Check availability before interpreting args or returning a command. Permission
     /// answers are not commands from this router; the review UI uses `Store::answer`.
-    /// Pass prompt and message commands to `Store::send_input` before dispatch.
+    /// Input intents return a journal effect; only persistence acknowledgment releases the send.
     pub fn route(
         &self,
-        store: &Store,
+        store: &mut Store,
         session_id: &str,
         catalog: Option<&poo::ModelsResult>,
         intent: &str,
@@ -82,7 +83,14 @@ impl Actions {
             });
         }
 
-        Self::route_intent(session, session_id, catalog, intent, args)
+        let command = Self::route_intent(session, session_id, catalog, intent, args)?;
+        match command {
+            Command::Request {
+                method: Method::RunPrompt | Method::RunMessage,
+                ..
+            } => store.send_input(command).map_err(Refusal::Submission),
+            _ => Ok(command),
+        }
     }
 
     fn route_intent(

@@ -539,6 +539,105 @@ fn generic_request_rejects_input_methods_without_sending() {
 }
 
 #[test]
+fn dispatch_rejects_unjournaled_input_without_sending() {
+    use derby_state::Command;
+    let mut t = Test::new(4);
+    t.attach();
+    let sent = t.socket.frames();
+    for method in [Method::RunPrompt, Method::RunMessage] {
+        for params in [
+            json!({"session_id":"s","text":"one"}),
+            json!({"session_id":"s","text":"one","submission_id":"unchecked"}),
+        ] {
+            assert_eq!(
+                t.driver
+                    .dispatch(|_, _| ((), vec![Command::Request { method, params }])),
+                Err(SubmitError::ManagedMethod)
+            );
+        }
+    }
+    assert_eq!(t.socket.frames(), sent);
+    assert!(t.driver.take_submission_effects().is_empty());
+}
+
+#[test]
+fn input_intents_persist_before_sending_exactly_one_frame() {
+    use derby_state::{actions::Actions, submission::Effect};
+    let actions = Actions::new().unwrap();
+    for (intent, method, admission, run, args) in [
+        (
+            "prompt.submit",
+            Method::RunPrompt,
+            "open",
+            json!(null),
+            json!({"text":"one"}),
+        ),
+        (
+            "run.steer",
+            Method::RunMessage,
+            "busy",
+            json!({"id":"r","phase":"active"}),
+            json!({"text":"one","mode":"interrupt"}),
+        ),
+    ] {
+        let mut t = Test::new(8);
+        t.socket.opened();
+        t.pump();
+        t.socket.init(json!({"protocol_version":1,
+            "build":{"name":"fake","version":"1","poo_version":"v0.27.3"},
+            "capabilities":{"attach":true,"live_state":true,"input_submissions":true,"compaction":false,"decider":false,"feeds":false,"history_origin":false,"jobs":false},
+            "models":{}}));
+        t.pump();
+        let create = t.driver.request(Method::SessionCreate, json!({})).unwrap();
+        t.socket.put(json!({"jsonrpc":"2.0","id":create.id,"result":{"session_id":"s","opening":1,"mode":"durable","models":{"chat":"fixture"}}}));
+        t.pump();
+        let frames = t.socket.frames();
+        let pull = frames.last().unwrap();
+        assert_eq!(pull["method"], "session/live_state");
+        let mut state =
+            json!({"rev":1,"truncated":true,"admission":admission,"session":{"id":"s"}});
+        if !run.is_null() {
+            state["run"] = run;
+        }
+        t.socket
+            .put(json!({"jsonrpc":"2.0","id":pull["id"],"result":{"opening":1,"state":state}}));
+        t.pump();
+        let prior = t.socket.frames();
+        t.driver
+            .dispatch(|s, _| {
+                (
+                    (),
+                    vec![actions.route(s, "s", None, intent, &args).unwrap()],
+                )
+            })
+            .unwrap();
+        assert_eq!(
+            t.socket.frames(),
+            prior,
+            "{intent} sent before the journal acknowledgment"
+        );
+        let [effect]: [_; 1] = t.driver.take_submission_effects().try_into().unwrap();
+        let Effect::PersistSubmission(record) = effect else {
+            panic!("{intent} did not persist the input");
+        };
+        let id = record.submission_id();
+        assert!(!id.is_empty());
+        t.driver.submission_persisted(id);
+        t.driver.submission_persisted(id);
+        t.pump();
+        let frames = t.socket.frames();
+        let [frame] = &frames[prior.len()..] else {
+            panic!("{intent} did not send exactly one frame: {frames:?}");
+        };
+        assert_eq!(frame["method"], method.name());
+        assert_eq!(frame["params"]["session_id"], "s");
+        assert_eq!(frame["params"]["text"], args["text"]);
+        assert_eq!(frame["params"]["mode"], args["mode"]);
+        assert_eq!(frame["params"]["submission_id"], id);
+    }
+}
+
+#[test]
 fn stale_submission_command_does_not_cross_reconnect() {
     use derby_state::{
         Command,

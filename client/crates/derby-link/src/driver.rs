@@ -158,18 +158,34 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
 
     /// Execute a store action only once its command batch can start. This is
     /// also the entry point for attach, load, and answering an opaque ask.
+    /// Unjournaled input requests are rejected; other commands in the batch still run.
     pub fn dispatch<T>(
         &mut self,
         action: impl FnOnce(&mut Store, Connection) -> (T, Vec<Command>),
     ) -> Result<T, SubmitError> {
         self.admit()?;
-        let (result, commands) = action(
+        let (result, mut commands) = action(
             &mut self.store,
             self.attempt_calls.as_ref().unwrap().connection,
         );
+        let count = commands.len();
+        commands.retain(|command| {
+            !matches!(
+                command,
+                Command::Request {
+                    method: Method::RunPrompt | Method::RunMessage,
+                    ..
+                }
+            )
+        });
+        let rejected = count != commands.len();
         self.enqueue(commands, false);
         self.flush();
-        Ok(result)
+        if rejected {
+            Err(SubmitError::ManagedMethod)
+        } else {
+            Ok(result)
+        }
     }
 
     /// Effects for the host's durable submission journal, in reducer order.
@@ -250,6 +266,7 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
                 return;
             };
             if let Err(cause) = self.apply_input(frame, &mut observe, false) {
+                // Receipts dropped on a protocol fault reconcile via lookup, without resending input.
                 self.advance(Event::Failed(cause));
                 return;
             }

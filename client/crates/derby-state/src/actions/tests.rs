@@ -73,7 +73,10 @@ fn decode_fixture(mut state: Value, name: &str) -> (poo::LiveState, Option<poo::
 
 fn store_with(state: poo::LiveState, ask: bool) -> (Store, String) {
     let id = live::session_id(&state).to_owned();
-    let mut session = Session::default();
+    let mut session = Session {
+        phase: crate::Phase::Subscribed,
+        ..Default::default()
+    };
     session.live.replace(state);
     if ask {
         let wire = json!({"jsonrpc":"2.0","method":"permission/ask","id":"opaque", "params":{
@@ -84,6 +87,10 @@ fn store_with(state: poo::LiveState, ask: bool) -> (Store, String) {
         session.asks.insert("ask".into(), request);
     }
     let mut store = Store::default();
+    let connection = store.connected();
+    store.initialized(connection, serde_json::from_value(json!({
+        "input_submissions":true,"compaction":false,"decider":false,"feeds":false,"history_origin":false,"jobs":false
+    })).unwrap());
     store.sessions.insert(id.clone(), session);
     (store, id)
 }
@@ -110,7 +117,7 @@ fn matches_go_intent_parity_for_every_fixture_and_ask_value() {
             state["catalog"]["parity-decider"] = json!({"ops":["decisions"]});
         }
         let (state, catalog) = decode_fixture(state, &case.fixture);
-        let (store, id) = store_with(state, case.ask_outstanding);
+        let (store, id) = store_with(state.clone(), case.ask_outstanding);
         let context = (&case.fixture, case.without_catalog, case.ask_outstanding);
 
         let mut actual = conditions(store.session(&id), catalog.as_ref());
@@ -153,7 +160,14 @@ fn matches_go_intent_parity_for_every_fixture_and_ask_value() {
             );
         }
         for route in case.routes {
-            let outcome = actions.route(&store, &id, catalog.as_ref(), &route.intent, &route.args);
+            let (mut store, _) = store_with(state.clone(), case.ask_outstanding);
+            let outcome = actions.route(
+                &mut store,
+                &id,
+                catalog.as_ref(),
+                &route.intent,
+                &route.args,
+            );
             let availability = &case.availability[&route.intent];
             let context = (context, &route.intent, &route.args);
             // Go's RouteIntent is ungated. The caller supplies the availability
@@ -196,9 +210,16 @@ fn matches_go_intent_parity_for_every_fixture_and_ask_value() {
                     "{context:?}"
                 );
             } else {
-                let Command::Request { method, params } = outcome.unwrap() else {
-                    panic!("expected a request for {context:?}");
+                let (method, mut params) = match outcome.unwrap() {
+                    Command::Request { method, params } => (method, params),
+                    Command::SubmissionEffect(crate::submission::Effect::PersistSubmission(
+                        record,
+                    )) => (record.method(), record.params().clone()),
+                    other => panic!("unexpected command for {context:?}: {other:?}"),
                 };
+                if method == Method::RunMessage && params.get("mode").is_none() {
+                    params["mode"] = json!("steer");
+                }
                 assert_eq!(Some(method.name()), route.method.as_deref(), "{context:?}");
                 assert_eq!(Some(params), route.params, "{context:?}");
             }
@@ -230,7 +251,7 @@ fn every_enabled_table_field_routes_or_has_an_explicit_refusal() {
     let mut state = fixture_state("full-usage.json");
     state["run"] = json!({"id":"current","phase":"active"});
     let (snapshot, catalog) = decode_fixture(state, "full-usage.json");
-    let (store, id) = store_with(snapshot, true);
+    let (store, id) = store_with(snapshot.clone(), true);
     let actions = Actions::new().unwrap();
     for entry in actions.availability(&store, &id, catalog.as_ref()).unwrap() {
         assert!(
@@ -246,10 +267,17 @@ fn every_enabled_table_field_routes_or_has_an_explicit_refusal() {
             "form.open" => json!({"form":"session"}),
             _ => json!({}),
         };
-        let outcome = actions.route(&store, &id, catalog.as_ref(), entry.intent, &args);
+        let (mut store, _) = store_with(snapshot.clone(), true);
+        let outcome = actions.route(&mut store, &id, catalog.as_ref(), entry.intent, &args);
         match entry.intent {
-            "prompt.submit" | "run.steer" | "run.cancel" | "run.background" | "job.cancel"
-            | "model.select" | "reasoning.set" | "reasoning.cycle" | "form.open" => {
+            "prompt.submit" | "run.steer" => assert!(matches!(
+                outcome,
+                Ok(Command::SubmissionEffect(
+                    crate::submission::Effect::PersistSubmission(_)
+                ))
+            )),
+            "run.cancel" | "run.background" | "job.cancel" | "model.select" | "reasoning.set"
+            | "reasoning.cycle" | "form.open" => {
                 assert!(
                     matches!(outcome, Ok(Command::Request { .. })),
                     "{}: {outcome:?}",
@@ -293,17 +321,17 @@ fn background_defaults_to_newest_eligible_handle_but_honors_explicit_handle() {
     state["calls"] = json!({"r2": eligible, "r10": eligible, "r12": eligible,
         "r120": {"tool":"fixture","eligible":false,"live":true}});
     let (snapshot, catalog) = decode_fixture(state, "settling-run.json");
-    let (store, id) = store_with(snapshot, false);
+    let (mut store, id) = store_with(snapshot, false);
     let actions = Actions::new().unwrap();
     for (args, expected) in [(json!({}), "r12"), (json!({"handle":"r2"}), "r2")] {
-        let result = actions.route(&store, &id, catalog.as_ref(), "run.background", &args);
+        let result = actions.route(&mut store, &id, catalog.as_ref(), "run.background", &args);
         assert!(
             matches!(result, Ok(Command::Request { method: Method::RunBackground, params }) if params["handle"] == expected)
         );
     }
     assert!(matches!(
         actions.route(
-            &store,
+            &mut store,
             &id,
             None,
             "run.background",
