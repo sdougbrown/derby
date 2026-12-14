@@ -7,7 +7,7 @@ from copy import deepcopy
 from urllib.parse import parse_qs, urlsplit
 
 import yaml
-from jsonschema import Draft202012Validator, FormatChecker
+from jsonschema import Draft202012Validator, FormatChecker, ValidationError, validators
 from openapi_spec_validator import validate as validate_openapi
 from referencing import Registry, Resource
 
@@ -121,13 +121,23 @@ def resolve_local_ref(document: dict, value: object) -> object:
     return {**target, **{key: child for key, child in value.items() if key != "$ref"}}
 
 
+def max_utf8_bytes(_validator, limit: int, instance: object, _schema):
+    if isinstance(instance, str) and len(instance.encode("utf-8")) > limit:
+        yield ValidationError(f"string exceeds {limit} UTF-8 bytes")
+
+
+OpenAPIFixtureValidator = validators.extend(
+    Draft202012Validator, {"x-derby-max-utf8-bytes": max_utf8_bytes}
+)
+
+
 def validate_instance_against_openapi_schema(spec: dict, schema: dict, instance: object, context: str, *, valid: bool = True) -> None:
     wrapper = {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "components": spec["components"],
         "allOf": [schema],
     }
-    errors = list(Draft202012Validator(wrapper, format_checker=FormatChecker()).iter_errors(instance))
+    errors = list(OpenAPIFixtureValidator(wrapper, format_checker=FormatChecker()).iter_errors(instance))
     if errors and valid:
         location = "/".join(str(part) for part in errors[0].absolute_path)
         fail(f"{context} failed OpenAPI schema at {location or '<root>'}: {errors[0].message}")

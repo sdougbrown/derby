@@ -323,6 +323,7 @@ paths:
         schema:
           type: string
           maxLength: 128
+          x-derby-max-utf8-bytes: 128
         description: 'At most 128 bytes. Accept a single bytes= range: start-end, open end, or positive
           suffix. Clamp end or suffix to the length. Malformed, multiple, unsatisfiable, or zero suffix
           ranges give 416. No conditional or multipart semantics.'
@@ -436,6 +437,7 @@ paths:
         schema:
           type: string
           maxLength: 128
+          x-derby-max-utf8-bytes: 128
         description: 'At most 128 bytes. Accept a single bytes= range: start-end, open end, or positive
           suffix. Clamp end or suffix to the length. Malformed, multiple, unsatisfiable, or zero suffix
           ranges give 416. No conditional or multipart semantics.'
@@ -535,6 +537,7 @@ components:
       schema:
         type: string
         maxLength: 128
+        x-derby-max-utf8-bytes: 128
       description: Trim; if absent, blank or more than 128 bytes, generate a request ID.
     IdempotencyKey:
       name: Idempotency-Key
@@ -568,6 +571,7 @@ components:
       schema:
         type: string
         maxLength: 128
+        x-derby-max-utf8-bytes: 128
       required: true
     Idempotency-Replayed:
       description: Present and true when Derby returned a stored response for the same idempotency key
@@ -665,6 +669,7 @@ components:
           type: string
           minLength: 1
           maxLength: 255
+          x-derby-max-utf8-bytes: 255
         media_type:
           type: string
           pattern: ^[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+$
@@ -691,6 +696,7 @@ components:
           type: string
           minLength: 1
           maxLength: 128
+          x-derby-max-utf8-bytes: 128
           pattern: '\S'
           description: Native submission ID, nonblank and at most 128 UTF-8 bytes, not the JSON-RPC ID.
         run_id:
@@ -718,6 +724,7 @@ components:
           type: string
           minLength: 1
           maxLength: 255
+          x-derby-max-utf8-bytes: 255
         media_type:
           type: string
           description: Case-insensitive with surrounding whitespace allowed; Derby trims and lowercases it. Parameters are not accepted.

@@ -13,6 +13,8 @@
     {"name": "claim kept after unknown", "valid": true, "fields": {"state": "claimed", "session_id": "s", "submission_id": "sub", "submission_outcome": "unknown"}},
     {"name": "accepted prompt", "valid": true, "fields": {"state": "consumed", "session_id": "s", "submission_id": "sub", "submission_outcome": "accepted", "run_id": "r"}},
     {"name": "accepted message", "valid": true, "fields": {"state": "consumed", "session_id": "s", "submission_id": "sub", "submission_outcome": "accepted", "input_id": "i"}},
+    {"name":"submission ID at 128 UTF-8 bytes","valid":true,"fields":{"state":"claimed","session_id":"s","submission_id":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé","submission_outcome":"unknown"}},
+    {"name":"submission ID at 130 UTF-8 bytes","valid":false,"fields":{"state":"claimed","session_id":"s","submission_id":"ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé","submission_outcome":"unknown"}},
     {"name": "claim missing submission ID", "valid": false, "fields": {"state": "claimed", "session_id": "s", "submission_outcome": "unknown"}},
     {"name": "released upload leaking claim", "valid": false, "fields": {"state": "claimable", "session_id": "s"}},
     {"name": "consumed despite unknown", "valid": false, "fields": {"state": "consumed", "session_id": "s", "submission_id": "sub", "submission_outcome": "unknown", "run_id": "r"}},
