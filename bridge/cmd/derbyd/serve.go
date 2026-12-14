@@ -63,19 +63,39 @@ func (a *admissions) seal() {
 
 func (a *admissions) wait() { a.active.Wait() }
 
+type closingHub interface {
+	Close() error
+	Wait(context.Context) error
+}
+
 type serveShutdown struct {
-	stop     func() error
-	drain    func()
-	closeHub func()
-	flush    func() error
-	unlock   func() error
+	stop        func() error
+	drain       func()
+	hub         closingHub
+	stopSockets func() error
+	checkpoint  func() error
+	unlock      func() error
 }
 
 func (s serveShutdown) run() error {
 	stopErr := s.stop()
 	s.drain()
-	s.closeHub()
-	return errors.Join(stopErr, s.flush(), s.unlock())
+	_ = s.hub.Close() // Wait, not Close, owns the final result.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	waitErr := s.hub.Wait(ctx)
+	// A completed close can fail. Checkpoint remaining writes then, but not
+	// when the hang guard fired and the hub may still be writing.
+	completed := ctx.Err() == nil || !errors.Is(waitErr, ctx.Err())
+	cancel()
+	if waitErr != nil {
+		waitErr = fmt.Errorf("closing live sessions: %w", waitErr)
+	}
+	socketErr := s.stopSockets()
+	var checkpointErr error
+	if completed {
+		checkpointErr = s.checkpoint()
+	}
+	return errors.Join(stopErr, waitErr, socketErr, checkpointErr, s.unlock())
 }
 
 type serveOptions struct {
@@ -252,22 +272,18 @@ func serveLoopback(ctx context.Context, opts serveOptions, stdout io.Writer, own
 			factory.requests.seal()
 			factory.requests.wait()
 		},
-		closeHub: func() {
-			// poo#652: Close can fence a natural finalizer mid-commit and
-			// lose run.settled. Wait for the upstream fix; surface Hub.Close
-			// errors when Derby upgrades to that release.
-			hub.Close()
+		hub: hub,
+		stopSockets: func() error {
 			cancelSockets()
-		},
-		flush: func() error {
 			err := httpServer.Close()
 			connections.wait()
 			// A create/load may have returned from the factory just before
 			// the hub closed; wire rejects its registration and releases it.
 			factory.openings.Wait()
-			return errors.Join(err, flush())
+			return err
 		},
-		unlock: unlock,
+		checkpoint: flush,
+		unlock:     unlock,
 	}
 	shutdownErr := shutdown.run()
 	if errors.Is(serveErr, net.ErrClosed) || errors.Is(serveErr, http.ErrServerClosed) {
