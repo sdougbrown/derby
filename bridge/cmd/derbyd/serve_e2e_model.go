@@ -48,6 +48,12 @@ func fixtureModel(ctx context.Context, dir string, c *control) (string, func(), 
 				return
 			}
 		}
+		// The proxy can flush SSE while its transport is still reading the POST
+		// body. Keep the HTTP/1 server from draining and closing it on that flush.
+		if err := http.NewResponseController(w).EnableFullDuplex(); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 		proxy.ServeHTTP(w, r)
 	}))
 	close := func() { gate.Close(); model.Close() }
