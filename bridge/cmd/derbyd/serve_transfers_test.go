@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -70,5 +72,58 @@ func TestReserveUploadFixture(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func reserveImage(t *testing.T, exchange func(string, string, io.Reader, map[string]string) (int, []byte), key string, content []byte) string {
+	t.Helper()
+	status, body := exchange("POST", "/api/v1/uploads", bytes.NewBufferString(fmt.Sprintf(`{"filename":"photo.png","media_type":"image/png","size_bytes":%d}`, len(content))), map[string]string{"Idempotency-Key": key})
+	if status != http.StatusCreated {
+		t.Fatalf("reserve image: %d %s", status, body)
+	}
+	var reserved struct{ Data struct{ ID string } }
+	mustReadFixture(t, json.Unmarshal(body, &reserved))
+	return reserved.Data.ID
+}
+
+func TestAttachmentResolverReadsOrderedBatch(t *testing.T) {
+	cfg := readFixtureConfig(t, privateTestRoot(t))
+	catalog, err := api.NewCatalogService(api.CatalogOptions{V2: true, Config: cfg})
+	mustReadFixture(t, err)
+	mux := http.NewServeMux()
+	catalog.BindUploadRoutes(mux)
+	exchange := func(method, path string, body io.Reader, headers map[string]string) (int, []byte) {
+		r := httptest.NewRequest(method, path, body)
+		for k, v := range headers {
+			r.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		return w.Code, w.Body.Bytes()
+	}
+	left, right := []byte("\x89PNG\r\n\x1a\nleft"), []byte("\x89PNG\r\n\x1a\nright")
+	put := func(key string, content []byte) string {
+		id := reserveImage(t, exchange, key, content)
+		status, body := exchange("PUT", "/api/v1/uploads/"+id, bytes.NewReader(content), map[string]string{"Content-Type": "application/octet-stream"})
+		if status != http.StatusCreated {
+			t.Fatalf("PUT: %d %s", status, body)
+		}
+		return id
+	}
+	a, b := put("ordered-a", left), put("ordered-b", right)
+	got, err := catalog.ResolveAttachments(t.Context(), "session", []string{b, a, b})
+	mustReadFixture(t, err)
+	if !reflect.DeepEqual(got, [][]byte{right, left, right}) {
+		t.Fatal("resolver changed the attachment order")
+	}
+	if got, err := catalog.ResolveAttachments(t.Context(), "session", []string{a, "upl_0000000000000000"}); err == nil || got != nil {
+		t.Fatal("resolver returned part of a batch")
+	}
+	// The same records remain published after either resolution result.
+	for _, id := range []string{a, b} {
+		status, body := exchange("GET", "/api/v1/uploads/"+id, nil, nil)
+		if status != http.StatusOK || !bytes.Contains(body, []byte(`"state":"published"`)) {
+			t.Fatalf("status after lookup: %d %s", status, body)
+		}
 	}
 }

@@ -219,14 +219,18 @@ func serveHTTP(ctx context.Context, opts serveOptions, stdout io.Writer, entry i
 	if opts.checkOwner != nil {
 		wsOwner = opts.checkOwner(owner)
 	}
+	wireOptions := wire.Options{
+		Factory:   factory,
+		Hub:       hub,
+		View:      viewhost.New(viewhost.Options{}),
+		Extension: derbyExtension{bindings: factory.bindings, requests: factory.requests, catalog: catalog},
+		Build:     protocol.Build{Name: "derbyd", Version: version, PooVersion: "v0.27.3"},
+	}
+	if catalog != nil {
+		wireOptions.ResolveAttachments = catalog.ResolveAttachments
+	}
 	endpoint, err := websocket.New(sockets, websocket.Options{
-		Wire: wire.Options{
-			Factory:   factory,
-			Hub:       hub,
-			View:      viewhost.New(viewhost.Options{}),
-			Extension: derbyExtension{bindings: factory.bindings, requests: factory.requests, catalog: catalog},
-			Build:     protocol.Build{Name: "derbyd", Version: version, PooVersion: "v0.27.3"},
-		},
+		Wire:                 wireOptions,
 		RequestAuthenticator: wsOwner.IsOwner,
 		IdleTimeout:          opts.idleTimeout,
 	})
