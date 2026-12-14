@@ -305,6 +305,9 @@
         "history_origin": {
           "type": "boolean"
         },
+        "input_submissions": {
+          "type": "boolean"
+        },
         "jobs": {
           "type": "boolean"
         },
@@ -1491,6 +1494,9 @@
         "session_id": {
           "type": "string"
         },
+        "submission_id": {
+          "type": "string"
+        },
         "type": {
           "const": "input.delivered"
         }
@@ -1613,6 +1619,9 @@
           "type": "integer"
         },
         "session_id": {
+          "type": "string"
+        },
+        "submission_id": {
           "type": "string"
         },
         "type": {
@@ -2686,6 +2695,9 @@
         "session_id": {
           "type": "string"
         },
+        "submission_id": {
+          "type": "string"
+        },
         "text": {
           "type": "string"
         }
@@ -3182,6 +3194,9 @@
         "session_id": {
           "type": "string"
         },
+        "submission_id": {
+          "type": "string"
+        },
         "text": {
           "type": "string"
         }
@@ -3618,6 +3633,9 @@
           "type": "integer"
         },
         "session_id": {
+          "type": "string"
+        },
+        "submission_id": {
           "type": "string"
         },
         "trigger": {
@@ -4235,6 +4253,27 @@
       ],
       "type": "object"
     },
+    "SessionSubmissionRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "session/submission"
+        },
+        "params": {
+          "$ref": "#/$defs/SubmissionParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
     "SessionToolInputRequest": {
       "additionalProperties": false,
       "properties": {
@@ -4410,6 +4449,43 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "SubmissionParams": {
+      "additionalProperties": false,
+      "properties": {
+        "session_id": {
+          "type": "string"
+        },
+        "submission_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id",
+        "submission_id"
+      ],
+      "type": "object"
+    },
+    "SubmissionResult": {
+      "additionalProperties": false,
+      "properties": {
+        "error_code": {
+          "type": "string"
+        },
+        "input_id": {
+          "type": "string"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status"
+      ],
       "type": "object"
     },
     "Theme": {
@@ -5556,6 +5632,14 @@
           "$ref": "#/$defs/ResumeRunResult"
         }
       },
+      "session/submission": {
+        "params": {
+          "$ref": "#/$defs/SubmissionParams"
+        },
+        "result": {
+          "$ref": "#/$defs/SubmissionResult"
+        }
+      },
       "session/tool_input": {
         "params": {
           "$ref": "#/$defs/ToolInputParams"
@@ -5709,6 +5793,9 @@
     },
     {
       "$ref": "#/$defs/SessionResumeRunRequest"
+    },
+    {
+      "$ref": "#/$defs/SessionSubmissionRequest"
     },
     {
       "$ref": "#/$defs/SessionToolInputRequest"

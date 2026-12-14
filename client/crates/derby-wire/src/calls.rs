@@ -92,6 +92,7 @@ methods! {
     "session/load" => SessionLoad(SessionInfo),
     "session/rename" => SessionRename(EmptyObject),
     "session/resume_run" => SessionResumeRun(ResumeRunResult),
+    "session/submission" => SessionSubmission(SubmissionResult),
     "session/tool_input" => SessionToolInput(ToolInputResult),
     "settings/get" => SettingsGet(OpenObject),
     "view/close" => ViewClose(EmptyObject),

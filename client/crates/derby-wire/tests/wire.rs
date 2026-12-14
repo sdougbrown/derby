@@ -73,6 +73,27 @@ fn resolves_out_of_order_responses_by_id_and_method() {
 }
 
 #[test]
+fn routes_submission_lookup_request_and_reply() {
+    let mut pending = PendingCalls::default();
+    let id = pending.register(Method::SessionSubmission);
+    let params = json!({"session_id":"session-1","submission_id":"submission-1"});
+    let frame = json!({"jsonrpc":"2.0","method":"session/submission","id":id,"params":params});
+    assert!(matches!(
+        Incoming::decode(&frame.to_string()).unwrap(),
+        Incoming::ClientRequest(derby_wire::ClientRequest::Poo {
+            method: Method::SessionSubmission, params: Some(body), ..
+        }) if body == params
+    ));
+    let reply = pending
+        .resolve(result(id, json!({"status":"accepted","run_id":"run-1"})))
+        .unwrap();
+    assert!(
+        matches!(reply.outcome, Ok(CallResult::SessionSubmission(body))
+        if body.run_id.as_deref() == Some("run-1"))
+    );
+}
+
+#[test]
 fn rejects_unknown_response_id_and_keeps_real_call_pending() {
     let mut pending = PendingCalls::default();
     let call = pending.register(Method::RunCancel);

@@ -181,7 +181,7 @@ func serveLoopback(ctx context.Context, opts serveOptions, stdout io.Writer, own
 			Hub:       hub,
 			View:      viewhost.New(viewhost.Options{}),
 			Extension: derbyExtension{bindings: factory.bindings, requests: factory.requests},
-			Build:     protocol.Build{Name: "derbyd", Version: version, PooVersion: "v0.27.2"},
+			Build:     protocol.Build{Name: "derbyd", Version: version, PooVersion: "v0.27.3"},
 		},
 		RequestAuthenticator: wsOwner.IsOwner,
 		IdleTimeout:          opts.idleTimeout,

@@ -22,7 +22,7 @@ require (
 	github.com/pelletier/go-toml/v2 v2.4.3 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	github.com/sdougbrown/cli-registry v0.10.0 // indirect
-	github.com/sdougbrown/poo v0.27.2
+	github.com/sdougbrown/poo v0.27.3
 	github.com/umpire-tools/umpire-go v0.1.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	modernc.org/libc v1.80.1 // indirect

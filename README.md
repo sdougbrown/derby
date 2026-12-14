@@ -15,7 +15,7 @@ Derby is a private AI engineering system with a Go bridge, frozen wire contracts
 
 All global flags precede the command. `--config` accepts a strict JSON config matching `contracts/config.schema.json`; `DERBY_*` values can override its network, root, limit, pagination, and validation settings. The bridge binds only to `127.0.0.1`.
 
-`derbyd serve` now serves the poo v0.27.2 wire on `/ws`, with the Derby binding and hide-only delete methods. It initializes a separate private v2 state root and refuses a v1 root; it does not migrate legacy state or serve the v1 REST/SSE API. Production serving is blocked on the tailnet owner check. For local testing only, opt in to an `X-Test-Owner` header value; this is not a production credential. Do not proxy this listener.
+`derbyd serve` now serves the poo v0.27.3 wire on `/ws`, with the Derby binding and hide-only delete methods. It initializes a separate private v2 state root and refuses a v1 root; it does not migrate legacy state or serve the v1 REST/SSE API. Production serving is blocked on the tailnet owner check. For local testing only, opt in to an `X-Test-Owner` header value; this is not a production credential. Do not proxy this listener.
 
 Related mutable catalogs and their idempotency record are committed through a private write-ahead log. After an interruption, Derby rolls a complete pending transaction forward under the exclusive state-root lock before validating catalogs or serving requests.
 

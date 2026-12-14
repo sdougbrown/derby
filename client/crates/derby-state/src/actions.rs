@@ -103,6 +103,7 @@ impl Actions {
                         text: nonempty_text(intent, args.text)?,
                         attachments: None,
                         delivered: None,
+                        submission_id: None,
                     },
                 )
             }
@@ -116,6 +117,7 @@ impl Actions {
                         mode: Some(args.mode.as_str().into()),
                         attachments: None,
                         delivered: None,
+                        submission_id: None,
                     },
                 )
             }

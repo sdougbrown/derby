@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://derby.local/contracts/derby/derby-addendum-v1.schema.json",
   "title": "DerbyAddendum",
-  "description": "Derby extension to poo protocol v1 (v0.27.2). poo/initialize advertises capabilities.derby using DerbyCapability; native methods are unchanged. Omit absent fields, never use null. Ingress handles identity before dispatch. Request validation is decode, then structural checks, then typed domain checks. For a governed operation, native permission/ask allow only lets the linked tool record the prepared request; it neither approves nor executes. Native deny rejects the request. Only explicit approvals.decide with the stored review_digest can approve; execution requires a separate approvals.execute with a nonce.",
+  "description": "Derby extension to poo protocol v1 (v0.27.3). poo/initialize advertises capabilities.derby using DerbyCapability; native methods are unchanged. Omit absent fields, never use null. Ingress handles identity before dispatch. Request validation is decode, then structural checks, then typed domain checks. For a governed operation, native permission/ask allow only lets the linked tool record the prepared request; it neither approves nor executes. Native deny rejects the request. Only explicit approvals.decide with the stored review_digest can approve; execution requires a separate approvals.execute with a nonce.",
   "oneOf": [
     {
       "$ref": "#/$defs/DerbyRequest"
