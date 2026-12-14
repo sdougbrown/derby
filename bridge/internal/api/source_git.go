@@ -35,7 +35,7 @@ type sourceFileView struct {
 	LineCount   int    `json:"line_count,omitempty"`
 }
 
-type searchSourceRequest struct {
+type SearchSourceRequest struct {
 	Mode     string  `json:"mode"`
 	Query    string  `json:"query"`
 	Path     *string `json:"path,omitempty"`
@@ -92,26 +92,27 @@ type gitLogEntryView struct {
 }
 
 func (s *CatalogService) handleListSourceEntries(w http.ResponseWriter, r *http.Request) {
-	snapshot, apiErr := s.requireSnapshot(w, r)
+	data, err := s.ListSource(r.Context(), r.PathValue("projectId"), r.URL.Query().Get("path"), s.httpPage(r))
+	writeRead(w, r, data, err)
+}
+
+func (s *CatalogService) ListSource(ctx context.Context, id, relative string, page PageQuery) (listView[sourceEntryView], *APIError) {
+	snapshot, apiErr := s.readSnapshot(ctx)
 	if apiErr != nil {
-		WriteError(w, r, apiErr)
-		return
+		return listView[sourceEntryView]{}, apiErr
 	}
-	_, browser, apiErr := s.openProjectBrowser(snapshot, r.PathValue("projectId"))
+	_, browser, apiErr := s.openProjectBrowser(snapshot, id)
 	if apiErr != nil {
-		WriteError(w, r, apiErr)
-		return
+		return listView[sourceEntryView]{}, apiErr
 	}
 	defer browser.Close()
-	pageSize, start, apiErr := s.parsePagination(r)
+	pageSize, start, apiErr := page.parse()
 	if apiErr != nil {
-		WriteError(w, r, apiErr)
-		return
+		return listView[sourceEntryView]{}, apiErr
 	}
-	entries, err := browser.List(r.URL.Query().Get("path"))
+	entries, err := browser.List(relative)
 	if err != nil {
-		WriteError(w, r, mapSourceError(err))
-		return
+		return listView[sourceEntryView]{}, mapSourceError(err)
 	}
 	items := make([]sourceEntryView, 0, len(entries))
 	for _, entry := range entries {
@@ -123,87 +124,101 @@ func (s *CatalogService) handleListSourceEntries(w http.ResponseWriter, r *http.
 		items = append(items, sourceEntryView{Path: entry.Path, Name: entry.Name, Kind: entry.Kind, SizeBytes: size, ModifiedAt: entry.ModifiedAt})
 	}
 	items, next := slicePage(items, start, pageSize)
-	WriteData(w, r, http.StatusOK, listView[sourceEntryView]{Items: items, Page: pageMetaView{PageSize: pageSize, NextPageToken: next}})
+	return listView[sourceEntryView]{Items: items, Page: pageMetaView{PageSize: pageSize, NextPageToken: next}}, nil
 }
 
 func (s *CatalogService) handleGetSourceFile(w http.ResponseWriter, r *http.Request) {
-	snapshot, apiErr := s.requireSnapshot(w, r)
+	data, err := s.ReadSource(r.Context(), r.PathValue("projectId"), r.URL.Query().Get("path"))
+	writeRead(w, r, data, err)
+}
+
+func (s *CatalogService) ReadSource(ctx context.Context, id, relative string) (sourceFileView, *APIError) {
+	snapshot, apiErr := s.readSnapshot(ctx)
 	if apiErr != nil {
-		WriteError(w, r, apiErr)
-		return
+		return sourceFileView{}, apiErr
 	}
-	if !r.URL.Query().Has("path") || r.URL.Query().Get("path") == "" {
-		WriteError(w, r, sourceInvalidRequest("path is required"))
-		return
+	if relative == "" {
+		return sourceFileView{}, sourceInvalidRequest("path is required")
 	}
-	_, browser, apiErr := s.openProjectBrowser(snapshot, r.PathValue("projectId"))
+	_, browser, apiErr := s.openProjectBrowser(snapshot, id)
 	if apiErr != nil {
-		WriteError(w, r, apiErr)
-		return
+		return sourceFileView{}, apiErr
 	}
 	defer browser.Close()
 	limit := int64(s.config.Limits.Source.MaxTextFileBytes)
 	if limit > source.MaxWireTextBytes {
 		limit = source.MaxWireTextBytes
 	}
-	file, err := browser.ReadText(r.URL.Query().Get("path"), limit)
+	file, err := browser.ReadText(relative, limit)
 	if err != nil {
-		WriteError(w, r, mapSourceError(err))
-		return
+		return sourceFileView{}, mapSourceError(err)
 	}
-	WriteData(w, r, http.StatusOK, sourceFileView{Path: file.Path, MediaType: "text/plain; charset=utf-8", SizeBytes: file.SizeBytes, SHA256: file.SHA256, PreviewText: file.Text, Truncated: false, LineCount: file.LineCount})
+	return sourceFileView{Path: file.Path, MediaType: "text/plain; charset=utf-8", SizeBytes: file.SizeBytes, SHA256: file.SHA256, PreviewText: file.Text, Truncated: false, LineCount: file.LineCount}, nil
 }
 
 func (s *CatalogService) handleSearchSource(w http.ResponseWriter, r *http.Request) {
-	snapshot, apiErr := s.requireSnapshot(w, r)
+	snapshot, apiErr := s.readSnapshot(r.Context())
 	if apiErr != nil {
 		WriteError(w, r, apiErr)
 		return
 	}
-	var request searchSourceRequest
+	var request SearchSourceRequest
 	if apiErr := decodeCatalogJSONBody(w, r, int64(s.config.Limits.HTTP.MaxJSONBodyBytes), &request, "invalid_request"); apiErr != nil {
 		WriteError(w, r, apiErr)
 		return
 	}
+	data, err := s.searchSource(r.Context(), snapshot, r.PathValue("projectId"), request)
+	writeRead(w, r, data, err)
+}
+
+func (s *CatalogService) CheckSearchBudget(size int) *APIError {
+	if size > s.config.Limits.HTTP.MaxJSONBodyBytes {
+		return &APIError{Status: http.StatusRequestEntityTooLarge, Code: "request_too_large", Message: "search request exceeds the configured JSON budget"}
+	}
+	return nil
+}
+
+func (s *CatalogService) SearchSource(ctx context.Context, id string, request SearchSourceRequest) (searchResultView, *APIError) {
+	snapshot, apiErr := s.readSnapshot(ctx)
+	if apiErr != nil {
+		return searchResultView{}, apiErr
+	}
+	return s.searchSource(ctx, snapshot, id, request)
+}
+
+func (s *CatalogService) searchSource(ctx context.Context, snapshot stateSnapshot, id string, request SearchSourceRequest) (searchResultView, *APIError) {
 	if (request.Mode != "literal" && request.Mode != "regex") || request.Query == "" || utf8.RuneCountInString(request.Query) > 4096 || !utf8.ValidString(request.Query) {
-		WriteError(w, r, sourceInvalidRequest("invalid search request"))
-		return
+		return searchResultView{}, sourceInvalidRequest("invalid search request")
 	}
 	start, glob := "", ""
 	if request.Path != nil {
 		start = *request.Path
 		if start == "" {
-			WriteError(w, r, sourceInvalidRequest("path must not be empty"))
-			return
+			return searchResultView{}, sourceInvalidRequest("path must not be empty")
 		}
 	}
 	if request.FileGlob != nil {
 		glob = *request.FileGlob
 		if utf8.RuneCountInString(glob) > 256 {
-			WriteError(w, r, sourceInvalidRequest("file_glob is too long"))
-			return
+			return searchResultView{}, sourceInvalidRequest("file_glob is too long")
 		}
 		if _, err := path.Match(glob, "probe"); err != nil {
-			WriteError(w, r, &APIError{Status: http.StatusUnprocessableEntity, Code: "invalid_search_pattern", Message: "file glob is invalid"})
-			return
+			return searchResultView{}, &APIError{Status: http.StatusUnprocessableEntity, Code: "invalid_search_pattern", Message: "file glob is invalid"}
 		}
 	}
-	_, browser, apiErr := s.openProjectBrowser(snapshot, r.PathValue("projectId"))
+	_, browser, apiErr := s.openProjectBrowser(snapshot, id)
 	if apiErr != nil {
-		WriteError(w, r, apiErr)
-		return
+		return searchResultView{}, apiErr
 	}
 	defer browser.Close()
 	if _, err := browser.ValidatePath(start, true); err != nil {
-		WriteError(w, r, mapSourceError(err))
-		return
+		return searchResultView{}, mapSourceError(err)
 	}
 	var expression *regexp.Regexp
 	if request.Mode == "regex" {
 		compiled, err := regexp.Compile(request.Query)
 		if err != nil {
-			WriteError(w, r, &APIError{Status: http.StatusUnprocessableEntity, Code: "invalid_search_pattern", Message: "search pattern is invalid"})
-			return
+			return searchResultView{}, &APIError{Status: http.StatusUnprocessableEntity, Code: "invalid_search_pattern", Message: "search pattern is invalid"}
 		}
 		expression = compiled
 	}
@@ -211,18 +226,17 @@ func (s *CatalogService) handleSearchSource(w http.ResponseWriter, r *http.Reque
 	if maxMatches > 200 {
 		maxMatches = 200
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	matches := make([]searchMatchView, 0, maxMatches)
 	limitHit, err := browser.WalkText(ctx, start, glob, func(file source.TextFile) bool {
 		return collectSearchMatches(ctx, file, request.Query, expression, maxMatches, &matches)
 	})
 	if err != nil {
-		WriteError(w, r, mapSourceError(err))
-		return
+		return searchResultView{}, mapSourceError(err)
 	}
 	timedOut := ctx.Err() != nil
-	WriteData(w, r, http.StatusOK, searchResultView{Matches: matches, TimedOut: timedOut, LimitHit: limitHit && !timedOut})
+	return searchResultView{Matches: matches, TimedOut: timedOut, LimitHit: limitHit && !timedOut}, nil
 }
 
 func collectSearchMatches(ctx context.Context, file source.TextFile, query string, expression *regexp.Regexp, max int, matches *[]searchMatchView) bool {
@@ -388,11 +402,10 @@ func (s *CatalogService) openProjectBrowser(snapshot stateSnapshot, id string) (
 	if !ok {
 		return projects.ProjectRecord{}, nil, notFoundError("project not found")
 	}
-	canonical, err := ledger.CanonicalRoot(project.RootPath)
-	if err != nil || canonical != project.RootPath || ledger.RootHash(canonical) != project.RootHash {
+	if !registeredRoot(project) {
 		return projects.ProjectRecord{}, nil, &APIError{Status: http.StatusUnprocessableEntity, Code: "path_not_allowed", Message: "project root identity is unavailable"}
 	}
-	browser, err := source.Open(canonical, s.config.Validation.Project.ForbiddenPathSegments, s.config.Validation.Project.ForbiddenPathPrefixes, s.config.Limits.Source.MaxTextFileBytes)
+	browser, err := source.Open(project.RootPath, s.config.Validation.Project.ForbiddenPathSegments, s.config.Validation.Project.ForbiddenPathPrefixes, s.config.Limits.Source.MaxTextFileBytes)
 	if err != nil {
 		return projects.ProjectRecord{}, nil, mapSourceError(err)
 	}

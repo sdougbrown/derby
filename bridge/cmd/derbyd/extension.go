@@ -23,7 +23,7 @@ type derbyExtension struct {
 	catalog  *api.CatalogService
 }
 
-var catalogReads = []map[string]readMethod{projectReads}
+var catalogReads = []map[string]readMethod{projectReads, sourceReads}
 
 func (d derbyExtension) Methods() []string {
 	methods := []string{bindingsMethod, deleteMethod}
