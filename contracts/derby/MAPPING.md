@@ -95,6 +95,14 @@ Classify requests in order: **decode → structural checks → typed domain chec
 
 The addendum uses poo's numeric envelopes: `-32000` for Derby domain refusals; `-32602` for `invalid_params`/`unknown_field`, `-32601` for `method_not_found`, `-32603` for `internal_error` and `-32002` for `not_initialized`. Authentication refuses before dispatch. Keep native attachment admission and replay under poo; do not synthesize a Derby attachment endpoint. Contract fixtures demonstrate shapes, not that a v2 service already implements these state transitions. In the valid corpus a typed error is a conforming response; some request fixtures omit the server state or configuration that causes the refusal. The negative corpus pairs a single malformed request with its valid typed refusal, or a valid request with one malformed reply. Exchange IDs name the expected refusal or `invalid_reply`. The malformed notification has no reply. The invalid replies are decoder tests, not expected server behavior.
 
+## 2.4a corrections
+
+- The `request_too_large` requests exceed the minimum test budget of 1,024 compact business-param bytes. The four fixtures exercise the budget before semantic validation, with the replay key excluded where applicable (`config/config.go:363`; v1 HTTP reads `api/source_git.go:164`, `api/stage8.go:48,278,524`).
+- `source.read` hashes the exact UTF-8 bytes of `Original`, not a placeholder digest (`source/browser.go:199–244`). The `source.search` oversized-file refusal names the file explicitly; a directory walk skips oversized files. Its path refusal now names a forbidden path (`source/browser.go:345–420`).
+- `projects.get_ledger` returns verified stored Markdown, including the canonical ledger fence and timestamp (`ledger/ledger.go:458–476,1047–1078`). The staged `git.diff` result includes Git's unified diff headers and end-of-line marker (`git/runner.go:122–158`).
+- Removed the synthetic `protocol/internal_error` exchange from the server corpus: a failed project catalog read returns `service_unavailable` (`api/projects.go:65–82`, `api/catalog.go:1420–1427,2631–2633` at the cited baseline). The generic JSON-RPC error remains in the schema. `invalid_reply` exchanges remain decoder-only; the server runner skips them.
+- Keep the published 100-item cap and 512-character token bound (`V:1532–1569`, shared pagination parameters). The v1 config's optional ceiling of 500 (`config/config.go:379`) is deliberately retired on Derby RPC only. The v1 search HTTP overflow code remains `invalid_request`; RPC uses `request_too_large` as frozen above.
+
 ## Naming pass: one word per concept
 
 | Concept | Word in the contract |

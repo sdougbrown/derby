@@ -12,7 +12,6 @@ import (
 	"unicode/utf8"
 
 	derbygit "github.com/sdougbrown/derby/bridge/internal/git"
-	"github.com/sdougbrown/derby/bridge/internal/ledger"
 	"github.com/sdougbrown/derby/bridge/internal/projects"
 	"github.com/sdougbrown/derby/bridge/internal/source"
 )
@@ -283,20 +282,22 @@ func collectSearchMatches(ctx context.Context, file source.TextFile, query strin
 }
 
 func (s *CatalogService) handleGetGitStatus(w http.ResponseWriter, r *http.Request) {
-	snapshot, apiErr := s.requireSnapshot(w, r)
+	data, err := s.GitStatus(r.Context(), r.PathValue("projectId"))
+	writeRead(w, r, data, err)
+}
+
+func (s *CatalogService) GitStatus(ctx context.Context, id string) (gitStatusView, *APIError) {
+	snapshot, apiErr := s.readSnapshot(ctx)
 	if apiErr != nil {
-		WriteError(w, r, apiErr)
-		return
+		return gitStatusView{}, apiErr
 	}
-	project, runner, apiErr := s.projectGitRunner(snapshot, r.PathValue("projectId"))
+	project, runner, apiErr := s.projectGitRunner(snapshot, id)
 	if apiErr != nil {
-		WriteError(w, r, apiErr)
-		return
+		return gitStatusView{}, apiErr
 	}
-	status, err := runner.Status(r.Context(), project.RootPath)
+	status, err := runner.Status(ctx, project.RootPath)
 	if err != nil {
-		WriteError(w, r, mapGitError(err, true))
-		return
+		return gitStatusView{}, mapGitError(err, true)
 	}
 	staged := make([]gitPathStatusView, 0, len(status.Staged))
 	for _, item := range status.Staged {
@@ -306,84 +307,91 @@ func (s *CatalogService) handleGetGitStatus(w http.ResponseWriter, r *http.Reque
 	for _, item := range status.Unstaged {
 		unstaged = append(unstaged, gitPathStatusView(item))
 	}
-	WriteData(w, r, http.StatusOK, gitStatusView{Head: gitHeadView{Branch: status.Head.Branch, CommitSHA: status.Head.CommitSHA, Dirty: status.Head.Dirty}, Staged: staged, Unstaged: unstaged, Untracked: append([]string{}, status.Untracked...)})
+	return gitStatusView{Head: gitHeadView{Branch: status.Head.Branch, CommitSHA: status.Head.CommitSHA, Dirty: status.Head.Dirty}, Staged: staged, Unstaged: unstaged, Untracked: append([]string{}, status.Untracked...)}, nil
 }
 
 func (s *CatalogService) handleGetGitDiff(w http.ResponseWriter, r *http.Request) {
-	snapshot, apiErr := s.requireSnapshot(w, r)
-	if apiErr != nil {
-		WriteError(w, r, apiErr)
-		return
+	var path *string
+	if r.URL.Query().Has("path") {
+		value := r.URL.Query().Get("path")
+		path = &value
 	}
-	scope := r.URL.Query().Get("scope")
+	data, err := s.GitDiff(r.Context(), r.PathValue("projectId"), r.URL.Query().Get("scope"), path)
+	writeRead(w, r, data, err)
+}
+
+func (s *CatalogService) GitDiff(ctx context.Context, id string, scope string, path *string) (gitDiffView, *APIError) {
+	snapshot, apiErr := s.readSnapshot(ctx)
+	if apiErr != nil {
+		return gitDiffView{}, apiErr
+	}
 	if scope != "working" && scope != "staged" {
-		WriteError(w, r, sourceInvalidRequest("scope must be working or staged"))
-		return
+		return gitDiffView{}, sourceInvalidRequest("scope must be working or staged")
 	}
 	relative := ""
-	if r.URL.Query().Has("path") {
-		relative = r.URL.Query().Get("path")
+	if path != nil {
+		relative = *path
 		if relative == "" {
-			WriteError(w, r, sourceInvalidRequest("path must not be empty"))
-			return
+			return gitDiffView{}, sourceInvalidRequest("path must not be empty")
 		}
 	}
-	project, runner, apiErr := s.projectGitRunner(snapshot, r.PathValue("projectId"))
+	project, runner, apiErr := s.projectGitRunner(snapshot, id)
 	if apiErr != nil {
-		WriteError(w, r, apiErr)
-		return
+		return gitDiffView{}, apiErr
 	}
-	diff, err := runner.Diff(r.Context(), project.RootPath, scope, relative)
+	diff, err := runner.Diff(ctx, project.RootPath, scope, relative)
 	if err != nil {
-		WriteError(w, r, mapGitError(err, true))
-		return
+		return gitDiffView{}, mapGitError(err, true)
 	}
-	WriteData(w, r, http.StatusOK, gitDiffView{Scope: diff.Scope, Path: diff.Path, HeadSHA: diff.HeadSHA, Text: diff.Text, Truncated: diff.Truncated})
+	return gitDiffView{Scope: diff.Scope, Path: diff.Path, HeadSHA: diff.HeadSHA, Text: diff.Text, Truncated: diff.Truncated}, nil
 }
 
 func (s *CatalogService) handleListGitBranches(w http.ResponseWriter, r *http.Request) {
-	snapshot, apiErr := s.requireSnapshot(w, r)
+	data, err := s.GitBranches(r.Context(), r.PathValue("projectId"))
+	writeRead(w, r, data, err)
+}
+
+func (s *CatalogService) GitBranches(ctx context.Context, id string) (gitBranchListView, *APIError) {
+	snapshot, apiErr := s.readSnapshot(ctx)
 	if apiErr != nil {
-		WriteError(w, r, apiErr)
-		return
+		return gitBranchListView{}, apiErr
 	}
-	project, runner, apiErr := s.projectGitRunner(snapshot, r.PathValue("projectId"))
+	project, runner, apiErr := s.projectGitRunner(snapshot, id)
 	if apiErr != nil {
-		WriteError(w, r, apiErr)
-		return
+		return gitBranchListView{}, apiErr
 	}
-	branches, err := runner.Branches(r.Context(), project.RootPath)
+	branches, err := runner.Branches(ctx, project.RootPath)
 	if err != nil {
-		WriteError(w, r, mapGitError(err, false))
-		return
+		return gitBranchListView{}, mapGitError(err, false)
 	}
 	items := make([]gitBranchView, 0, len(branches.Items))
 	for _, item := range branches.Items {
 		items = append(items, gitBranchView{Name: item.Name, IsHead: item.IsHead, LastCommitSHA: item.LastCommitSHA})
 	}
-	WriteData(w, r, http.StatusOK, gitBranchListView{Current: branches.Current, Items: items})
+	return gitBranchListView{Current: branches.Current, Items: items}, nil
 }
 
 func (s *CatalogService) handleListGitLog(w http.ResponseWriter, r *http.Request) {
-	snapshot, apiErr := s.requireSnapshot(w, r)
+	data, err := s.GitLog(r.Context(), r.PathValue("projectId"), s.httpPage(r))
+	writeRead(w, r, data, err)
+}
+
+func (s *CatalogService) GitLog(ctx context.Context, id string, page PageQuery) (listView[gitLogEntryView], *APIError) {
+	snapshot, apiErr := s.readSnapshot(ctx)
 	if apiErr != nil {
-		WriteError(w, r, apiErr)
-		return
+		return listView[gitLogEntryView]{}, apiErr
 	}
-	pageSize, start, apiErr := s.parsePagination(r)
+	pageSize, start, apiErr := page.parse()
 	if apiErr != nil {
-		WriteError(w, r, apiErr)
-		return
+		return listView[gitLogEntryView]{}, apiErr
 	}
-	project, runner, apiErr := s.projectGitRunner(snapshot, r.PathValue("projectId"))
+	project, runner, apiErr := s.projectGitRunner(snapshot, id)
 	if apiErr != nil {
-		WriteError(w, r, apiErr)
-		return
+		return listView[gitLogEntryView]{}, apiErr
 	}
-	entries, _, err := runner.Log(r.Context(), project.RootPath, start, pageSize+1)
+	entries, _, err := runner.Log(ctx, project.RootPath, start, pageSize+1)
 	if err != nil {
-		WriteError(w, r, mapGitError(err, false))
-		return
+		return listView[gitLogEntryView]{}, mapGitError(err, false)
 	}
 	next := ""
 	if len(entries) > pageSize {
@@ -394,7 +402,7 @@ func (s *CatalogService) handleListGitLog(w http.ResponseWriter, r *http.Request
 	for _, entry := range entries {
 		items = append(items, gitLogEntryView{CommitSHA: entry.CommitSHA, AuthorName: entry.AuthorName, CommittedAt: entry.CommittedAt, Subject: entry.Subject})
 	}
-	WriteData(w, r, http.StatusOK, listView[gitLogEntryView]{Items: items, Page: pageMetaView{PageSize: pageSize, NextPageToken: next}})
+	return listView[gitLogEntryView]{Items: items, Page: pageMetaView{PageSize: pageSize, NextPageToken: next}}, nil
 }
 
 func (s *CatalogService) openProjectBrowser(snapshot stateSnapshot, id string) (projects.ProjectRecord, *source.Browser, *APIError) {
@@ -416,11 +424,10 @@ func (s *CatalogService) projectGitRunner(snapshot stateSnapshot, id string) (pr
 	if !ok {
 		return projects.ProjectRecord{}, nil, notFoundError("project not found")
 	}
-	canonical, err := ledger.CanonicalRoot(project.RootPath)
-	if err != nil || canonical != project.RootPath || ledger.RootHash(canonical) != project.RootHash {
+	if !registeredRoot(project) {
 		return projects.ProjectRecord{}, nil, notFoundError("Git data not found")
 	}
-	runner, err := derbygit.NewRunner(s.config.Roots.StateRoot, s.config.Validation.Project.ForbiddenPathSegments, s.config.Validation.Project.ForbiddenPathPrefixes)
+	runner, err := derbygit.NewReadRunner(s.config.Validation.Project.ForbiddenPathSegments, s.config.Validation.Project.ForbiddenPathPrefixes)
 	if err != nil {
 		return projects.ProjectRecord{}, nil, notFoundError("Git data not found")
 	}

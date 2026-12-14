@@ -403,6 +403,15 @@ fn derbyd_replays_durable_run_after_drop_and_never_retries_403() {
         attached(main.state()).then_some(())
     });
     let orig = main.connection().unwrap();
+    let CallResult::ProjectsList(projects) =
+        call(&wait, &mut main, Method::ProjectsList, json!({}))
+    else {
+        panic!("project list result")
+    };
+    assert_eq!(
+        serde_json::to_value(projects).unwrap(),
+        json!({"items":[], "page":{"page_size":50}}),
+    );
     let CallResult::SessionCreate(info) = call(
         &wait,
         &mut main,

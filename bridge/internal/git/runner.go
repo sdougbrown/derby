@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path"
@@ -93,7 +94,10 @@ func newRunner(hooks string, forbiddenSegments, forbiddenPrefixes []string) (*Ru
 
 func (r *Runner) Status(ctx context.Context, root string) (Status, error) {
 	var result Status
-	err := r.withProject(root, func() error {
+	err := r.withProjectContext(ctx, root, func() error {
+		if err := r.refuseFilters(ctx, root); err != nil {
+			return err
+		}
 		output, err := r.run(ctx, root, 5*time.Second, maxGitOutput, false, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--ignore-submodules=all")
 		if err != nil {
 			return err
@@ -112,7 +116,10 @@ func (r *Runner) Status(ctx context.Context, root string) (Status, error) {
 // Unlike the public status shape, it permits a repository without an initial commit.
 func (r *Runner) Snapshot(ctx context.Context, root string) (Head, error) {
 	var result Head
-	err := r.withProject(root, func() error {
+	err := r.withProjectContext(ctx, root, func() error {
+		if err := r.refuseFilters(ctx, root); err != nil {
+			return err
+		}
 		output, err := r.run(ctx, root, 5*time.Second, maxGitOutput, false, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--ignore-submodules=all")
 		if err != nil {
 			return err
@@ -137,12 +144,17 @@ func (r *Runner) Diff(ctx context.Context, root, scope, relative string) (Diff, 
 		}
 	}
 	var result Diff
-	err := r.withProject(root, func() error {
+	err := r.withProjectContext(ctx, root, func() error {
+		if scope == "working" {
+			if err := r.refuseFilters(ctx, root); err != nil {
+				return err
+			}
+		}
 		head, err := r.headSHA(ctx, root)
 		if err != nil {
 			return err
 		}
-		args := []string{"diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=all", "--src-prefix=a/", "--dst-prefix=b/"}
+		args := []string{"--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=all", "--src-prefix=a/", "--dst-prefix=b/"}
 		if scope == "staged" {
 			args = append(args, "--cached")
 		}
@@ -168,7 +180,7 @@ func (r *Runner) Diff(ctx context.Context, root, scope, relative string) (Diff, 
 
 func (r *Runner) Branches(ctx context.Context, root string) (BranchList, error) {
 	var result BranchList
-	err := r.withProject(root, func() error {
+	err := r.withProjectContext(ctx, root, func() error {
 		currentOutput, err := r.run(ctx, root, 5*time.Second, 512, false, "branch", "--show-current")
 		if err != nil {
 			return err
@@ -200,14 +212,19 @@ func (r *Runner) Log(ctx context.Context, root string, skip, count int) ([]LogEn
 	}
 	var entries []LogEntry
 	var more bool
-	err := r.withProject(root, func() error {
-		output, err := r.run(ctx, root, 5*time.Second, maxGitOutput, false, "log", fmt.Sprintf("--skip=%d", skip), fmt.Sprintf("--max-count=%d", count), "--format=%H%x00%an%x00%ct%x00%s")
+	err := r.withProjectContext(ctx, root, func() error {
+		// Git accepts a signed 32-bit offset; the wire permits signed 64-bit offsets.
+		start := min(skip, math.MaxInt32)
+		output, err := r.run(ctx, root, 5*time.Second, maxGitOutput, false, "log", fmt.Sprintf("--skip=%d", start), fmt.Sprintf("--max-count=%d", count), "--format=%H%x00%an%x00%ct%x00%s")
 		if err != nil {
 			return err
 		}
 		parsed, err := parseLog(output.stdout)
 		if err != nil {
 			return err
+		}
+		if start != skip && len(parsed) != 0 {
+			return ErrOutputLimit
 		}
 		entries = parsed
 		more = len(entries) == count
@@ -229,7 +246,11 @@ func (r *Runner) headSHA(ctx context.Context, root string) (string, error) {
 }
 
 func (r *Runner) withProject(root string, fn func() error) error {
-	return projectlock.With(root, func() error {
+	return r.withProjectContext(context.Background(), root, fn)
+}
+
+func (r *Runner) withProjectContext(ctx context.Context, root string, fn func() error) error {
+	return projectlock.WithContext(ctx, root, func() error {
 		rootBefore, gitBefore, err := repositoryIdentity(root)
 		if err != nil {
 			return err
@@ -246,6 +267,20 @@ func (r *Runner) withProject(root string, fn func() error) error {
 		}
 		return nil
 	})
+}
+
+// Working-tree reads can invoke repository-configured clean/process filters.
+func (r *Runner) refuseFilters(ctx context.Context, root string) error {
+	output, err := r.run(ctx, root, 5*time.Second, maxGitOutput, false, "config", "--includes", "--null", "--name-only", "--list")
+	if err != nil {
+		return err
+	}
+	for _, key := range bytes.Split(output.stdout, []byte{0}) {
+		if bytes.HasPrefix(key, []byte("filter.")) && (bytes.HasSuffix(key, []byte(".clean")) || bytes.HasSuffix(key, []byte(".process"))) {
+			return ErrPathNotAllowed
+		}
+	}
+	return nil
 }
 
 type commandOutput struct {

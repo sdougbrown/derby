@@ -1679,10 +1679,12 @@ func (p PageQuery) parse() (int, int, *APIError) {
 		pageSize = parsed
 	}
 	start := 0
-	raw := strings.TrimSpace(p.token)
-	if raw != "" || p.tokenLimit > 0 && utf8.RuneCountInString(p.token) > p.tokenLimit {
+	if p.tokenLimit > 0 && utf8.RuneCountInString(p.token) > p.tokenLimit {
+		return 0, 0, &APIError{Status: http.StatusBadRequest, Code: "invalid_pagination", Message: "invalid page_token"}
+	}
+	if raw := strings.TrimSpace(p.token); raw != "" {
 		parsed, err := strconv.Atoi(raw)
-		if err != nil || parsed < 0 || p.tokenLimit > 0 && utf8.RuneCountInString(p.token) > p.tokenLimit {
+		if err != nil || parsed < 0 {
 			return 0, 0, &APIError{Status: http.StatusBadRequest, Code: "invalid_pagination", Message: "invalid page_token"}
 		}
 		start = parsed
