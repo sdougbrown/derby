@@ -189,7 +189,7 @@ func (s *CatalogService) StartRuntime(options RuntimeOptions) error {
 }
 
 func (s *CatalogService) StopRuntime(ctx context.Context) error {
-	if err := s.stopUploadMaintenance(ctx); err != nil {
+	if err := s.StopUploadMaintenance(ctx); err != nil {
 		return err
 	}
 	s.mu.RLock()

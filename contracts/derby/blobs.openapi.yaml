@@ -58,8 +58,8 @@ paths:
           headers:
             X-Request-ID:
               $ref: '#/components/headers/X-Request-ID'
-        '401':
-          description: Peer not admitted by the Derby owner gate.
+        '403':
+          description: Peer or Origin not admitted by the Derby owner gate.
           content:
             application/json:
               schema:
@@ -136,8 +136,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UploadEnvelope'
-        '401':
-          description: Peer not admitted by the Derby owner gate.
+        '403':
+          description: Peer or Origin not admitted by the Derby owner gate.
           content:
             application/json:
               schema:
@@ -221,8 +221,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UploadEnvelope'
-        '401':
-          description: Peer not admitted by the Derby owner gate.
+        '403':
+          description: Peer or Origin not admitted by the Derby owner gate.
           content:
             application/json:
               schema:
@@ -370,8 +370,8 @@ paths:
               schema:
                 type: string
                 format: binary
-        '401':
-          description: Peer not admitted by the Derby owner gate.
+        '403':
+          description: Peer or Origin not admitted by the Derby owner gate.
           content:
             application/json:
               schema:
@@ -484,8 +484,8 @@ paths:
               schema:
                 type: string
                 format: binary
-        '401':
-          description: Peer not admitted by the Derby owner gate.
+        '403':
+          description: Peer or Origin not admitted by the Derby owner gate.
           content:
             application/json:
               schema:

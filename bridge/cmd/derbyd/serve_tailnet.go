@@ -75,12 +75,6 @@ func (a TailnetOwner) refusal(ctx context.Context, r *http.Request) refusal {
 	if r.Host != a.host && r.Host != a.host+":443" {
 		return refuseHost
 	}
-	switch r.Method {
-	case http.MethodGet, http.MethodHead, http.MethodOptions:
-		if !wsUpgrade(r) && !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
-			return ""
-		}
-	}
 	if origins := r.Header.Values("Origin"); len(origins) != 0 && (len(origins) != 1 || origins[0] != "https://"+a.host) {
 		return refuseOrigin
 	}

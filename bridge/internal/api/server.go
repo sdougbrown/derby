@@ -162,7 +162,7 @@ func NewServer(opts ServerOptions) (*Server, error) {
 		}
 	})
 
-	handler := server.withRequestID(server.withLogging(server.withConcurrencyLimit(router, opts.Config.Limits.HTTP.MaxConcurrentRequests)))
+	handler := WithRequestID(server.withLogging(withConcurrencyLimit(router, opts.Config.Limits.HTTP.MaxConcurrentRequests)))
 	server.handler = handler
 	server.httpServer = &http.Server{
 		Addr:              opts.Config.Network.BindAddr,
@@ -332,7 +332,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) withRequestID(next http.Handler) http.Handler {
+func WithRequestID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requestID := strings.TrimSpace(r.Header.Get("X-Request-ID"))
 		if requestID == "" || len(requestID) > maxRequestIDLength {
@@ -369,7 +369,7 @@ func (s *Server) withLogging(next http.Handler) http.Handler {
 	})
 }
 
-func (s *Server) withConcurrencyLimit(next http.Handler, limit int) http.Handler {
+func withConcurrencyLimit(next http.Handler, limit int) http.Handler {
 	if limit <= 0 {
 		return next
 	}

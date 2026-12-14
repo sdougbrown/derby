@@ -157,7 +157,7 @@ func NewCatalogServer(opts CatalogServerOptions) (*Server, *CatalogService, erro
 		_ = lock.Close()
 		return nil, nil, fmt.Errorf("start durable runtime: %w", err)
 	}
-	service.startUploadMaintenance()
+	service.StartUploadMaintenance()
 	server, err := NewServer(ServerOptions{Config: opts.Config, Version: opts.Version, Bearer: bearer, Logger: opts.Logger, Health: service.Health, BindRoutes: service.BindRoutes, StateLock: lock, BeforeDrain: service.closeEventStreams, BeforeShutdown: service.StopRuntime})
 	if err != nil {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

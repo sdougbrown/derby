@@ -86,6 +86,11 @@ Classify requests in order: **decode → structural checks → typed domain chec
 
 The addendum uses poo's numeric envelopes: `-32000` for Derby domain refusals; `-32602` for `invalid_params`/`unknown_field`, `-32601` for `method_not_found`, `-32603` for `internal_error` and `-32002` for `not_initialized`. Authentication refuses before dispatch. Keep native attachment admission and replay under poo; do not synthesize a Derby attachment endpoint. Contract fixtures demonstrate shapes, not that a v2 service already implements these state transitions. In the valid corpus a typed error is a conforming response; some request fixtures omit the server state or configuration that causes the refusal. The negative corpus pairs a single malformed request with its valid typed refusal, or a valid request with one malformed reply. Exchange IDs name the expected refusal or `invalid_reply`. The invalid replies are decoder tests, not expected server behavior.
 
+## 2.6 corrections
+
+- The mixed-case reservation fixture uses the deterministic ID generated from its actual key (`api/uploads.go:199`; `api/catalog.go:2100–2103` at the v1 baseline).
+- The five blob routes return 403 at the shared owner/origin gate, not the v1 bearer refusal (401 in `api/server.go:140–146` and the five `V` operations above). The `unauthenticated` envelope code is unchanged.
+
 ## 2.4a corrections
 
 - Source and Git confinement are lexical and race-tolerant: Derby serves one owner per instance, and the owner's agents already run as that owner.

@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -148,6 +149,9 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 		if err != nil {
 			return err
 		}
+		if err := catalog.ReconcileInterruptedUploads(); err != nil {
+			return fmt.Errorf("recover uploads: %w", err)
+		}
 		sessionDir = dir
 		factory, err = newSessionFactory(native, native, catalog.RegisteredProjects, cfg.Roots.StateRoot, dir)
 		return err
@@ -165,8 +169,10 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 		}
 	}()
 	factory.requests = new(admissions)
+	catalog.StartUploadMaintenance()
+	defer catalog.StopUploadMaintenance(context.Background())
 	flush := func() error {
-		return checkpointSessions(sessionDir)
+		return errors.Join(catalog.StopUploadMaintenance(context.Background()), checkpointSessions(sessionDir))
 	}
 	if ctx.Err() != nil {
 		return flush()
@@ -236,6 +242,14 @@ func serveHTTP(ctx context.Context, opts serveOptions, stdout io.Writer, entry i
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
+	if catalog != nil {
+		transfers := http.NewServeMux()
+		catalog.BindUploadRoutes(transfers)
+		mux.Handle("/api/v1/", catalog.BoundTransfers(transfers))
+	}
+	forbidTransfer := api.WithRequestID(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		api.WriteError(w, r, &api.APIError{Status: http.StatusForbidden, Code: "unauthenticated", Message: "forbidden"})
+	}))
 	var connections admissions
 	httpServer := &http.Server{ReadHeaderTimeout: 5 * time.Second, DisableGeneralOptionsHandler: true, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		done, ok := connections.begin()
@@ -247,6 +261,10 @@ func serveHTTP(ctx context.Context, opts serveOptions, stdout io.Writer, entry i
 		// Poo admits upgrades; the mux must not dispatch any other request
 		// before checking its owner, including misses and redirects.
 		if !wsUpgrade(r) && !owner.IsOwner(r.Context(), r) {
+			if strings.HasPrefix(r.URL.Path, "/api/v1/") {
+				forbidTransfer.ServeHTTP(w, r)
+				return
+			}
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}

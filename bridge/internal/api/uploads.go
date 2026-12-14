@@ -65,7 +65,7 @@ func (w *uploadSniffWriter) Write(p []byte) (int, error) {
 	return w.hash.Write(p)
 }
 
-func mapUploadRecord(record uploads.Record) uploadView {
+func (s *CatalogService) mapUploadRecord(record uploads.Record) uploadView {
 	view := uploadView{
 		ID:        record.UploadID,
 		Filename:  record.Filename,
@@ -82,6 +82,12 @@ func mapUploadRecord(record uploads.Record) uploadView {
 	}
 	if record.ClaimedJobID != nil {
 		view.ClaimedByJobID = record.ClaimedJobID
+	}
+	if s.v2 && record.State == uploads.StateClaimable {
+		view.State = "published"
+	}
+	if s.v2 && record.State == uploads.StateSwept {
+		view.State = "expired"
 	}
 	return view
 }
@@ -173,7 +179,7 @@ func (s *CatalogService) handleReserveUpload(w http.ResponseWriter, r *http.Requ
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	snapshot, err := s.loadSnapshot()
+	snapshot, err := s.loadUploadSnapshot()
 	if err != nil {
 		WriteError(w, r, serviceUnavailableError(err))
 		return
@@ -198,13 +204,17 @@ func (s *CatalogService) handleReserveUpload(w http.ResponseWriter, r *http.Requ
 			WriteError(w, r, idempotencyConflictError())
 			return
 		}
-		response, err := marshalSuccessEnvelope(mapUploadRecord(existing))
+		response, err := marshalSuccessEnvelope(s.mapUploadRecord(existing))
 		if err != nil {
 			WriteError(w, r, serviceUnavailableError(err))
 			return
 		}
 		snapshot.Idempotency.Records = append(snapshot.Idempotency.Records, idempotencyRecord{Key: key, CanonicalHash: canonicalHash, Status: http.StatusCreated, Response: response, StoredAt: s.nowRFC3339()})
-		if err := s.writeIdempotency(snapshot); err != nil {
+		write := s.writeUploadSnapshot
+		if !s.v2 {
+			write = s.writeIdempotency
+		}
+		if err := write(snapshot); err != nil {
 			WriteError(w, r, serviceUnavailableError(err))
 			return
 		}
@@ -226,14 +236,14 @@ func (s *CatalogService) handleReserveUpload(w http.ResponseWriter, r *http.Requ
 		WriteError(w, r, serviceUnavailableError(err))
 		return
 	}
-	response, err := marshalSuccessEnvelope(mapUploadRecord(record))
+	response, err := marshalSuccessEnvelope(s.mapUploadRecord(record))
 	if err != nil {
 		WriteError(w, r, serviceUnavailableError(err))
 		return
 	}
 	snapshot.Work.Uploads = append(snapshot.Work.Uploads, record)
 	snapshot.Idempotency.Records = append(snapshot.Idempotency.Records, idempotencyRecord{Key: key, CanonicalHash: canonicalHash, Status: http.StatusCreated, Response: response, StoredAt: s.nowRFC3339()})
-	if err := s.writeWorkAndIdempotency(snapshot); err != nil {
+	if err := s.writeUploadSnapshot(snapshot); err != nil {
 		WriteError(w, r, serviceUnavailableError(err))
 		return
 	}
@@ -262,7 +272,7 @@ func (s *CatalogService) handlePutUploadContent(w http.ResponseWriter, r *http.R
 	}
 
 	s.mu.Lock()
-	snapshot, err := s.loadSnapshot()
+	snapshot, err := s.loadUploadSnapshot()
 	if err != nil {
 		s.mu.Unlock()
 		WriteError(w, r, serviceUnavailableError(err))
@@ -285,7 +295,7 @@ func (s *CatalogService) handlePutUploadContent(w http.ResponseWriter, r *http.R
 			}
 			upload.State = outcome.ToState
 			snapshot.Work.Uploads[index] = upload
-			if err := s.writeWorkAndIdempotency(snapshot); err != nil {
+			if err := s.writeUploadSnapshot(snapshot); err != nil {
 				s.mu.Unlock()
 				WriteError(w, r, serviceUnavailableError(err))
 				return
@@ -308,7 +318,7 @@ func (s *CatalogService) handlePutUploadContent(w http.ResponseWriter, r *http.R
 	}
 	upload.State = outcome.ToState
 	snapshot.Work.Uploads[index] = upload
-	if err := s.writeWorkAndIdempotency(snapshot); err != nil {
+	if err := s.writeUploadSnapshot(snapshot); err != nil {
 		s.mu.Unlock()
 		WriteError(w, r, serviceUnavailableError(err))
 		return
@@ -326,7 +336,7 @@ func (s *CatalogService) handlePutUploadContent(w http.ResponseWriter, r *http.R
 		WriteError(w, r, apiErr)
 		return
 	}
-	WriteData(w, r, http.StatusCreated, mapUploadRecord(publishedRecord))
+	WriteData(w, r, http.StatusCreated, s.mapUploadRecord(publishedRecord))
 }
 
 func (s *CatalogService) handleGetUpload(w http.ResponseWriter, r *http.Request) {
@@ -338,7 +348,7 @@ func (s *CatalogService) handleGetUpload(w http.ResponseWriter, r *http.Request)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	snapshot, err := s.loadSnapshot()
+	snapshot, err := s.loadUploadSnapshot()
 	if err != nil {
 		WriteError(w, r, serviceUnavailableError(err))
 		return
@@ -349,6 +359,11 @@ func (s *CatalogService) handleGetUpload(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if (upload.State == uploads.StateReserved || upload.State == uploads.StateClaimable) && uploadReservationExpired(upload, s.now()) {
+		if s.v2 {
+			upload.State = uploads.StateExpired
+			WriteData(w, r, http.StatusOK, s.mapUploadRecord(upload))
+			return
+		}
 		outcome, transitionErr := uploads.ApplyTransition(upload.State, uploads.ActionMarkExpired, false)
 		if transitionErr != nil {
 			WriteError(w, r, serviceUnavailableError(transitionErr))
@@ -356,16 +371,16 @@ func (s *CatalogService) handleGetUpload(w http.ResponseWriter, r *http.Request)
 		}
 		upload.State = outcome.ToState
 		snapshot.Work.Uploads[index] = upload
-		if err := s.writeWorkAndIdempotency(snapshot); err != nil {
+		if err := s.writeUploadSnapshot(snapshot); err != nil {
 			WriteError(w, r, serviceUnavailableError(err))
 			return
 		}
 	}
-	if upload.State == uploads.StateExpired || upload.State == uploads.StateSwept {
+	if !s.v2 && (upload.State == uploads.StateExpired || upload.State == uploads.StateSwept) {
 		WriteError(w, r, &APIError{Status: http.StatusGone, Code: "upload_expired", Message: "upload reservation has expired"})
 		return
 	}
-	WriteData(w, r, http.StatusOK, mapUploadRecord(upload))
+	WriteData(w, r, http.StatusOK, s.mapUploadRecord(upload))
 }
 
 func (s *CatalogService) handleGetMedia(w http.ResponseWriter, r *http.Request) {
@@ -377,7 +392,7 @@ func (s *CatalogService) handleGetMedia(w http.ResponseWriter, r *http.Request) 
 	uploadID := "upl_" + strings.TrimPrefix(mediaID, "med_")
 
 	s.mu.RLock()
-	snapshot, err := s.loadSnapshot()
+	snapshot, err := s.loadUploadSnapshot()
 	if err != nil {
 		s.mu.RUnlock()
 		WriteError(w, r, serviceUnavailableError(err))
@@ -479,7 +494,7 @@ func (s *CatalogService) executeUploadPUT(r *http.Request, upload uploads.Record
 	digest := hex.EncodeToString(sniffer.hash.Sum(nil))
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	snapshot, err := s.loadSnapshot()
+	snapshot, err := s.loadUploadSnapshot()
 	if err != nil {
 		return uploads.Record{}, published, serviceUnavailableError(err)
 	}
@@ -497,7 +512,7 @@ func (s *CatalogService) executeUploadPUT(r *http.Request, upload uploads.Record
 		return uploads.Record{}, published, serviceUnavailableError(err)
 	}
 	snapshot.Work.Uploads[index] = current
-	if err := s.writeWorkAndIdempotency(snapshot); err != nil {
+	if err := s.writeUploadSnapshot(snapshot); err != nil {
 		return uploads.Record{}, published, serviceUnavailableError(err)
 	}
 	return current, true, nil
@@ -506,7 +521,7 @@ func (s *CatalogService) executeUploadPUT(r *http.Request, upload uploads.Record
 func (s *CatalogService) markUploadWriteFailed(uploadID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	snapshot, err := s.loadSnapshot()
+	snapshot, err := s.loadUploadSnapshot()
 	if err != nil {
 		return err
 	}
@@ -523,17 +538,17 @@ func (s *CatalogService) markUploadWriteFailed(uploadID string) error {
 	}
 	upload.State = outcome.ToState
 	snapshot.Work.Uploads[index] = upload
-	return s.writeWorkAndIdempotency(snapshot)
+	return s.writeUploadSnapshot(snapshot)
 }
 
-func (s *CatalogService) openVerifiedUpload(upload uploads.Record) (*os.File, error) {
+func (s *CatalogService) openUpload(upload uploads.Record) (*os.File, error) {
 	if upload.SHA256 == nil {
 		return nil, fmt.Errorf("upload hash is unavailable")
 	}
 	if err := s.verifyUploadsDir(); err != nil {
 		return nil, err
 	}
-	file, err := os.OpenFile(s.uploadContentPath(upload.UploadID), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	file, err := os.OpenFile(s.uploadContentPath(upload.UploadID), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -548,8 +563,20 @@ func (s *CatalogService) openVerifiedUpload(upload uploads.Record) (*os.File, er
 	if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 || !platform.OwnedByCurrentUser(info) || info.Size() != upload.ByteLength {
 		return fail(fmt.Errorf("upload content is unsafe or inconsistent"))
 	}
+	return file, nil
+}
+
+func (s *CatalogService) openVerifiedUpload(upload uploads.Record) (*os.File, error) {
+	file, err := s.openUpload(upload)
+	if err != nil {
+		return nil, err
+	}
+	fail := func(err error) (*os.File, error) {
+		_ = file.Close()
+		return nil, err
+	}
 	digest := sha256.New()
-	if _, err := io.Copy(digest, file); err != nil {
+	if _, err := io.CopyN(digest, file, upload.ByteLength); err != nil {
 		return fail(err)
 	}
 	if hex.EncodeToString(digest.Sum(nil)) != *upload.SHA256 {
@@ -578,7 +605,15 @@ func (s *CatalogService) streamUploadFile(w http.ResponseWriter, r *http.Request
 	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("ETag", etag)
 	w.Header().Set("Content-Type", upload.MediaType)
-	w.Header().Set("Content-Disposition", inlineDisposition(upload.Filename))
+	disposition := inlineDisposition(upload.Filename)
+	if s.v2 {
+		switch upload.MediaType {
+		case "image/png", "image/jpeg", "image/gif", "image/webp", "text/plain":
+		default:
+			disposition = `attachment; filename="` + upload.Filename + `"`
+		}
+	}
+	w.Header().Set("Content-Disposition", disposition)
 	w.Header().Set("Content-Length", strconv.FormatInt(length, 10))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Request-ID", RequestID(r.Context()))
@@ -733,6 +768,32 @@ func requirePrivateUploadFile(path string) error {
 	return nil
 }
 
+// BindUploadRoutes mounts the transfer handlers on an already authenticated mux.
+func (s *CatalogService) BindUploadRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/v1/uploads", s.handleReserveUpload)
+	mux.HandleFunc("GET /api/v1/uploads/{uploadId}", s.handleGetUpload)
+	mux.HandleFunc("PUT /api/v1/uploads/{uploadId}", s.handlePutUploadContent)
+	mux.HandleFunc("GET /api/v1/media/{mediaId}", s.handleGetMedia)
+}
+
+// BoundTransfers applies HTTP deadlines without limiting a WebSocket lifetime.
+func (s *CatalogService) BoundTransfers(next http.Handler) http.Handler {
+	limits := s.config.Limits.HTTP
+	bounded := withConcurrencyLimit(next, limits.MaxConcurrentRequests)
+	return WithRequestID(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		controller := http.NewResponseController(w)
+		now := time.Now()
+		deadline := now.Add(time.Duration(limits.ReadTimeoutSeconds) * time.Second)
+		ctx, cancel := context.WithDeadline(r.Context(), deadline)
+		defer cancel()
+		_ = controller.SetReadDeadline(deadline)
+		defer controller.SetReadDeadline(time.Time{})
+		_ = controller.SetWriteDeadline(now.Add(time.Duration(limits.WriteTimeoutSeconds) * time.Second))
+		defer controller.SetWriteDeadline(time.Time{})
+		bounded.ServeHTTP(w, r.WithContext(ctx))
+	}))
+}
+
 // SweepExpiredUploads durably marks an unclaimed upload expired before deleting
 // its content, then marks it swept. Writing and claimed uploads are never raced.
 func (s *CatalogService) SweepExpiredUploads() error {
@@ -741,7 +802,7 @@ func (s *CatalogService) SweepExpiredUploads() error {
 	if err := s.ensureUploadsDir(); err != nil {
 		return err
 	}
-	snapshot, err := s.loadSnapshot()
+	snapshot, err := s.loadUploadSnapshot()
 	if err != nil {
 		return err
 	}
@@ -760,7 +821,7 @@ func (s *CatalogService) SweepExpiredUploads() error {
 			}
 			upload.State = outcome.ToState
 			snapshot.Work.Uploads[index] = upload
-			if err := s.writeWorkAndIdempotency(snapshot); err != nil {
+			if err := s.writeUploadSnapshot(snapshot); err != nil {
 				return err
 			}
 		}
@@ -781,7 +842,7 @@ func (s *CatalogService) SweepExpiredUploads() error {
 		}
 		upload.State = outcome.ToState
 		snapshot.Work.Uploads[index] = upload
-		if err := s.writeWorkAndIdempotency(snapshot); err != nil {
+		if err := s.writeUploadSnapshot(snapshot); err != nil {
 			return err
 		}
 	}
@@ -797,7 +858,7 @@ func (s *CatalogService) ReconcileInterruptedUploads() error {
 	if err := s.ensureUploadsDir(); err != nil {
 		return err
 	}
-	snapshot, err := s.loadSnapshot()
+	snapshot, err := s.loadUploadSnapshot()
 	if err != nil {
 		return err
 	}
@@ -903,14 +964,14 @@ func (s *CatalogService) ReconcileInterruptedUploads() error {
 		}
 	}
 	if changed {
-		if err := s.writeWorkAndIdempotency(snapshot); err != nil {
+		if err := s.writeUploadSnapshot(snapshot); err != nil {
 			return err
 		}
 	}
 	return platform.SyncDir(s.uploadsDir())
 }
 
-func (s *CatalogService) startUploadMaintenance() {
+func (s *CatalogService) StartUploadMaintenance() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.uploadSweepCancel != nil {
@@ -921,7 +982,7 @@ func (s *CatalogService) startUploadMaintenance() {
 	s.uploadSweepDone = s.runUploadSweeper(ctx, time.Minute)
 }
 
-func (s *CatalogService) stopUploadMaintenance(ctx context.Context) error {
+func (s *CatalogService) StopUploadMaintenance(ctx context.Context) error {
 	s.mu.Lock()
 	cancel := s.uploadSweepCancel
 	done := s.uploadSweepDone
