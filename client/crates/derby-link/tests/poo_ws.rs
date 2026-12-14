@@ -3,7 +3,10 @@
 use derby_link::{
     Driver, Failure, Inbox, Link, NativeLink, Outbound, Refusal, State, SubmitError, Ticket, Timing,
 };
-use derby_state::{Entry, Store};
+use derby_state::{
+    Command as StoreCommand, Entry, Store,
+    submission::{Acceptance, Status},
+};
 use derby_wire::{CallResult, Event, Method, poo};
 use serde_json::{Value, json};
 use std::{
@@ -351,14 +354,28 @@ fn derbyd_replays_durable_run_after_drop_and_never_retries_403() {
         serde_json::to_value(bindings).unwrap(),
         json!({"bindings":[{"session_id":id}]}),
     );
-    let CallResult::RunPrompt(run) = call(
-        &wait,
-        &mut main,
-        Method::RunPrompt,
-        json!({"session_id":id,"text":"permission turn"}),
-    ) else {
-        panic!("prompt result")
-    };
+    main.dispatch(|store, _| {
+        match store.send_input(StoreCommand::Request {
+            method: Method::RunPrompt,
+            params: json!({"session_id":id,"text":"permission turn"}),
+        }) {
+            Ok(command) => (Ok(()), vec![command]),
+            Err(error) => (Err(error), vec![]),
+        }
+    })
+    .unwrap()
+    .unwrap();
+    let run_id = wait.until("prompt admitted", || {
+        main.pump();
+        match main.store().session(id).unwrap().submission().status() {
+            Some(Status::Accepted {
+                acceptance: Acceptance::Prompt { run_id },
+                ..
+            }) => Some(run_id.clone()),
+            Some(Status::Refused(error)) => panic!("prompt refused: {error:?}"),
+            _ => None,
+        }
+    });
     let (ask, opaque) = wait.until("permission ask", || {
         main.pump();
         assert!(
@@ -369,7 +386,7 @@ fn derbyd_replays_durable_run_after_drop_and_never_retries_403() {
         let run_events = events(main.store(), id);
         assert!(
             !run_events.iter().any(
-                |event| matches!(event, Event::RunSettled(settled) if settled.run_id == run.run_id)
+                |event| matches!(event, Event::RunSettled(settled) if settled.run_id == run_id)
             ),
             "permission run settled before asking: {run_events:?}"
         );
@@ -415,7 +432,7 @@ fn derbyd_replays_durable_run_after_drop_and_never_retries_403() {
     });
     wait.until("permission turn settled", || {
         main.pump();
-        settled(main.store(), id, &run.run_id)
+        settled(main.store(), id, &run_id)
     });
     assert!(main.store().session(id).unwrap().asks().is_empty());
 

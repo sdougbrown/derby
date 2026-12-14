@@ -1,5 +1,6 @@
 use super::*;
 use derby_state::settings::{Unavailable, UncertainSubmit};
+use derby_state::submission::{Acceptance, Refusal, Resolution, Status};
 use std::collections::HashSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -890,5 +891,236 @@ fn submit_reply_and_view_update_cannot_cross_the_session_switch() {
             assert_eq!(count, if reopen { 15 } else { 8 });
             println!("SubmitSwitch (reopen={reopen}, ambiguous={ambiguous}): {count} orderings");
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SubmissionOutcome {
+    Replay,
+    Accepted,
+    Refused,
+    Unknown,
+    UnknownThenEvent,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SubmissionStep {
+    Eof,
+    Reconnect,
+    Attach,
+    Stale,
+    Pull,
+    Lookup,
+    Consent,
+    ResendReply,
+    Event,
+}
+
+fn schedule_submission(outcome: SubmissionOutcome, order: &[SubmissionStep]) {
+    use SubmissionOutcome::*;
+    use SubmissionStep::*;
+    let mut c = submission::open();
+    let old = c.connection;
+    let input = c
+        .store
+        .send_input(submission::input(Method::RunPrompt, "prompt"))
+        .unwrap();
+    let id = submission::submission_id(&input);
+    let sent = c.dispatch(&input);
+    let mut stale = Some(c.resolve(json!({"jsonrpc":"2.0","id":sent,"result":{"run_id":"r"}})));
+    let mut attach = None;
+    let mut pull = None;
+    let mut lookup = None;
+    let mut resent = None;
+    let mut transmitted = 1;
+    let mut admissions = 0;
+    let mut retained = HashMap::new();
+    let mut admit = |command: &Command| {
+        let Command::Request { method, params } = command else {
+            panic!("not an input")
+        };
+        let id = submission::submission_id(command);
+        if let Some(body) = retained.insert(id.to_owned(), (*method, params.clone())) {
+            assert_eq!(
+                body,
+                (*method, params.clone()),
+                "ID reused with changed input"
+            );
+        } else {
+            admissions += 1;
+        }
+    };
+    if matches!(outcome, Replay | Accepted) {
+        admit(&input);
+    }
+    let event = |c: &mut Client| {
+        c.event(
+            1,
+            "run.started",
+            json!({"prompt_hash":"hash","trigger":"prompt","submission_id":id}),
+        )
+    };
+    for step in order {
+        let commands = match step {
+            Eof => {
+                c.store.disconnected(old);
+                assert!(
+                    matches!(c.session().submission().status(), Some(Status::Uncertain(u))
+                    if (u.connection, u.request, u.submission_id.as_str(), u.resolution) == (old, sent, id, Resolution::Unconfirmed))
+                );
+                vec![]
+            }
+            Reconnect => {
+                c.reconnect();
+                let call = submission::reattach(&mut c);
+                attach = Some(call);
+                if outcome == Replay {
+                    assert!(event(&mut c).is_empty());
+                }
+                vec![]
+            }
+            Attach => c.result(attach.unwrap(), attached(2, i64::from(outcome == Replay))),
+            Stale => c.store.reply(old, stale.take().unwrap()),
+            Pull => c.result(pull.unwrap(), minimal(2, 2)),
+            Lookup => {
+                assert!(c.store.is_pending(c.connection, lookup.unwrap()));
+                let result = match outcome {
+                    Accepted => json!({"status":"accepted","run_id":"r"}),
+                    Refused => json!({"status":"refused","error_code":"invalid_params"}),
+                    Unknown | UnknownThenEvent => json!({"status":"unknown"}),
+                    Replay => unreachable!(),
+                };
+                c.result(lookup.unwrap(), result)
+            }
+            Consent => {
+                let retry = c.store.resend_input("s");
+                if matches!(
+                    c.session().submission().status(),
+                    Some(Status::Accepted { .. })
+                ) {
+                    assert!(retry.is_err());
+                } else {
+                    let retry = retry.unwrap();
+                    assert_eq!(submission::submission_id(&retry), id);
+                    transmitted += 1;
+                    admit(&retry);
+                    resent = Some(c.dispatch(&retry));
+                }
+                vec![]
+            }
+            ResendReply => resent
+                .map(|call| c.result(call, json!({"run_id":"r"})))
+                .unwrap_or_default(),
+            Event => {
+                admit(&input);
+                event(&mut c)
+            }
+        };
+        for command in &commands {
+            let Command::Request { method, params } = command else {
+                panic!("unexpected {command:?}")
+            };
+            match method {
+                Method::SessionLiveState => {
+                    assert!(pull.is_none());
+                    pull = Some(c.dispatch(command));
+                }
+                Method::SessionSubmission => {
+                    assert_eq!(*step, Attach);
+                    assert_ne!(outcome, Replay, "replay had the receipt");
+                    assert_eq!(params, &json!({"session_id":"s","submission_id":id}));
+                    assert!(lookup.is_none());
+                    lookup = Some(c.dispatch(command));
+                }
+                Method::RunPrompt | Method::RunMessage => {
+                    panic!("automatic resend without consent: {outcome:?} {order:?} after {step:?}")
+                }
+                _ => panic!("unexpected {command:?}"),
+            }
+        }
+        if let Some(Status::Uncertain(u)) = c.session().submission().status() {
+            assert_eq!(u.submission_id, id);
+            assert_eq!(c.session().submission().draft().unwrap().submission_id, id);
+        }
+    }
+    assert_eq!(
+        admissions,
+        usize::from(outcome != Refused),
+        "duplicate admission: {outcome:?} {order:?}"
+    );
+    assert!((1..=2).contains(&transmitted));
+    if outcome == Refused {
+        assert_eq!(
+            c.session().submission().status(),
+            Some(&Status::Refused(Refusal::Server {
+                code: Some("invalid_params".into())
+            }))
+        );
+        assert_eq!(c.session().submission().draft().unwrap().submission_id, id);
+    } else {
+        assert_eq!(
+            c.session().submission().status(),
+            Some(&Status::Accepted {
+                submission_id: id.into(),
+                acceptance: Acceptance::Prompt { run_id: "r".into() },
+            })
+        );
+        assert!(c.session().submission().draft().is_none());
+    }
+}
+
+fn submission_orderings(outcome: SubmissionOutcome, order: &mut Vec<SubmissionStep>) -> usize {
+    use SubmissionOutcome::*;
+    use SubmissionStep::*;
+    let mut choices = vec![
+        (Eof, None),
+        (Reconnect, Some(Eof)),
+        (Stale, Some(Eof)),
+        (Attach, Some(Reconnect)),
+        (Pull, Some(Attach)),
+    ];
+    if outcome != Replay {
+        choices.push((Lookup, Some(Attach)));
+    }
+    if matches!(outcome, Unknown | UnknownThenEvent) {
+        choices.extend([(Consent, Some(Lookup)), (ResendReply, Some(Consent))]);
+    }
+    if outcome == UnknownThenEvent {
+        choices.push((Event, Some(Attach)));
+    }
+    if order.len() == choices.len() {
+        schedule_submission(outcome, order);
+        return 1;
+    }
+    choices
+        .into_iter()
+        .filter(|(step, after)| {
+            !order.contains(step) && after.is_none_or(|after| order.contains(&after))
+        })
+        .map(|(step, _)| step)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .map(|step| {
+            order.push(step);
+            let count = submission_orderings(outcome, order);
+            order.pop();
+            count
+        })
+        .sum()
+}
+
+#[test]
+fn lost_prompt_orderings_never_admit_twice_or_resend_without_consent() {
+    use SubmissionOutcome::*;
+    for (outcome, expected) in [
+        (Replay, 4),
+        (Accepted, 10),
+        (Refused, 10),
+        (Unknown, 28),
+        (UnknownThenEvent, 160),
+    ] {
+        let count = submission_orderings(outcome, &mut Vec::new());
+        println!("InputSubmission {outcome:?}: {count} orderings");
+        assert_eq!(count, expected);
     }
 }

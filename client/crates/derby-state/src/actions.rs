@@ -64,6 +64,7 @@ impl Actions {
 
     /// Check availability before interpreting args or returning a command. Permission
     /// answers are not commands from this router; the review UI uses `Store::answer`.
+    /// Pass prompt and message commands to `Store::send_input` before dispatch.
     pub fn route(
         &self,
         store: &Store,

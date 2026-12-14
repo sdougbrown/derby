@@ -8,6 +8,7 @@ pub mod actions;
 mod go_quote;
 mod live;
 pub mod settings;
+pub mod submission;
 mod transcript;
 
 use settings::{OwnedView, Settings, ViewOperation};
@@ -112,6 +113,7 @@ pub struct Session {
     opened_by: Option<RequestId>,
     uncertain_load: Option<UncertainLoad>,
     settings: Settings,
+    submission: submission::Submission,
     seq: i64,
     phase: Phase,
     reconnect: bool,
@@ -150,6 +152,9 @@ impl Session {
     }
     pub fn settings(&self) -> &Settings {
         &self.settings
+    }
+    pub fn submission(&self) -> &submission::Submission {
+        &self.submission
     }
     pub fn fault(&self) -> Option<&Fault> {
         self.fault.as_ref()
@@ -301,6 +306,7 @@ impl Session {
         if let Event::PermissionAnswered(e) = event.as_ref() {
             self.asks.remove(&e.ask_id);
         }
+        self.submission.observe(&event);
         self.transcript.push(Entry::Event(event));
         self.seq = seq;
         true
@@ -400,6 +406,13 @@ enum OperationKind {
         key: InputKey,
         offset: i64,
     },
+    SendInput {
+        submission_id: String,
+        resending: bool,
+    },
+    Submission {
+        submission_id: String,
+    },
     List(HashMap<String, (Confirmation, Option<UncertainLoad>)>),
     View(ViewOperation),
 }
@@ -483,6 +496,9 @@ impl Store {
                 }
                 OperationKind::View(ViewOperation::Submit(_)) => {
                     s.settings.lose_submit(connection, request)
+                }
+                OperationKind::SendInput { submission_id, .. } => {
+                    s.submission.lose(connection, request, &submission_id);
                 }
                 _ => {}
             }
@@ -570,7 +586,7 @@ impl Store {
         params: &Value,
         emitted: bool,
     ) {
-        if self.connection != Some(connection) {
+        if self.connection != Some(connection) || self.operations.contains_key(&id) {
             return;
         }
         let session = params["session_id"].as_str();
@@ -633,6 +649,29 @@ impl Store {
                 }
             }
             Method::SessionHistory | Method::SessionLiveState => OperationKind::Other,
+            Method::RunPrompt | Method::RunMessage if emitted => {
+                let Some(submission_id) = params["submission_id"].as_str() else {
+                    return;
+                };
+                let Some(s) = session.and_then(|id| self.sessions.get_mut(id)) else {
+                    return;
+                };
+                if !s.submission.matches(submission_id, method) {
+                    return;
+                }
+                OperationKind::SendInput {
+                    submission_id: submission_id.into(),
+                    resending: s.submission.sending(),
+                }
+            }
+            Method::SessionSubmission if emitted => {
+                let Some(submission_id) = params["submission_id"].as_str() else {
+                    return;
+                };
+                OperationKind::Submission {
+                    submission_id: submission_id.into(),
+                }
+            }
             _ => {
                 let Some(view) = session.and_then(|id| self.view_operation(method, id, params))
                 else {
@@ -878,6 +917,25 @@ impl Store {
             OperationKind::View(op) => target
                 .map(|target| self.view_reply(connection, target, op, reply))
                 .unwrap_or_default(),
+            OperationKind::SendInput {
+                submission_id,
+                resending,
+            } => {
+                if let Some(s) = target.and_then(|target| self.sessions.get_mut(&target.session)) {
+                    s.submission
+                        .send_reply(connection, &submission_id, resending, reply);
+                }
+                vec![]
+            }
+            OperationKind::Submission { submission_id } => {
+                if let Some(target) = target
+                    && let Some(s) = self.sessions.get_mut(&target.session)
+                    && s.confirmation() == target.confirmed
+                {
+                    s.submission.lookup_reply(&submission_id, reply.outcome);
+                }
+                vec![]
+            }
             kind => self.session_operation_reply(target, kind, reply, connection),
         };
         if let Some(id) = refresh {
@@ -896,6 +954,7 @@ impl Store {
     ) -> Commands {
         let call = reply.id;
         let live = self.live_enabled();
+        let submissions = self.submissions_enabled();
         match (kind, reply.outcome) {
             (_, Ok(CallResult::Initialize(result))) => {
                 self.initialized(connection, result.capabilities)
@@ -1018,7 +1077,13 @@ impl Store {
                     method: reply.method,
                     outcome,
                 };
-                session_reply(s, id, kind, reply, &self.operations, live)
+                let establishing =
+                    matches!(reply.method, Method::SessionAttach | Method::SessionLoad);
+                let mut commands = session_reply(s, id, kind, reply, &self.operations, live);
+                if submissions && establishing && s.subscribed() && s.confirmed_by == Some(call) {
+                    commands.extend(s.submission.lookup(id));
+                }
+                commands
             }
         }
     }

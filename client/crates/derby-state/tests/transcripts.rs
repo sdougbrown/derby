@@ -11,6 +11,8 @@ mod attachments;
 mod interleavings;
 #[path = "transcripts/settings.rs"]
 mod settings;
+#[path = "transcripts/submission.rs"]
+mod submission;
 
 struct Client {
     store: Store,
@@ -34,7 +36,16 @@ impl Client {
     }
 
     fn initialize_caps(&mut self, live: bool, view: Option<i64>) -> Vec<Command> {
-        let mut caps = json!({"attach":true,"live_state":live,
+        self.initialize_features(live, view, false)
+    }
+
+    fn initialize_features(
+        &mut self,
+        live: bool,
+        view: Option<i64>,
+        submissions: bool,
+    ) -> Vec<Command> {
+        let mut caps = json!({"attach":true,"live_state":live,"input_submissions":submissions,
             "decider":false,"compaction":false,"feeds":true,"history_origin":true,"jobs":true});
         if let Some(version) = view {
             caps["view"] = json!({"version":version});
