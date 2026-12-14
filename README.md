@@ -15,16 +15,19 @@ Derby is a private AI engineering system with a Go bridge, frozen wire contracts
 
 All global flags precede the command. `--config` accepts a strict JSON config matching `contracts/config.schema.json`; `DERBY_*` values can override its network, root, limit, pagination, and validation settings. The bridge binds only to `127.0.0.1`.
 
-Serving accepts `DERBY_OWNER_TOKEN` encoded as canonical unpadded base64url and decoding to at least the configured 256-bit minimum. Derby does not accept the token as a command-line argument, which keeps it out of process listings. When the environment variable is absent, `serve` bootstraps the bearer verifier from the current SHA-256 digest persisted in the owner-credential file, enabling service-manager restarts without a plaintext credential. Required version, backend, and run-preset catalogs must already exist and validate before the server will start. Configured state, backup, snapshot, and restore roots are refused when the root itself is a symlink.
+`derbyd serve` now serves the poo v0.27.2 wire on `/ws`, with the Derby binding and hide-only delete methods. It initializes a separate private v2 state root and refuses a v1 root; it does not migrate legacy state or serve the v1 REST/SSE API. Production serving is blocked on the tailnet owner check. For local testing only, opt in to an `X-Test-Owner` header value; this is not a production credential. Do not proxy this listener.
 
 Related mutable catalogs and their idempotency record are committed through a private write-ahead log. After an interruption, Derby rolls a complete pending transaction forward under the exclusive state-root lock before validating catalogs or serving requests.
 
 ```sh
-export DERBY_OWNER_TOKEN='<private owner token>'
-go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json serve
+DERBY_STATE_ROOT=/absolute/path/to/new-v2-state \
+  go run ./bridge/cmd/derbyd serve \
+  --poo-settings /absolute/path/to/poo.json --loopback-test-owner fixture
 ```
 
-Run presets are local-owner configuration. Print the versioned input template before creating a preset file, then manage presets under the same exclusive state-root lock used by the server:
+Run the real-daemon WebSocket integration from `client/` with `DERBY_REQUIRE_GO=1 cargo test --locked -p derby-link --test poo_ws -- --nocapture`. The test builds `derbyd` with the `derby_e2e` tag; the fake model and socket controls are not present in an ordinary build.
+
+Run presets are legacy v1 local-owner configuration. Print the versioned input template before creating a preset file, then manage presets under the same exclusive state-root lock used by the server:
 
 ```sh
 go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json presets add --template
@@ -59,7 +62,7 @@ go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json repair-permiss
 go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json repair-permissions --apply
 ```
 
-Backup and restore are also explicit dry-run/apply operations. Stop the source service before backup. Restore accepts only an absent target and requires the old deployment's HTTPS `/health` endpoint on the default port (`443`, explicit or implicit) to be unavailable before it atomically activates an epoch-fenced root. Only the exact bounded `502 Bad Gateway` shape emitted by Tailscale Serve for an unavailable backend is accepted; alternate ports, generic `502`/`504` responses, redirects, timeouts, TLS failures, non-`.ts.net` origins, and other responses fail closed:
+Legacy v1 backup and restore are explicit dry-run/apply operations. Do not use them on a v2 root. Stop the source service before backup. Restore accepts only an absent target and requires the old deployment's HTTPS `/health` endpoint on the default port (`443`, explicit or implicit) to be unavailable before it atomically activates an epoch-fenced root. Only the exact bounded `502 Bad Gateway` shape emitted by Tailscale Serve for an unavailable backend is accepted; alternate ports, generic `502`/`504` responses, redirects, timeouts, TLS failures, non-`.ts.net` origins, and other responses fail closed:
 
 ```sh
 go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json backup \
@@ -184,7 +187,7 @@ The following items remain unverified and block full runtime acceptance:
 
 Subscribers and per-subscriber queues are bounded. Publication never waits for a client: queue overflow disconnects that subscriber, which must reconnect or poll `GET /api/v1/jobs/{jobId}`. Growing answer projections are checkpointed at most four times per second and flushed at terminal boundaries. Journal compaction rotates the stream ID so an obsolete cursor cannot collide with the new generation.
 
-The reference transport oracle intentionally drops its first stream, reconnects with `Last-Event-ID`, and uses authoritative polling between attempts. Like `derbyd serve`, it reads the bearer credential only from `DERBY_OWNER_TOKEN`:
+The reference transport oracle intentionally drops its first stream, reconnects with `Last-Event-ID`, and uses authoritative polling between attempts. The legacy SSE oracle reads the bearer credential only from `DERBY_OWNER_TOKEN`:
 
 ```sh
 export DERBY_OWNER_TOKEN='<private owner token>'

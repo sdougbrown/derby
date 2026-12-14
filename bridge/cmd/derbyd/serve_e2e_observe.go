@@ -1,3 +1,5 @@
+//go:build derby_e2e
+
 package main
 
 import (

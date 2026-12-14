@@ -102,13 +102,13 @@ fn event_wait_consumes_signal_before_rechecking() {
     });
 }
 
-fn build_host(wait: &Wait, module: &Path, binary: &Path) -> Option<ExitStatus> {
+fn build_derbyd(wait: &Wait, repo: &Path, binary: &Path) -> Option<ExitStatus> {
     let mut go = match Process::start(
         Command::new("go")
-            .current_dir(module)
-            .args(["build", "-mod=readonly", "-o"])
+            .current_dir(repo)
+            .args(["build", "-mod=readonly", "-tags=derby_e2e", "-o"])
             .arg(binary)
-            .arg("."),
+            .arg("./bridge/cmd/derbyd"),
     ) {
         Ok(process) => process,
         Err(e)
@@ -131,7 +131,7 @@ fn control(wait: &Wait, addr: &str, method: &str, path: &str) -> Value {
     tcp.set_write_timeout(Some(wait.remaining(path))).unwrap();
     write!(
         tcp,
-        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nX-Test-Owner: fixture\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
     )
     .unwrap();
     let mut response = Vec::new();
@@ -228,40 +228,44 @@ fn settled(store: &Store, session: &str, run: &str) -> Option<i64> {
 }
 
 #[test]
-fn durable_run_replays_after_server_drop_and_owner_refusal_stops() {
+fn derbyd_replays_durable_run_after_drop_and_never_retries_403() {
     let (signal, wake) = mpsc::sync_channel(1);
     let wait = Wait {
         end: Instant::now() + BUDGET,
         wake,
     };
-    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let scratch = workspace.join("../.cache");
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../..")
+        .canonicalize()
+        .unwrap();
+    let scratch = repo.join(".cache");
     fs::create_dir_all(&scratch).unwrap();
     let root = tempfile::Builder::new()
         .prefix("poo-ws-e2e-")
         .tempdir_in(scratch)
         .unwrap();
     let binary = root.path().join(if cfg!(windows) {
-        "poo-ws-host.exe"
+        "derbyd.exe"
     } else {
-        "poo-ws-host"
+        "derbyd"
     });
-    let Some(status) = build_host(&wait, &workspace.join("testsupport/poo-ws-host"), &binary)
-    else {
+    let Some(status) = build_derbyd(&wait, &repo, &binary) else {
         return;
     };
     assert!(status.success(), "Go host build: {status}");
     let data = root.path().join("data");
     let mut host = Process::start(
         Command::new(binary)
+            .arg("--home")
+            .arg(root.path())
             .args([
-                "--require-header",
-                "X-Test-Owner:fixture",
-                "--lifetime",
-                "8m",
-                "--root",
+                "serve",
+                "--loopback-test-owner",
+                "fixture",
+                "--e2e-fixture-dir",
             ])
-            .arg(&data)
+            .arg(root.path())
+            .env("DERBY_STATE_ROOT", &data)
             .env("HOME", root.path())
             .env("XDG_CONFIG_HOME", root.path()),
     )
@@ -272,6 +276,8 @@ fn durable_run_replays_after_server_drop_and_owner_refusal_stops() {
             BufReader::new(stdout).read_line(&mut address)?;
             address
                 .trim()
+                .strip_prefix("listening on ")
+                .ok_or_else(|| io::Error::other(format!("unexpected readiness: {address:?}")))?
                 .parse::<std::net::SocketAddr>()
                 .map_err(io::Error::other)
         })
@@ -288,13 +294,25 @@ fn durable_run_replays_after_server_drop_and_owner_refusal_stops() {
         &wait,
         &mut main,
         Method::SessionCreate,
-        json!({"mode":"durable", "working_dir":data}),
+        json!({"mode":"durable", "working_dir":"-"}),
     ) else {
         panic!("create result")
     };
     assert_eq!(info.mode, "durable");
-    assert!(data.join("sessions.db").is_file());
+    assert!(data.join("sessions/sessions.db").is_file());
     let id = &info.session_id;
+    let CallResult::ConversationsBindings(bindings) = call(
+        &wait,
+        &mut main,
+        Method::ConversationsBindings,
+        json!({"session_ids":[id]}),
+    ) else {
+        panic!("binding result")
+    };
+    assert_eq!(
+        serde_json::to_value(bindings).unwrap(),
+        json!({"bindings":[{"session_id":id}]}),
+    );
     let CallResult::RunPrompt(run) = call(
         &wait,
         &mut main,

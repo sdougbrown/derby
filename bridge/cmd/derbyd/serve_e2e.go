@@ -1,24 +1,15 @@
+//go:build derby_e2e
+
 package main
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"flag"
-	"fmt"
-	"log"
-	"net"
 	"net/http"
-	"os"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
-
-	"github.com/sdougbrown/poo/ui/viewhost"
-	"github.com/sdougbrown/poo/wire"
-	"github.com/sdougbrown/poo/wire/protocol"
-	"github.com/sdougbrown/poo/wire/websocket"
 )
 
 const maxText = 16 << 20
@@ -134,41 +125,61 @@ func (c *control) observe(id int, text []byte) {
 	}
 }
 
-func run(ctx context.Context, root, header, value string) error {
-	c := &control{alive: make(map[int]*socketTap), report: report{Attaches: make(map[int][]int64), Prompts: make(map[int]int), Clients: make(map[int]json.RawMessage)}}
-	factory, closeModel, err := fixture(ctx, root, c)
-	if err != nil {
-		return err
-	}
-	defer closeModel()
-	hub := wire.NewHub()
-	defer hub.Close()
-	endpoint, err := websocket.New(ctx, websocket.Options{
-		Wire: wire.Options{Factory: factory, Hub: hub, View: viewhost.New(viewhost.Options{}),
-			Build: protocol.Build{Name: "poo-ws-host", Version: "0.0.1", PooVersion: "v0.27.2"}},
-		// The owner check stands in for derbyd's tailnet WhoIs: it admits by
-		// the request itself, with no credential.
-		RequestAuthenticator: func(ctx context.Context, r *http.Request) bool {
-			if ctx.Err() == nil && r.Header.Get(header) == value {
-				return true
+func init() {
+	serveFixtureFlags = func(fs *flag.FlagSet) func(context.Context, *serveOptions) (context.Context, func(), error) {
+		dir := fs.String("e2e-fixture-dir", "", "enable the integration fixture in this disposable directory")
+		return func(ctx context.Context, opts *serveOptions) (context.Context, func(), error) {
+			if *dir == "" {
+				return ctx, func() {}, nil
 			}
-			c.mu.Lock()
-			c.Refused++
-			c.mu.Unlock()
-			return false
-		},
-		IdleTimeout: 500 * time.Millisecond,
-		ReadLimit:   maxText,
-	})
-	if err != nil {
-		return err
+			ctx, cancel := context.WithTimeout(ctx, 8*time.Minute)
+			c := &control{alive: make(map[int]*socketTap), report: report{Attaches: make(map[int][]int64), Prompts: make(map[int]int), Clients: make(map[int]json.RawMessage)}}
+			path, closeModel, err := fixtureModel(ctx, *dir, c)
+			if err != nil {
+				cancel()
+				return nil, nil, err
+			}
+			opts.addr = "127.0.0.1:0"
+			opts.idleTimeout = 500 * time.Millisecond
+			opts.settingsPath = path
+			opts.decorate = fixtureProfile
+			opts.checkOwner = func(owner OwnerCheck) OwnerCheck { return observedOwner{OwnerCheck: owner, control: c} }
+			opts.mount = func(mux *http.ServeMux, endpoint http.Handler, owner OwnerCheck) { c.mount(ctx, mux, endpoint, owner) }
+			return ctx, func() { cancel(); closeModel() }, nil
+		}
 	}
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /status", c.serve)
-	mux.HandleFunc("POST /hold", c.serve)
-	mux.HandleFunc("GET /held", func(w http.ResponseWriter, r *http.Request) { c.awaitHeld(ctx, w, r) })
-	mux.HandleFunc("POST /release", c.serve)
-	mux.HandleFunc("POST /drop", c.serve)
+}
+
+type observedOwner struct {
+	OwnerCheck
+	control *control
+}
+
+func (o observedOwner) IsOwner(ctx context.Context, r *http.Request) bool {
+	if o.OwnerCheck.IsOwner(ctx, r) {
+		return true
+	}
+	o.control.mu.Lock()
+	o.control.Refused++
+	o.control.mu.Unlock()
+	return false
+}
+
+func (c *control) mount(ctx context.Context, mux *http.ServeMux, endpoint http.Handler, owner OwnerCheck) {
+	protect := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if !owner.IsOwner(r.Context(), r) {
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
+			next(w, r)
+		}
+	}
+	mux.HandleFunc("GET /status", protect(c.serve))
+	mux.HandleFunc("POST /hold", protect(c.serve))
+	mux.HandleFunc("GET /held", protect(func(w http.ResponseWriter, r *http.Request) { c.awaitHeld(ctx, w, r) }))
+	mux.HandleFunc("POST /release", protect(c.serve))
+	mux.HandleFunc("POST /drop", protect(c.serve))
 	mux.HandleFunc("GET /ws", func(w http.ResponseWriter, r *http.Request) {
 		u := &upgrade{ResponseWriter: w, control: c, done: make(chan struct{})}
 		defer func() {
@@ -181,37 +192,4 @@ func run(ctx context.Context, root, header, value string) error {
 		}()
 		endpoint.ServeHTTP(u, r)
 	})
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		return err
-	}
-	defer ln.Close()
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
-	stop := context.AfterFunc(ctx, func() { _ = srv.Close() })
-	defer stop()
-	if _, err := fmt.Println(ln.Addr().String()); err != nil {
-		return err
-	}
-	err = srv.Serve(ln)
-	if errors.Is(err, http.ErrServerClosed) {
-		return nil
-	}
-	return err
-}
-
-func main() {
-	root := flag.String("root", "", "disposable directory for the SQLite store and fixture")
-	require := flag.String("require-header", "X-Test-Owner:fixture", "require X-Test-Owner:<value> for upgrades")
-	lifetime := flag.Duration("lifetime", time.Minute, "maximum host lifetime")
-	flag.Parse()
-	header, value, ok := strings.Cut(*require, ":")
-	if *root == "" || *lifetime <= 0 || !ok || !strings.EqualFold(header, "X-Test-Owner") || value == "" {
-		flag.Usage()
-		os.Exit(2)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), *lifetime)
-	defer cancel()
-	if err := run(ctx, *root, header, value); err != nil {
-		log.Fatal(fmt.Errorf("test host: %w", err))
-	}
 }

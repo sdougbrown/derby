@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -50,7 +49,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, lookupEnv
 	}
 	switch remaining[0] {
 	case "serve":
-		return runServe(ctx, cfg, *version, remaining[1:], stdout, stderr, lookupEnv)
+		return runServe(ctx, cfg, *version, remaining[1:], stdout, stderr)
 	case "presets":
 		return runPresets(ctx, cfg, *version, remaining[1:], stdout, stderr)
 	case "projects":
@@ -75,11 +74,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, lookupEnv
 	}
 }
 
-func runServe(ctx context.Context, cfg config.Config, version string, args []string, stdout, stderr io.Writer, _ func(string) (string, bool)) int {
+func runServe(ctx context.Context, cfg config.Config, version string, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("derbyd serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	settings := fs.String("poo-settings", filepath.Join(cfg.Roots.ConfigRoot, "poo.json"), "explicit poo settings file")
 	testOwner := fs.String("loopback-test-owner", "", "test only: required X-Test-Owner header value")
+	setupFixture := serveFixtureFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -87,7 +87,14 @@ func runServe(ctx context.Context, cfg config.Config, version string, args []str
 		fmt.Fprintln(stderr, errTailnetOwnerCheckPending)
 		return 1
 	}
-	if err := serveV2(ctx, cfg, version, *settings, loopbackTestOwnerCheck{value: *testOwner}, stdout); err != nil {
+	opts := serveOptions{addr: cfg.Network.BindAddr, settingsPath: *settings, idleTimeout: 30 * time.Second}
+	ctx, cleanup, err := setupFixture(ctx, &opts)
+	if err != nil {
+		fmt.Fprintf(stderr, "serve fixture: %v\n", err)
+		return 1
+	}
+	defer cleanup()
+	if err := serveV2(ctx, cfg, version, opts, loopbackTestOwnerCheck{value: *testOwner}, stdout); err != nil {
 		fmt.Fprintf(stderr, "serve: %v\n", err)
 		return 1
 	}
@@ -266,17 +273,6 @@ func defaultHome(lookupEnv func(string) (string, bool)) string {
 		return home
 	}
 	return ""
-}
-
-func requiredExecutable(lookupEnv func(string) (string, bool), environmentKey, name string) (string, error) {
-	if configured := strings.TrimSpace(envOr(lookupEnv, environmentKey)); configured != "" {
-		return exec.LookPath(configured)
-	}
-	path, err := exec.LookPath(name)
-	if err != nil {
-		return "", fmt.Errorf("required executable %q was not found", name)
-	}
-	return path, nil
 }
 
 func envOr(lookupEnv func(string) (string, bool), key string) string {

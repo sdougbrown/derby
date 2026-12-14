@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -85,15 +86,32 @@ func (s serveShutdown) run() error {
 	return errors.Join(stopErr, s.flush(), s.unlock())
 }
 
-func serveV2(ctx context.Context, cfg config.Config, version, settingsPath string, owner OwnerCheck, stdout io.Writer) (err error) {
+type serveOptions struct {
+	addr, settingsPath string
+	idleTimeout        time.Duration
+	decorate           func(*server.Options)
+	mount              func(*http.ServeMux, http.Handler, OwnerCheck)
+	checkOwner         func(OwnerCheck) OwnerCheck
+}
+
+var serveFixtureFlags = func(*flag.FlagSet) func(context.Context, *serveOptions) (context.Context, func(), error) {
+	return func(ctx context.Context, _ *serveOptions) (context.Context, func(), error) {
+		return ctx, func() {}, nil
+	}
+}
+
+func serveV2(ctx context.Context, cfg config.Config, version string, options serveOptions, owner OwnerCheck, stdout io.Writer) (err error) {
 	var factory *sessionFactory
 	var sessionDir string
 	lock, err := openV2(cfg, func(dir string) error {
-		settings, err := pooconfig.Load(settingsPath)
+		settings, err := pooconfig.Load(options.settingsPath)
 		if err != nil {
 			return err
 		}
 		opts := baseServerOptions(settings, cfg.Roots.StateRoot, dir, version)
+		if options.decorate != nil {
+			options.decorate(&opts)
+		}
 		native, err := server.New(opts)
 		if err != nil {
 			return err
@@ -118,7 +136,7 @@ func serveV2(ctx context.Context, cfg config.Config, version, settingsPath strin
 		}
 	}()
 	factory.requests = new(admissions)
-	return serveLoopback(ctx, cfg.Network.BindAddr, stdout, owner, factory, version, func() error {
+	return serveLoopback(ctx, options, stdout, owner, factory, version, func() error {
 		return checkpointSessions(sessionDir)
 	}, func() error {
 		err := lock.Close()
@@ -143,8 +161,8 @@ func checkpointSessions(dir string) (err error) {
 	return nil
 }
 
-func serveLoopback(ctx context.Context, addr string, stdout io.Writer, owner OwnerCheck, factory *sessionFactory, version string, flush, unlock func() error) error {
-	peer, err := netip.ParseAddrPort(addr)
+func serveLoopback(ctx context.Context, opts serveOptions, stdout io.Writer, owner OwnerCheck, factory *sessionFactory, version string, flush, unlock func() error) error {
+	peer, err := netip.ParseAddrPort(opts.addr)
 	if err != nil || !peer.Addr().Is4() || !peer.Addr().IsLoopback() {
 		return fmt.Errorf("derbyd serve requires an IPv4 loopback listen address")
 	}
@@ -154,6 +172,10 @@ func serveLoopback(ctx context.Context, addr string, stdout io.Writer, owner Own
 	hub := wire.NewHub()
 	sockets, cancelSockets := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancelSockets()
+	wsOwner := owner
+	if opts.checkOwner != nil {
+		wsOwner = opts.checkOwner(owner)
+	}
 	endpoint, err := websocket.New(sockets, websocket.Options{
 		Wire: wire.Options{
 			Factory:   factory,
@@ -162,14 +184,18 @@ func serveLoopback(ctx context.Context, addr string, stdout io.Writer, owner Own
 			Extension: derbyExtension{bindings: factory.bindings, requests: factory.requests},
 			Build:     protocol.Build{Name: "derbyd", Version: version, PooVersion: "v0.27.2"},
 		},
-		RequestAuthenticator: owner.IsOwner,
-		IdleTimeout:          30 * time.Second,
+		RequestAuthenticator: wsOwner.IsOwner,
+		IdleTimeout:          opts.idleTimeout,
 	})
 	if err != nil {
 		return err
 	}
 	mux := http.NewServeMux()
-	mux.Handle("GET /ws", endpoint)
+	if opts.mount == nil {
+		mux.Handle("GET /ws", endpoint)
+	} else {
+		opts.mount(mux, endpoint, owner)
+	}
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		if !owner.IsOwner(r.Context(), r) {
 			http.Error(w, "forbidden", http.StatusForbidden)
@@ -187,7 +213,7 @@ func serveLoopback(ctx context.Context, addr string, stdout io.Writer, owner Own
 		defer done()
 		mux.ServeHTTP(w, r)
 	})}
-	ln, err := net.Listen("tcp4", addr)
+	ln, err := net.Listen("tcp4", opts.addr)
 	if err != nil {
 		return err
 	}
