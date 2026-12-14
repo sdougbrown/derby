@@ -230,13 +230,15 @@ func (r *agentRun) finish(result derbyruntime.Result) {
 		case <-time.After(time.Second):
 		}
 		close(r.events)
+		// Leave the adapter before announcing the result, so a Shutdown that
+		// follows Wait never cancels a run that has already finished.
+		r.adapter.mu.Lock()
+		delete(r.adapter.runs, r.request.JobID)
+		r.adapter.mu.Unlock()
 		r.resultMu.Lock()
 		r.result = result
 		r.resultMu.Unlock()
 		close(r.resultDone)
-		r.adapter.mu.Lock()
-		delete(r.adapter.runs, r.request.JobID)
-		r.adapter.mu.Unlock()
 	})
 }
 
