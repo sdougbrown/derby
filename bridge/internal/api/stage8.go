@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -25,7 +26,7 @@ import (
 	"github.com/sdougbrown/derby/bridge/internal/store"
 )
 
-type patchSourceFileRequest struct {
+type PatchSourceFileRequest struct {
 	Path           string `json:"path"`
 	OriginalSHA256 string `json:"original_sha256"`
 	NewText        string `json:"new_text"`
@@ -38,95 +39,165 @@ type sourceEditResultView struct {
 	AuditRecordID string `json:"audit_record_id,omitempty"`
 }
 
+type MutationReply struct {
+	record   idempotencyRecord
+	replayed bool
+}
+
+func (m MutationReply) writeHTTP(w http.ResponseWriter, r *http.Request, err *APIError) {
+	if err != nil {
+		WriteError(w, r, err)
+		return
+	}
+	writeStoredJSON(w, r, m.record.Status, m.record.Response, m.replayed)
+}
+
+func (m MutationReply) Data() (json.RawMessage, bool) {
+	var envelope struct{ Data json.RawMessage }
+	_ = json.Unmarshal(m.record.Response, &envelope)
+	return envelope.Data, m.replayed
+}
+
+func executionUncertain(err error) *APIError {
+	return &APIError{Status: http.StatusServiceUnavailable, Code: "execution_uncertain", Message: "mutation outcome requires reconciliation", Err: err}
+}
+
 func (s *CatalogService) handlePatchSourceFile(w http.ResponseWriter, r *http.Request) {
 	key, apiErr := validateIdempotencyKey(r.Header.Get("Idempotency-Key"))
 	if apiErr != nil {
 		WriteError(w, r, apiErr)
 		return
 	}
-	var request patchSourceFileRequest
+	var request PatchSourceFileRequest
 	if apiErr := decodeCatalogJSONBody(w, r, int64(s.config.Limits.HTTP.MaxJSONBodyBytes), &request, "invalid_request"); apiErr != nil {
 		WriteError(w, r, apiErr)
 		return
 	}
-	if err := validatePatchSourceRequest(request); err != nil {
-		WriteError(w, r, err)
-		return
+	result, apiErr := s.PatchSource(r.Context(), r.PathValue("projectId"), key, request)
+	result.writeHTTP(w, r, apiErr)
+}
+
+func (s *CatalogService) PatchSource(ctx context.Context, projectID, key string, request PatchSourceFileRequest) (MutationReply, *APIError) {
+	key, apiErr := validateIdempotencyKey(key)
+	if apiErr != nil {
+		return MutationReply{}, apiErr
 	}
-	canonicalHash, err := canonicalRequestHash("patchSourceFile", r.PathValue("projectId"), request)
+	if apiErr := validatePatchSourceRequest(request); apiErr != nil {
+		return MutationReply{}, apiErr
+	}
+	canonicalHash, err := canonicalRequestHash("patchSourceFile", projectID, request)
 	if err != nil {
-		WriteError(w, r, serviceUnavailableError(err))
-		return
+		return MutationReply{}, serviceUnavailableError(err)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	snapshot, err := s.loadSnapshot()
 	if err != nil {
-		WriteError(w, r, serviceUnavailableError(err))
-		return
+		return MutationReply{}, serviceUnavailableError(err)
 	}
-	if replay, ok := findIdempotency(snapshot.Idempotency.Records, key); ok {
-		if replay.CanonicalHash != canonicalHash {
-			WriteError(w, r, idempotencyConflictError())
-			return
+	records := snapshot.Idempotency.Records
+	index := len(records)
+	for i := range records {
+		if records[i].Key == key {
+			index = i
+			break
 		}
-		writeStoredJSON(w, r, replay.Status, replay.Response, true)
-		return
 	}
-	project, browser, apiErr := s.openProjectBrowser(snapshot, r.PathValue("projectId"))
+	replay := index < len(records)
+	if replay {
+		if records[index].CanonicalHash != canonicalHash {
+			return MutationReply{}, idempotencyConflictError()
+		}
+		if records[index].PatchRoot == "" {
+			return MutationReply{records[index], true}, nil
+		}
+	}
+	project, browser, apiErr := s.openProjectBrowser(snapshot, projectID)
 	if apiErr != nil {
-		WriteError(w, r, apiErr)
-		return
+		if replay {
+			return MutationReply{}, executionUncertain(apiErr)
+		}
+		return MutationReply{}, apiErr
 	}
 	defer browser.Close()
-	limit := int64(s.config.Limits.Source.MaxTextFileBytes)
-	if limit > source.MaxWireTextBytes {
-		limit = source.MaxWireTextBytes
+	limit := int64(minInt(s.config.Limits.Source.MaxTextFileBytes, source.MaxWireTextBytes))
+	if int64(len(request.NewText)) > limit {
+		return MutationReply{}, mapSourceError(source.ErrContentTooLarge)
 	}
 	newSum := sha256.Sum256([]byte(request.NewText))
 	newSHA := hex.EncodeToString(newSum[:])
-	var edited source.TextFile
-	err = projectlock.With(project.RootPath, func() error {
-		current, readErr := browser.ReadText(request.Path, limit)
-		if readErr != nil {
-			return readErr
-		}
-		if current.SHA256 != request.OriginalSHA256 {
-			return source.ErrStale
-		}
-		value, replaceErr := browser.ReplaceText(request.Path, request.OriginalSHA256, request.NewText, limit)
-		edited = value
-		return replaceErr
-	})
-	if err != nil {
-		WriteError(w, r, mapSourceMutationError(err))
-		return
-	}
-	now := s.nowRFC3339()
 	auditID := deterministicID("audit", "sourceEdit", key)
-	if err := appendSourceEditLedger(s.config.Roots.StateRoot, project.ProjectID, auditID, request.Path, request.OriginalSHA256, newSHA, now, s.now); err != nil {
-		WriteError(w, r, serviceUnavailableError(err))
-		return
+	record := idempotencyRecord{Key: key, CanonicalHash: canonicalHash, Status: http.StatusOK, StoredAt: s.nowRFC3339(), PatchRoot: project.RootPath}
+	if replay {
+		record = records[index]
+	} else {
+		record.Response, err = marshalSuccessEnvelope(sourceEditResultView{Path: request.Path, SHA256: newSHA, SizeBytes: int64(len(request.NewText)), UpdatedAt: record.StoredAt, AuditRecordID: auditID})
+		if err != nil {
+			return MutationReply{}, serviceUnavailableError(err)
+		}
 	}
-	result := sourceEditResultView{Path: request.Path, SHA256: newSHA, SizeBytes: int64(len(request.NewText)), UpdatedAt: now, AuditRecordID: auditID}
-	if edited.SizeBytes != 0 || request.NewText == "" {
-		result.SizeBytes = edited.SizeBytes
+	persist := func() error {
+		snapshot.Idempotency.UpdatedAt = s.nowRFC3339()
+		return s.writeCatalogTransaction(transactionTarget{path: s.paths.Idempotency, value: snapshot.Idempotency})
 	}
-	body, err := marshalSuccessEnvelope(result)
+	var refusal *APIError
+	err = projectlock.WithContext(ctx, project.RootPath, func() error {
+		current, err := browser.ReadText(request.Path, limit)
+		if replay {
+			if err != nil || current.SHA256 != newSHA || record.PatchRoot != project.RootPath {
+				refusal = executionUncertain(err)
+				return nil
+			}
+			if err := browser.SyncParent(request.Path); err != nil {
+				refusal = executionUncertain(err)
+				return nil
+			}
+		} else {
+			if err != nil {
+				return err
+			}
+			if current.SHA256 != request.OriginalSHA256 {
+				return source.ErrStale
+			}
+			snapshot.Idempotency.Records = append(records, record)
+			if err := persist(); err != nil {
+				refusal = serviceUnavailableError(err)
+				return nil
+			}
+			if _, err := browser.ReplaceText(request.Path, request.OriginalSHA256, request.NewText, limit); err != nil {
+				if errors.Is(err, source.ErrPublished) {
+					refusal = executionUncertain(err)
+					return nil
+				}
+				snapshot.Idempotency.Records = records
+				if persistErr := persist(); persistErr != nil {
+					refusal = serviceUnavailableError(persistErr)
+					return nil
+				}
+				return err
+			}
+		}
+		if err := appendSourceEditLedger(s.config.Roots.StateRoot, projectID, auditID, request.Path, request.OriginalSHA256, newSHA, record.StoredAt, s.now); err != nil {
+			refusal = executionUncertain(err)
+			return nil
+		}
+		record.PatchRoot = ""
+		snapshot.Idempotency.Records[index] = record
+		if err := persist(); err != nil {
+			refusal = executionUncertain(err)
+		}
+		return nil
+	})
+	if refusal != nil {
+		return MutationReply{}, refusal
+	}
 	if err != nil {
-		WriteError(w, r, serviceUnavailableError(err))
-		return
+		return MutationReply{}, mapSourceMutationError(err)
 	}
-	snapshot.Idempotency.Records = append(snapshot.Idempotency.Records, idempotencyRecord{Key: key, CanonicalHash: canonicalHash, Status: http.StatusOK, Response: body, StoredAt: now})
-	snapshot.Idempotency.UpdatedAt = now
-	if err := s.writeCatalogTransaction(transactionTarget{path: s.paths.Idempotency, value: snapshot.Idempotency}); err != nil {
-		WriteError(w, r, serviceUnavailableError(err))
-		return
-	}
-	writeStoredJSON(w, r, http.StatusOK, body, false)
+	return MutationReply{record, replay}, nil
 }
 
-func validatePatchSourceRequest(request patchSourceFileRequest) *APIError {
+func validatePatchSourceRequest(request PatchSourceFileRequest) *APIError {
 	if request.Path == "" {
 		return sourceInvalidRequest("path is required")
 	}
@@ -142,6 +213,9 @@ func validatePatchSourceRequest(request patchSourceFileRequest) *APIError {
 	return nil
 }
 func mapSourceMutationError(err error) *APIError {
+	if errors.Is(err, source.ErrPublished) {
+		return executionUncertain(err)
+	}
 	if errors.Is(err, source.ErrStale) || errors.Is(err, source.ErrChanged) {
 		return &APIError{Status: http.StatusConflict, Code: "stale_content", Message: "source content changed"}
 	}

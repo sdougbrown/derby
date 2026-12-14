@@ -24,10 +24,14 @@ type derbyExtension struct {
 }
 
 var catalogReads = []map[string]readMethod{projectReads, sourceReads, gitReads}
+var catalogWrites = map[string]readMethod{"derby/source.patch": dispatchSourcePatch}
 
 func (d derbyExtension) Methods() []string {
 	methods := []string{bindingsMethod, deleteMethod}
 	if d.catalog != nil {
+		for method := range catalogWrites {
+			methods = append(methods, method)
+		}
 		for _, area := range catalogReads {
 			for method := range area {
 				methods = append(methods, method)
@@ -97,6 +101,14 @@ func (d derbyExtension) Dispatch(method string, raw json.RawMessage, _ wire.Noti
 		return struct{}{}, nil
 	default:
 		if d.catalog != nil {
+			if write := catalogWrites[method]; write != nil {
+				done, ok := d.requests.begin()
+				if !ok {
+					return nil, protocol.Errorf(protocol.CodeServerError, "service_unavailable", "%s", errDraining)
+				}
+				defer done()
+				return write(context.Background(), d.catalog, raw)
+			}
 			for _, area := range catalogReads {
 				if read := area[method]; read != nil {
 					// Poo's extension dispatch provides no context tied to socket disconnect.

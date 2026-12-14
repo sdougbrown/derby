@@ -26,6 +26,7 @@ var (
 	ErrContentTooLarge = errors.New("source content too large")
 	ErrNotText         = errors.New("source content is not UTF-8 text")
 	ErrChanged         = errors.New("source changed during read")
+	ErrPublished       = errors.New("source replacement published without a durable acknowledgement")
 	ErrStale           = errors.New("source content is stale")
 	ErrLimit           = errors.New("source inspection limit reached")
 )
@@ -298,23 +299,24 @@ func (b *Browser) ReplaceText(relative, expectedSHA, newText string, wireLimit i
 		return TextFile{}, err
 	}
 	published = true
+	if err := b.SyncParent(relative); err != nil {
+		return TextFile{}, errors.Join(ErrPublished, err)
+	}
+	return TextFile{Path: relative, SizeBytes: int64(len(data)), SHA256: hex.EncodeToString(sum[:]), Text: newText, LineCount: countLines(data)}, nil
+}
+
+func (b *Browser) SyncParent(relative string) error {
+	parent, _ := path.Split(relative)
+	parent = strings.TrimSuffix(parent, "/")
 	directoryName := parent
 	if directoryName == "" {
 		directoryName = "."
 	}
 	directory, err := b.root.Open(directoryName)
 	if err != nil {
-		return TextFile{}, err
+		return err
 	}
-	syncErr := directory.Sync()
-	closeErr := directory.Close()
-	if syncErr != nil {
-		return TextFile{}, syncErr
-	}
-	if closeErr != nil {
-		return TextFile{}, closeErr
-	}
-	return TextFile{Path: relative, SizeBytes: int64(len(data)), SHA256: hex.EncodeToString(sum[:]), Text: newText, LineCount: countLines(data)}, nil
+	return errors.Join(directory.Sync(), directory.Close())
 }
 
 func countLines(data []byte) int {

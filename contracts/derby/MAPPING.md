@@ -105,6 +105,10 @@ The addendum uses poo's numeric envelopes: `-32000` for Derby domain refusals; `
 - Removed the synthetic `protocol/internal_error` exchange from the server corpus: a failed project catalog read returns `service_unavailable` (`api/projects.go:65–82`, `api/catalog.go:1420–1427,2631–2633` at the cited baseline). The generic JSON-RPC error remains in the schema. `invalid_reply` exchanges remain decoder-only; the server runner skips them.
 - Keep the published 100-item cap and 512-character token bound (`V:1532–1569`, shared pagination parameters). The v1 config's optional ceiling of 500 (`config/config.go:379`) is deliberately retired on Derby RPC only. The v1 search HTTP overflow code remains `invalid_request`; RPC uses `request_too_large` as frozen above.
 
+## 2.5a corrections
+
+- `source.patch` fixture bytes and audit ID follow the optimistic replacement and deterministic key-derived audit ID (`V:1936–2009`; `api/stage8.go:41–174` at `6f72824`). Both transports persist intent before replacement and distinguish a post-replacement audit failure (`execution_uncertain`) from a pre-effect storage outage. Matching-key recovery checks the result and repairs audit evidence without replacing the file again.
+
 ## Naming pass: one word per concept
 
 | Concept | Word in the contract |

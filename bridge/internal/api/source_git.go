@@ -170,9 +170,9 @@ func (s *CatalogService) handleSearchSource(w http.ResponseWriter, r *http.Reque
 	writeRead(w, r, data, err)
 }
 
-func (s *CatalogService) CheckSearchBudget(size int) *APIError {
+func (s *CatalogService) CheckRequestBudget(size int) *APIError {
 	if size > s.config.Limits.HTTP.MaxJSONBodyBytes {
-		return &APIError{Status: http.StatusRequestEntityTooLarge, Code: "request_too_large", Message: "search request exceeds the configured JSON budget"}
+		return &APIError{Status: http.StatusRequestEntityTooLarge, Code: "request_too_large", Message: "request exceeds the configured JSON budget"}
 	}
 	return nil
 }

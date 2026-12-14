@@ -145,6 +145,7 @@ type idempotencyRecord struct {
 	Status        int             `json:"status"`
 	Response      json.RawMessage `json:"response"`
 	StoredAt      string          `json:"stored_at"`
+	PatchRoot     string          `json:"patch_root,omitempty"`
 }
 
 type renameConversationRequest struct {
@@ -1536,7 +1537,14 @@ func (s *CatalogService) loadProjectState(version store.VersionStore) (stateSnap
 			return stateSnapshot{}, fmt.Errorf("%s catalog deployment identity does not match version.json", header.SchemaVersion)
 		}
 	}
-	return stateSnapshot{Version: version, Projects: projects, Tasks: tasks, Automations: automations}, nil
+	keys, err := s.loadIdempotencyCatalog(version)
+	if err != nil {
+		return stateSnapshot{}, err
+	}
+	if keys.DeploymentID != version.DeploymentID || keys.ActivationEpoch != version.ActivationEpoch {
+		return stateSnapshot{}, fmt.Errorf("idempotency catalog deployment identity does not match version.json")
+	}
+	return stateSnapshot{Version: version, Projects: projects, Tasks: tasks, Automations: automations, Idempotency: keys}, nil
 }
 
 func (s *CatalogService) loadConversationCatalog(version store.VersionStore) (store.ConversationCatalog, error) {
