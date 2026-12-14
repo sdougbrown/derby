@@ -311,6 +311,17 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
         if !self.commands.is_empty() {
             return false;
         }
+        // Only initial establishment gates negotiation, not the replacement
+        // operations that retry_due is about to bind.
+        if matches!(self.state, State::Attaching(_))
+            && !self
+                .store
+                .has_pending_attach(self.attempt_calls.as_ref().unwrap().connection)
+        {
+            self.advance(Event::Attached {
+                ping: self.link.supports_ping(),
+            });
+        }
         if self.inbox.as_ref().and_then(Inbox::failure).is_none()
             && let Some(calls) = &self.attempt_calls
         {
@@ -320,15 +331,6 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
             if !self.commands.is_empty() {
                 return false;
             }
-        }
-        if matches!(self.state, State::Attaching(_))
-            && !self
-                .store
-                .has_pending_attach(self.attempt_calls.as_ref().unwrap().connection)
-        {
-            self.advance(Event::Attached {
-                ping: self.link.supports_ping(),
-            });
         }
         self.inbox.as_ref().and_then(Inbox::failure).is_none()
     }

@@ -863,3 +863,43 @@ fn queued_unsupported_init_is_not_discarded_at_handshake_deadline() {
     t.advance();
     assert_eq!(t.driver.state(), &State::Unsupported { received: Some(2) });
 }
+
+#[test]
+fn failed_recovery_does_not_block_unrelated_requests_or_discard() {
+    let mut store = Store::default();
+    let record = serde_json::from_value(json!({
+        "submission_id":"restored","kind":"prompt","params":{"session_id":"s","text":"one"}
+    }))
+    .unwrap();
+    store.restore_submissions([record]).unwrap();
+    let mut t = Test::with_store(8, store);
+    t.socket.opened();
+    t.pump();
+    t.socket.init(json!({"protocol_version":1,
+        "build":{"name":"fake","version":"1","poo_version":"v0.27.3"},
+        "capabilities":{"attach":true,"live_state":true,"input_submissions":true,"compaction":false,"decider":false,"feeds":false,"history_origin":false,"jobs":false},
+        "models":{}}));
+    t.pump();
+    let frames = t.socket.frames();
+    let attach = frames.last().unwrap();
+    assert_eq!(attach["method"], "session/attach");
+    t.socket.put(json!({"jsonrpc":"2.0","id":attach["id"],"error":{"code":-32000,"message":"not in hub","data":{"code":"session_not_found"}}}));
+    t.pump();
+    for _ in 0..3 {
+        let frames = t.socket.frames();
+        let load = frames.last().unwrap();
+        assert_eq!(load["method"], "session/load");
+        t.socket.put(json!({"jsonrpc":"2.0","id":load["id"],"error":{"code":-32000,"message":"temporarily locked","data":{"code":"session_locked"}}}));
+        t.pump();
+    }
+    let request = t.driver.request(Method::SessionList, json!({}));
+    let discard = t
+        .driver
+        .dispatch(|s, _| ((), vec![s.discard_submission("s", "restored").unwrap()]));
+    assert!(
+        request.is_ok() && discard.is_ok(),
+        "resolver held driver in {:?}: request={:?}, discard={discard:?}",
+        t.driver.state(),
+        request.err()
+    );
+}
