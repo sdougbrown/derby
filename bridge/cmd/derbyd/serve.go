@@ -212,24 +212,31 @@ func serveLoopback(ctx context.Context, opts serveOptions, stdout io.Writer, own
 		defer done()
 		mux.ServeHTTP(w, r)
 	})}
-	ln, err := net.Listen("tcp4", opts.addr)
-	if err != nil {
-		return err
-	}
-	done := make(chan error, 1)
-	go func() { done <- httpServer.Serve(ln) }()
-	_, serveErr := fmt.Fprintf(stdout, "listening on %s\n", ln.Addr())
-	if serveErr == nil {
-		select {
-		case <-ctx.Done():
-		case err := <-done:
-			serveErr = err
-			done = nil
+	var ln net.Listener
+	var done chan error
+	var serveErr error
+	if ctx.Err() == nil {
+		ln, serveErr = net.Listen("tcp4", opts.addr)
+		if serveErr == nil {
+			serving := make(chan error, 1)
+			done = serving
+			go func() { serving <- httpServer.Serve(ln) }()
+			_, serveErr = fmt.Fprintf(stdout, "listening on %s\n", ln.Addr())
+			if serveErr == nil {
+				select {
+				case <-ctx.Done():
+				case serveErr = <-done:
+					done = nil
+				}
+			}
 		}
 	}
 	shutdown := serveShutdown{
 		stop: func() error {
 			connections.seal()
+			if ln == nil {
+				return nil
+			}
 			err := ln.Close()
 			if done != nil {
 				if err := <-done; !errors.Is(err, net.ErrClosed) && !errors.Is(err, http.ErrServerClosed) {
@@ -246,6 +253,9 @@ func serveLoopback(ctx context.Context, opts serveOptions, stdout io.Writer, own
 			factory.requests.wait()
 		},
 		closeHub: func() {
+			// poo#652: Close can fence a natural finalizer mid-commit and
+			// lose run.settled. Wait for the upstream fix; surface Hub.Close
+			// errors when Derby upgrades to that release.
 			hub.Close()
 			cancelSockets()
 		},
