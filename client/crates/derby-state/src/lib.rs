@@ -239,6 +239,11 @@ impl Session {
         self.fault = None;
     }
 
+    fn missing(&mut self, call: RequestId) -> Commands {
+        self.close(call);
+        self.submission.forget_restored("session_not_found")
+    }
+
     fn history(&self, id: &str) -> Option<Command> {
         Some(request(
             Method::SessionHistory,
@@ -973,9 +978,17 @@ impl Store {
                         .get_mut(&target.session)
                         .filter(|s| s.confirmation() == target.confirmed)
                 })
-                .and_then(|s| s.submission.lookup_reply(&submission_id, reply.outcome))
-                .into_iter()
-                .collect(),
+                .map(|s| match reply.outcome {
+                    Err(error) if server_code(&error) == Some("session_not_found") => {
+                        s.missing(reply.id)
+                    }
+                    outcome => s
+                        .submission
+                        .lookup_reply(&submission_id, outcome)
+                        .into_iter()
+                        .collect(),
+                })
+                .unwrap_or_default(),
             kind => self.session_operation_reply(target, kind, reply, connection),
         };
         if let Some(id) = refresh {
@@ -1267,9 +1280,10 @@ fn session_reply(
                     history_reply(s, id, result, live, operations)
                 }
                 Err(error) => {
-                    if (recovery && server_code(&error) == Some("session_not_found"))
-                        || (server_code(&error) == Some("session_closed") && can_close())
-                    {
+                    if recovery && server_code(&error) == Some("session_not_found") {
+                        return s.missing(call);
+                    }
+                    if server_code(&error) == Some("session_closed") && can_close() {
                         s.close(call);
                         return vec![];
                     }
@@ -1295,10 +1309,10 @@ fn session_reply(
                     Ok(CallResult::SessionLiveState(state)) => {
                         return live_reply(s, id, call, state, operations);
                     }
-                    Err(error)
-                        if server_code(&error) == Some("session_not_found")
-                            || (server_code(&error) == Some("session_closed") && can_close()) =>
-                    {
+                    Err(error) if server_code(&error) == Some("session_not_found") => {
+                        return s.missing(call);
+                    }
+                    Err(error) if server_code(&error) == Some("session_closed") && can_close() => {
                         s.close(call)
                     }
                     Err(error) => return live_refused(s, id, rev, error, operations),
@@ -1316,6 +1330,7 @@ fn session_reply(
             vec![]
         }
         (_, Err(error)) => {
+            let mut commands = vec![];
             match (method, server_code(&error)) {
                 (Method::SessionAttach | Method::SessionLoad, Some("attach_reset")) => {
                     let boundary = match error {
@@ -1332,9 +1347,9 @@ fn session_reply(
                     return vec![];
                 }
                 (Method::SessionAttach, Some("session_not_found")) => {
-                    s.close(call);
+                    commands = s.missing(call);
                     if recovery_attach {
-                        return vec![];
+                        return commands;
                     }
                 }
                 (Method::SessionLoad, _) if matches!(&error, ReplyError::Server(_)) => {
@@ -1352,7 +1367,7 @@ fn session_reply(
             } else if !s.recovering() {
                 s.fault = Some(fault);
             }
-            vec![]
+            commands
         }
         _ => vec![],
     }

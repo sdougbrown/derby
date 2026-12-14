@@ -308,6 +308,117 @@ fn transient_resend_refusal_does_not_prove_original_refused() {
     }
 }
 
+fn attachment_resend() -> (Client, String, RequestId) {
+    let mut c = open();
+    let command = prepare(
+        &mut c,
+        Command::Request {
+            method: Method::RunPrompt,
+            params: json!({"session_id":"s","text":"with image","attachments":[{"blob_id":"expired"}]}),
+        },
+    );
+    let id = submission_id(&command).to_owned();
+    c.dispatch(&command);
+    c.reconnect();
+    let attach = reattach(&mut c);
+    let commands = c.result(attach, attached(2, 0));
+    let lookup = c.dispatch(find_lookup(&commands, &id));
+    assert!(c.result(lookup, json!({"status":"unknown"})).is_empty());
+    let resend = c.store.resend_input("s", &id).unwrap();
+    let retry = c.dispatch(&resend);
+    (c, id, retry)
+}
+
+fn attachment_refusal(c: &mut Client, retry: RequestId) -> Vec<Command> {
+    let reply = c.resolve(json!({"jsonrpc":"2.0","id":retry,"error":{
+        "code":-32602,"message":"attachment expired","data":{"code":"invalid_params"}
+    }}));
+    c.store.reply(c.connection, reply)
+}
+
+#[test]
+fn non_terminal_invalid_params_does_not_settle_an_attachment_resend() {
+    let (mut c, id, retry) = attachment_resend();
+    assert!(attachment_refusal(&mut c, retry).is_empty());
+    assert!(matches!(
+        c.session().submission().unresolved(&id),
+        Some(Status::Uncertain(u)) if u.resolution == Resolution::Unconfirmed
+    ));
+    assert_eq!(
+        c.session().submission().draft().unwrap().submission_id(),
+        id
+    );
+}
+
+#[test]
+fn acceptance_after_non_terminal_invalid_params_still_settles() {
+    let (mut c, id, retry) = attachment_resend();
+    attachment_refusal(&mut c, retry);
+    assert_forget(&receipt(&mut c, &id), &id);
+    let submission = c.session().submission();
+    assert!(
+        matches!(submission.status(), Some(Status::Accepted { submission_id, .. }) if submission_id == &id)
+    );
+    assert!(submission.draft().is_none());
+}
+
+#[test]
+fn missing_session_on_restore_forgets_record_without_losing_draft() {
+    for method in [
+        Method::SessionAttach,
+        Method::SessionLiveState,
+        Method::SessionSubmission,
+    ] {
+        let record = persistence(
+            open()
+                .store
+                .send_input(input(Method::RunPrompt, "keep this draft"))
+                .unwrap(),
+        );
+        let id = record.submission_id().to_owned();
+        let mut c = restart(record);
+        let commands = c.initialize_features(true, None, true);
+        let attach = c.expect(commands, Method::SessionAttach, json!({"session_id":"s"}));
+        let reconcile = if method == Method::SessionAttach {
+            attach
+        } else {
+            let commands = c.result(attach, attached(2, 0));
+            let command = commands
+                .iter()
+                .find(|c| c.request_parts().unwrap().0 == method)
+                .unwrap();
+            c.dispatch(command)
+        };
+        assert_forget(&c.error(reconcile, "session_not_found"), &id);
+        let submission = c.session().submission();
+        assert!(submission.unresolved(&id).is_none());
+        assert_eq!(
+            submission.draft().unwrap().params()["text"],
+            "keep this draft"
+        );
+        assert_eq!(
+            submission.status(),
+            Some(&Status::Refused(Refusal::Server {
+                code: Some("session_not_found".into())
+            }))
+        );
+        let attach = c.store.attach("s").unwrap();
+        let attach = c.dispatch(&attach);
+        let commands = c.result(attach, attached(3, 0));
+        assert!(
+            commands
+                .iter()
+                .all(|command| command.request_parts().unwrap().0 == Method::SessionLiveState)
+        );
+        let fresh = persistence(
+            c.store
+                .send_input(input(Method::RunPrompt, "keep this draft"))
+                .unwrap(),
+        );
+        assert_ne!(fresh.submission_id(), id);
+    }
+}
+
 #[test]
 fn lookup_reply_is_owned_by_its_submission_id_even_after_that_record_settles() {
     let mut c = open();

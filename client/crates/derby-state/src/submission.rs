@@ -120,6 +120,7 @@ pub enum Unavailable {
 struct Entry {
     record: Record,
     status: Status,
+    restored: bool,
     origin: Option<(Connection, RequestId)>,
     persist_on: Option<(Connection, Option<RequestId>)>,
     permit: Option<u64>,
@@ -172,6 +173,7 @@ impl Submission {
         let mut entry = Entry {
             record,
             status: Status::Persisting,
+            restored: persist_on.is_none(),
             origin: None,
             persist_on,
             permit: None,
@@ -241,6 +243,18 @@ impl Submission {
             }
             entry.permit = None;
         }
+    }
+
+    pub(crate) fn forget_restored(&mut self, code: &str) -> Vec<Command> {
+        let ids: Vec<_> = self
+            .journal
+            .iter()
+            .filter(|(_, entry)| entry.restored)
+            .map(|(id, _)| id.clone())
+            .collect();
+        ids.into_iter()
+            .map(|id| self.settle(&id, Status::Refused(Refusal::from_code(Some(code)))))
+            .collect()
     }
 
     fn settle(&mut self, id: &str, status: Status) -> Command {
@@ -330,17 +344,12 @@ impl Submission {
                     input_id: r.input_id,
                 },
             )),
-            Err(e @ ReplyError::Server(_))
-                if matches!(
-                    server_code(&e),
-                    Some("invalid_params" | "submission_conflict")
-                ) =>
-            {
-                Some(self.settle(id, Status::Refused(Refusal::from_code(server_code(&e)))))
+            Err(e) if server_code(&e) == Some("submission_conflict") => {
+                Some(self.settle(id, Status::Refused(Refusal::SubmissionConflict)))
             }
             _ => {
-                // The server did not establish a retained outcome. A retry's
-                // transient refusal proves nothing about the original send.
+                // Only lookup reports whether an invalid_params refusal was retained.
+                // A direct refusal can be transient and says nothing about the original send.
                 entry.uncertain();
                 None
             }
