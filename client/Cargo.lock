@@ -164,6 +164,7 @@ version = "0.1.0"
 dependencies = [
  "derby-wire",
  "getrandom 0.4.4",
+ "log",
  "regex-syntax",
  "serde",
  "serde_json",

@@ -13,6 +13,8 @@ mod interleavings;
 mod settings;
 #[path = "transcripts/submission.rs"]
 mod submission;
+#[path = "transcripts/submission_recovery.rs"]
+mod submission_recovery;
 
 struct Client {
     store: Store,

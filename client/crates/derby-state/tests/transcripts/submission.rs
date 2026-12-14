@@ -19,7 +19,7 @@ fn crash_before_persistence_ack_never_sends_and_restores_the_draft() {
             .unwrap(),
     );
     let id = record.submission_id().to_owned();
-    assert_eq!(c.session().submission().status(), Some(&Status::Persisting));
+    assert_eq!(c.session().submission().status(), Some(Status::Persisting));
     let restarted = restart(record);
     assert_eq!(
         restarted
@@ -155,6 +155,11 @@ pub(super) fn reattach(c: &mut Client) -> RequestId {
     )
 }
 
+pub(super) fn reattach_after_reconnect(c: &mut Client) -> RequestId {
+    c.reconnect();
+    reattach(c)
+}
+
 pub(super) fn prepare(c: &mut Client, command: Command) -> Command {
     let record = persistence(c.store.send_input(command).unwrap());
     c.store
@@ -224,7 +229,7 @@ fn changed_draft_gets_new_id_and_conflict_keeps_it() {
     assert_forget(&c.error(request, "submission_conflict"), id);
     assert_eq!(
         c.session().submission().status(),
-        Some(&Status::Refused(Refusal::SubmissionConflict))
+        Some(Status::Refused(Refusal::SubmissionConflict))
     );
     let draft = c.session().submission().draft().unwrap();
     assert_eq!(draft.submission_id(), id);
@@ -260,7 +265,7 @@ fn edited_draft_does_not_drop_late_receipt() {
     let submission = c.session().submission();
     assert!(submission.unresolved(&old).is_none());
     assert_eq!(submission.draft().unwrap().params()["text"], "new");
-    assert_eq!(submission.status(), Some(&Status::Sending));
+    assert_eq!(submission.status(), Some(Status::Sending));
 }
 
 #[test]
@@ -298,10 +303,9 @@ fn transient_resend_refusal_does_not_prove_original_refused() {
         assert!(c.result(lookup, json!({"status":"unknown"})).is_empty());
         let resend = c.store.resend_input("s", &old).unwrap();
         let retry = c.dispatch(&resend);
-        assert!(
-            c.error(retry, code).is_empty(),
-            "transient {code} forgot the record"
-        );
+        let commands = c.error(retry, code);
+        let lookup = c.dispatch(find_lookup(&commands, &old));
+        assert!(c.result(lookup, json!({"status":"unknown"})).is_empty());
         assert!(
             matches!(c.session().submission().unresolved(&old), Some(Status::Uncertain(u)) if u.submission_id == old)
         );
@@ -370,7 +374,7 @@ fn terminal_invalid_params_settles_as_refused_and_keeps_the_draft() {
         let submission = c.session().submission();
         assert_eq!(
             submission.status(),
-            Some(&Status::Refused(Refusal::InvalidParams))
+            Some(Status::Refused(Refusal::InvalidParams))
         );
         assert!(submission.unresolved(&id).is_none());
         assert_eq!(submission.draft().unwrap().submission_id(), id);
@@ -405,7 +409,7 @@ fn acceptance_after_non_terminal_invalid_params_still_settles() {
     assert!(c.result(lookup, json!({"status":"unknown"})).is_empty());
     let submission = c.session().submission();
     assert!(
-        matches!(submission.status(), Some(Status::Accepted { submission_id, .. }) if submission_id == &id)
+        matches!(submission.status(), Some(Status::Accepted { submission_id, .. }) if submission_id == id)
     );
     assert!(submission.draft().is_none());
 }
@@ -448,7 +452,7 @@ fn restored_record_survives_attach_miss_and_reconciles_after_load() {
         let submission = c.session().submission();
         assert_eq!(
             submission.status(),
-            Some(&Status::Accepted {
+            Some(Status::Accepted {
                 submission_id: id,
                 acceptance: Acceptance::Prompt { run_id: "r".into() },
             })
@@ -494,7 +498,7 @@ fn missing_session_on_load_forgets_record_without_losing_draft() {
     );
     assert_eq!(
         submission.status(),
-        Some(&Status::Refused(Refusal::Server {
+        Some(Status::Refused(Refusal::Server {
             code: Some("session_not_found".into())
         }))
     );
@@ -523,12 +527,12 @@ fn transient_or_lost_load_does_not_settle_restored_record() {
             assert!(c.session().uncertain_load().is_some());
             let commands = c.initialize_features(true, None, true);
             let attach = c.expect(commands, Method::SessionAttach, json!({"session_id":"s"}));
-            assert!(
-                c.error(attach, "session_not_found").is_empty(),
-                "do not retry an uncertain load automatically"
-            );
+            let commands = c.error(attach, "session_not_found");
+            c.expect(commands, Method::SessionLoad, json!({"session_id":"s"}));
         } else {
             assert!(c.error(load, "session_locked").is_empty());
+            let commands = c.store.retry_due(c.connection);
+            c.expect(commands, Method::SessionLoad, json!({"session_id":"s"}));
         }
         assert!(matches!(
             c.session().submission().unresolved(&id),
@@ -538,7 +542,7 @@ fn transient_or_lost_load_does_not_settle_restored_record() {
             c.session().submission().draft().unwrap().submission_id(),
             id
         );
-        assert!(c.store.load("s").is_some(), "allow an explicit load");
+        assert!(c.store.load("s").is_none(), "a load is already in flight");
     }
 }
 
@@ -574,29 +578,25 @@ fn live_reads_cannot_settle_a_restored_record_as_missing() {
 #[test]
 fn lookup_reply_is_owned_by_its_submission_id_even_after_that_record_settles() {
     let mut c = open();
-    let (old, lookup) = lost(&mut c, Method::RunPrompt, "old");
-    assert!(c.result(lookup, json!({"status":"unknown"})).is_empty());
+    let (old, old_lookup) = lost(&mut c, Method::RunPrompt, "old");
     let new = prepare(&mut c, input(Method::RunPrompt, "new"));
-    let new = submission_id(&new).to_owned();
-    // Persisted authorization without a wire send is still unresolved on EOF.
-    c.reconnect();
-    let attach = reattach(&mut c);
-    let commands = c.result(attach, attached(2, 0));
-    let old_lookup = c.dispatch(find_lookup(&commands, &old));
-    let new_lookup = c.dispatch(find_lookup(&commands, &new));
+    let new_call = c.dispatch(&new);
+    let new = submission_id(&new);
+    let commands = c.error(new_call, "busy");
+    let new_lookup = c.dispatch(find_lookup(&commands, new));
     assert_forget(&receipt(&mut c, &old), &old);
     assert!(
         c.result(old_lookup, json!({"status":"accepted","run_id":"r"}))
             .is_empty()
     );
     assert!(
-        matches!(c.session().submission().unresolved(&new), Some(Status::Uncertain(u)) if u.resolution == Resolution::Unconfirmed)
+        matches!(c.session().submission().unresolved(new), Some(Status::Uncertain(u)) if u.resolution == Resolution::Unconfirmed)
     );
     assert_forget(
         &c.result(
             new_lookup,
             json!({"status":"refused","error_code":"invalid_params"}),
         ),
-        &new,
+        new,
     );
 }

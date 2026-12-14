@@ -7,6 +7,7 @@ publish = false
 [dependencies]
 derby-wire = { path = "../derby-wire" }
 getrandom = { version = "=0.4.4", features = ["wasm_js"] }
+log = "=0.4.35"
 regex-syntax = { version = "=0.8.12", default-features = false, features = ["unicode-case"] }
 serde.workspace = true
 serde_json.workspace = true

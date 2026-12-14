@@ -1,6 +1,9 @@
 //! Host-persisted input receipts. The draft is a projection, not the journal.
 
-use crate::{Command, Connection, Store, server_code};
+use crate::{
+    Command, Commands, Connection, Phase, Session, Store, load_session, reconcile_attach,
+    server_code,
+};
 use derby_wire::{CallResult, Event, Method, Reply, ReplyError, RequestId, poo};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -50,7 +53,7 @@ pub enum Effect {
 pub struct SubmissionRequest {
     pub(crate) connection: Connection,
     pub(crate) attachment: Option<RequestId>,
-    pub(crate) permit: Option<u64>,
+    permit: Permit,
     pub(crate) method: Method,
     pub(crate) params: Value,
 }
@@ -61,7 +64,7 @@ pub enum Acceptance {
     Message { input_id: String },
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
     SubmissionConflict,
     InvalidParams,
@@ -80,7 +83,7 @@ impl Refusal {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Status {
     Persisting,
     Ready,
@@ -93,7 +96,7 @@ pub enum Status {
     Refused(Refusal),
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Uncertainty {
     /// None after a restart, or if persistence finished after the connection retired.
     pub original_request: Option<(Connection, RequestId)>,
@@ -118,24 +121,246 @@ pub enum Unavailable {
     NotUnknown,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Permit {
+    Ready,
+    Resend(u64),
+    Lookup,
+}
+
+type Scope = (Connection, Option<RequestId>);
+type Call = (Connection, RequestId);
+
+#[derive(Debug)]
+enum Lifecycle {
+    Persisting {
+        scope: Scope,
+    },
+    Ready {
+        prepared_on: Option<Scope>,
+    },
+    InFlight {
+        connection: Connection,
+        request: RequestId,
+    },
+    Uncertain {
+        cause: Cause,
+    },
+    Settled {
+        outcome: Outcome,
+    },
+}
+
+#[derive(Debug)]
+enum Cause {
+    Unconfirmed {
+        original_request: Option<Call>,
+    },
+    Unknown {
+        original_request: Option<Call>,
+        consent: Option<u64>,
+    },
+}
+
+#[derive(Debug)]
+enum Outcome {
+    Accepted(Acceptance),
+    Refused(Refusal),
+    Discarded,
+}
+
+impl Outcome {
+    fn status(&self, id: &str) -> Option<Status> {
+        match self {
+            Self::Accepted(acceptance) => Some(Status::Accepted {
+                submission_id: id.into(),
+                acceptance: acceptance.clone(),
+            }),
+            Self::Refused(refusal) => Some(Status::Refused(refusal.clone())),
+            Self::Discarded => None,
+        }
+    }
+}
+
+enum Step {
+    Persisted(Option<Scope>),
+    Prepare(Scope),
+    Bind { call: Call, permit: Permit },
+    Consent(u64),
+    Retire,
+    Unconfirmed(Call),
+    Unknown,
+    Resolve(Outcome),
+    Missing,
+    Discard,
+}
+
 #[derive(Debug)]
 struct Entry {
     record: Record,
-    status: Status,
-    restored: bool,
-    origin: Option<(Connection, RequestId)>,
-    persist_on: Option<(Connection, Option<RequestId>)>,
-    permit: Option<u64>,
+    lifecycle: Lifecycle,
 }
 
 impl Entry {
-    fn uncertain(&mut self) {
-        self.permit = None;
-        self.status = Status::Uncertain(Uncertainty {
-            original_request: self.origin,
-            submission_id: self.record.submission_id.clone(),
-            resolution: Resolution::Unconfirmed,
-        });
+    fn step(&mut self, step: Step) -> bool {
+        use Cause::{Unconfirmed, Unknown};
+        use Lifecycle::{InFlight, Persisting, Ready, Settled, Uncertain};
+
+        self.lifecycle = match (&self.lifecycle, step) {
+            (Persisting { scope }, Step::Persisted(Some(live))) if *scope == live => {
+                Ready { prepared_on: None }
+            }
+            (Persisting { .. }, Step::Persisted(_)) => Uncertain {
+                cause: Unconfirmed {
+                    original_request: None,
+                },
+            },
+            (Ready { prepared_on }, Step::Prepare(scope)) if *prepared_on != Some(scope) => Ready {
+                prepared_on: Some(scope),
+            },
+            (
+                Ready { .. },
+                Step::Bind {
+                    call: (connection, request),
+                    permit: Permit::Ready,
+                },
+            ) => InFlight {
+                connection,
+                request,
+            },
+            (
+                Uncertain {
+                    cause:
+                        Unknown {
+                            original_request, ..
+                        },
+                },
+                Step::Consent(consent),
+            ) => Uncertain {
+                cause: Unknown {
+                    original_request: *original_request,
+                    consent: Some(consent),
+                },
+            },
+            (
+                Uncertain {
+                    cause:
+                        Unknown {
+                            consent: Some(expected),
+                            ..
+                        },
+                },
+                Step::Bind {
+                    call: (connection, request),
+                    permit: Permit::Resend(consent),
+                },
+            ) if *expected == consent => InFlight {
+                connection,
+                request,
+            },
+            (
+                Uncertain {
+                    cause:
+                        Unknown {
+                            original_request,
+                            consent: Some(_),
+                        },
+                },
+                Step::Retire,
+            ) => Uncertain {
+                cause: Unknown {
+                    original_request: *original_request,
+                    consent: None,
+                },
+            },
+            (
+                InFlight {
+                    connection,
+                    request,
+                },
+                Step::Retire,
+            ) => Uncertain {
+                cause: Unconfirmed {
+                    original_request: Some((*connection, *request)),
+                },
+            },
+            (
+                InFlight {
+                    connection,
+                    request,
+                },
+                Step::Unconfirmed(call),
+            ) if (*connection, *request) == call => Uncertain {
+                cause: Unconfirmed {
+                    original_request: Some(call),
+                },
+            },
+            (
+                Uncertain {
+                    cause: Unconfirmed { original_request },
+                },
+                Step::Unknown,
+            ) => Uncertain {
+                cause: Unknown {
+                    original_request: *original_request,
+                    consent: None,
+                },
+            },
+            (InFlight { .. } | Uncertain { .. }, Step::Resolve(outcome)) => Settled { outcome },
+            (Uncertain { .. } | Ready { .. } | Persisting { .. }, Step::Missing) => Settled {
+                outcome: Outcome::Refused(Refusal::from_code(Some("session_not_found"))),
+            },
+            (Uncertain { .. } | Ready { .. } | Persisting { .. }, Step::Discard) => Settled {
+                outcome: Outcome::Discarded,
+            },
+            _ => return false,
+        };
+        true
+    }
+
+    fn status(&self) -> Option<Status> {
+        Some(match &self.lifecycle {
+            Lifecycle::Persisting { .. } => Status::Persisting,
+            Lifecycle::Ready { .. } => Status::Ready,
+            Lifecycle::InFlight { .. } => Status::Sending,
+            Lifecycle::Uncertain { cause } => {
+                let (original_request, resolution) = match cause {
+                    Cause::Unconfirmed { original_request } => {
+                        (*original_request, Resolution::Unconfirmed)
+                    }
+                    Cause::Unknown {
+                        original_request, ..
+                    } => (*original_request, Resolution::Unknown),
+                };
+                Status::Uncertain(Uncertainty {
+                    original_request,
+                    submission_id: self.record.submission_id.clone(),
+                    resolution,
+                })
+            }
+            Lifecycle::Settled { outcome } => return outcome.status(self.record.submission_id()),
+        })
+    }
+
+    fn needs_lookup(&self) -> bool {
+        matches!(
+            self.lifecycle,
+            Lifecycle::Uncertain {
+                cause: Cause::Unconfirmed { .. }
+            }
+        )
+    }
+
+    fn send(&self, (connection, attachment): Scope, permit: Permit) -> Command {
+        let mut params = self.record.params.clone();
+        params["submission_id"] = Value::String(self.record.submission_id.clone());
+        Command::Submission(SubmissionRequest {
+            connection,
+            attachment,
+            permit,
+            method: self.record.method(),
+            params,
+        })
     }
 }
 
@@ -144,7 +369,7 @@ pub struct Submission {
     draft: Option<Record>,
     draft_outcome: Option<Status>,
     journal: BTreeMap<String, Entry>,
-    last_permit: u64,
+    last_consent: u64,
 }
 
 impl Submission {
@@ -152,68 +377,44 @@ impl Submission {
         self.draft.as_ref()
     }
 
-    pub fn status(&self) -> Option<&Status> {
+    pub fn status(&self) -> Option<Status> {
         self.draft
             .as_ref()
             .and_then(|d| self.unresolved(d.submission_id()))
-            .or(self.draft_outcome.as_ref())
+            .or_else(|| self.draft_outcome.clone())
     }
 
-    pub fn unresolved(&self, id: &str) -> Option<&Status> {
-        self.journal.get(id).map(|entry| &entry.status)
+    pub fn unresolved(&self, id: &str) -> Option<Status> {
+        self.journal.get(id)?.status()
     }
 
     pub fn unresolved_records(&self) -> impl Iterator<Item = &Record> {
         self.journal.values().map(|entry| &entry.record)
     }
 
-    pub(crate) fn has_restored(&self) -> bool {
-        self.journal.values().any(|entry| entry.restored)
-    }
-
     pub(crate) fn has_unresolved(&self) -> bool {
         !self.journal.is_empty()
     }
 
-    fn insert(&mut self, record: Record, persist_on: Option<(Connection, Option<RequestId>)>) {
-        let mut entry = Entry {
-            record,
-            status: Status::Persisting,
-            restored: persist_on.is_none(),
-            origin: None,
-            persist_on,
-            permit: None,
-        };
-        if persist_on.is_none() {
-            entry.uncertain();
-        }
-        self.draft = Some(entry.record.clone());
-        self.draft_outcome = None;
+    pub(crate) fn needs_attachment(&self) -> bool {
         self.journal
-            .insert(entry.record.submission_id.clone(), entry);
+            .values()
+            .any(|entry| entry.needs_lookup() || matches!(entry.lifecycle, Lifecycle::Ready { .. }))
     }
 
-    fn authorize(
-        &mut self,
-        id: &str,
-        connection: Connection,
-        attachment: Option<RequestId>,
-    ) -> Command {
-        self.last_permit = self
-            .last_permit
-            .checked_add(1)
-            .expect("submission permits exhausted");
-        let entry = self.journal.get_mut(id).expect("unresolved submission");
-        entry.permit = Some(self.last_permit);
-        let mut params = entry.record.params.clone();
-        params["submission_id"] = Value::String(id.into());
-        Command::Submission(SubmissionRequest {
-            connection,
-            attachment,
-            permit: entry.permit,
-            method: entry.record.method(),
-            params,
-        })
+    fn insert(&mut self, record: Record, scope: Option<Scope>) {
+        let lifecycle = match scope {
+            Some(scope) => Lifecycle::Persisting { scope },
+            None => Lifecycle::Uncertain {
+                cause: Cause::Unconfirmed {
+                    original_request: None,
+                },
+            },
+        };
+        self.draft = Some(record.clone());
+        self.draft_outcome = None;
+        self.journal
+            .insert(record.submission_id.clone(), Entry { record, lifecycle });
     }
 
     pub(crate) fn register_send(
@@ -222,72 +423,60 @@ impl Submission {
         command: &SubmissionRequest,
         request: RequestId,
     ) -> bool {
-        let Some(entry) = self.journal.get_mut(id) else {
-            return false;
-        };
-        if command.permit.is_none() || entry.permit != command.permit {
-            return false;
-        }
-        entry.permit = None;
-        entry.origin.get_or_insert((command.connection, request));
-        entry.status = Status::Sending;
-        true
+        self.journal.get_mut(id).is_some_and(|entry| {
+            entry.step(Step::Bind {
+                call: (command.connection, request),
+                permit: command.permit,
+            })
+        })
     }
 
-    pub(crate) fn lose(&mut self, id: &str) {
-        if let Some(entry) = self.journal.get_mut(id)
-            && matches!(entry.status, Status::Sending)
-        {
-            entry.uncertain();
-        }
+    pub(crate) fn needs_lookup(&self, id: &str) -> bool {
+        self.journal.get(id).is_some_and(Entry::needs_lookup)
     }
 
     pub(crate) fn retire(&mut self) {
         for entry in self.journal.values_mut() {
-            if matches!(entry.status, Status::Ready) {
-                entry.uncertain();
-            }
-            entry.permit = None;
+            entry.step(Step::Retire);
         }
     }
 
-    pub(crate) fn forget_restored(&mut self, code: &str) -> Vec<Command> {
-        let ids: Vec<_> = self
-            .journal
-            .iter()
-            .filter(|(_, entry)| entry.restored)
-            .map(|(id, _)| id.clone())
-            .collect();
+    pub(crate) fn missing(&mut self) -> Commands {
+        let ids: Vec<_> = self.journal.keys().cloned().collect();
         ids.into_iter()
-            .map(|id| self.settle(&id, Status::Refused(Refusal::from_code(Some(code)))))
+            .filter_map(|id| self.advance(&id, Step::Missing))
             .collect()
     }
 
-    fn settle(&mut self, id: &str, status: Status) -> Command {
-        self.journal
-            .remove(id)
-            .expect("settling an unresolved submission");
+    fn advance(&mut self, id: &str, step: Step) -> Option<Command> {
+        let entry = self.journal.get_mut(id)?;
+        if !entry.step(step) {
+            return None;
+        }
+        let Lifecycle::Settled { outcome } = &entry.lifecycle else {
+            return None;
+        };
         if self
             .draft
             .as_ref()
             .is_some_and(|draft| draft.submission_id() == id)
         {
-            if matches!(status, Status::Accepted { .. }) {
+            if matches!(outcome, Outcome::Accepted(_)) {
                 self.draft = None;
             }
-            self.draft_outcome = Some(status);
+            self.draft_outcome = outcome.status(id);
         }
-        Command::SubmissionEffect(Effect::ForgetSubmission(id.into()))
+        self.journal.remove(id);
+        Some(Command::SubmissionEffect(Effect::ForgetSubmission(
+            id.into(),
+        )))
     }
 
-    fn accept(&mut self, id: &str, acceptance: Acceptance) -> Command {
-        self.settle(
-            id,
-            Status::Accepted {
-                submission_id: id.into(),
-                acceptance,
-            },
-        )
+    fn accept(&mut self, id: &str, acceptance: Acceptance) -> Option<Command> {
+        if !self.journal.contains_key(id) {
+            log::debug!("ignoring acceptance for untracked submission {id}");
+        }
+        self.advance(id, Step::Resolve(Outcome::Accepted(acceptance)))
     }
 
     pub(crate) fn observe(&mut self, event: &Event) -> Option<Command> {
@@ -315,58 +504,33 @@ impl Submission {
             ),
             _ => return None,
         };
-        let entry = self.journal.get(id)?;
-        (entry.record.method() == method
-            && matches!(entry.status, Status::Sending | Status::Uncertain(_)))
-        .then(|| self.accept(id, acceptance))
-    }
-
-    pub(crate) fn lookups<'a>(
-        &'a self,
-        session_id: &'a str,
-        connection: Connection,
-        attachment: Option<RequestId>,
-    ) -> impl Iterator<Item = Command> + 'a {
-        self.journal.iter().filter_map(move |(id, entry)| {
-            if !matches!(entry.status, Status::Uncertain(_)) {
-                return None;
-            }
-            Some(lookup(session_id, id, connection, attachment))
-        })
-    }
-
-    pub(crate) fn send_reply(
-        &mut self,
-        id: &str,
-        reply: Reply,
-        reconcile: impl FnOnce() -> Option<Command>,
-    ) -> Option<Command> {
-        let entry = self.journal.get_mut(id)?;
-        if !matches!(entry.status, Status::Sending) {
+        if self
+            .journal
+            .get(id)
+            .is_some_and(|entry| entry.record.method() != method)
+        {
             return None;
         }
+        self.accept(id, acceptance)
+    }
+
+    pub(crate) fn send_reply(&mut self, id: &str, call: Call, reply: Reply) -> Option<Command> {
         match reply.outcome {
             Ok(CallResult::RunPrompt(r)) if !r.run_id.is_empty() => {
-                Some(self.accept(id, Acceptance::Prompt { run_id: r.run_id }))
+                self.accept(id, Acceptance::Prompt { run_id: r.run_id })
             }
-            Ok(CallResult::RunMessage(r)) if !r.input_id.is_empty() => Some(self.accept(
+            Ok(CallResult::RunMessage(r)) if !r.input_id.is_empty() => self.accept(
                 id,
                 Acceptance::Message {
                     input_id: r.input_id,
                 },
-            )),
-            Err(e) if server_code(&e) == Some("submission_conflict") => {
-                Some(self.settle(id, Status::Refused(Refusal::SubmissionConflict)))
-            }
-            Err(e) if server_code(&e) == Some("invalid_params") => {
-                // Poo exposes terminality through lookup, not the direct error.
-                entry.uncertain();
-                reconcile()
-            }
-            _ => {
-                entry.uncertain();
-                None
-            }
+            ),
+            Err(e) if server_code(&e) == Some("submission_conflict") => self.advance(
+                id,
+                Step::Resolve(Outcome::Refused(Refusal::SubmissionConflict)),
+            ),
+            // Poo exposes terminality through lookup, not the direct error.
+            _ => self.advance(id, Step::Unconfirmed(call)),
         }
     }
 
@@ -375,52 +539,46 @@ impl Submission {
         id: &str,
         outcome: Result<CallResult, ReplyError>,
     ) -> Option<Command> {
-        let entry = self.journal.get_mut(id)?;
-        if !matches!(entry.status, Status::Uncertain(_) | Status::Sending) {
+        let Some(method) = self.journal.get(id).map(|entry| entry.record.method()) else {
+            if matches!(outcome, Ok(CallResult::SessionSubmission(result)) if result.status == "accepted")
+            {
+                log::debug!("ignoring lookup acceptance for untracked submission {id}");
+            }
             return None;
-        }
+        };
         let Ok(CallResult::SessionSubmission(result)) = outcome else {
             return None;
         };
         match (
             result.status.as_str(),
-            entry.record.method(),
+            method,
             result.run_id,
             result.input_id,
             result.error_code,
         ) {
             ("accepted", Method::RunPrompt, Some(run_id), None, None) if !run_id.is_empty() => {
-                Some(self.accept(id, Acceptance::Prompt { run_id }))
+                self.accept(id, Acceptance::Prompt { run_id })
             }
             ("accepted", Method::RunMessage, None, Some(input_id), None)
                 if !input_id.is_empty() =>
             {
-                Some(self.accept(id, Acceptance::Message { input_id }))
+                self.accept(id, Acceptance::Message { input_id })
             }
-            ("refused", _, None, None, Some(code)) if !code.is_empty() => {
-                Some(self.settle(id, Status::Refused(Refusal::from_code(Some(&code)))))
-            }
-            ("unknown", _, None, None, None) => {
-                if let Status::Uncertain(uncertainty) = &mut entry.status {
-                    uncertainty.resolution = Resolution::Unknown;
-                }
-                None
-            }
+            ("refused", _, None, None, Some(code)) if !code.is_empty() => self.advance(
+                id,
+                Step::Resolve(Outcome::Refused(Refusal::from_code(Some(&code)))),
+            ),
+            ("unknown", _, None, None, None) => self.advance(id, Step::Unknown),
             _ => None,
         }
     }
 }
 
-pub(crate) fn lookup(
-    session_id: &str,
-    id: &str,
-    connection: Connection,
-    attachment: Option<RequestId>,
-) -> Command {
+fn lookup(session_id: &str, id: &str, (connection, attachment): Scope) -> Command {
     Command::Submission(SubmissionRequest {
         connection,
         attachment,
-        permit: None,
+        permit: Permit::Lookup,
         method: Method::SessionSubmission,
         params: json!({"session_id":session_id, "submission_id":id}),
     })
@@ -452,6 +610,27 @@ fn input(method: Method, params: Value) -> Result<(InputKind, Value), Unavailabl
     Ok((kind, params.map_err(|_| Unavailable::InvalidInput)?))
 }
 
+impl Session {
+    pub(crate) fn submission_attachment(
+        &mut self,
+        id: &str,
+        attach: bool,
+        live: bool,
+    ) -> Option<Command> {
+        if self.uncertain_load.is_some() {
+            // A load may already have opened the session. Check the hub first.
+            return attach.then(|| reconcile_attach(id));
+        }
+        match self.phase {
+            // A journal entry proves durability, even without a list row.
+            Phase::Closed => Some(load_session(id)),
+            Phase::Idle if attach && self.opening.is_some() && live => self.attach(id, live),
+            Phase::Idle | Phase::Blocked if attach => Some(reconcile_attach(id)),
+            _ => None,
+        }
+    }
+}
+
 impl Store {
     pub(crate) fn submissions_enabled(&self) -> bool {
         self.capabilities.as_ref().and_then(|c| c.input_submissions) == Some(true)
@@ -467,17 +646,13 @@ impl Store {
         let connection = self.connection.ok_or(Unavailable::NotAttached)?;
         let id = params["session_id"].as_str().expect("validated input");
         let s = self.attached_submission(id)?;
-        if matches!(
-            s.submission.status(),
-            Some(Status::Persisting | Status::Ready | Status::Sending)
-        ) {
-            return Err(Unavailable::Sending);
-        }
-        if s.submission
-            .journal
-            .values()
-            .any(|e| e.record.kind == kind && e.record.params == params)
-        {
+        if s.submission.journal.values().any(|e| {
+            matches!(
+                e.lifecycle,
+                Lifecycle::InFlight { .. } | Lifecycle::Uncertain { .. }
+            ) && e.record.kind == kind
+                && e.record.params == params
+        }) {
             return Err(Unavailable::Uncertain);
         }
         let mut entropy = [0; 16];
@@ -496,23 +671,92 @@ impl Store {
     /// Acknowledge a durable write once. An acknowledgment for a retired
     /// attachment keeps the input uncertain; it does not send on another socket.
     pub fn submission_persisted(&mut self, id: &str) -> Option<Command> {
-        let live = self.submissions_enabled();
+        let enabled = self.submissions_enabled();
         let (session_id, s) = self
             .sessions
             .iter_mut()
             .find(|(_, s)| s.submission.journal.contains_key(id))?;
-        let attached = live && s.subscribed();
+        let scope = self
+            .connection
+            .filter(|_| enabled && s.subscribed())
+            .map(|connection| (connection, s.confirmed_by));
         let entry = s.submission.journal.get_mut(id)?;
-        let (connection, attachment) = entry.persist_on.take()?;
-        if !attached || self.connection != Some(connection) || attachment != s.confirmed_by {
-            entry.uncertain();
-            return self
-                .connection
-                .filter(|_| attached)
-                .map(|connection| lookup(session_id, id, connection, s.confirmed_by));
+        if !entry.step(Step::Persisted(scope)) {
+            return None;
         }
-        entry.status = Status::Ready;
-        Some(s.submission.authorize(id, connection, attachment))
+        if matches!(entry.lifecycle, Lifecycle::Ready { .. }) {
+            return Some(entry.send(scope.expect("live persistence scope"), Permit::Ready));
+        }
+        let session_id = session_id.clone();
+        self.resolve_submissions(Some(&session_id), Some(id)).pop()
+    }
+
+    /// Forget an unbound record without clearing its draft or replaying its input.
+    pub fn discard_submission(
+        &mut self,
+        session_id: &str,
+        id: &str,
+    ) -> Result<Command, Unavailable> {
+        let s = self
+            .sessions
+            .get_mut(session_id)
+            .ok_or(Unavailable::NotUnknown)?;
+        if matches!(
+            s.submission.journal.get(id).map(|entry| &entry.lifecycle),
+            Some(Lifecycle::InFlight { .. })
+        ) {
+            return Err(Unavailable::Sending);
+        }
+        s.submission
+            .advance(id, Step::Discard)
+            .ok_or(Unavailable::NotUnknown)
+    }
+
+    /// Establishments are shared by the session; once attached each record owns its lookup.
+    pub(crate) fn resolve_submissions(
+        &mut self,
+        only: Option<&str>,
+        record: Option<&str>,
+    ) -> Commands {
+        let Some(connection) = self.connection.filter(|_| self.submissions_enabled()) else {
+            return vec![];
+        };
+        let attach = self
+            .capabilities
+            .as_ref()
+            .is_some_and(|c| c.attach == Some(true));
+        let live = self.live_enabled();
+        let mut commands = vec![];
+        for (id, s) in &mut self.sessions {
+            if only.is_some_and(|only| only != id)
+                || !s.submission.needs_attachment()
+                || self.operations.values().any(|op| op.establishes(id))
+            {
+                continue;
+            }
+            if s.subscribed() {
+                let confirmation = s.confirmation();
+                let scope = (connection, s.confirmed_by);
+                for (submission_id, entry) in &mut s.submission.journal {
+                    if record.is_some_and(|only| only != submission_id) {
+                        continue;
+                    }
+                    if entry.step(Step::Prepare(scope)) {
+                        commands.push(entry.send(scope, Permit::Ready));
+                    } else if entry.needs_lookup()
+                        && !self
+                            .operations
+                            .values()
+                            .any(|op| op.looks_up(id, confirmation, submission_id))
+                    {
+                        commands.push(lookup(id, submission_id, scope));
+                    }
+                }
+            } else {
+                commands.extend(s.submission_attachment(id, attach, live));
+            }
+        }
+        commands
     }
 
     /// Restore persisted records before initialization. Restoration never sends
@@ -553,15 +797,21 @@ impl Store {
     pub fn resend_input(&mut self, session_id: &str, id: &str) -> Result<Command, Unavailable> {
         let connection = self.connection.ok_or(Unavailable::NotAttached)?;
         let s = self.attached_submission(session_id)?;
-        let Some(entry) = s.submission.journal.get(id) else {
-            return Err(Unavailable::NotUnknown);
-        };
-        if !matches!(&entry.status, Status::Uncertain(u) if u.resolution == Resolution::Unknown)
-            || entry.permit.is_some()
-        {
+        let entry = s
+            .submission
+            .journal
+            .get_mut(id)
+            .ok_or(Unavailable::NotUnknown)?;
+        s.submission.last_consent = s
+            .submission
+            .last_consent
+            .checked_add(1)
+            .expect("submission consent IDs exhausted");
+        let consent = s.submission.last_consent;
+        if !entry.step(Step::Consent(consent)) {
             return Err(Unavailable::NotUnknown);
         }
-        Ok(s.submission.authorize(id, connection, s.confirmed_by))
+        Ok(entry.send((connection, s.confirmed_by), Permit::Resend(consent)))
     }
 
     fn attached_submission(

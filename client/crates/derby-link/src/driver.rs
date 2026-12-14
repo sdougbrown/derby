@@ -311,6 +311,16 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
         if !self.commands.is_empty() {
             return false;
         }
+        if self.inbox.as_ref().and_then(Inbox::failure).is_none()
+            && let Some(calls) = &self.attempt_calls
+        {
+            let commands = self.store.retry_due(calls.connection);
+            self.enqueue(commands, false);
+            self.flush();
+            if !self.commands.is_empty() {
+                return false;
+            }
+        }
         if matches!(self.state, State::Attaching(_))
             && !self
                 .store

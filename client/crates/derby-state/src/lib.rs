@@ -345,6 +345,16 @@ fn reconcile_attach(id: &str) -> Command {
     )
 }
 
+fn load_session(id: &str) -> Command {
+    request(
+        Method::SessionLoad,
+        poo::LoadParams {
+            session_id: id.into(),
+            session_dir: None,
+        },
+    )
+}
+
 fn request(method: Method, params: impl serde::Serialize) -> Command {
     Command::Request {
         method,
@@ -451,6 +461,14 @@ impl Operation {
             .is_some_and(|target| target.session == id)
     }
 
+    fn looks_up(&self, session: &str, confirmed: Confirmation, id: &str) -> bool {
+        matches!(&self.kind, OperationKind::Submission { submission_id } if submission_id == id)
+            && self
+                .target
+                .as_ref()
+                .is_some_and(|t| t.session == session && t.confirmed == confirmed)
+    }
+
     fn establishes(&self, id: &str) -> bool {
         self.targets(id)
             && matches!(
@@ -517,7 +535,6 @@ impl Store {
                 OperationKind::View(ViewOperation::Submit(_)) => {
                     s.settings.lose_submit(connection, request)
                 }
-                OperationKind::SendInput { submission_id } => s.submission.lose(&submission_id),
                 _ => {}
             }
         }
@@ -551,11 +568,13 @@ impl Store {
         self.capabilities = Some(capabilities);
         let mut commands = Vec::new();
         let mut list = false;
+        let submissions = self.submissions_enabled();
         for (id, s) in &mut self.sessions {
+            let resolving = submissions && s.submission.needs_attachment();
             if s.uncertain_load.is_some() {
-                if attach {
+                if attach && !resolving {
                     commands.push(reconcile_attach(id));
-                } else {
+                } else if !attach {
                     list = true;
                 }
                 continue;
@@ -565,10 +584,7 @@ impl Store {
                     s.pages = Some(cause.pages());
                     s.history(id)
                 }
-                Phase::Idle if attach && s.opening.is_none() && s.submission.has_unresolved() => {
-                    Some(reconcile_attach(id))
-                }
-                Phase::Idle if attach && s.reconnect => s.attach(id, live),
+                Phase::Idle if attach && s.reconnect && !resolving => s.attach(id, live),
                 _ => None,
             });
         }
@@ -581,6 +597,7 @@ impl Store {
                 },
             ));
         }
+        commands.extend(self.resolve_submissions(None, None));
         commands.extend(self.drive_view());
         commands
     }
@@ -640,6 +657,12 @@ impl Store {
         });
         let s = session.and_then(|id| self.sessions.get(id));
         let recovery = s.is_some_and(Session::recovering);
+        if emitted
+            && matches!(method, Method::SessionAttach | Method::SessionLoad)
+            && session.is_some_and(|id| self.establishing(id).is_some())
+        {
+            return;
+        }
         let kind = match method {
             Method::Initialize
             | Method::SessionCreate
@@ -699,8 +722,12 @@ impl Store {
                     return;
                 }
                 if method == Method::SessionSubmission {
-                    if !matches!(s.submission.unresolved(submission_id), Some(submission::Status::Uncertain(_)))
-                        || self.operations.values().any(|op| matches!(&op.kind, OperationKind::Submission { submission_id: pending } if pending == submission_id) && op.target.as_ref().is_some_and(|t| t.session == session && t.confirmed == s.confirmation())) {
+                    if !s.submission.needs_lookup(submission_id)
+                        || self
+                            .operations
+                            .values()
+                            .any(|op| op.looks_up(session, s.confirmation(), submission_id))
+                    {
                         return;
                     }
                     OperationKind::Submission {
@@ -735,13 +762,15 @@ impl Store {
         self.connection == Some(connection) && self.operations.contains_key(&id)
     }
 
-    /// Whether this connection has any pending attach requests.
+    /// Whether this connection is still establishing a session subscription.
     pub fn has_pending_attach(&self, connection: Connection) -> bool {
         self.connection == Some(connection)
-            && self
-                .operations
-                .values()
-                .any(|op| matches!(op.kind, OperationKind::Attach { .. }))
+            && self.operations.values().any(|op| {
+                matches!(
+                    op.kind,
+                    OperationKind::Attach { .. } | OperationKind::Load { .. }
+                )
+            })
     }
 
     /// Whether the store has confirmed any session subscription on this connection.
@@ -763,7 +792,11 @@ impl Store {
             return None;
         }
         let live = self.live_enabled();
+        let submissions = self.submissions_enabled();
         let session = self.sessions.entry(id.into()).or_default();
+        if submissions && session.submission.needs_attachment() {
+            return session.submission_attachment(id, true, live);
+        }
         if session.uncertain_load.is_some() {
             return Some(reconcile_attach(id));
         }
@@ -773,27 +806,20 @@ impl Store {
         session.attach(id, live)
     }
 
-    /// Open a closed durable session, or probe storage for a restored record
-    /// whose session is absent from the hub. Never retried automatically.
+    /// Open a closed durable session, or probe storage for a journaled input.
     pub fn load(&mut self, id: &str) -> Option<Command> {
         self.capabilities.as_ref()?;
         if self.establishing(id).is_some() {
             return None;
         }
-        let session = self.sessions.get_mut(id)?;
-        if !(session.durable || session.submission.has_restored())
+        let session = self.sessions.get(id)?;
+        if !(session.durable || session.submission.has_unresolved())
             || session.uncertain_load.is_some()
             || !matches!(session.phase, Phase::Closed)
         {
             return None;
         }
-        Some(request(
-            Method::SessionLoad,
-            poo::LoadParams {
-                session_id: id.into(),
-                session_dir: None,
-            },
-        ))
+        Some(load_session(id))
     }
 
     /// Start or explicitly resume an attachment metadata read. Dispatch the
@@ -924,17 +950,22 @@ impl Store {
     }
 
     pub fn retry_due(&mut self, connection: Connection) -> Commands {
-        if self.connection != Some(connection) || !self.live_enabled() {
+        if self.connection != Some(connection) {
             return vec![];
         }
-        self.sessions
-            .iter()
-            .filter(|(id, s)| {
-                s.live.refresh == Refresh::RetryDue
-                    && !pull_pending(&self.operations, id, s.opening)
-            })
-            .map(|(id, s)| s.pull(id))
-            .collect()
+        let mut commands = self.resolve_submissions(None, None);
+        if self.live_enabled() {
+            commands.extend(
+                self.sessions
+                    .iter()
+                    .filter(|(id, s)| {
+                        s.live.refresh == Refresh::RetryDue
+                            && !pull_pending(&self.operations, id, s.opening)
+                    })
+                    .map(|(id, s)| s.pull(id)),
+            );
+        }
+        commands
     }
 
     pub fn reply(&mut self, connection: Connection, reply: Reply) -> Commands {
@@ -962,41 +993,27 @@ impl Store {
             OperationKind::View(op) => target
                 .map(|target| self.view_reply(connection, target, op, reply))
                 .unwrap_or_default(),
-            OperationKind::SendInput { submission_id } => target
-                .and_then(|target| {
-                    let s = self.sessions.get_mut(&target.session)?;
-                    let (subscribed, attachment) = (s.subscribed(), s.confirmed_by);
-                    s.submission.send_reply(&submission_id, reply, || {
-                        subscribed.then(|| {
-                            submission::lookup(
-                                &target.session,
-                                &submission_id,
-                                connection,
-                                attachment,
-                            )
-                        })
-                    })
+            OperationKind::SendInput { submission_id } => target.map_or_else(Vec::new, |target| {
+                let mut commands = Vec::new();
+                if let Some(s) = self.sessions.get_mut(&target.session) {
+                    commands.extend(s.submission.send_reply(&submission_id, (connection, reply.id), reply));
+                }
+                commands.extend(self.resolve_submissions(Some(&target.session), Some(&submission_id)));
+                commands
+            }),
+            OperationKind::Submission { submission_id } => target
+                .and_then(|target| self.sessions.get_mut(&target.session).filter(|s| s.confirmation() == target.confirmed))
+                .and_then(|s| {
+                    if s.submission.needs_lookup(&submission_id)
+                        && matches!(&reply.outcome, Err(error) if matches!(server_code(error), Some("session_not_found" | "session_closed" | "not_attached")))
+                    {
+                        s.confirmed_by = Some(reply.id);
+                        s.retire(Phase::Idle);
+                    }
+                    s.submission.lookup_reply(&submission_id, reply.outcome)
                 })
                 .into_iter()
                 .collect(),
-            OperationKind::Submission { submission_id } => target
-                .and_then(|target| {
-                    self.sessions
-                        .get_mut(&target.session)
-                        .filter(|s| s.confirmation() == target.confirmed)
-                })
-                .map(|s| match reply.outcome {
-                    Err(error) if server_code(&error) == Some("session_not_found") => {
-                        s.close(reply.id);
-                        vec![]
-                    }
-                    outcome => s
-                        .submission
-                        .lookup_reply(&submission_id, outcome)
-                        .into_iter()
-                        .collect(),
-                })
-                .unwrap_or_default(),
             kind => self.session_operation_reply(target, kind, reply, connection),
         };
         if let Some(id) = refresh {
@@ -1015,7 +1032,6 @@ impl Store {
     ) -> Commands {
         let call = reply.id;
         let live = self.live_enabled();
-        let submissions = self.submissions_enabled();
         match (kind, reply.outcome) {
             (_, Ok(CallResult::Initialize(result))) => {
                 self.initialized(connection, result.capabilities)
@@ -1133,24 +1149,19 @@ impl Store {
                         request: call,
                     });
                 }
-                // Attach only checks the live hub; probe storage before discarding a restored input.
-                let load_restored = reply.method == Method::SessionAttach
-                    && reconcile.is_none()
-                    && s.submission.has_restored()
-                    && matches!(&outcome, Err(error) if server_code(error) == Some("session_not_found"));
+                let attach_miss = reply.method == Method::SessionAttach
+                    && matches!(&outcome, Err(error) if matches!(server_code(error), Some("session_not_found" | "session_closed")));
+                let was_subscribed = s.subscribed();
                 let reply = Reply {
                     id: call,
                     method: reply.method,
                     outcome,
                 };
-                let establishing =
-                    matches!(reply.method, Method::SessionAttach | Method::SessionLoad);
                 let mut commands = session_reply(s, id, kind, reply, &self.operations, live);
-                if submissions && establishing && s.subscribed() && s.confirmed_by == Some(call) {
-                    commands.extend(s.submission.lookups(id, connection, s.confirmed_by));
-                }
-                if load_restored {
-                    commands.extend(self.load(id));
+                if attach_miss && matches!(s.phase, Phase::Closed)
+                    || s.subscribed() && (!was_subscribed || s.confirmed_by == Some(call))
+                {
+                    commands.extend(self.resolve_submissions(Some(id), None));
                 }
                 commands
             }
@@ -1372,7 +1383,7 @@ fn session_reply(
                 }
                 (Method::SessionLoad, Some("session_not_found")) => {
                     s.close(call);
-                    commands = s.submission.forget_restored("session_not_found");
+                    commands = s.submission.missing();
                 }
                 (Method::SessionLoad, _) if matches!(&error, ReplyError::Server(_)) => {
                     s.close(call)

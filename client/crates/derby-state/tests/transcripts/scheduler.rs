@@ -947,6 +947,7 @@ fn schedule_submission(outcome: SubmissionOutcome, order: &[SubmissionStep]) {
     let mut admissions = usize::from(outcome == Evicted);
     let mut retained = HashMap::new();
     let mut forgotten = 0;
+    let mut online = true;
     let mut admit = |command: &Command| {
         let (method, params) = command.request_parts().unwrap();
         let id = submission::submission_id(command);
@@ -974,6 +975,7 @@ fn schedule_submission(outcome: SubmissionOutcome, order: &[SubmissionStep]) {
         let commands = match step {
             Eof => {
                 c.store.disconnected(old);
+                online = false;
                 assert!(
                     matches!(c.session().submission().status(), Some(Status::Uncertain(u))
                     if (u.original_request, u.submission_id.as_str(), u.resolution) == (Some((old, sent)), id, Resolution::Unconfirmed))
@@ -992,13 +994,14 @@ fn schedule_submission(outcome: SubmissionOutcome, order: &[SubmissionStep]) {
                     submission::reattach(&mut c)
                 };
                 attach = Some(call);
+                online = true;
                 if outcome == Replay {
                     assert!(event(&mut c).is_empty());
                 }
                 vec![]
             }
             Attach if outcome == RestartReopen => {
-                let commands = c.error(attach.unwrap(), "session_not_found");
+                let commands = c.error(attach.take().unwrap(), "session_not_found");
                 assert!(
                     matches!(
                         c.session().submission().unresolved(id),
@@ -1008,8 +1011,11 @@ fn schedule_submission(outcome: SubmissionOutcome, order: &[SubmissionStep]) {
                 );
                 commands
             }
-            Attach => c.result(attach.unwrap(), attached(2, i64::from(outcome == Replay))),
-            Load => c.result(load.unwrap(), info(1)),
+            Attach => c.result(
+                attach.take().unwrap(),
+                attached(2, i64::from(outcome == Replay)),
+            ),
+            Load => c.result(load.take().unwrap(), info(1)),
             Stale => c.store.reply(old, stale.take().unwrap()),
             SavedSend => {
                 if c.try_dispatch(&input).is_some() {
@@ -1030,7 +1036,7 @@ fn schedule_submission(outcome: SubmissionOutcome, order: &[SubmissionStep]) {
                     Unknown | UnknownThenEvent | Evicted => json!({"status":"unknown"}),
                     Replay => unreachable!(),
                 };
-                c.result(lookup.unwrap(), result)
+                c.result(lookup.take().unwrap(), result)
             }
             Consent => {
                 let retry = c.store.resend_input("s", id);
@@ -1049,6 +1055,7 @@ fn schedule_submission(outcome: SubmissionOutcome, order: &[SubmissionStep]) {
                 vec![]
             }
             ResendReply => resent
+                .take()
                 .map(|call| c.result(call, json!({"run_id":"r"})))
                 .unwrap_or_default(),
             Event => {
@@ -1105,6 +1112,14 @@ fn schedule_submission(outcome: SubmissionOutcome, order: &[SubmissionStep]) {
                 id
             );
         }
+        assert_submission_progress(
+            &c,
+            id,
+            online,
+            [attach, load, lookup, resent],
+            (*step, order),
+        );
+        assert!(forgotten <= 1, "multiple settlement effects: {order:?}");
     }
     assert_eq!(
         admissions,
@@ -1121,7 +1136,7 @@ fn schedule_submission(outcome: SubmissionOutcome, order: &[SubmissionStep]) {
     } else if outcome == Refused {
         assert_eq!(
             c.session().submission().status(),
-            Some(&Status::Refused(Refusal::InvalidParams))
+            Some(Status::Refused(Refusal::InvalidParams))
         );
         assert_eq!(
             c.session().submission().draft().unwrap().submission_id(),
@@ -1130,7 +1145,7 @@ fn schedule_submission(outcome: SubmissionOutcome, order: &[SubmissionStep]) {
     } else {
         assert_eq!(
             c.session().submission().status(),
-            Some(&Status::Accepted {
+            Some(Status::Accepted {
                 submission_id: id.into(),
                 acceptance: Acceptance::Prompt { run_id: "r".into() },
             })
@@ -1204,6 +1219,223 @@ fn lost_prompt_orderings_never_admit_twice_or_resend_without_consent() {
     ] {
         let count = submission_orderings(outcome, &mut Vec::new());
         println!("InputSubmission {outcome:?}: {count} orderings");
+        assert_eq!(count, expected);
+    }
+}
+
+fn assert_submission_progress(
+    c: &Client,
+    id: &str,
+    online: bool,
+    calls: impl IntoIterator<Item = Option<RequestId>>,
+    at: impl std::fmt::Debug,
+) {
+    let active = calls
+        .into_iter()
+        .flatten()
+        .filter(|&call| c.store.is_pending(c.connection, call))
+        .count();
+    match c.session().submission().unresolved(id) {
+        Some(Status::Sending) => assert_eq!(active, 1, "unowned send: {at:?}"),
+        Some(Status::Uncertain(u)) if u.resolution == Resolution::Unconfirmed && online => {
+            assert_eq!(active, 1, "stranded or multiply owned submission: {at:?}");
+        }
+        Some(Status::Uncertain(u)) if u.resolution == Resolution::Unknown => {
+            assert_eq!(active, 0, "unknown should wait for the user: {at:?}");
+        }
+        // Offline recovery waits for initialization. Persisting and Ready wait at the
+        // host boundary; neither authorizes an already-bound send.
+        _ => assert!(active <= 1, "multiple active operations: {at:?}"),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RecoveryStep {
+    Disconnect,
+    Reconnect,
+    Miss,
+    LoseLoad,
+    Reconcile,
+    ReconcileMiss,
+    Load,
+    Refusal,
+    Open,
+    Lookup,
+    SendResult,
+    Tick,
+    NewDraft,
+}
+
+fn schedule_recovery(refusal: Option<&str>, dropped: bool, order: &[RecoveryStep]) {
+    use RecoveryStep::*;
+    use derby_state::{
+        actions::{Actions, Refusal as RouteRefusal},
+        submission::{Effect, Unavailable},
+    };
+    let mut c = super::submission_recovery::open_live();
+    let actions = Actions::new().unwrap();
+    let record = submission::persistence(
+        actions
+            .route(
+                &mut c.store,
+                "s",
+                None,
+                "prompt.submit",
+                &json!({"text":"one"}),
+            )
+            .unwrap(),
+    );
+    let id = record.submission_id();
+    let original = c.store.submission_persisted(id).unwrap();
+    let start = c.connection;
+    let mut online = true;
+    let mut send = (!dropped).then(|| c.dispatch(&original));
+    let mut transmissions = usize::from(!dropped);
+    let mut accepted = 0;
+    let mut attach = None;
+    let mut load = None;
+    let mut lookup = None;
+    let mut forgotten = 0;
+
+    for &step in order {
+        let commands = match step {
+            Disconnect | LoseLoad => {
+                c.reconnect();
+                online = false;
+                (send, attach, load, lookup) = (None, None, None, None);
+                vec![]
+            }
+            Reconnect | Reconcile => {
+                online = true;
+                c.initialize_features(true, None, true)
+            }
+            Miss | ReconcileMiss => c.error(attach.take().unwrap(), "session_not_found"),
+            Load => c.result(load.take().unwrap(), info(2)),
+            Open => c.result(attach.take().unwrap(), attached(2, 0)),
+            Refusal => c.error(send.take().unwrap(), refusal.unwrap()),
+            SendResult => {
+                accepted += 1;
+                c.result(send.take().unwrap(), json!({"run_id":"r"}))
+            }
+            Lookup => c.result(lookup.take().unwrap(), json!({"status":"unknown"})),
+            Tick if dropped && c.connection == start => {
+                let offer = c.store.retry_due(c.connection);
+                assert_eq!(offer.len(), 1);
+                assert_eq!(submission::submission_id(&offer[0]), id);
+                vec![]
+            }
+            Tick => c.store.retry_due(c.connection),
+            NewDraft => {
+                match actions.route(
+                    &mut c.store,
+                    "s",
+                    None,
+                    "prompt.submit",
+                    &json!({"text":"two"}),
+                ) {
+                    Ok(command) => {
+                        let draft = submission::persistence(command);
+                        assert_ne!(draft.submission_id(), id);
+                        assert!(matches!(
+                            c.store.discard_submission("s", draft.submission_id()),
+                            Ok(Command::SubmissionEffect(Effect::ForgetSubmission(_)))
+                        ));
+                    }
+                    Err(RouteRefusal::Submission(Unavailable::Sending)) => assert!(
+                        matches!(
+                            c.session().submission().unresolved(id),
+                            Some(Status::Sending | Status::Persisting)
+                        ),
+                        "prompt.submit refused without a live send or persistence ack: {order:?}"
+                    ),
+                    Err(
+                        RouteRefusal::Disabled { .. }
+                        | RouteRefusal::Submission(
+                            Unavailable::NotAttached | Unavailable::Unsupported,
+                        ),
+                    ) if !c.session().subscribed() => {}
+                    other => panic!("a changed draft was wedged: {other:?} ({order:?})"),
+                }
+                vec![]
+            }
+        };
+        for command in commands {
+            if let Command::SubmissionEffect(Effect::ForgetSubmission(found)) = command {
+                assert_eq!(found, id);
+                forgotten += 1;
+                continue;
+            }
+            match command.request_parts().unwrap().0 {
+                Method::SessionAttach => assert!(attach.replace(c.dispatch(&command)).is_none()),
+                Method::SessionLoad => assert!(load.replace(c.dispatch(&command)).is_none()),
+                Method::SessionSubmission => {
+                    assert_eq!(submission::submission_id(&command), id);
+                    assert!(lookup.replace(c.dispatch(&command)).is_none());
+                }
+                Method::SessionLiveState => {
+                    let call = c.dispatch(&command);
+                    let state = json!({"opening":2,"state":{"rev":2,"truncated":true,"admission":"open","session":{"id":"s"}}});
+                    assert!(c.result(call, state).is_empty());
+                }
+                Method::RunPrompt => {
+                    assert!(
+                        dropped && step == Open,
+                        "automatic retry: {step:?} {order:?}"
+                    );
+                    assert_eq!(submission::submission_id(&command), id);
+                    transmissions += 1;
+                    assert!(send.replace(c.dispatch(&command)).is_none());
+                    assert!(c.try_dispatch(&original).is_none());
+                }
+                _ => panic!("unexpected {command:?}"),
+            }
+        }
+        assert_submission_progress(&c, id, online, [attach, load, lookup, send], (step, order));
+        assert!(transmissions <= 1 && accepted <= 1 && forgotten <= accepted);
+    }
+    assert_eq!(
+        (transmissions, accepted, forgotten),
+        (1, usize::from(dropped), usize::from(dropped))
+    );
+}
+
+#[test]
+fn submission_resolver_orderings_never_strand_or_wedge() {
+    use RecoveryStep::*;
+    let misses = &[Disconnect, Reconnect, Miss, Load, Lookup][..];
+    let lost_load = &[
+        Disconnect,
+        Reconnect,
+        Miss,
+        LoseLoad,
+        Reconcile,
+        ReconcileMiss,
+        Load,
+        Lookup,
+    ][..];
+    let dropped_send = &[Disconnect, Reconnect, Open, SendResult][..];
+    let refusal = &[Refusal, Lookup][..];
+    for (name, main, code, expected) in [
+        ("NonRestoredMiss", misses, None, 42),
+        ("LostLoad", lost_load, None, 90),
+        ("DroppedRouteReconnect", dropped_send, None, 30),
+        ("Busy", refusal, Some("busy"), 12),
+        ("SessionNotFound", refusal, Some("session_not_found"), 12),
+        ("NotRunning", refusal, Some("not_running"), 12),
+        ("InvalidParams", refusal, Some("invalid_params"), 12),
+    ] {
+        let mut count = 0;
+        for i in 0..=main.len() {
+            let mut prefix = main.to_vec();
+            prefix.insert(i, Tick);
+            for j in 0..=prefix.len() {
+                let mut order = prefix.clone();
+                order.insert(j, NewDraft);
+                schedule_recovery(code, main == dropped_send, &order);
+                count += 1;
+            }
+        }
+        println!("SubmissionResolver {name}: {count} orderings");
         assert_eq!(count, expected);
     }
 }

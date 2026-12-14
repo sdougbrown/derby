@@ -497,7 +497,7 @@ fn drain_reconcile(retire: impl Fn(&mut Test)) {
         assert_eq!(t.socket.frames(), sent, "sealed reconcile issued a request");
         assert_eq!(
             t.driver.store().session("s").unwrap().submission().status(),
-            Some(&Status::Accepted {
+            Some(Status::Accepted {
                 submission_id: "lost-prompt".into(),
                 acceptance: Acceptance::Prompt { run_id: "r".into() },
             })
@@ -622,8 +622,19 @@ fn input_intents_persist_before_sending_exactly_one_frame() {
         };
         let id = record.submission_id();
         assert!(!id.is_empty());
+        if intent == "prompt.submit" {
+            t.driver
+                .dispatch(|store, _| {
+                    assert!(store.submission_persisted(id).is_some());
+                    ((), vec![])
+                })
+                .unwrap();
+            assert_eq!(t.socket.frames(), prior, "host dropped the Ready command");
+        } else {
+            t.driver.submission_persisted(id);
+        }
         t.driver.submission_persisted(id);
-        t.driver.submission_persisted(id);
+        t.pump();
         t.pump();
         let frames = t.socket.frames();
         let [frame] = &frames[prior.len()..] else {
