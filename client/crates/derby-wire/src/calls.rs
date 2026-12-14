@@ -118,11 +118,6 @@ methods! {
     "derby/git.diff" => GitDiff(derby::GitDiffResult),
     "derby/git.branches" => GitBranches(derby::GitBranchesResult),
     "derby/git.log" => GitLog(derby::GitLogResult),
-    "derby/approvals.list" => ApprovalsList(derby::ApprovalsListResult),
-    "derby/approvals.request" => ApprovalsRequest(derby::ApprovalsRequestResult),
-    "derby/approvals.get" => ApprovalsGet(Box<derby::ApprovalsGetResult>),
-    "derby/approvals.decide" => ApprovalsDecide(derby::ApprovalsDecideResult),
-    "derby/approvals.execute" => ApprovalsExecute(Box<derby::ApprovalsExecuteResult>),
 }
 
 impl Method {

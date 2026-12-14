@@ -32,10 +32,7 @@ from pathlib import Path
 
 schema = json.loads(Path(sys.argv[1]).read_text())
 defs = schema["$defs"]
-for name in ("ApprovalDetail", "ApprovalsGetResult", "Error"):
-    del defs[name]["allOf"]
-for branch in defs["ApprovalsExecuteResult"]["oneOf"]:
-    del branch["allOf"]
+del defs["Error"]["allOf"]
 # Only the matched pending method can select a result type.
 assert "anyOf" in defs["SuccessResponse"]["properties"]["result"]
 defs["SuccessResponse"]["properties"]["result"] = {"type": "object", "additionalProperties": {}}

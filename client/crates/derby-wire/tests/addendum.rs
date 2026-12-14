@@ -1,4 +1,4 @@
-use derby_wire::{ClientRequest, Incoming, Method, Notification, PendingCalls, ReplyError};
+use derby_wire::{ClientRequest, Incoming, Method, PendingCalls, ReplyError};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -42,8 +42,7 @@ fn routes_every_valid_derby_fixture_line() {
                     assert!(reply.outcome.is_ok(), "valid:{number}: {:?}", reply.outcome);
                 }
             }
-            Incoming::Notification(Notification::ApprovalsChanged(_)) => {}
-            notification => panic!("valid:{number}: unrouted {notification:?}"),
+            other => panic!("valid:{number}: unrouted {other:?}"),
         }
     }
     assert!(pending.is_empty());
@@ -52,19 +51,10 @@ fn routes_every_valid_derby_fixture_line() {
 #[test]
 fn rejects_only_the_labelled_derby_frame() {
     let mut calls = PendingCalls::default();
-    let mut lines = INVALID.lines().enumerate();
-    while let Some((index, line)) = lines.next() {
+    let mut lines = INVALID.lines();
+    while let Some(line) = lines.next() {
         let frame: Value = serde_json::from_str(line).unwrap();
-        let Some(id) = frame.get("id") else {
-            assert_eq!(frame["method"], "derby/approvals.changed");
-            assert!(
-                Incoming::decode(line).is_err(),
-                "invalid:{}: accepted notification",
-                index + 1
-            );
-            continue;
-        };
-        let id = id.as_str().unwrap();
+        let id = frame["id"].as_str().unwrap();
         let expected = id.rsplit('/').next().unwrap();
         let method = Method::from_name(frame["method"].as_str().unwrap()).unwrap();
         let request = Incoming::decode(line);
@@ -79,7 +69,7 @@ fn rejects_only_the_labelled_derby_frame() {
         } else {
             assert!(request.is_err(), "{id}: accepted request");
         }
-        let (_, response) = lines.next().expect("paired response");
+        let response = lines.next().expect("paired response");
         let mut frame: Value = serde_json::from_str(response).unwrap();
         assert_eq!(frame["id"], id);
         frame["id"] = json!(calls.register(method));

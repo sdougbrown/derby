@@ -2,7 +2,7 @@
 
 Baseline: `contracts/openapi.yaml` at Derby `7b584c2`; native surface: poo v0.27.3. The v1 contracts remain build and rollback inputs through Stage 6. No v1 REST/SSE adapter is mounted on v2.
 
-50 operations: 10 native poo, 22 Derby RPC mappings (approve and reject share `decide`), five HTTPS blob transfers, 13 retired. The addendum itself has 22 methods: batched `bindings` is new. The test identifiers below name carryover acceptance scenarios, not tests already running against a v2 server. For retirements, the named test must confirm the old operation is absent. Retained **P** rows also carry the filter, offset and page-limit checks; **I** rows carry the stored-success, conflict and no-repeat-effect checks. `V` means `contracts/openapi.yaml`; `api/`, `source/`, `git/` and `ledger/` are under `bridge/internal/`. Plan citations refer to the Derby rebuild plan.
+50 baseline operations: 10 native poo, 16 Derby RPC mappings, five HTTPS blob transfers, 19 retired. The addendum has 17 methods: batched `bindings` is new. The test identifiers below name carryover acceptance scenarios, not tests already running against a v2 server. For retirements, the named test must confirm the old operation is absent. Retained **P** rows also carry the filter, offset and page-limit checks; **I** rows carry the stored-success, conflict and no-repeat-effect checks. `V` means `contracts/openapi.yaml`; `api/`, `source/`, `git/` and `ledger/` are under `bridge/internal/`. Plan citations refer to the Derby rebuild plan.
 
 | v1 `operationId` | v1 method/path | v2 owner | Carryover test and acceptance |
 |---|---|---|---|
@@ -50,56 +50,47 @@ Baseline: `contracts/openapi.yaml` at Derby `7b584c2`; native surface: poo v0.27
 | `getProjectGitDiff` | `GET /api/v1/projects/{projectId}/git/diff` | `derby/git.diff` | `GitDiffRefusesUnsafePath` — Scope required, optional allowed relative path, stable HEAD, bounded sanitized diff and truncation flag; no external diff/textconv. `V:2114–2174`; `api/source_git.go:298–327`; `git/runner.go:122–158`. |
 | `listProjectGitBranches` | `GET /api/v1/projects/{projectId}/git/branches` | `derby/git.branches` | `BranchesWorkDetached` — Bounded local refs and detached `HEAD`; no page or remote fetch. `V:2176–2212`; `api/source_git.go:330–350,428–435`; `git/runner.go:161–186`. |
 | `listProjectGitLog` | `GET /api/v1/projects/{projectId}/git/log` | `derby/git.log` | `GitLogPagesWithLookahead` — **P**; page+1 determines next token; sanitize subject and author, no unbounded log. `V:2214–2259`; `api/source_git.go:353–383`; `git/runner.go:189–208,387–407`. |
-| `listApprovals` | `GET /api/v1/approvals` | `derby/approvals.list` | `ApprovalListOmitsAuthority` — **P** newest requested first, valid optional state filter applied first; list not authority to act. `V:2261–2302`; `api/stage8.go:228–255`. |
-| `createApprovalRequest` | `POST /api/v1/approvals/requests` | `derby/approvals.request` | `ApprovalRequestPinsPayload` — **I**; variant, path, content and HEAD validation, immutable checked payload/expiry; request does not write. Retire client-provided job/generated-UI context; linked tool binds source server-side. `V:2304–2369,3985–4052`; `api/stage8.go:271–431,844–872`. |
-| `getApproval` | `GET /api/v1/approvals/{approvalId}` | `derby/approvals.get` | `ApprovalGetChecksLiveTuple` — Return exact prepared review/outcome; a live ask lookup must match its source tuple, and a summary cannot authorize a governed write. `V:2371–2407`; `api/stage8.go:257–268,881–902`; plan line 144. |
-| `approveApproval` | `POST /api/v1/approvals/{approvalId}/approve` | `derby/approvals.decide` (`approve`) | `ApproveWithoutExecution` — **I**; accept only the explicit owner decision with the exact review digest, for an owner-created or linked request; verify freshness, approve does not execute; second client retires its decision UI. `V:2409–2469`; `api/stage8.go:434–515,754–842,904–917`. |
-| `rejectApproval` | `POST /api/v1/approvals/{approvalId}/reject` | `derby/approvals.decide` (`reject`) | `RejectWithoutExecution` — **I**; require the exact review digest; rejection never writes, cannot reverse a prior decision; stale and expired fail closed. `V:2471–2531`; `api/stage8.go:437–515,798–842,904–917`; `bridge/internal/approvals/types.go:63–104`. |
-| `executeApproval` | `POST /api/v1/approvals/{approvalId}/execute` | `derby/approvals.execute` | `ExecuteOnceAndRecoverOutcome` — **I**; bad nonce, non-approved, stale and consumed never write. Inject lost reply/crash and ledger failure; read authoritative result by approval ID, never repeat an uncertain mutation. `V:2533–2607`; `api/stage8.go:517–751,798–842,982–1013`; plan lines 145–146. |
+
+## Removed: approvals (2026-12-14)
+
+Derby is a client for native poo sessions: agent tool calls use poo’s `permission/ask` (`allow` or `deny`), and paddock handles optional sandboxing. Derby adds no second decision layer; the owner’s direct optimistic `derby/source.patch` remains.
 
 ## UI-block fixtures
 
-All paths below are relative to `contracts/fixtures/ui-blocks/`. There is no generated-UI action transport or v1 import. Any archived display is inert: no control, callback, approval or media fetch instruction. Rune uses native views and the negotiated poo session form.
+All paths below are relative to `contracts/fixtures/ui-blocks/`. There is no generated-UI action transport or v1 import. Any archived display is inert: no control, callback or media fetch instruction. Rune uses native views and the negotiated poo session form.
 
 | Fixture | v2 owner or retirement and carryover test |
 |---|---|
-| `valid/complete-tree.json` | `ArchivedActionsStayInert` — Retire block contract. Rune can show ordinary read-only history; old `action_request` never enables a control. Only a fresh authoritative owner request or linked live ask can open the exact review. Fixture lines 3–59; `contracts/ui-blocks.schema.json:380–404`. |
-| `invalid/credential-path-action-request.json` | `HistoricalAndExplicitCredentialPathsRefused` — Retire generated action shape; retain forbidden path refusal in source/approval validation. No request from a historical block, and no mutation if the same forbidden path is submitted through the explicit owner workflow. Fixture lines 37–53; `source/browser.go:109–130`; `api/stage8.go:350–402`. |
+| `valid/complete-tree.json` | `ArchivedActionsStayInert` — Retire block contract. Rune can show ordinary read-only history; old `action_request` never enables a control. Fixture lines 3–59; `contracts/ui-blocks.schema.json:380–404`. |
+| `invalid/credential-path-action-request.json` | `HistoricalAndExplicitCredentialPathsRefused` — Retire generated action shape; retain forbidden path refusal in source validation. No request from a historical block, and no mutation if the same forbidden path is submitted through `derby/source.patch`. Fixture lines 37–53; `source/browser.go:109–130`; `api/stage8.go:41–174`. |
 | `invalid/depth-nine.json` | `NoGeneratedTreeOnWire` — Retire generated recursive tree and its depth/node/text/JSON budgets (8/100/8192 bytes/65536 bytes). No deep tree reaches a v2 renderer via Derby wire. Fixture lines 2–42; `contracts/ui-blocks.schema.json:5–18`. |
-| `invalid/oversized-action-request.json` | `OversizedApprovalCannotExecute` — Retire block request. Carry the separate commit-message/body bounds to `derby/approvals.request`; neither historical oversized input nor a crafted over-limit request may execute. Fixture lines 37–51; `api/stage8.go:403–409`; `V:4040–4052`. |
+| `invalid/oversized-action-request.json` | `OversizedHistoricalActionStaysInert` — Retire the block request; oversized historical input cannot invoke an action. Fixture lines 37–51. |
 | `invalid/url-media.json` | `HistoricalMediaUrlNeverFetched` — Retire generated media block; retain opaque ID and authenticated media read. Never use a history-provided URL as a media fetch instruction. Fixture lines 2–8; `contracts/ui-blocks.schema.json:406–459`; `api/uploads.go:371–403`. |
 
 ## Decisions from the contract draft
 
 | Draft question | Frozen decision and reason |
 |---|---|
-| §1, §6 Q4: request budget and patch oversize | Apply the configured reserve JSON body budget (1 MiB default) to `source.search`, `source.patch`, `approvals.request` and `approvals.execute`. Measure the compact UTF-8 business params object, excluding the JSON-RPC frame and the ASCII-bounded trimmed `idempotency_key`. This is a runtime byte limit, not a JSON Schema character limit. Use `request_too_large` on all four for budget overflow; use `invalid_request` for other semantic validation and `content_too_large` for over-limit source/review content. Do not inherit v1 patch's overflow-to-400 conflation. |
+| §1, §6 Q4: request budget and patch oversize | Apply the configured reserve JSON body budget (1 MiB default) to `source.search` and `source.patch`. Measure the compact UTF-8 business params object, excluding the JSON-RPC frame and the ASCII-bounded trimmed `idempotency_key`. This is a runtime byte limit, not a JSON Schema character limit. Use `request_too_large` on both for budget overflow; use `invalid_request` for other semantic validation and `content_too_large` for over-limit source content. Do not inherit v1 patch's overflow-to-400 conflation. |
 | §2, §6 Q2: native create/fork replay and SQLite | No REST key on native create/fork. After an ambiguous result refresh `session/list`; never retry blindly or infer uniqueness from that refresh. Inherit bindings on fork, and keep SQLite fork disabled until native conformance verifies it. Do not switch stores to offer fork silently. |
 | §3, §6 Q3: selector, admission and `bind_project` | Use the registered slug unchanged in `working_dir`, or the reserved `-` for an isolated workspace. Poo v0.27.2 rejects empty `working_dir` before factory dispatch; `-` cannot collide with a slug. Reject raw directories and `session_dir` overrides. Native admission alone writes bindings; no public `bind_project`. The host factory/lister owns admission and visibility for create/list. |
 | Native focus and deleted sessions | `session/focus` is plain native poo. Focus is display-only (it moves neither the working directory nor the permission boundary), and every admitted client is the single owner, so derbyd adds no confinement. Deleting a session only hides it from Derby's views (see `deleteConversation`). derbyd adds no native admission hook, and a caller that names a deleted session's ID still reaches it. |
 | §3: binding batch | At most 500 IDs, the native list maximum. Permit an empty batch, refuse empty IDs, omit unknown/invisible IDs and omit `project_id` on a visible unbound row. Batch one page at a time; never disclose roots or a second title. |
 | §3: uncertain owner patch | Return `execution_uncertain` when source content may already have changed, not `service_unavailable` as if it were a pure read failure. V1 can write before auditing; reconcile by key and audit evidence, not by retrying the write. |
-| §3: approval list, nonce and `tool` context | List/write results expose neither nonce nor review. Only detail for a still-executable approved record includes `execute_nonce`, and only with exact review. Context, when present, is `owner` or server-bound `tool`; the latter requires `session_id`, `run_id`, `ask_id`. Public request cannot supply context. For any governed operation, derbyd must resolve the native ask tuple to its exact prepared review before honoring an answer. Native `allow` only lets the linked tool record the request. It never approves or executes. Native `deny` rejects the request. There is no fallback allow. |
-| §3: decide after execution | A new decision after consumption returns `approval_consumed`, not v1's incidental `state_conflict`; matching-key replay remains stored success. Contradictory decisions and wrong well-formed nonces remain `state_conflict`. |
-| §3, §6 Q4: exact review, `diff`, `expected_index_sha256`, `review_digest` | `get` takes exactly one selector (ID or complete live tuple); a missing, mismatched or no-longer-live ask returns `not_found`. Pull the immutable arguments plus exact `diff`, captured `expected_index_sha256` for Git when present and lowercase SHA-256 `review_digest` of the stored prepared operation (which binds project/target, snapshots and review). The server computes the digest once at preparation and stores it on the immutable record. Both explicit approve and reject MUST echo the server-issued digest from `get`; derbyd compares against the stored value and never accepts a client-computed digest. Absent is `invalid_params`, mismatched or stale is `approval_stale`, and neither records a decision or grants authority. Bind the digest into the idempotent payload. Use the configured JSON budget for the compact UTF-8 `review` object. Refuse `content_too_large` if it cannot fit; never truncate, recompute or allow writes on a summary. |
-| §3, §6 Q4: `execution`, `execution_state`, `error_code`, `execution_uncertain` | Absent before execution; `pending` covers persisted intent; `uncertain` fences additional writes; `succeeded` requires matching durable `execution` and audit; `failed` requires a recorded typed definitive refusal (`error_code`). Get by ID after loss; never replay to repair an unknown effect. The audit/ledger and policy hooks still need fault-injected proof before enabling writes. |
-| §3, §6 Q4: all `changed` fanout questions | `derby/approvals.changed` carries only `approval_id`. Fan out after a durable creation, decision, execution/outcome change, expiry, invalidation or reconciliation to admitted initialized clients; none on no-op/replay. Pull after hints/loss/reconnect. Poo's dispatch `Notifier` is per connection; Stage 2 composition must supply host fanout and prove two-client, first-answer, lost-hint, persistence, expiry and restore behavior. |
 | §4, §6 Q1: identity and asset paths | Use released poo `wire/websocket.Options.RequestAuthenticator` with the real request/peer, no bearer or in-band fallback. `WhoIs`, exact host and browser Origin rules apply at the shared private tsnet ingress. Assets are gated at that ingress but the Stage 5 layout remains outside this contract (serve WASM as `application/wasm`). |
 | §4, §6 Q5: `/api/v1` paths, artifact producer/scope/discovery | Keep exactly the five transfer URLs. Retire `listJobArtifacts` and the `artifact_created` job event; hold publication and discovery until an authoritative session/run-scoped producer, owner, restorable reference and aggregate scope exist. The artifact route cannot serve bytes without verified ownership/reference, and never discovers from paths or terminal output. Keep the 50 MiB per-artifact bound. |
 | §4, §6 Q5: range and browser disposition | A zero suffix is `416` with `Content-Range: bytes */<size>`, not an inverted empty `206`. Inline only safe raster images and plain text; download other media (including active documents), always with `nosniff`. Verify this policy in a browser before serving active types. |
 | §2/§4, §6 Q2: upload claims and submission outcomes | Stage 2.6 binds a claim batch to `(session_id, submission_id)` and the complete native input before resolution. Consume on authoritative admission (`OnSubmissionAccepted`, or matching accepted replay/`session/submission` when reconciling); retain the original `run_id` for a prompt or `input_id` for a message. Release on definitive refusal; if the upload itself has expired, expire rather than make it claimable again. Keep a claim on `unknown` until later replay/lookup resolves it or the claim expires; do not retry automatically. Apply a late receipt by compare-and-swap against the original claim generation and `(session_id, submission_id)`: if expiry or re-claim has replaced that claim, the receipt must not consume or release the newer one. Refusing different content under a retained ID does not release the original submission's claim. A PUT, resolver success, JSON-RPC ID or transient response is not a receipt. `claimed_by_job_id` is retired with jobs. |
 
-**`NativeAllowRecordsWithoutApproving`:** A client answers native `permission/ask` with `allow` without fetching the exact review. Poo’s `AskResult` has no digest field. The linked tool records a request in `requested` state, with no nonce and no execution. The owner pulls the review by approval ID and submits `derby/approvals.decide` with `approve` and the server-issued `review_digest`. Only then is the operation approved; approval alone still does not write. To write, the owner must obtain the nonce from approved detail and separately call `derby/approvals.execute`. A native `deny` rejects the request instead.
-
 Classify requests in order: **decode → structural checks → typed domain checks**. Decode JSON and the RPC envelope first. Structural checks reject missing required fields, wrong types, explicit nulls, unknown fields and absolute wire bounds (for example the 500-ID batch ceiling). They do not reject semantic inputs v1 answers with typed errors. Domain checks preserve, for example, `not_found` for an impossible ledger date, `invalid_request` for a page size outside 1–100 or NUL in `source.patch` `new_text`, `invalid_pagination` for a bad offset, `invalid_idempotency_key` for a bad key and `path_not_allowed` for forbidden paths. Declared output constraints, including page size 1–100 and permissible paths, still apply.
 
-The addendum uses poo's numeric envelopes: `-32000` for Derby domain refusals; `-32602` for `invalid_params`/`unknown_field`, `-32601` for `method_not_found`, `-32603` for `internal_error` and `-32002` for `not_initialized`. Authentication refuses before dispatch. Keep native attachment admission and replay under poo; do not synthesize a Derby attachment endpoint. Contract fixtures demonstrate shapes, not that a v2 service already implements these state transitions. In the valid corpus a typed error is a conforming response; some request fixtures omit the server state or configuration that causes the refusal. The negative corpus pairs a single malformed request with its valid typed refusal, or a valid request with one malformed reply. Exchange IDs name the expected refusal or `invalid_reply`. The malformed notification has no reply. The invalid replies are decoder tests, not expected server behavior.
+The addendum uses poo's numeric envelopes: `-32000` for Derby domain refusals; `-32602` for `invalid_params`/`unknown_field`, `-32601` for `method_not_found`, `-32603` for `internal_error` and `-32002` for `not_initialized`. Authentication refuses before dispatch. Keep native attachment admission and replay under poo; do not synthesize a Derby attachment endpoint. Contract fixtures demonstrate shapes, not that a v2 service already implements these state transitions. In the valid corpus a typed error is a conforming response; some request fixtures omit the server state or configuration that causes the refusal. The negative corpus pairs a single malformed request with its valid typed refusal, or a valid request with one malformed reply. Exchange IDs name the expected refusal or `invalid_reply`. The invalid replies are decoder tests, not expected server behavior.
 
 ## 2.4a corrections
 
 - Source and Git confinement are lexical and race-tolerant: Derby serves one owner per instance, and the owner's agents already run as that owner.
 - `git.status` succeeds with an unused local filter, as in v1 (`git/runner.go:86–101` at `697f5ef`); the published `path_not_allowed` reply remains decoder-only for compatibility.
-- The `request_too_large` requests exceed the minimum test budget of 1,024 compact business-param bytes. The four fixtures exercise the budget before semantic validation, with the replay key excluded where applicable (`config/config.go:363`; v1 HTTP reads `api/source_git.go:164`, `api/stage8.go:48,278,524`).
+- The `request_too_large` requests exceed the minimum test budget of 1,024 compact business-param bytes. Both fixtures exercise the budget before semantic validation, with the replay key excluded where applicable (`config/config.go:363`; v1 HTTP reads `api/source_git.go:164`, `api/stage8.go:48`).
 - `source.read` hashes the exact UTF-8 bytes of `Original`, not a placeholder digest (`source/browser.go:199–244`). The `source.search` oversized-file refusal names the file explicitly; a directory walk skips oversized files. Its path refusal now names a forbidden path (`source/browser.go:345–420`).
 - `projects.get_ledger` returns verified stored Markdown, including the canonical ledger fence and timestamp (`ledger/ledger.go:458–476,1047–1078`). The staged `git.diff` result includes Git's unified diff headers and end-of-line marker (`git/runner.go:122–158`).
 - Removed the synthetic `protocol/internal_error` exchange from the server corpus: a failed project catalog read returns `service_unavailable` (`api/projects.go:65–82`, `api/catalog.go:1420–1427,2631–2633` at the cited baseline). The generic JSON-RPC error remains in the schema. `invalid_reply` exchanges remain decoder-only; the server runner skips them.
@@ -130,7 +121,6 @@ The addendum uses poo's numeric envelopes: `-32000` for Derby domain refusals; `
 | Confined registered files | `source` |
 | Text preview operation | `read` |
 | Owner-direct optimistic change | `patch` |
-| Prepared edit or edit effect | `edit` |
 | Text matching operation | `search` |
 | Search hit | `match` |
 | Repository operations | `git` |
@@ -138,38 +128,22 @@ The addendum uses poo's numeric envelopes: `-32000` for Derby domain refusals; `
 | Local ref view | `branch` |
 | Commit history view | `log` |
 | Git checked revision | `head` |
-| Git prepared index | `index` |
-| Governed write record | `approval` |
-| Prepare a governed write | `request` |
-| Select approval or rejection | `decide` |
-| Recorded choice | `decision` |
-| Perform the prepared write | `execute` |
-| One-use execution proof | `nonce` |
 | Live native permission prompt | `ask` |
 | Native active operation identity | `run` |
-| Origin of an approval | `source` (in `request_source`) |
-| Linked source kind | `tool` |
-| Exact immutable operator view | `review` |
-| Checked mutation arguments and snapshots | `payload` |
-| Durable write effect | `execution` |
-| Lifecycle discriminator (approval, execution, upload) | `state` |
-| In-flight execution intent | `pending` |
-| Unproved execution effect | `uncertain` |
-| Durable successful execution | `succeeded` |
-| Definitively refused execution | `failed` |
-| Small post-durability invalidation | `changed` |
+| Canonical mutation arguments | `payload` |
+| Upload lifecycle discriminator | `state` |
+| Submission outcome not yet known | `pending` |
 | Bounded collection slice | `page` |
 | Offset continuation | `token` |
 | Durable retry identity | `idempotency` |
 | Stored success without another effect | `replayed` |
 | Content digest | `sha256` |
-| Approval's prepared review identifier | `digest` (in `review_digest`) |
 | Display-only registered root in every project view | `source_path_display` |
 | Machine-readable refusal identifier | `code` |
 | Generic subsystem failure | `service_unavailable` |
 | Uncertain mutation refusal | `execution_uncertain` |
 | Request body budget refusal | `request_too_large` |
-| Content or review size refusal | `content_too_large` |
+| Source content size refusal | `content_too_large` |
 | Opaque identifier suffix | `id` |
 | Negotiated addendum revision | `version` |
 | Reserved or published inbound bytes | `upload` |
@@ -178,12 +152,12 @@ The addendum uses poo's numeric envelopes: `-32000` for Derby domain refusals; `
 | Future native input acceptance identity (not frozen) | `submission` |
 | Future native input acceptance outcome (not frozen) | `outcome` |
 
-`status` reads a view; `state` is a lifecycle value in one. `read` is used for file bytes/text, not catalog `get`. `patch` never means governed `execute`. `request_source` qualifies the existing role name; it is not a filesystem source. Retained nested fields, states and error codes use v1 spellings except the unified display path and the review digest; native session/run/ask identifiers use poo's. `execution_uncertain` is the only new Derby data code. There is no second word for a nonce, binding, tombstone operation or replay key.
+`status` reads a view; `state` is a lifecycle value in one. `read` is used for file bytes/text, not catalog `get`. Retained nested fields, states and error codes use v1 spellings except the unified display path; native session/run identifiers use poo's. `execution_uncertain` is the only new Derby data code. There is no second word for a binding, tombstone operation or replay key.
 
 ## Principle checks
 
 - **One word per concept / whole shape:** reused v1 and native names; kept explicit output ownership and one flat JSON-RPC result.
 - **Compose what exists / subtract before you add / one path per concern:** extend poo's capability and dispatch; no binding writer RPC, blob bearer fallback or REST/SSE adapter.
-- **Data lives with its readers / one owner per piece of state / granularity matches use:** native owns sessions; admission owns bindings; review/outcome go in detail, with one hint and a page-sized batch.
+- **Data lives with its readers / one owner per piece of state / granularity matches use:** native owns sessions; admission owns bindings, read one page-sized batch at a time.
 - **Boundaries hold / consistent error boundaries:** the host owns ingress and effect reconciliation; typed RPC refusals and HTTP transfer errors stay in their respective envelopes.
 - **Test behavior, not implementation:** negative shapes, pairing, replay and page boundaries are wire evidence; v2 acceptance scenarios additionally require injected failure and observable effects.

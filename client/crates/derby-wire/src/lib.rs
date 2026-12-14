@@ -112,7 +112,6 @@ pub enum Notification {
     PermissionResolved(poo::ResolvedParams),
     LiveStateChanged(poo::LiveStateChangedParams),
     ViewUpdate(Box<poo::ViewUpdate>),
-    ApprovalsChanged(derby::ApprovalsChangedParams),
     Unknown {
         method: String,
         params: Option<Value>,
@@ -196,15 +195,6 @@ impl Incoming {
                         id,
                         request: Box::new(serde_json::from_value(value)?),
                     }));
-                }
-                if method == "derby/approvals.changed" {
-                    addendum::validate(
-                        "ApprovalsChangedNotification",
-                        &serde_json::from_str(line)?,
-                    )?;
-                    return Ok(Self::Notification(Notification::ApprovalsChanged(
-                        decode_params(msg.params)?,
-                    )));
                 }
                 match id {
                     Some(id) => match known_method {
