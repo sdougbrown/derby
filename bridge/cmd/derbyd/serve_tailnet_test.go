@@ -193,9 +193,9 @@ func FuzzAuthKeyErrorsNeverEcho(f *testing.F) {
 }
 
 type fakeTailnet struct {
-	listener            net.Listener
-	listenCalls         []string
-	startErr, listenErr error
+	listener                     net.Listener
+	listenCalls, certDomains     []string
+	startErr, listenErr, certErr error
 }
 
 func (n *fakeTailnet) Up(context.Context) (*ipnstate.Status, error) {
@@ -206,7 +206,25 @@ func (n *fakeTailnet) ListenTLS(network, addr string) (net.Listener, error) {
 	n.listenCalls = append(n.listenCalls, network+" "+addr)
 	return n.listener, n.listenErr
 }
+func (n *fakeTailnet) CertPair(_ context.Context, domain string) error {
+	n.certDomains = append(n.certDomains, domain)
+	return n.certErr
+}
 func (n *fakeTailnet) Close() error { return nil }
+
+func TestTailnetIngressIsReadyOnlyWithACertificate(t *testing.T) {
+	ln := memnet.Listen("private node")
+	node := &fakeTailnet{listener: ln, certErr: errors.New("issuance failed")}
+	if _, err := openTailnet(t.Context(), node, ownerLogin, nil, false); !errors.Is(err, errNodeCert) {
+		t.Fatalf("err = %v, want %v", err, errNodeCert)
+	}
+	if len(node.certDomains) != 1 || node.certDomains[0] != certHost {
+		t.Fatalf("certificate requested for %v, want [%s]", node.certDomains, certHost)
+	}
+	if _, err := ln.Accept(); err == nil {
+		t.Fatal("listener still accepts after the certificate failed")
+	}
+}
 
 func TestReleaseIngressOnlyListensOnNodeTLS443(t *testing.T) {
 	ln := memnet.Listen("private node")

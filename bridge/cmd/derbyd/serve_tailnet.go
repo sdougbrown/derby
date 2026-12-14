@@ -104,6 +104,7 @@ const (
 	errNodeStart    tailnetError = "tsnet_start_failed: check node enrollment, auth key, and tailnet connectivity"
 	errNodeHTTPS    tailnetError = "tsnet_https_unavailable: enable MagicDNS and HTTPS certificates on the tailnet"
 	errNodeListen   tailnetError = "tsnet_listen_failed: could not start private HTTPS on port 443"
+	errNodeCert     tailnetError = "tsnet_cert_unavailable: the node's HTTPS certificate could not be issued"
 	errNodeClose    tailnetError = "tsnet_close_failed: could not shut down the tailnet node"
 )
 
@@ -152,11 +153,11 @@ func (c tailnetConfig) prepare(roots config.RootsConfig, logs io.Writer) (func(c
 		// registration errors may include credential material.
 		logtail.Disable()
 		envknob.Setenv("TS_DEBUG_REGISTER", "false")
-		node := &tsnet.Server{
+		node := tsnetNode{&tsnet.Server{
 			Dir: dir, Hostname: c.hostname, AuthKey: key, Ephemeral: c.ephemeral,
 			ControlURL: ipn.DefaultControlURL,
 			UserLogf:   func(string, ...any) {}, Logf: func(string, ...any) {},
-		}
+		}}
 		entry, err := openTailnet(ctx, node, c.login, log, c.logoutOnClose)
 		if err != nil {
 			return ingress{}, errors.Join(err, lock.Close())
@@ -223,7 +224,22 @@ type tailnetNode interface {
 	Up(context.Context) (*ipnstate.Status, error)
 	ListenTLS(string, string) (net.Listener, error)
 	LocalClient() (*local.Client, error)
+	// CertPair obtains the node's certificate for domain, issuing one if
+	// the node has none yet.
+	CertPair(ctx context.Context, domain string) error
 	Close() error
+}
+
+// tsnetNode adds certificate issuance to a tsnet.Server.
+type tsnetNode struct{ *tsnet.Server }
+
+func (n tsnetNode) CertPair(ctx context.Context, domain string) error {
+	client, err := n.LocalClient()
+	if err != nil {
+		return err
+	}
+	_, _, err = client.CertPair(ctx, domain)
+	return err
 }
 
 func openTailnet(ctx context.Context, node tailnetNode, login string, log *slog.Logger, logoutOnClose bool) (_ ingress, err error) {
@@ -264,6 +280,15 @@ func openTailnet(ctx context.Context, node tailnetNode, login string, log *slog.
 	}
 	if err != nil {
 		return ingress{}, errNodeListen
+	}
+	// ListenTLS fetches the certificate lazily, on the first handshake. A new
+	// node's first issuance can take minutes, and clients time out meanwhile,
+	// so obtain it before the listener is announced as ready.
+	issue, cancelIssue := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancelIssue()
+	if err := node.CertPair(issue, host); err != nil {
+		_ = ln.Close()
+		return ingress{}, errNodeCert
 	}
 	closeNode := func() error {
 		var logoutErr error
