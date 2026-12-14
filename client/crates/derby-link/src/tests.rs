@@ -976,3 +976,67 @@ fn reply_deadline_drains_buffered_receipts_and_ignores_late_replies() {
         assert_eq!(t.socket.attempts(), 1);
     }
 }
+
+fn start_persisting_prompt(t: &mut Test) -> Vec<Value> {
+    use derby_state::Command;
+    t.socket.opened();
+    t.pump();
+    t.socket.init(json!({"protocol_version":1,
+        "build":{"name":"fake","version":"1","poo_version":"v0.27.3"},
+        "capabilities":{"attach":true,"input_submissions":true,"compaction":false,"decider":false,"feeds":false,"history_origin":false,"jobs":false},
+        "models":{}}));
+    t.pump();
+    let create = t.driver.request(Method::SessionCreate, json!({})).unwrap();
+    t.socket.put(json!({"jsonrpc":"2.0","id":create.id,"result":{"session_id":"s","mode":"durable","opening":1,"models":{"chat":"fixture"}}}));
+    t.pump();
+    t.driver
+        .dispatch(|s, _| {
+            (
+                (),
+                vec![
+                    s.send_input(Command::Request {
+                        method: Method::RunPrompt,
+                        params: json!({"session_id":"s","text":"one"}),
+                    })
+                    .unwrap(),
+                ],
+            )
+        })
+        .unwrap();
+    t.socket.frames()
+}
+
+#[test]
+fn lost_persistence_ack_reissues_only_the_immutable_host_effect() {
+    use derby_state::submission::Effect;
+    for disconnect in [false, true] {
+        let mut t = Test::new(8);
+        let frames = start_persisting_prompt(&mut t);
+        let [effect]: [_; 1] = t.driver.take_submission_effects().try_into().unwrap();
+        let Effect::PersistSubmission(record) = effect else {
+            panic!("missing persist")
+        };
+        if disconnect {
+            t.fail(Failure::Transport("fixture disconnected".into()));
+        } else {
+            assert!(t.socket.inbox().push(Inbound::Activity));
+        }
+        t.now.set(Duration::from_secs(60));
+        t.pump();
+        assert_eq!(
+            t.driver.take_submission_effects(),
+            [Effect::PersistSubmission(record)]
+        );
+        assert!(
+            !t.socket
+                .frames()
+                .iter()
+                .any(|f| f["method"] == Method::RunPrompt.name())
+        );
+        if !disconnect {
+            assert_eq!(t.socket.frames(), frames);
+        }
+        assert!(t.driver.take_submission_effects().is_empty());
+    }
+    println!("SubmissionJournal LostPersistenceAck: 2 orderings");
+}

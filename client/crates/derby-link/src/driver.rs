@@ -55,6 +55,7 @@ struct Deadline {
 }
 
 const REPLY_TIMEOUT: Duration = Duration::from_secs(30);
+const PERSIST_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub struct Driver<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> {
     link: L,
@@ -69,6 +70,7 @@ pub struct Driver<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> {
     attempt_calls: Option<AttemptCalls>,
     commands: VecDeque<Command>,
     submission_effects: Vec<submission::Effect>,
+    pending_persistence: HashMap<String, (submission::Record, Duration)>,
     ping: Option<[u8; 4]>,
     deadline: Option<Deadline>,
     waker: Option<SyncSender<()>>,
@@ -98,6 +100,7 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
             attempt_calls: None,
             commands: VecDeque::new(),
             submission_effects: Vec::new(),
+            pending_persistence: HashMap::new(),
             ping: None,
             deadline: None,
             waker: None,
@@ -202,6 +205,7 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
 
     /// Deliver the host's persistence acknowledgment even during backpressure or EOF.
     pub fn submission_persisted(&mut self, id: &str) {
+        self.pending_persistence.remove(id);
         if let Some(command) = self.store.submission_persisted(id) {
             self.commands.push_back(command);
             self.flush();
@@ -211,7 +215,24 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
     fn enqueue(&mut self, commands: Vec<Command>, sealed: bool) {
         for command in commands {
             match command {
-                Command::SubmissionEffect(effect) => self.submission_effects.push(effect),
+                Command::SubmissionEffect(effect) => {
+                    match &effect {
+                        submission::Effect::PersistSubmission(record) => {
+                            self.pending_persistence
+                                .entry(record.submission_id().into())
+                                .or_insert_with(|| {
+                                    (
+                                        record.clone(),
+                                        (self.clock)().saturating_add(PERSIST_TIMEOUT),
+                                    )
+                                });
+                        }
+                        submission::Effect::ForgetSubmission(id) => {
+                            self.pending_persistence.remove(id);
+                        }
+                    }
+                    self.submission_effects.push(effect);
+                }
                 _ if !sealed => self.commands.push_back(command),
                 _ => {}
             }
@@ -247,6 +268,7 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
                     .iter()
                     .flat_map(|s| s.replies.values().map(|&(_, due)| due)),
             )
+            .chain(self.pending_persistence.values().map(|(_, due)| *due))
             .min()
     }
 
@@ -269,6 +291,7 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
                 return;
             }
             let now = (self.clock)();
+            self.retry_persistence(now);
             if self.next_deadline().is_some_and(|due| now >= due) {
                 self.deadline = Some(Deadline {
                     at: now,
@@ -322,6 +345,20 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
             self.advance(Event::Timer(timer));
         }
         self.notify_input();
+    }
+
+    fn retry_persistence(&mut self, now: Duration) {
+        for (record, due) in self.pending_persistence.values_mut() {
+            if now < *due {
+                continue;
+            }
+            *due = now.saturating_add(PERSIST_TIMEOUT);
+            if !self.submission_effects.iter().any(|effect| matches!(effect,
+                submission::Effect::PersistSubmission(queued) if queued.submission_id() == record.submission_id()))
+            {
+                self.submission_effects.push(submission::Effect::PersistSubmission(record.clone()));
+            }
+        }
     }
 
     fn expire_replies(&mut self, at: Duration) {

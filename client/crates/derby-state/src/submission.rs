@@ -137,7 +137,7 @@ type Call = (Connection, RequestId);
 #[derive(Debug)]
 enum Lifecycle {
     Persisting {
-        scope: Scope,
+        scope: Option<Scope>,
     },
     Ready {
         prepared_on: Option<Scope>,
@@ -214,9 +214,10 @@ impl Entry {
         use Lifecycle::{InFlight, Persisting, Ready, Settled, Uncertain};
 
         self.lifecycle = match (&self.lifecycle, step) {
-            (Persisting { scope }, Step::Persisted(Some(live))) if *scope == live => {
+            (Persisting { scope: Some(scope) }, Step::Persisted(Some(live))) if *scope == live => {
                 Ready { prepared_on: None }
             }
+            (Persisting { .. }, Step::Retire) => Persisting { scope: None },
             (Persisting { .. }, Step::Persisted(_)) => Uncertain {
                 cause: Unconfirmed {
                     original_request: None,
@@ -437,7 +438,7 @@ impl Submission {
 
     fn insert(&mut self, record: Record, scope: Option<Scope>) {
         let lifecycle = match scope {
-            Some(scope) => Lifecycle::Persisting { scope },
+            Some(scope) => Lifecycle::Persisting { scope: Some(scope) },
             None => Lifecycle::Uncertain {
                 cause: Cause::Unconfirmed {
                     original_request: None,
