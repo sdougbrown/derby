@@ -1,13 +1,21 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
+	derbyconfig "github.com/sdougbrown/derby/bridge/internal/config"
+	"github.com/sdougbrown/derby/bridge/internal/domain"
 	"github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/config/profile"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/server"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/conformance"
@@ -42,6 +50,162 @@ func TestPooSettingsDiscoveryAndOverride(t *testing.T) {
 		if settings.Profile != want {
 			t.Fatalf("loadPooSettings(%q) chose %q, want %q", path, settings.Profile, want)
 		}
+	}
+}
+
+func TestServeRejectsUnknownSessionProfileBeforeOpeningStores(t *testing.T) {
+	root := privateTestRoot(t)
+	cfg := derbyConfigWithProfile(t, root, "unknown")
+	err := serveV2(t.Context(), cfg, "test", serveOptions{
+		settingsPath: sessionProfileSettings(t, ""),
+		listen: func(context.Context) (ingress, error) {
+			t.Fatal("serve began listening with an unknown session profile")
+			return ingress{}, nil
+		},
+	}, io.Discard)
+	var invalid domain.ValidationError
+	if !errors.As(err, &invalid) || invalid.Field != "sessions.profile" {
+		t.Fatalf("serve returned %v, want a typed sessions.profile error", err)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("startup touched the state root: %v, %v", entries, err)
+	}
+}
+
+func derbyConfigWithProfile(t *testing.T, root, name string) derbyconfig.Config {
+	t.Helper()
+	defaults, err := derbyconfig.Default("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaults.Roots.StateRoot = root
+	body, err := json.Marshal(struct {
+		derbyconfig.Config
+		Sessions map[string]string `json:"sessions"`
+	}{defaults, map[string]string{"profile": name}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "derby.json")
+	if err := os.WriteFile(path, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := derbyconfig.Load(path, t.TempDir(), func(string) (string, bool) { return "", false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg
+}
+
+func TestServeAcceptsDefinedSessionProfileWithoutBuildingIt(t *testing.T) {
+	settings := sessionProfileSettings(t, "missing-prompt.md")
+	for _, name := range []string{"interactive", "base"} {
+		t.Run(name, func(t *testing.T) {
+			cfg := derbyConfigWithProfile(t, privateTestRoot(t), name)
+			ready := errors.New("reached listen")
+			err := serveV2(t.Context(), cfg, "test", serveOptions{
+				settingsPath: settings,
+				listen:       func(context.Context) (ingress, error) { return ingress{}, ready },
+			}, io.Discard)
+			if !errors.Is(err, ready) {
+				t.Fatalf("serve returned %v before listening with profile %q", err, name)
+			}
+		})
+	}
+}
+
+func sessionProfileSettings(t *testing.T, promptFile string) string {
+	t.Helper()
+	model := conformance.NewFakeEndpoint(conformance.ScriptedAnswer{Text: "fixture answer"})
+	t.Cleanup(model.Close)
+	dir := t.TempDir()
+	interactive := map[string]any{"base": "base", "tools": map[string]any{"disabled": []string{"read"}}}
+	if promptFile != "" {
+		interactive["prompt_file"] = promptFile
+	}
+	definitions, err := json.Marshal(map[string]any{"profiles": map[string]any{"interactive": interactive}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "profiles.json"), definitions, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "fixture.json")
+	if err := model.WriteSettings(path, "fixture", 32768, map[string]any{
+		"profile": "owner", "repl_profile": "interactive", "tui_profile": "interactive",
+		"profiles_files": []string{"profiles.json"},
+		"profiles": map[string]any{
+			"owner": map[string]string{"base": "base"},
+		},
+		"session": map[string]string{"dir": filepath.Join(dir, "poo")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestDerbySessionProfilePrecedence(t *testing.T) {
+	settings, err := loadPooSettings(sessionProfileSettings(t, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, configured, requested, defaultProfile string
+		wantRead                                    bool
+	}{
+		{name: "poo default ignores CLI profiles", defaultProfile: "owner", wantRead: true},
+		{name: "Derby default", configured: "interactive", defaultProfile: "interactive"},
+		{name: "explicit choice", configured: "interactive", requested: "owner", defaultProfile: "interactive", wantRead: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := privateTestRoot(t)
+			srv, err := server.New(baseServerOptions(settings, root, "test"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			f, err := newSessionFactory(srv, srv, nil, root, tc.configured)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := f.DefaultProfile(); got != tc.defaultProfile {
+				t.Errorf("advertised default: got %q, want %q", got, tc.defaultProfile)
+			}
+			check := func(action string, sess *core.Session, info *wire.Info, err error) string {
+				t.Helper()
+				if err != nil {
+					t.Fatalf("%s: %v", action, err)
+				}
+				if err := errors.Join(sess.Close(), info.Release()); err != nil {
+					t.Fatalf("close %s: %v", action, err)
+				}
+				if got := slices.ContainsFunc(info.Tools, func(tool protocol.ToolInfo) bool { return tool.Name == "read" }); got != tc.wantRead {
+					t.Errorf("%s offered read: %t, want %t", action, got, tc.wantRead)
+				}
+				return sess.ID()
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			env := wire.FactoryEnv{}
+			sess, info, err := f.Create(ctx, protocol.CreateParams{WorkingDir: "-", Profile: tc.requested}, env)
+			if err == nil && tc.requested != "" {
+				run, err := sess.Prompt(ctx, "make a branch point")
+				if err == nil {
+					_, err = sess.WaitRun(ctx, run)
+				}
+				if err != nil {
+					_ = errors.Join(sess.Close(), info.Release())
+					t.Fatalf("settle source run: %v", err)
+				}
+			}
+			id := check("create", sess, info, err)
+			if tc.requested != "" {
+				sess, info, err = f.Fork(ctx, protocol.ForkParams{SessionID: id}, env)
+				check("fork", sess, info, err)
+				sess, info, err = f.Load(ctx, protocol.LoadParams{SessionID: id}, env)
+				check("load", sess, info, err)
+			}
+		})
 	}
 }
 

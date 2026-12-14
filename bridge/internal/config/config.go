@@ -26,6 +26,7 @@ type Config struct {
 	SchemaVersion string           `json:"schema_version"`
 	Network       NetworkConfig    `json:"network,omitempty"`
 	Roots         RootsConfig      `json:"roots,omitempty"`
+	Sessions      SessionsConfig   `json:"sessions,omitempty"`
 	Limits        LimitsConfig     `json:"limits"`
 	Pagination    PaginationConfig `json:"pagination"`
 	Validation    ValidationConfig `json:"validation"`
@@ -43,6 +44,10 @@ type RootsConfig struct {
 	BackupRoot    string `json:"backup_root,omitempty"`
 	CacheRoot     string `json:"cache_root,omitempty"`
 	LogRoot       string `json:"log_root,omitempty"`
+}
+
+type SessionsConfig struct {
+	Profile string `json:"profile,omitempty"`
 }
 
 type LimitsConfig struct {
@@ -133,6 +138,7 @@ type fileConfig struct {
 	SchemaVersion *string            `json:"schema_version"`
 	Network       *fileNetworkConfig `json:"network,omitempty"`
 	Roots         *fileRootsConfig   `json:"roots,omitempty"`
+	Sessions      *SessionsConfig    `json:"sessions,omitempty"`
 	Limits        *LimitsConfig      `json:"limits"`
 	Pagination    *PaginationConfig  `json:"pagination"`
 	Validation    *ValidationConfig  `json:"validation"`
@@ -463,6 +469,9 @@ func mergeFileConfig(base Config, overlay fileConfig) Config {
 		if overlay.Roots.LogRoot != nil {
 			base.Roots.LogRoot = *overlay.Roots.LogRoot
 		}
+	}
+	if overlay.Sessions != nil {
+		base.Sessions = *overlay.Sessions
 	}
 	base.Limits = *overlay.Limits
 	base.Pagination = *overlay.Pagination

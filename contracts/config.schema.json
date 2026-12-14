@@ -53,6 +53,16 @@
         }
       }
     },
+    "sessions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "profile": {
+          "type": "string",
+          "description": "Default poo profile for new Derby sessions. Omit or leave empty to use poo serve's default."
+        }
+      }
+    },
     "limits": {
       "type": "object",
       "additionalProperties": false,

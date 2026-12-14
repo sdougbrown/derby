@@ -29,6 +29,18 @@ Keep the auth-key file private (mode `0600`) and the node state directory at mod
 
 Derby uses poo's settings discovery (`POO_SETTINGS`, project `.poo`, then the user config) and the store those settings select. Use `--poo-settings` to override discovery explicitly. This build links only the base read/grep tool set; an owner profile that needs more tools or executors cannot run until poo exports its standard `serve` composition. The supported shared store is poo's JSONL file store. A CLI session appears in Derby without a project binding. Use native `session/load` to open it; `session/attach` joins a session already open in this server. For logged sessions another process that holds the session causes `session_locked` rather than a second writer.
 
+To choose a profile for new Derby sessions, add this block to Derby's JSON config (not to poo's settings):
+
+```json
+{
+  "sessions": {
+    "profile": "interactive"
+  }
+}
+```
+
+An explicit client `profile` wins. If `sessions.profile` is omitted or empty, Derby uses poo serve's default, not poo's `repl_profile` or `tui_profile`. Forks inherit the source session's profile; loads use the stored profile. Derby refuses to start if the configured name is neither in the loaded poo settings nor a built-in profile available to Derby. It checks the name at startup, but does not try to build that profile until a session uses it.
+
 Back up poo's session directory separately; poo owns those records, not Derby. A future v2 Derby backup covers only Derby's state root: bindings, delete tombstones, uploads and their retention, and catalog data. Do not use the v1 backup or restore commands on v2 state.
 
 Related mutable catalogs and their idempotency record are committed through a private write-ahead log. After an interruption, Derby rolls a complete pending transaction forward under the exclusive state-root lock before validating catalogs or serving requests.

@@ -71,7 +71,7 @@ func testFactory(t *testing.T) (*sessionFactory, *server.Server, string, string)
 		if err != nil {
 			return err
 		}
-		f, err = newSessionFactory(srv, srv, catalog.RegisteredProjects, root)
+		f, err = newSessionFactory(srv, srv, catalog.RegisteredProjects, root, "")
 		return err
 	})
 	if err != nil {
@@ -165,7 +165,7 @@ func TestCreatePersistsBindingBeforeVisibility(t *testing.T) {
 func TestRestartListsAndLoadsUnboundNativeRecord(t *testing.T) {
 	f, srv, root, project := testFactory(t)
 	id := createSession(t, srv, project)
-	reopened, err := newSessionFactory(srv, srv, f.projects, root)
+	reopened, err := newSessionFactory(srv, srv, f.projects, root, "")
 	if err != nil {
 		t.Fatal(err)
 	}

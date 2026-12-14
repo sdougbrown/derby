@@ -36,7 +36,7 @@ func TestDeleteHidesBeforeListLimitsAndAcrossRestart(t *testing.T) {
 		}
 	}
 	assertPage(f, "", ids[2], true)
-	f, err := newSessionFactory(srv, srv, f.projects, root)
+	f, err := newSessionFactory(srv, srv, f.projects, root, "")
 	if err != nil {
 		t.Fatal(err)
 	}

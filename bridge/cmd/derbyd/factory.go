@@ -23,13 +23,14 @@ type sessionFactory struct {
 	lister       wire.SessionLister
 	projects     func() ([]projects.ProjectRecord, error)
 	workspaces   string
+	profile      string
 	bindings     *store.Bindings
 	requests     *admissions
 	openings     sync.WaitGroup
 	publication  sync.RWMutex
 }
 
-func newSessionFactory(factory wire.Factory, lister wire.SessionLister, projects func() ([]projects.ProjectRecord, error), root string) (*sessionFactory, error) {
+func newSessionFactory(factory wire.Factory, lister wire.SessionLister, projects func() ([]projects.ProjectRecord, error), root, profile string) (*sessionFactory, error) {
 	workspaces := filepath.Join(root, "workspaces")
 	if err := store.EnsurePrivateDirectory(workspaces); err != nil {
 		return nil, err
@@ -38,7 +39,14 @@ func newSessionFactory(factory wire.Factory, lister wire.SessionLister, projects
 	if err != nil {
 		return nil, err
 	}
-	return &sessionFactory{Factory: factory, lister: lister, projects: projects, workspaces: workspaces, bindings: bindings}, nil
+	return &sessionFactory{Factory: factory, lister: lister, projects: projects, workspaces: workspaces, profile: profile, bindings: bindings}, nil
+}
+
+func (f *sessionFactory) DefaultProfile() string {
+	if f.profile != "" {
+		return f.profile
+	}
+	return f.Factory.DefaultProfile()
 }
 
 func (f *sessionFactory) Create(ctx context.Context, p protocol.CreateParams, env wire.FactoryEnv) (*core.Session, *wire.Info, error) {
@@ -67,6 +75,9 @@ func (f *sessionFactory) Create(ctx context.Context, p protocol.CreateParams, en
 	}
 	f.publication.Lock()
 	defer f.publication.Unlock()
+	if p.Profile == "" {
+		p.Profile = f.profile
+	}
 	sess, info, err := f.Factory.Create(ctx, p, env)
 	if err != nil {
 		if projectID == "" {

@@ -15,6 +15,7 @@ import (
 
 	"github.com/sdougbrown/derby/bridge/internal/api"
 	"github.com/sdougbrown/derby/bridge/internal/config"
+	"github.com/sdougbrown/derby/bridge/internal/domain"
 	"github.com/sdougbrown/derby/bridge/internal/store"
 	"github.com/sdougbrown/derby/bridge/internal/uploads"
 	pooconfig "github.com/sdougbrown/poo/config"
@@ -124,17 +125,25 @@ var serveFixtureFlags = func(*flag.FlagSet, config.Config) func(context.Context,
 }
 
 func serveV2(ctx context.Context, cfg config.Config, version string, options serveOptions, stdout io.Writer) (err error) {
+	settings, err := loadPooSettings(options.settingsPath)
+	if err != nil {
+		return err
+	}
+	opts := baseServerOptions(settings, cfg.Roots.StateRoot, version)
+	if options.decorate != nil {
+		options.decorate(&opts)
+	}
+	if name := cfg.Sessions.Profile; name != "" {
+		// Check the name without building the profile's runtime at startup.
+		if _, err := pooconfig.ResolveProfileName(pooconfig.BuildOptions{
+			Settings: opts.Settings, Profiles: opts.Profiles, Overrides: pooconfig.Overrides{Profile: name},
+		}); err != nil {
+			return domain.ValidationError{Field: "sessions.profile", Code: "invalid_value", Message: fmt.Sprintf("unknown poo profile %q", name)}
+		}
+	}
 	var factory *sessionFactory
 	var catalog *api.CatalogService
 	lock, err := openV2(cfg, func() error {
-		settings, err := loadPooSettings(options.settingsPath)
-		if err != nil {
-			return err
-		}
-		opts := baseServerOptions(settings, cfg.Roots.StateRoot, version)
-		if options.decorate != nil {
-			options.decorate(&opts)
-		}
 		native, err := server.New(opts)
 		if err != nil {
 			return err
@@ -146,7 +155,7 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 		if err := catalog.ReconcileInterruptedUploads(); err != nil {
 			return fmt.Errorf("recover uploads: %w", err)
 		}
-		factory, err = newSessionFactory(native, native, catalog.RegisteredProjects, cfg.Roots.StateRoot)
+		factory, err = newSessionFactory(native, native, catalog.RegisteredProjects, cfg.Roots.StateRoot, cfg.Sessions.Profile)
 		return err
 	})
 	if err != nil {
