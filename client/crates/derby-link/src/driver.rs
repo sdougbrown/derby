@@ -229,6 +229,8 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
                         }
                         submission::Effect::ForgetSubmission(id) => {
                             self.pending_persistence.remove(id);
+                            self.submission_effects.retain(|queued| !matches!(queued,
+                                submission::Effect::PersistSubmission(record) if record.submission_id() == id));
                         }
                     }
                     self.submission_effects.push(effect);

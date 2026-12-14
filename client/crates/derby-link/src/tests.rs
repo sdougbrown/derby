@@ -1040,3 +1040,50 @@ fn lost_persistence_ack_reissues_only_the_immutable_host_effect() {
     }
     println!("SubmissionJournal LostPersistenceAck: 2 orderings");
 }
+
+#[test]
+fn discard_before_ack_cancels_queued_writes_and_cannot_restore() {
+    use derby_state::submission::Effect;
+    for write_first in [false, true] {
+        let mut t = Test::new(8);
+        let frames = start_persisting_prompt(&mut t);
+        let mut journal = std::collections::HashMap::new();
+        let id = t
+            .driver
+            .store()
+            .session("s")
+            .unwrap()
+            .submission()
+            .draft()
+            .unwrap()
+            .submission_id()
+            .to_owned();
+        if write_first {
+            let [effect]: [_; 1] = t.driver.take_submission_effects().try_into().unwrap();
+            let Effect::PersistSubmission(record) = effect else {
+                panic!("missing persist")
+            };
+            journal.insert(id.clone(), record);
+        }
+        t.driver
+            .dispatch(|s, _| ((), vec![s.discard_submission("s", &id).unwrap()]))
+            .unwrap();
+        t.driver.submission_persisted(&id);
+        assert_eq!(t.socket.frames(), frames);
+        let effects = t.driver.take_submission_effects();
+        assert_eq!(effects, [Effect::ForgetSubmission(id.clone())]);
+        for effect in effects {
+            let Effect::ForgetSubmission(id) = effect else {
+                unreachable!()
+            };
+            journal.remove(&id);
+        }
+        let mut store = Store::default();
+        store.restore_submissions(journal.into_values()).unwrap();
+        let mut restored = Test::with_store(8, store);
+        restored.attach();
+        assert!(restored.driver.store().session("s").is_none());
+        assert_eq!(restored.socket.frames().len(), 1);
+    }
+    println!("SubmissionJournal DiscardBeforeAckRestore: 2 orderings");
+}
