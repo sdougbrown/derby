@@ -191,8 +191,8 @@ github.com/safchain/ethtool v0.7.0 h1:rlJzfDetsVvT61uz8x1YIcFn12akMfuPulHtZjtb7I
 github.com/safchain/ethtool v0.7.0/go.mod h1:MenQKEjXdfkjD3mp2QdCk8B/hwvkrlOTm/FD4gTpFxQ=
 github.com/sdougbrown/cli-registry v0.10.0 h1:Tm4XmBdn0zswJckj36xsGOwbeZlNd7D/mLhJu45EA2E=
 github.com/sdougbrown/cli-registry v0.10.0/go.mod h1:940fkUMIzh1pgY3nzKfWiyM2RChY9IlU4qhTIjrAiK8=
-github.com/sdougbrown/poo v0.27.3 h1:P96XK/FzKCVvHFde2pKRUMtcDlygJekA7SwgrMFMPsM=
-github.com/sdougbrown/poo v0.27.3/go.mod h1:KS0FI6KkfzWup9K541g4O221nA82AnOrK1ugsTMf6Ag=
+github.com/sdougbrown/poo v0.27.6-0.20261214232131-b3490d0a6277 h1:VjVTtBSovLXCZPMJrnuWXgHkffSrW54cA3iUon7rYJA=
+github.com/sdougbrown/poo v0.27.6-0.20261214232131-b3490d0a6277/go.mod h1:KS0FI6KkfzWup9K541g4O221nA82AnOrK1ugsTMf6Ag=
 github.com/segmentio/asm v1.1.3 h1:WM03sfUOENvvKexOLp+pCqgb/WDjsi7EK8gIsICtzhc=
 github.com/segmentio/asm v1.1.3/go.mod h1:Ld3L4ZXGNcSLRg4JBsZ3//1+f/TjYl0Mzen/DQy1EJg=
 github.com/segmentio/encoding v0.5.4 h1:OW1VRern8Nw6ITAtwSZ7Idrl3MXCFwXHPgqESYfvNt0=

@@ -3,7 +3,8 @@ module github.com/sdougbrown/derby
 go 1.27.4
 
 require (
-	github.com/sdougbrown/poo v0.27.3
+	github.com/coder/websocket v1.8.15
+	github.com/sdougbrown/poo v0.27.6-0.20261214232131-b3490d0a6277
 	golang.org/x/sys v0.50.0
 	gopkg.in/yaml.v3 v3.0.1
 	tailscale.com v1.106.5
@@ -16,7 +17,6 @@ require (
 	github.com/charmbracelet/x/ansi v0.12.0 // indirect
 	github.com/clipperhouse/displaywidth v0.11.0 // indirect
 	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
-	github.com/coder/websocket v1.8.15 // indirect
 	github.com/creachadair/msync v0.10.1 // indirect
 	github.com/dblohm7/wingoes v0.0.0-20260526185140-fb298caac7ca // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
