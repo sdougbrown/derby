@@ -1,6 +1,8 @@
 #![cfg(not(target_arch = "wasm32"))]
 
-use derby_link::{Driver, NativeLink, Refusal, State, SubmitError, Ticket, Timing};
+use derby_link::{
+    Driver, Failure, Inbox, Link, NativeLink, Outbound, Refusal, State, SubmitError, Ticket, Timing,
+};
 use derby_state::{Entry, Store};
 use derby_wire::{CallResult, Event, Method, poo};
 use serde_json::{Value, json};
@@ -166,6 +168,14 @@ fn client<'a>(
     waker: &SyncSender<()>,
 ) -> Driver<NativeLink, impl Fn() -> Duration + 'a, fn() -> u64> {
     let link = NativeLink::for_loopback_test(&format!("ws://{addr}/ws"), CAPACITY, owner).unwrap();
+    driver(link, now, waker)
+}
+
+fn driver<'a, L: Link>(
+    link: L,
+    now: &'a Cell<Duration>,
+    waker: &SyncSender<()>,
+) -> Driver<L, impl Fn() -> Duration + 'a, fn() -> u64> {
     let mut driver = Driver::new(
         link,
         Store::default(),
@@ -176,6 +186,34 @@ fn client<'a>(
     );
     driver.set_waker(waker.clone());
     driver
+}
+
+struct CountDials<'a> {
+    link: NativeLink,
+    dials: &'a Cell<usize>,
+}
+
+impl Link for CountDials<'_> {
+    fn open(&mut self, inbox: Inbox) -> Result<(), Failure> {
+        self.dials.set(self.dials.get() + 1);
+        self.link.open(inbox)
+    }
+
+    fn writable(&self) -> bool {
+        self.link.writable()
+    }
+
+    fn send(&mut self, frame: Outbound) -> Result<(), Failure> {
+        self.link.send(frame)
+    }
+
+    fn close(&mut self) {
+        self.link.close();
+    }
+
+    fn supports_ping(&self) -> bool {
+        self.link.supports_ping()
+    }
 }
 
 fn call<C: Fn() -> Duration, R: FnMut() -> u64>(
@@ -470,7 +508,16 @@ fn derbyd_replays_durable_run_after_drop_and_never_retries_403() {
     assert!(!actual.is_empty());
     assert_eq!(settled(main.store(), id, &held.run_id), Some(last));
 
-    let mut refused = client(&addr, None, &now, &signal);
+    let refused_dials = Cell::new(0);
+    let link = NativeLink::for_loopback_test(&format!("ws://{addr}/ws"), CAPACITY, None).unwrap();
+    let mut refused = driver(
+        CountDials {
+            link,
+            dials: &refused_dials,
+        },
+        &now,
+        &signal,
+    );
     wait.until("terminal refused upgrade", || {
         refused.pump();
         matches!(
@@ -485,6 +532,7 @@ fn derbyd_replays_durable_run_after_drop_and_never_retries_403() {
         now.set(now.get() + Duration::from_secs(60));
         refused.pump();
     }
+    assert_eq!(refused_dials.get(), 1, "driver scheduled a dial after 403");
     let stats = control("GET", "/status");
     assert_eq!(stats["accepted"], 3);
     assert_eq!(stats["refused"], 1);

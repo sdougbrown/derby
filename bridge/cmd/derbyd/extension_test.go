@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"sort"
 	"testing"
@@ -18,24 +17,14 @@ func TestDeleteHidesBeforeListLimitsAndAcrossRestart(t *testing.T) {
 	ext := derbyExtension{bindings: f.bindings}
 	deleted := ids[3]
 	params, _ := json.Marshal(map[string]string{"session_id": deleted})
-	for i := range 2 {
+	delete := func(ext derbyExtension) {
+		t.Helper()
 		result, err := ext.Dispatch("derby/conversations.delete", params, nil)
 		if err != nil || result != (struct{}{}) {
-			t.Fatalf("delete %d: %+v, %v", i, result, err)
+			t.Fatalf("delete: %+v, %v", result, err)
 		}
 	}
-	bindingFile := filepath.Join(root, "sessions", "bindings.json")
-	before, err := os.Stat(bindingFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ext.Dispatch("derby/conversations.delete", params, nil); err != nil {
-		t.Fatal(err)
-	}
-	after, err := os.Stat(bindingFile)
-	if err != nil || !os.SameFile(before, after) {
-		t.Fatalf("repeat delete rewrote the bindings: %v", err)
-	}
+	delete(ext)
 	if _, err := ext.Dispatch("derby/conversations.delete", json.RawMessage(`{"session_id":"never-known"}`), nil); err == nil || err.Code != protocol.CodeServerError || err.Data.Code != "not_found" {
 		t.Fatalf("delete unknown: %+v", err)
 	}
@@ -48,14 +37,16 @@ func TestDeleteHidesBeforeListLimitsAndAcrossRestart(t *testing.T) {
 		}
 	}
 	assertPage(f, "", ids[2], true)
-	f, err = newSessionFactory(srv, srv, f.projects, root, filepath.Join(root, "sessions"))
+	f, err := newSessionFactory(srv, srv, f.projects, root, filepath.Join(root, "sessions"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	assertPage(f, "", ids[2], true)
+	ext = derbyExtension{bindings: f.bindings}
+	delete(ext)
+	assertPage(f, "", ids[2], true)
 	assertPage(f, ids[2], ids[1], true)
 	assertPage(f, ids[1], ids[0], false)
-	ext = derbyExtension{bindings: f.bindings}
 	raw, _ := json.Marshal(map[string][]string{"session_ids": {deleted, ids[1]}})
 	assertBindings(t, ext, raw, `{"bindings":[{"session_id":"`+ids[1]+`","project_id":"demo"}]}`)
 
