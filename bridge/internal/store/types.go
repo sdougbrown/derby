@@ -1,6 +1,8 @@
 package store
 
 import (
+	"errors"
+
 	"github.com/sdougbrown/derby/bridge/internal/approvals"
 	"github.com/sdougbrown/derby/bridge/internal/conversations"
 	"github.com/sdougbrown/derby/bridge/internal/domain"
@@ -121,6 +123,9 @@ func (c WorkCatalog) Validate() error {
 		}
 	}
 	for _, upload := range c.Uploads {
+		if upload.Retention != nil {
+			return errors.New("upload retention is only available on v2 roots")
+		}
 		if err := upload.Validate(); err != nil {
 			return err
 		}

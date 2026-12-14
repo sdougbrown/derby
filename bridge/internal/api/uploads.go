@@ -23,7 +23,10 @@ import (
 	"github.com/sdougbrown/derby/bridge/internal/uploads"
 )
 
-const uploadSniffBytes = 512
+const (
+	uploadSniffBytes    = 512
+	uploadSweepInterval = time.Minute
+)
 
 type createUploadRequest struct {
 	Filename  string `json:"filename"`
@@ -42,6 +45,7 @@ type uploadView struct {
 	SHA256         *string `json:"sha256,omitempty"`
 	MediaID        *string `json:"media_id,omitempty"`
 	ClaimedByJobID *string `json:"claimed_by_job_id,omitempty"`
+	*uploads.Retention
 }
 
 type uploadByteRange struct {
@@ -80,7 +84,7 @@ func (s *CatalogService) mapUploadRecord(record uploads.Record) uploadView {
 		mediaID := deterministicMediaID(record.UploadID)
 		view.MediaID = &mediaID
 	}
-	if record.ClaimedJobID != nil {
+	if !s.v2 && record.ClaimedJobID != nil {
 		view.ClaimedByJobID = record.ClaimedJobID
 	}
 	if s.v2 && record.State == uploads.StateClaimable {
@@ -88,6 +92,10 @@ func (s *CatalogService) mapUploadRecord(record uploads.Record) uploadView {
 	}
 	if s.v2 && record.State == uploads.StateSwept {
 		view.State = "expired"
+	}
+	if s.v2 && record.Retention != nil {
+		view.State = "retained"
+		view.Retention = record.Retention
 	}
 	return view
 }
@@ -723,7 +731,7 @@ func parseUploadContentLength(value string) (int64, bool, *APIError) {
 
 func uploadReservationExpired(upload uploads.Record, now time.Time) bool {
 	expiresAt, err := time.Parse(domain.TimestampLayout, upload.ExpiresAt)
-	return err == nil && !now.UTC().Before(expiresAt)
+	return upload.Retention == nil && err == nil && !now.UTC().Before(expiresAt)
 }
 
 func (s *CatalogService) uploadContentPath(uploadID string) string {
@@ -811,7 +819,13 @@ func (s *CatalogService) SweepExpiredUploads() error {
 		if upload.State == uploads.StateWriting || upload.State == uploads.StateClaimed || upload.State == uploads.StateConsumed || upload.State == uploads.StateSwept || upload.State == uploads.StateWriteFailed {
 			continue
 		}
-		if upload.State != uploads.StateExpired && !uploadReservationExpired(upload, s.now()) {
+		now := s.now()
+		if s.v2 && upload.State == uploads.StateClaimable {
+			// Readers stop resolving at expiry, but delay deleting published
+			// bytes for one sweep interval so an in-flight acceptance can retain them.
+			now = now.Add(-uploadSweepInterval)
+		}
+		if upload.State != uploads.StateExpired && !uploadReservationExpired(upload, now) {
 			continue
 		}
 		if upload.State != uploads.StateExpired {
@@ -979,7 +993,7 @@ func (s *CatalogService) StartUploadMaintenance() {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.uploadSweepCancel = cancel
-	s.uploadSweepDone = s.runUploadSweeper(ctx, time.Minute)
+	s.uploadSweepDone = s.runUploadSweeper(ctx, uploadSweepInterval)
 }
 
 func (s *CatalogService) StopUploadMaintenance(ctx context.Context) error {

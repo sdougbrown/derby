@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -36,6 +37,9 @@ func (s *CatalogService) loadUploadSnapshot() (stateSnapshot, error) {
 		return snapshot, err
 	}
 	for _, upload := range catalog.Uploads {
+		if upload.State == uploads.StateClaimed || upload.State == uploads.StateConsumed {
+			return snapshot, fmt.Errorf("legacy upload claim in v2 catalog")
+		}
 		if err := upload.Validate(); err != nil {
 			return snapshot, err
 		}

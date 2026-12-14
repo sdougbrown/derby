@@ -1,25 +1,25 @@
 {
   "upload": {
-    "id": "upl_0123456789abcdef",
-    "filename": "image.png",
+    "id": "upl_66686a2162684e32957b0f92",
+    "filename": "photo.png",
     "media_type": "image/png",
-    "size_bytes": 42,
+    "size_bytes": 68,
     "created_at": "2026-12-13T17:00:00Z",
     "expires_at": "2026-12-14T17:00:00Z"
   },
+  "published": {
+    "sha256": "c3f36c301a38f4f4332259a0b45759717f291e69db4e1bd989d060da63b6d712",
+    "media_id": "med_66686a2162684e32957b0f92"
+  },
   "cases": [
-    {"name": "released after refusal", "valid": true, "fields": {"state": "claimable"}},
-    {"name": "claimed before admission", "valid": true, "fields": {"state": "claimed", "session_id": "s", "submission_id": "sub", "submission_outcome": "pending"}},
-    {"name": "claim kept after unknown", "valid": true, "fields": {"state": "claimed", "session_id": "s", "submission_id": "sub", "submission_outcome": "unknown"}},
-    {"name": "accepted prompt", "valid": true, "fields": {"state": "consumed", "session_id": "s", "submission_id": "sub", "submission_outcome": "accepted", "run_id": "r"}},
-    {"name": "accepted message", "valid": true, "fields": {"state": "consumed", "session_id": "s", "submission_id": "sub", "submission_outcome": "accepted", "input_id": "i"}},
-    {"name":"submission ID at 128 UTF-8 bytes","valid":true,"fields":{"state":"claimed","session_id":"s","submission_id":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé","submission_outcome":"unknown"}},
-    {"name":"submission ID at 130 UTF-8 bytes","valid":false,"fields":{"state":"claimed","session_id":"s","submission_id":"ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé","submission_outcome":"unknown"}},
-    {"name": "claim missing submission ID", "valid": false, "fields": {"state": "claimed", "session_id": "s", "submission_outcome": "unknown"}},
-    {"name": "released upload leaking claim", "valid": false, "fields": {"state": "claimable", "session_id": "s"}},
-    {"name": "consumed despite unknown", "valid": false, "fields": {"state": "consumed", "session_id": "s", "submission_id": "sub", "submission_outcome": "unknown", "run_id": "r"}},
-    {"name": "consumed without receipt", "valid": false, "fields": {"state": "consumed", "session_id": "s", "submission_id": "sub", "submission_outcome": "accepted"}},
-    {"name": "consumed with both receipt kinds", "valid": false, "fields": {"state": "consumed", "session_id": "s", "submission_id": "sub", "submission_outcome": "accepted", "run_id": "r", "input_id": "i"}},
-    {"name": "claimed with refusal instead of release", "valid": false, "fields": {"state": "claimed", "session_id": "s", "submission_id": "sub", "submission_outcome": "refused"}}
+    {"name": "published", "valid": true, "published": true, "fields": {"state": "published"}},
+    {"name": "expired", "valid": true, "fields": {"state": "expired"}},
+    {"name": "retained by prompt", "valid": true, "published": true, "fields": {"state": "retained", "session_id": "s", "submission_id": "sub", "run_id": "r"}},
+    {"name": "retained by message", "valid": true, "published": true, "fields": {"state": "retained", "session_id": "s", "submission_id": "sub", "input_id": "i"}},
+    {"name":"submission ID at 128 UTF-8 bytes","valid":true,"published":true,"fields":{"state":"retained","session_id":"s","submission_id":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé","run_id":"r"}},
+    {"name":"submission ID at 130 UTF-8 bytes","valid":false,"published":true,"fields":{"state":"retained","session_id":"s","submission_id":"ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé","run_id":"r"}},
+    {"name": "published with receipt", "valid": false, "published": true, "fields": {"state": "published", "session_id": "s", "submission_id": "sub", "run_id": "r"}},
+    {"name": "retained without receipt", "valid": false, "published": true, "fields": {"state": "retained", "session_id": "s", "submission_id": "sub"}},
+    {"name": "retained with both receipt kinds", "valid": false, "published": true, "fields": {"state": "retained", "session_id": "s", "submission_id": "sub", "run_id": "r", "input_id": "i"}}
   ]
 }

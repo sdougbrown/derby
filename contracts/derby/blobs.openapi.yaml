@@ -15,9 +15,9 @@ x-derby-identity:
   peer: Resolve the actual private tsnet connection peer with LocalClient.WhoIs and require the configured
     owner login before serving any bytes. Fail closed on a lookup error, absent identity or wrong user.
     No public, LAN or loopback listener and no token fallback.
-  origin: Check the configured host; on browser writes require the exact configured HTTPS Origin and refuse
-    foreign or null origins. Native clients without Origin still require the owner check. No wildcard
-    CORS.
+  origin: Check the configured host and require the exact configured HTTPS Origin when present.
+    Refuse foreign or null origins on reads and writes. Native clients without Origin still require
+    the owner check. No wildcard CORS.
 paths:
   /api/v1/uploads:
     post:
@@ -122,7 +122,7 @@ paths:
       tags:
       - Uploads
       operationId: getUpload
-      summary: Get upload state and claimability
+      summary: Get upload state and retention
       parameters:
       - $ref: '#/components/parameters/X-Request-ID'
       - $ref: '#/components/parameters/UploadId'
@@ -158,17 +158,6 @@ paths:
           headers:
             X-Request-ID:
               $ref: '#/components/headers/X-Request-ID'
-        '410':
-          description: upload_expired.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorEnvelope'
-          x-derby-error-codes:
-          - upload_expired
-          headers:
-            X-Request-ID:
-              $ref: '#/components/headers/X-Request-ID'
         '503':
           description: service_unavailable.
           content:
@@ -180,12 +169,9 @@ paths:
           headers:
             X-Request-ID:
               $ref: '#/components/headers/X-Request-ID'
-      description: Use status after an interrupted PUT or before retry. Reserved or claimable uploads
-        expire at expires_at even before a sweep. A claimed upload cannot be overwritten or claimed
-        again before its claim resolves or expires. When a claim expires, release it if the upload
-        itself is still live; otherwise expire the upload. Expired or swept IDs return 410.
-        Never infer native admission from a PUT or resolver success; a consumed upload reports the
-        acceptance Derby recorded for its bound submission.
+      description: Use status after an interrupted PUT or before retry. Reserved or published uploads
+        expire at expires_at even before a sweep. Retained uploads do not expire and remain reusable.
+        For the outcome of a particular submission, use native session/submission.
     put:
       tags:
       - Uploads
@@ -194,7 +180,7 @@ paths:
       description: |-
         Write once from reserved state; the reservation ID is the write identity, not Idempotency-Key. No parameters on application/octet-stream. Content-Length may be absent (chunked is supported). If declared, it must be nonnegative, within the cap, and equal the reserved length.
 
-        Persist writing before streaming. Read at most the reserved size plus one byte; verify exact length and SHA-256, and sniff the first 512 bytes with existing MIME compatibility rules (octet-stream, unrecognized data and textual application types are not blanket mismatches). Safely publish without replacement, then persist claimable before 201. Short, long or mismatched uploads publish nothing; failures before publication leave write_failed. On restart recover a valid file published before acknowledgment; otherwise record write_failed. Query status before replacing a failed or expired reservation with a fresh ID.
+        Persist writing before streaming. Read at most the reserved size plus one byte; verify exact length and SHA-256, and sniff the first 512 bytes with existing MIME compatibility rules (octet-stream, unrecognized data and textual application types are not blanket mismatches). Safely publish without replacement, then persist published before 201. Short, long or mismatched uploads publish nothing; failures before publication leave write_failed. On restart recover a valid file published before acknowledgment; otherwise record write_failed. Query status before replacing a failed or expired reservation with a fresh ID.
       parameters:
       - $ref: '#/components/parameters/X-Request-ID'
       - $ref: '#/components/parameters/UploadId'
@@ -213,7 +199,7 @@ paths:
               format: binary
       responses:
         '201':
-          description: Upload published; status is claimable.
+          description: Upload published.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/X-Request-ID'
@@ -421,8 +407,8 @@ paths:
             X-Request-ID:
               $ref: '#/components/headers/X-Request-ID'
       description: 'Read verified private regular nonsymlink content only: check owner, size and digest
-        before streaming. Claimable, claimed and consumed states can be read; an expired claimable upload
-        or unavailable or tampered bytes return 404.'
+        before streaming. Only live published or retained media can be read; unavailable or tampered
+        bytes return 404.'
   /api/v1/artifacts/{artifactId}:
     get:
       tags:
@@ -621,36 +607,23 @@ components:
     Upload:
       type: object
       additionalProperties: false
-      description: A claim binds an upload to one native session and submission. Consume on acceptance,
-        release on definitive refusal, and retain on unknown until authoritative reconciliation or
-        claim expiry. Released uploads no longer expose the claim fields.
+      description: An immutable published blob can be reused across prompts and messages. A native
+        acceptance of a tagged submission can retain the blob beyond its reservation expiry. This
+        records the first persisted receipt, not usage history or a submission status API.
       oneOf:
       - properties:
           state:
-            enum: [reserved, writing, claimable, write_failed]
+            enum: [reserved, writing, published, write_failed, expired]
         not:
           anyOf:
           - required: [session_id]
           - required: [submission_id]
-          - required: [submission_outcome]
           - required: [run_id]
           - required: [input_id]
-      - required: [session_id, submission_id, submission_outcome]
+      - required: [session_id, submission_id, sha256, media_id]
         properties:
           state:
-            const: claimed
-          submission_outcome:
-            enum: [pending, unknown]
-        not:
-          anyOf:
-          - required: [run_id]
-          - required: [input_id]
-      - required: [session_id, submission_id, submission_outcome]
-        properties:
-          state:
-            const: consumed
-          submission_outcome:
-            const: accepted
+            const: retained
         oneOf:
         - required: [run_id]
         - required: [input_id]
@@ -679,11 +652,12 @@ components:
           maximum: 26214400
         state:
           type: string
-          enum: [reserved, writing, claimable, write_failed, claimed, consumed]
+          enum: [reserved, writing, published, write_failed, retained, expired]
         created_at:
           $ref: '#/components/schemas/Timestamp'
         expires_at:
           $ref: '#/components/schemas/Timestamp'
+          description: Original reservation expiry; does not apply when retained.
         sha256:
           $ref: '#/components/schemas/Sha256'
         media_id:
@@ -691,7 +665,7 @@ components:
         session_id:
           type: string
           minLength: 1
-          description: Poo session that owns the claim or consumed submission.
+          description: Poo session whose tagged acceptance retained the blob.
         submission_id:
           type: string
           minLength: 1
@@ -702,16 +676,11 @@ components:
         run_id:
           type: string
           minLength: 1
-          description: Original native run ID for a consumed prompt.
+          description: Native run ID for the prompt that retained the blob.
         input_id:
           type: string
           minLength: 1
-          description: Original native input ID for a consumed message.
-        submission_outcome:
-          type: string
-          enum: [pending, unknown, accepted]
-          description: Pending before an outcome is known; unknown after an inconclusive lookup;
-            accepted after authoritative admission. A definitive refusal releases the claim.
+          description: Native input ID for the message that retained the blob.
     CreateUploadRequest:
       type: object
       additionalProperties: false

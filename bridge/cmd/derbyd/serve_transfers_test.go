@@ -16,6 +16,7 @@ import (
 	"github.com/sdougbrown/derby/bridge/internal/api"
 	"github.com/sdougbrown/derby/bridge/internal/domain"
 	"github.com/sdougbrown/derby/bridge/internal/store"
+	"github.com/sdougbrown/derby/bridge/internal/uploads"
 )
 
 func TestReserveUploadFixture(t *testing.T) {
@@ -125,5 +126,65 @@ func TestAttachmentResolverReadsOrderedBatch(t *testing.T) {
 		if status != http.StatusOK || !bytes.Contains(body, []byte(`"state":"published"`)) {
 			t.Fatalf("status after lookup: %d %s", status, body)
 		}
+	}
+}
+
+func TestUploadStatusExpiresBeforeSweep(t *testing.T) {
+	cfg := readFixtureConfig(t, privateTestRoot(t))
+	now := readFixtureTime(t)
+	catalog, err := api.NewCatalogService(api.CatalogOptions{V2: true, Config: cfg, Now: func() time.Time { return now }})
+	mustReadFixture(t, err)
+	mux := http.NewServeMux()
+	catalog.BindUploadRoutes(mux)
+	exchange := func(method, path string, body io.Reader, headers map[string]string) (int, []byte) {
+		r := httptest.NewRequest(method, path, body)
+		for k, v := range headers {
+			r.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		return w.Code, w.Body.Bytes()
+	}
+	image := []byte("\x89PNG\r\n\x1a\nimage")
+	put := func(key string) string {
+		id := reserveImage(t, exchange, key, image)
+		status, body := exchange("PUT", "/api/v1/uploads/"+id, bytes.NewReader(image), map[string]string{"Content-Type": "application/octet-stream"})
+		if status != 201 {
+			t.Fatalf("PUT: %d %s", status, body)
+		}
+		return id
+	}
+	id, retained := put("expiring"), put("retained-image")
+	for range 2 {
+		mustReadFixture(t, catalog.RetainUploads([]string{retained, retained}, uploads.Retention{SessionID: "session", SubmissionID: "sub", InputID: "input"}))
+	}
+	now = now.Add(time.Duration(cfg.Limits.Uploads.UnclaimedRetentionSeconds) * time.Second)
+	status, body := exchange("GET", "/api/v1/uploads/"+id, nil, nil)
+	if status != 200 || !bytes.Contains(body, []byte(`"state":"expired"`)) {
+		t.Fatalf("expired status: %d %s", status, body)
+	}
+	status, _ = exchange("GET", "/api/v1/media/med_"+id[4:], nil, nil)
+	if status != 404 {
+		t.Fatalf("expired media status: %d", status)
+	}
+	if _, err := catalog.ResolveAttachments(t.Context(), "session", []string{id}); err == nil {
+		t.Fatal("resolved expired bytes")
+	}
+	now = now.Add(2 * time.Minute)
+	mustReadFixture(t, catalog.SweepExpiredUploads())
+	status, body = exchange("GET", "/api/v1/uploads/"+id, nil, nil)
+	if status != 200 || !bytes.Contains(body, []byte(`"state":"expired"`)) {
+		t.Fatalf("swept status: %d %s", status, body)
+	}
+	if _, err := os.Stat(filepath.Join(cfg.Roots.StateRoot, "uploads", id+".bin")); !os.IsNotExist(err) {
+		t.Fatalf("expired bytes not swept: %v", err)
+	}
+	status, body = exchange("GET", "/api/v1/uploads/"+retained, nil, nil)
+	if status != 200 || !bytes.Contains(body, []byte(`"state":"retained"`)) || !bytes.Contains(body, []byte(`"input_id":"input"`)) {
+		t.Fatalf("retained receipt: %d %s", status, body)
+	}
+	status, body = exchange("GET", "/api/v1/media/med_"+retained[4:], nil, nil)
+	if status != 200 || !bytes.Equal(body, image) {
+		t.Fatalf("retained bytes after sweep: %d", status)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"github.com/sdougbrown/derby/bridge/internal/api"
 	"github.com/sdougbrown/derby/bridge/internal/config"
 	"github.com/sdougbrown/derby/bridge/internal/store"
+	"github.com/sdougbrown/derby/bridge/internal/uploads"
 	pooconfig "github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/server"
 	"github.com/sdougbrown/poo/session/sqlite"
@@ -228,6 +230,14 @@ func serveHTTP(ctx context.Context, opts serveOptions, stdout io.Writer, entry i
 	}
 	if catalog != nil {
 		wireOptions.ResolveAttachments = catalog.ResolveAttachments
+		wireOptions.OnSubmissionAccepted = func(receipt wire.SubmissionAcceptance) {
+			if err := catalog.RetainUploads(receipt.BlobIDs, uploads.Retention{
+				SessionID: receipt.SessionID, SubmissionID: receipt.SubmissionID,
+				RunID: receipt.RunID, InputID: receipt.InputID,
+			}); err != nil {
+				slog.Error("could not retain uploads after native acceptance")
+			}
+		}
 	}
 	endpoint, err := websocket.New(sockets, websocket.Options{
 		Wire:                 wireOptions,

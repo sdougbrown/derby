@@ -1,6 +1,10 @@
 package uploads
 
-import "github.com/sdougbrown/derby/bridge/internal/domain"
+import (
+	"strings"
+
+	"github.com/sdougbrown/derby/bridge/internal/domain"
+)
 
 const MaxContractBytes int64 = 25 << 20
 
@@ -125,17 +129,27 @@ func ApplyTransition(from State, action Action, sameJob bool) (Outcome, error) {
 }
 
 type Record struct {
-	UploadID     string  `json:"upload_id"`
-	State        State   `json:"state"`
-	CreatedAt    string  `json:"created_at"`
-	ExpiresAt    string  `json:"expires_at"`
-	MediaType    string  `json:"media_type"`
-	Filename     string  `json:"filename"`
-	ByteLength   int64   `json:"byte_length"`
-	SHA256       *string `json:"sha256"`
-	ClaimedJobID *string `json:"claimed_job_id"`
-	ClaimedAt    *string `json:"claimed_at"`
-	ConsumedAt   *string `json:"consumed_at"`
+	UploadID     string     `json:"upload_id"`
+	State        State      `json:"state"`
+	CreatedAt    string     `json:"created_at"`
+	ExpiresAt    string     `json:"expires_at"`
+	MediaType    string     `json:"media_type"`
+	Filename     string     `json:"filename"`
+	ByteLength   int64      `json:"byte_length"`
+	SHA256       *string    `json:"sha256"`
+	ClaimedJobID *string    `json:"claimed_job_id"`
+	ClaimedAt    *string    `json:"claimed_at"`
+	ConsumedAt   *string    `json:"consumed_at"`
+	Retention    *Retention `json:"retention,omitempty"`
+}
+
+// Retention records the first acceptance that retained a published upload.
+// It does not restrict who can use the upload on the owner instance.
+type Retention struct {
+	SessionID    string `json:"session_id"`
+	SubmissionID string `json:"submission_id"`
+	RunID        string `json:"run_id,omitempty"`
+	InputID      string `json:"input_id,omitempty"`
 }
 
 func (r Record) Validate() error {
@@ -176,6 +190,10 @@ func (r Record) Validate() error {
 	}
 	if err := domain.ValidateOptionalTimestamp("consumed_at", r.ConsumedAt); err != nil {
 		return err
+	}
+	if receipt := r.Retention; receipt != nil && (r.State != StateClaimable || receipt.SessionID == "" ||
+		strings.TrimSpace(receipt.SubmissionID) == "" || len(receipt.SubmissionID) > 128 || (receipt.RunID == "") == (receipt.InputID == "")) {
+		return domain.ValidationError{Field: "retention", Code: "invalid_value", Message: "retention requires a published upload and a native acceptance"}
 	}
 	claimMetadataComplete := r.ClaimedJobID != nil && r.ClaimedAt != nil
 	if (r.ClaimedJobID == nil) != (r.ClaimedAt == nil) {

@@ -366,6 +366,8 @@ def validate_derby_blobs() -> None:
     schema = operation["responses"]["200"]["content"][media]["schema"]
     for case in fixture["cases"]:
         upload = fixture["upload"] | case["fields"]
+        if case.get("published"):
+            upload |= fixture["published"]
         validate_instance_against_openapi_schema(spec, schema, {"data": upload},
                                                  f"{fixture_path}: {case['name']}", valid=case["valid"])
 
