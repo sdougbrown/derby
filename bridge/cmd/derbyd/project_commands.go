@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/sdougbrown/derby/bridge/internal/api"
@@ -42,6 +43,18 @@ func openLocalCatalog(cfg config.Config, version string, validateProjects ...boo
 			_ = lock.Close()
 		}
 	}()
+	marker, err := store.ReadJSON[store.VersionStore](filepath.Join(stateRoot, "version.json"))
+	if err == nil && marker.SchemaVersion == store.V2VersionSchema {
+		if err := store.PrepareV2Root(stateRoot); err != nil {
+			return nil, err
+		}
+		service, err := openV2Catalog(cfg, version, len(validateProjects) == 0 || validateProjects[0])
+		if err != nil {
+			return nil, err
+		}
+		failed = false
+		return &localCatalog{service: service, lock: lock}, nil
+	}
 	report, err := store.InspectPermissions(stateRoot)
 	if err != nil {
 		return nil, err

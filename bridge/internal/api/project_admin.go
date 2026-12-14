@@ -18,6 +18,7 @@ import (
 	"github.com/sdougbrown/derby/bridge/internal/platform"
 	"github.com/sdougbrown/derby/bridge/internal/projects"
 	"github.com/sdougbrown/derby/bridge/internal/runconfig"
+	"github.com/sdougbrown/derby/bridge/internal/store"
 )
 
 const ProjectStatusInputSchema = "derby.project-status-input.v1"
@@ -148,7 +149,7 @@ func (s *CatalogService) RegisterProject(projectID, rootPath, name string) (proj
 		}
 	}
 	snapshot.Backends.UpdatedAt = now
-	if err := s.writeCatalogTransaction(transactionTarget{path: s.paths.Projects, value: snapshot.Projects}, transactionTarget{path: s.paths.Backends, value: snapshot.Backends}); err != nil {
+	if err := s.writeProjectTransaction(snapshot.Backends, transactionTarget{path: s.paths.Projects, value: snapshot.Projects}); err != nil {
 		var cleanupErr error
 		if initialized {
 			_, cleanupErr = projectLedger.RemoveAssociation(record.RootPath)
@@ -273,7 +274,7 @@ func (s *CatalogService) RemoveRegisteredProject(projectID string) (projects.Pro
 	snapshot.Tasks.UpdatedAt = now
 	snapshot.Automations.UpdatedAt = now
 	snapshot.Backends.UpdatedAt = now
-	if err := s.writeCatalogTransaction(transactionTarget{path: s.paths.Projects, value: snapshot.Projects}, transactionTarget{path: s.paths.Tasks, value: snapshot.Tasks}, transactionTarget{path: s.paths.Automations, value: snapshot.Automations}, transactionTarget{path: s.paths.Backends, value: snapshot.Backends}); err != nil {
+	if err := s.writeProjectTransaction(snapshot.Backends, transactionTarget{path: s.paths.Projects, value: snapshot.Projects}, transactionTarget{path: s.paths.Tasks, value: snapshot.Tasks}, transactionTarget{path: s.paths.Automations, value: snapshot.Automations}); err != nil {
 		return projects.ProjectRecord{}, err
 	}
 	projectLedger, _ := ledger.New(s.config.Roots.StateRoot, projectID, ledger.Options{Now: s.now})
@@ -289,10 +290,17 @@ func (s *CatalogService) RemoveRegisteredProject(projectID string) (projects.Pro
 				return projects.ProjectRecord{}, errors.Join(removeErr, restoreErr)
 			}
 		}
-		rollbackErr := s.writeCatalogTransaction(transactionTarget{path: s.paths.Projects, value: oldProjects}, transactionTarget{path: s.paths.Tasks, value: oldTasks}, transactionTarget{path: s.paths.Automations, value: oldAutomations}, transactionTarget{path: s.paths.Backends, value: oldBackends})
+		rollbackErr := s.writeProjectTransaction(oldBackends, transactionTarget{path: s.paths.Projects, value: oldProjects}, transactionTarget{path: s.paths.Tasks, value: oldTasks}, transactionTarget{path: s.paths.Automations, value: oldAutomations})
 		return projects.ProjectRecord{}, errors.Join(removeErr, rollbackErr)
 	}
 	return project, nil
+}
+
+func (s *CatalogService) writeProjectTransaction(backends store.BackendCatalog, targets ...transactionTarget) error {
+	if !s.v2 {
+		targets = append(targets, transactionTarget{path: s.paths.Backends, value: backends})
+	}
+	return s.writeCatalogTransaction(targets...)
 }
 
 func projectIndex(records []projects.ProjectRecord, id string) int {

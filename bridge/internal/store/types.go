@@ -31,8 +31,12 @@ type VersionStore struct {
 }
 
 func (s VersionStore) Validate() error {
+	return s.validate(VersionSchema)
+}
+
+func (s VersionStore) validate(schema string) error {
 	return domain.FirstError(
-		domain.ValidateSchemaVersion("schema_version", s.SchemaVersion, VersionSchema),
+		domain.ValidateSchemaVersion("schema_version", s.SchemaVersion, schema),
 		domain.ValidatePrefixedID("deployment_id", s.DeploymentID, "dep"),
 		domain.ValidateEpoch("activation_epoch", s.ActivationEpoch),
 		domain.ValidateTimestamp("activated_at", s.ActivatedAt),

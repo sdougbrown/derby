@@ -45,6 +45,7 @@ var idempotencyKeyPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{7,12
 
 type CatalogOptions struct {
 	Config                 config.Config
+	V2                     bool
 	Version                string
 	Now                    func() time.Time
 	SSEKeepalive           time.Duration
@@ -54,6 +55,7 @@ type CatalogOptions struct {
 
 type CatalogService struct {
 	config            config.Config
+	v2                bool
 	version           string
 	now               func() time.Time
 	paths             statePaths
@@ -399,6 +401,7 @@ func NewCatalogService(opts CatalogOptions) (*CatalogService, error) {
 	}
 	return &CatalogService{
 		config:        opts.Config,
+		v2:            opts.V2,
 		version:       version,
 		now:           now,
 		sseKeepalive:  keepalive,
@@ -1434,6 +1437,12 @@ func (s *CatalogService) loadSnapshot() (stateSnapshot, error) {
 	if err != nil {
 		return stateSnapshot{}, err
 	}
+	if s.v2 {
+		if err := version.ValidateV2(); err != nil {
+			return stateSnapshot{}, err
+		}
+		return s.loadProjectState(version)
+	}
 	if err := version.Validate(); err != nil {
 		return stateSnapshot{}, err
 	}
@@ -1467,15 +1476,7 @@ func (s *CatalogService) loadSnapshot() (stateSnapshot, error) {
 	if err != nil {
 		return stateSnapshot{}, err
 	}
-	projectsCatalog, err := s.loadProjectCatalog(version)
-	if err != nil {
-		return stateSnapshot{}, err
-	}
-	tasksCatalog, err := s.loadTaskCatalog(version)
-	if err != nil {
-		return stateSnapshot{}, err
-	}
-	automationsCatalog, err := s.loadAutomationCatalog(version)
+	projectState, err := s.loadProjectState(version)
 	if err != nil {
 		return stateSnapshot{}, err
 	}
@@ -1500,9 +1501,6 @@ func (s *CatalogService) loadSnapshot() (stateSnapshot, error) {
 		{name: "work", header: workCatalog.StoreHeader},
 		{name: "messages", header: messagesCatalog.StoreHeader},
 		{name: "idempotency", header: idempotencyCatalog.StoreHeader},
-		{name: "projects", header: projectsCatalog.StoreHeader},
-		{name: "tasks", header: tasksCatalog.StoreHeader},
-		{name: "automations", header: automationsCatalog.StoreHeader},
 		{name: "approvals", header: approvalsCatalog.StoreHeader},
 		{name: "approval_payloads", header: approvalPayloads.StoreHeader},
 	} {
@@ -1510,7 +1508,28 @@ func (s *CatalogService) loadSnapshot() (stateSnapshot, error) {
 			return stateSnapshot{}, fmt.Errorf("%s catalog deployment identity does not match version.json", catalog.name)
 		}
 	}
-	return stateSnapshot{Version: version, Backends: backends, RunPresets: runPresets, Conversations: conversationsCatalog, Work: workCatalog, Messages: messagesCatalog, Idempotency: idempotencyCatalog, Projects: projectsCatalog, Tasks: tasksCatalog, Automations: automationsCatalog, Approvals: approvalsCatalog, ApprovalPayloads: approvalPayloads}, nil
+	return stateSnapshot{Version: version, Backends: backends, RunPresets: runPresets, Conversations: conversationsCatalog, Work: workCatalog, Messages: messagesCatalog, Idempotency: idempotencyCatalog, Projects: projectState.Projects, Tasks: projectState.Tasks, Automations: projectState.Automations, Approvals: approvalsCatalog, ApprovalPayloads: approvalPayloads}, nil
+}
+
+func (s *CatalogService) loadProjectState(version store.VersionStore) (stateSnapshot, error) {
+	projects, err := s.loadProjectCatalog(version)
+	if err != nil {
+		return stateSnapshot{}, err
+	}
+	tasks, err := s.loadTaskCatalog(version)
+	if err != nil {
+		return stateSnapshot{}, err
+	}
+	automations, err := s.loadAutomationCatalog(version)
+	if err != nil {
+		return stateSnapshot{}, err
+	}
+	for _, header := range []domain.StoreHeader{projects.StoreHeader, tasks.StoreHeader, automations.StoreHeader} {
+		if header.DeploymentID != version.DeploymentID || header.ActivationEpoch != version.ActivationEpoch {
+			return stateSnapshot{}, fmt.Errorf("%s catalog deployment identity does not match version.json", header.SchemaVersion)
+		}
+	}
+	return stateSnapshot{Version: version, Projects: projects, Tasks: tasks, Automations: automations}, nil
 }
 
 func (s *CatalogService) loadConversationCatalog(version store.VersionStore) (store.ConversationCatalog, error) {
