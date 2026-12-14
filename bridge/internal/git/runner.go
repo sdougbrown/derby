@@ -9,7 +9,6 @@ import (
 	"math"
 	"os"
 	"os/exec"
-	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,10 +29,11 @@ var (
 )
 
 const (
-	maxStatusPaths = 5000
-	maxDiffBytes   = 1 << 20
-	maxGitOutput   = 4 << 20
-	maxGitStderr   = 64 << 10
+	maxStatusPaths  = 5000
+	maxDiffBytes    = 1 << 20
+	maxDiffArgBytes = 128 << 10
+	maxGitOutput    = 4 << 20
+	maxGitStderr    = 64 << 10
 )
 
 type PathStatus struct{ Path, Status string }
@@ -62,10 +62,9 @@ type BranchList struct {
 type LogEntry struct{ CommitSHA, AuthorName, CommittedAt, Subject string }
 
 type Runner struct {
-	executable        string
-	hooksPath         string
-	forbiddenSegments map[string]bool
-	forbiddenPrefixes []string
+	executable string
+	hooksPath  string
+	paths      domain.CheckoutPathPolicy
 }
 
 func NewRunner(stateRoot string, forbiddenSegments, forbiddenPrefixes []string) (*Runner, error) {
@@ -85,19 +84,12 @@ func newRunner(hooks string, forbiddenSegments, forbiddenPrefixes []string) (*Ru
 	if err != nil {
 		return nil, err
 	}
-	segments := make(map[string]bool, len(forbiddenSegments))
-	for _, segment := range forbiddenSegments {
-		segments[segment] = true
-	}
-	return &Runner{executable: executable, hooksPath: hooks, forbiddenSegments: segments, forbiddenPrefixes: append([]string(nil), forbiddenPrefixes...)}, nil
+	return &Runner{executable: executable, hooksPath: hooks, paths: domain.NewCheckoutPathPolicy(forbiddenSegments, forbiddenPrefixes)}, nil
 }
 
 func (r *Runner) Status(ctx context.Context, root string) (Status, error) {
 	var result Status
 	err := r.withProjectContext(ctx, root, func() error {
-		if err := r.refuseFilters(ctx, root); err != nil {
-			return err
-		}
 		output, err := r.run(ctx, root, 5*time.Second, maxGitOutput, false, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--ignore-submodules=all")
 		if err != nil {
 			return err
@@ -117,9 +109,6 @@ func (r *Runner) Status(ctx context.Context, root string) (Status, error) {
 func (r *Runner) Snapshot(ctx context.Context, root string) (Head, error) {
 	var result Head
 	err := r.withProjectContext(ctx, root, func() error {
-		if err := r.refuseFilters(ctx, root); err != nil {
-			return err
-		}
 		output, err := r.run(ctx, root, 5*time.Second, maxGitOutput, false, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--ignore-submodules=all")
 		if err != nil {
 			return err
@@ -145,25 +134,37 @@ func (r *Runner) Diff(ctx context.Context, root, scope, relative string) (Diff, 
 	}
 	var result Diff
 	err := r.withProjectContext(ctx, root, func() error {
-		if scope == "working" {
-			if err := r.refuseFilters(ctx, root); err != nil {
-				return err
-			}
-		}
 		head, err := r.headSHA(ctx, root)
 		if err != nil {
 			return err
 		}
-		args := []string{"--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=all", "--src-prefix=a/", "--dst-prefix=b/"}
+		const budget = 10 * time.Second
+		diffCtx, cancel := context.WithTimeout(ctx, budget)
+		defer cancel()
+		args := []string{"diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=all", "--src-prefix=a/", "--dst-prefix=b/"}
 		if scope == "staged" {
 			args = append(args, "--cached")
 		}
+		// Without rename/copy detection, each pair has one path: a modification
+		// has the same path on both sides, and additions/deletions have one side.
+		nameArgs := append(args, "--name-only", "-z", "--")
 		if relative != "" {
-			args = append(args, "--", relative)
+			nameArgs = append(nameArgs, ":(top,literal)"+relative)
 		}
-		output, err := r.run(ctx, root, 10*time.Second, maxDiffBytes, true, args...)
+		names, err := r.run(diffCtx, root, budget, maxGitOutput, false, nameArgs...)
 		if err != nil {
 			return err
+		}
+		pathspecs, err := r.diffPathspecs(names.stdout)
+		if err != nil {
+			return err
+		}
+		var output commandOutput
+		if len(pathspecs) != 0 {
+			output, err = r.run(diffCtx, root, budget, maxDiffBytes, true, append(append(args, "--patch", "--"), pathspecs...)...)
+			if err != nil {
+				return err
+			}
 		}
 		headAfter, err := r.headSHA(ctx, root)
 		if err != nil || headAfter != head {
@@ -176,6 +177,38 @@ func (r *Runner) Diff(ctx context.Context, root, scope, relative string) (Diff, 
 		return nil
 	})
 	return result, err
+}
+
+func (r *Runner) diffPathspecs(names []byte) ([]string, error) {
+	if len(names) != 0 && names[len(names)-1] != 0 {
+		return nil, ErrCommand
+	}
+	var specs []string
+	argBytes := 0
+	for name := range strings.SplitSeq(string(names), "\x00") {
+		if !r.paths.Allows(name) {
+			continue
+		}
+		// A literal pathspec also matches descendants. Force an exact glob by
+		// escaping the last byte even when the name has no metacharacters.
+		var pattern strings.Builder
+		for i := range len(name) {
+			if i == len(name)-1 || strings.ContainsRune("*?[", rune(name[i])) {
+				pattern.WriteByte('\\')
+			}
+			pattern.WriteByte(name[i])
+		}
+		include := ":(top,glob)" + pattern.String()
+		// Git tries a literal prefix match before globbing. The escaped spelling
+		// contains a backslash, so it and its descendants can never be allowed.
+		exclude := ":(top,literal,exclude)" + pattern.String()
+		argBytes += len(include) + len(exclude) + 2*(1+8) // NUL and argv pointer per argument
+		if argBytes > maxDiffArgBytes {
+			return nil, ErrOutputLimit
+		}
+		specs = append(specs, include, exclude)
+	}
+	return specs, nil
 }
 
 func (r *Runner) Branches(ctx context.Context, root string) (BranchList, error) {
@@ -267,20 +300,6 @@ func (r *Runner) withProjectContext(ctx context.Context, root string, fn func() 
 		}
 		return nil
 	})
-}
-
-// Working-tree reads can invoke repository-configured clean/process filters.
-func (r *Runner) refuseFilters(ctx context.Context, root string) error {
-	output, err := r.run(ctx, root, 5*time.Second, maxGitOutput, false, "config", "--includes", "--null", "--name-only", "--list")
-	if err != nil {
-		return err
-	}
-	for _, key := range bytes.Split(output.stdout, []byte{0}) {
-		if bytes.HasPrefix(key, []byte("filter.")) && (bytes.HasSuffix(key, []byte(".clean")) || bytes.HasSuffix(key, []byte(".process"))) {
-			return ErrPathNotAllowed
-		}
-	}
-	return nil
 }
 
 type commandOutput struct {
@@ -450,18 +469,8 @@ func parseLog(output []byte) ([]LogEntry, error) {
 }
 
 func (r *Runner) validatePath(value string) error {
-	if value == "" || len(value) > 4096 || !utf8.ValidString(value) || strings.IndexFunc(value, unicode.IsControl) >= 0 || strings.ContainsRune(value, 0) || strings.Contains(value, "\\") || strings.HasPrefix(value, "/") || strings.HasSuffix(value, "/") || strings.Contains(value, "//") || path.Clean(value) != value {
+	if !r.paths.Allows(value) {
 		return ErrPathNotAllowed
-	}
-	for _, segment := range strings.Split(value, "/") {
-		if segment == "" || segment == "." || segment == ".." || r.forbiddenSegments[segment] {
-			return ErrPathNotAllowed
-		}
-		for _, prefix := range r.forbiddenPrefixes {
-			if strings.HasPrefix(segment, prefix) {
-				return ErrPathNotAllowed
-			}
-		}
 	}
 	return nil
 }

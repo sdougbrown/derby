@@ -53,7 +53,7 @@ func (r *Runner) SnapshotPaths(ctx context.Context, root, expectedHead string, p
 		if err := r.requireHead(ctx, root, expectedHead); err != nil {
 			return err
 		}
-		browser, err := source.Open(root, mapKeys(r.forbiddenSegments), r.forbiddenPrefixes, 1<<30)
+		browser, err := source.OpenWithPolicy(root, r.paths, 1<<30)
 		if err != nil {
 			return err
 		}
@@ -235,7 +235,7 @@ func (r *Runner) stage(ctx context.Context, root, expectedHead string, paths []s
 		if expectedIndex != "" && hex.EncodeToString(index.beforeHash[:]) != expectedIndex {
 			return ErrIndexChanged
 		}
-		browser, err := source.Open(root, mapKeys(r.forbiddenSegments), r.forbiddenPrefixes, 1<<30)
+		browser, err := source.OpenWithPolicy(root, r.paths, 1<<30)
 		if err != nil {
 			return err
 		}
@@ -570,11 +570,4 @@ func readIndex(path string, expected os.FileInfo) ([]byte, error) {
 		return nil, ErrIndexChanged
 	}
 	return data, nil
-}
-func mapKeys(values map[string]bool) []string {
-	result := make([]string, 0, len(values))
-	for value := range values {
-		result = append(result, value)
-	}
-	return result
 }

@@ -67,8 +67,8 @@ func TestCatalogReadFixtures(t *testing.T) {
 				t.Fatalf("fixture method %s is not registered", request.Method)
 			}
 			name := strings.Trim(string(request.ID), `"`)
-			// invalid_reply exchanges are decoder tests, not replies a server sends.
-			if strings.HasSuffix(name, "/invalid_reply") {
+			// Decoder fixtures cover malformed and compatibility-only replies.
+			if strings.HasSuffix(name, "/invalid_reply") || strings.HasSuffix(name, "/decoder_only") {
 				continue
 			}
 			t.Run(label+"/"+name, func(t *testing.T) {
@@ -123,7 +123,7 @@ func prepareReadExchange(t *testing.T, cfg config.Config, catalog *api.CatalogSe
 		t.Cleanup(func() { writeReadFixture(t, root, "README.md", "Original") })
 	case strings.HasSuffix(name, "/capability_unavailable"):
 		swapReadFixture(t, filepath.Join(root, ".git"), filepath.Join(filepath.Dir(root), "git-metadata"))
-	case name == "git.status/path_not_allowed":
+	case name == "git.status/unused_filter":
 		gitReadFixture(t, root, "config", "filter.fixture.clean", "false")
 		t.Cleanup(func() { gitReadFixture(t, root, "config", "--remove-section", "filter.fixture") })
 	case name == "git.status" || name == "git.diff":
@@ -214,6 +214,95 @@ func TestCatalogReadHTTPParity(t *testing.T) {
 				reply.Data = bytes.Replace(reply.Data, []byte(`"source_path":`), []byte(`"source_path_display":`), 1)
 			}
 			assertReadJSON(t, rpcData, reply.Data)
+		})
+	}
+}
+
+func TestCatalogReadProjectPaging(t *testing.T) {
+	root, _ := readFixtureCheckout(t)
+	cfg := readFixtureConfig(t, root)
+	catalog := seedReadCatalog(t, cfg, root, true)
+	ext := derbyExtension{catalog: catalog}
+	second := filepath.Join(filepath.Dir(root), "second")
+	mustReadFixture(t, os.Mkdir(second, 0o700))
+	_, err := catalog.RegisterProject("second", second, "Second")
+	mustReadFixture(t, err)
+	automationsPath := filepath.Join(cfg.Roots.StateRoot, "automations.json")
+	automations, err := store.ReadJSON[store.AutomationCatalog](automationsPath)
+	mustReadFixture(t, err)
+	for _, row := range []struct{ project, suffix string }{
+		{"second", "aaaaaaaaaaaaaaaa"},
+		{projectReadID, "bbbbbbbbbbbbbbbb"},
+		{"second", "cccccccccccccccc"},
+		{projectReadID, "dddddddddddddddd"},
+		{"second", "eeeeeeeeeeeeeeee"},
+	} {
+		_, err := catalog.PutTask(api.TaskInput{SchemaVersion: api.TaskInputSchema, TaskID: "task_" + row.suffix, ProjectID: row.project, Title: "Review", State: projects.TaskStateInProgress, Priority: projects.TaskPriorityMedium, CreatedAt: fixtureTime, UpdatedAt: fixtureTime})
+		mustReadFixture(t, err)
+		automations.Automations = append(automations.Automations, projects.AutomationRecord{AutomationID: "auto_" + row.suffix, ProjectID: row.project, Name: "Review", Mode: projects.AutomationModePaused, CreatedAt: fixtureTime, UpdatedAt: fixtureTime})
+	}
+	mustReadFixture(t, store.WriteJSONAtomic(automationsPath, automations))
+
+	for _, tc := range []struct{ method, prefix string }{{"list_tasks", "task_"}, {"list_automations", "auto_"}} {
+		t.Run(tc.method, func(t *testing.T) {
+			token := ""
+			want := []string{"abcdefghijklmnop", "bbbbbbbbbbbbbbbb", "dddddddddddddddd"}
+			for i, suffix := range want {
+				params, err := json.Marshal(struct {
+					ProjectID string `json:"project_id"`
+					PageSize  int    `json:"page_size"`
+					PageToken string `json:"page_token,omitempty"`
+				}{projectReadID, 1, token})
+				mustReadFixture(t, err)
+				got, rpcErr := ext.Dispatch("derby/projects."+tc.method, params, nil)
+				if rpcErr != nil {
+					t.Fatal(rpcErr)
+				}
+				encoded, err := json.Marshal(got)
+				mustReadFixture(t, err)
+				var page struct {
+					Items []struct{ ID string }
+					Page  struct {
+						Next string `json:"next_page_token"`
+					}
+				}
+				mustReadFixture(t, json.Unmarshal(encoded, &page))
+				if len(page.Items) != 1 || page.Items[0].ID != tc.prefix+suffix {
+					t.Fatalf("page %d: got %s, want %s%s", i+1, encoded, tc.prefix, suffix)
+				}
+				token = page.Page.Next
+				if (token == "") != (i == len(want)-1) {
+					t.Fatalf("page %d: unexpected continuation token %q", i+1, token)
+				}
+			}
+		})
+	}
+}
+
+func TestCatalogReadsWithUnusedGitFilter(t *testing.T) {
+	root, _ := readFixtureCheckout(t)
+	ext := derbyExtension{catalog: seedReadCatalog(t, readFixtureConfig(t, root), root, true)}
+	writeReadFixture(t, root, "README.md", "Working change\n")
+	for _, tc := range []struct{ method, params string }{
+		{"git.status", `{"project_id":"derby"}`},
+		{"git.diff", `{"project_id":"derby","scope":"working"}`},
+		{"projects.get", `{"project_id":"derby"}`},
+	} {
+		t.Run(tc.method, func(t *testing.T) {
+			call := func() []byte {
+				t.Helper()
+				got, rpcErr := ext.Dispatch("derby/"+tc.method, json.RawMessage(tc.params), nil)
+				if rpcErr != nil {
+					t.Fatal(rpcErr)
+				}
+				data, err := json.Marshal(got)
+				mustReadFixture(t, err)
+				return data
+			}
+			want := call()
+			gitReadFixture(t, root, "config", "filter.unused.clean", "false")
+			t.Cleanup(func() { gitReadFixture(t, root, "config", "--remove-section", "filter.unused") })
+			assertReadJSON(t, call(), want)
 		})
 	}
 }

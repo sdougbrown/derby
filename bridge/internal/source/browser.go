@@ -15,8 +15,9 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
+
+	"github.com/sdougbrown/derby/bridge/internal/domain"
 )
 
 var (
@@ -60,14 +61,17 @@ type Match struct {
 }
 
 type Browser struct {
-	rootPath          string
-	root              *os.Root
-	forbiddenSegments map[string]bool
-	forbiddenPrefixes []string
-	maxTextBytes      int64
+	rootPath     string
+	root         *os.Root
+	paths        domain.CheckoutPathPolicy
+	maxTextBytes int64
 }
 
 func Open(rootPath string, forbiddenSegments, forbiddenPrefixes []string, maxTextBytes int) (*Browser, error) {
+	return OpenWithPolicy(rootPath, domain.NewCheckoutPathPolicy(forbiddenSegments, forbiddenPrefixes), maxTextBytes)
+}
+
+func OpenWithPolicy(rootPath string, paths domain.CheckoutPathPolicy, maxTextBytes int) (*Browser, error) {
 	before, err := os.Lstat(rootPath)
 	if err != nil || !before.IsDir() || before.Mode()&os.ModeSymlink != 0 {
 		return nil, ErrPathNotAllowed
@@ -92,11 +96,7 @@ func Open(rootPath string, forbiddenSegments, forbiddenPrefixes []string, maxTex
 		root.Close()
 		return nil, fmt.Errorf("max text bytes must be positive")
 	}
-	segments := make(map[string]bool, len(forbiddenSegments))
-	for _, value := range forbiddenSegments {
-		segments[value] = true
-	}
-	return &Browser{rootPath: rootPath, root: root, forbiddenSegments: segments, forbiddenPrefixes: append([]string(nil), forbiddenPrefixes...), maxTextBytes: int64(maxTextBytes)}, nil
+	return &Browser{rootPath: rootPath, root: root, paths: paths, maxTextBytes: int64(maxTextBytes)}, nil
 }
 
 func (b *Browser) Close() error {
@@ -110,21 +110,7 @@ func (b *Browser) ValidatePath(value string, allowEmpty bool) (string, error) {
 	if value == "" && allowEmpty {
 		return "", nil
 	}
-	if value == "" || len(value) > 4096 || !utf8.ValidString(value) || strings.IndexFunc(value, unicode.IsControl) >= 0 || strings.ContainsRune(value, 0) || strings.Contains(value, "\\") || strings.HasPrefix(value, "/") || strings.HasSuffix(value, "/") || strings.Contains(value, "//") {
-		return "", ErrPathNotAllowed
-	}
-	segments := strings.Split(value, "/")
-	for _, segment := range segments {
-		if segment == "" || segment == "." || segment == ".." || strings.HasPrefix(segment, ".derby-edit-") || b.forbiddenSegments[segment] {
-			return "", ErrPathNotAllowed
-		}
-		for _, prefix := range b.forbiddenPrefixes {
-			if strings.HasPrefix(segment, prefix) {
-				return "", ErrPathNotAllowed
-			}
-		}
-	}
-	if path.Clean(value) != value {
+	if !b.paths.Allows(value) {
 		return "", ErrPathNotAllowed
 	}
 	return value, nil
@@ -269,7 +255,7 @@ func (b *Browser) ReplaceText(relative, expectedSHA, newText string, wireLimit i
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return TextFile{}, err
 	}
-	temporary := path.Join(parent, ".derby-edit-"+base+"-"+hex.EncodeToString(nonce[:]))
+	temporary := path.Join(parent, domain.CheckoutEditPrefix+base+"-"+hex.EncodeToString(nonce[:]))
 	file, err := b.root.OpenFile(temporary, os.O_CREATE|os.O_EXCL|os.O_WRONLY, current.identity.Mode().Perm())
 	if err != nil {
 		return TextFile{}, err

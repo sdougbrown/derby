@@ -85,6 +85,74 @@ func TestRunnerStatusDiffBranchesAndLog(t *testing.T) {
 	}
 }
 
+func TestRunnerDiffFiltersChangedPaths(t *testing.T) {
+	for _, scope := range []string{"working", "staged"} {
+		t.Run(scope, func(t *testing.T) {
+			root, runner := gitRepository(t)
+			write := func(name, text string) {
+				t.Helper()
+				file := filepath.Join(root, name)
+				if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(file, []byte(text+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write("src/README[é]?", "base")
+			write("src/.env.local", "OLD_SECRET_MARKER")
+			write("src/.derby-edit-temp", "EDIT_SECRET_MARKER")
+			write("src/tree", "visible-deletion")
+			if scope == "working" {
+				// Git can represent a working-tree deletion, but not an untracked addition.
+				write(`src/tre\e`, "INVALID_PATH_MARKER")
+			}
+			gitCommand(t, root, "add", "--", "src")
+			gitCommand(t, root, "commit", "-qm", "seed changes")
+
+			assertDiff := func(selector string, want ...string) {
+				t.Helper()
+				diff, err := runner.Diff(t.Context(), root, scope, selector)
+				if err != nil || diff.Truncated || (len(want) == 0 && diff.Text != "") {
+					t.Fatalf("%q: diff=%+v err=%v", selector, diff, err)
+				}
+				for _, marker := range want {
+					if !strings.Contains(diff.Text, marker) {
+						t.Errorf("%q: missing %q in %s", selector, marker, diff.Text)
+					}
+				}
+				for _, secret := range []string{".env.local", ".env", ".derby-edit-temp", "SECRET_MARKER", "INVALID_PATH_MARKER"} {
+					if strings.Contains(diff.Text, secret) {
+						t.Errorf("%q: found %q in %s", selector, secret, diff.Text)
+					}
+				}
+			}
+			if err := os.Remove(filepath.Join(root, "src/.env.local")); err != nil {
+				t.Fatal(err)
+			}
+			write("src/.derby-edit-temp", "NEW_SECRET_MARKER")
+			if scope == "staged" {
+				gitCommand(t, root, "add", "--", "src")
+			}
+			assertDiff("")
+			assertDiff("src")
+
+			write("src/README[é]?", "visible-update")
+			if err := os.Remove(filepath.Join(root, "src/tree")); err != nil {
+				t.Fatal(err)
+			}
+			write("src/tree/.env", "DESCENDANT_SECRET_MARKER")
+			write(`src/tre\e`, "NEW_INVALID_PATH_MARKER")
+			if scope == "staged" {
+				gitCommand(t, root, "add", "--", "src")
+			}
+			assertDiff("", "+visible-update", "-visible-deletion")
+			assertDiff("src", "+visible-update", "-visible-deletion")
+			assertDiff("src/README[é]?", "+visible-update")
+		})
+	}
+}
+
 func TestRunnerDisablesConfiguredHelpersPagersHooksAndTextconv(t *testing.T) {
 	root, runner := gitRepository(t)
 	marker := filepath.Join(root, "helper-ran")

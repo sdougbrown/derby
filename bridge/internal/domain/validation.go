@@ -3,8 +3,11 @@ package domain
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 const TimestampLayout = time.RFC3339
@@ -167,6 +170,39 @@ func ValidateRelativePath(field, value string) error {
 		}
 	}
 	return nil
+}
+
+// CheckoutPathPolicy screens repository-relative paths for source and Git.
+type CheckoutPathPolicy struct {
+	forbiddenSegments map[string]bool
+	forbiddenPrefixes []string
+}
+
+const CheckoutEditPrefix = ".derby-edit-"
+
+func NewCheckoutPathPolicy(forbiddenSegments, forbiddenPrefixes []string) CheckoutPathPolicy {
+	segments := make(map[string]bool, len(forbiddenSegments))
+	for _, segment := range forbiddenSegments {
+		segments[segment] = true
+	}
+	return CheckoutPathPolicy{segments, slices.Clone(forbiddenPrefixes)}
+}
+
+func (p CheckoutPathPolicy) Allows(value string) bool {
+	if value == "" || len(value) > 4096 || !utf8.ValidString(value) || strings.IndexFunc(value, unicode.IsControl) >= 0 || strings.ContainsRune(value, '\\') {
+		return false
+	}
+	for segment := range strings.SplitSeq(value, "/") {
+		if segment == "" || segment == "." || segment == ".." || strings.HasPrefix(segment, CheckoutEditPrefix) || p.forbiddenSegments[segment] {
+			return false
+		}
+		for _, prefix := range p.forbiddenPrefixes {
+			if strings.HasPrefix(segment, prefix) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func hasDotOrEmptyPathSegment(value string) bool {

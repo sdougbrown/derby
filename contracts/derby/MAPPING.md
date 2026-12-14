@@ -97,6 +97,8 @@ The addendum uses poo's numeric envelopes: `-32000` for Derby domain refusals; `
 
 ## 2.4a corrections
 
+- Source and Git confinement are lexical and race-tolerant: Derby serves one owner per instance, and the owner's agents already run as that owner.
+- `git.status` succeeds with an unused local filter, as in v1 (`git/runner.go:86–101` at `697f5ef`); the published `path_not_allowed` reply remains decoder-only for compatibility.
 - The `request_too_large` requests exceed the minimum test budget of 1,024 compact business-param bytes. The four fixtures exercise the budget before semantic validation, with the replay key excluded where applicable (`config/config.go:363`; v1 HTTP reads `api/source_git.go:164`, `api/stage8.go:48,278,524`).
 - `source.read` hashes the exact UTF-8 bytes of `Original`, not a placeholder digest (`source/browser.go:199–244`). The `source.search` oversized-file refusal names the file explicitly; a directory walk skips oversized files. Its path refusal now names a forbidden path (`source/browser.go:345–420`).
 - `projects.get_ledger` returns verified stored Markdown, including the canonical ledger fence and timestamp (`ledger/ledger.go:458–476,1047–1078`). The staged `git.diff` result includes Git's unified diff headers and end-of-line marker (`git/runner.go:122–158`).

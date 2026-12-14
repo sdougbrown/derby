@@ -140,8 +140,10 @@
 {"jsonrpc":"2.0","id":"git.status/not_found","error":{"code":-32000,"message":"Not found","data":{"code":"not_found"}}}
 {"jsonrpc":"2.0","id":"git.status/capability_unavailable","method":"derby/git.status","params":{"project_id":"derby"}}
 {"jsonrpc":"2.0","id":"git.status/capability_unavailable","error":{"code":-32000,"message":"Capability unavailable","data":{"code":"capability_unavailable"}}}
-{"jsonrpc":"2.0","id":"git.status/path_not_allowed","method":"derby/git.status","params":{"project_id":"derby"}}
-{"jsonrpc":"2.0","id":"git.status/path_not_allowed","error":{"code":-32000,"message":"Path not allowed","data":{"code":"path_not_allowed"}}}
+{"jsonrpc":"2.0","id":"git.status/unused_filter","method":"derby/git.status","params":{"project_id":"derby"}}
+{"jsonrpc":"2.0","id":"git.status/unused_filter","result":{"head":{"branch":"main","commit_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dirty":false},"staged":[],"unstaged":[],"untracked":[]}}
+{"jsonrpc":"2.0","id":"git.status/path_not_allowed/decoder_only","method":"derby/git.status","params":{"project_id":"derby"}}
+{"jsonrpc":"2.0","id":"git.status/path_not_allowed/decoder_only","error":{"code":-32000,"message":"Path not allowed","data":{"code":"path_not_allowed"}}}
 {"jsonrpc":"2.0","id":"git.status/service_unavailable","method":"derby/git.status","params":{"project_id":"derby"}}
 {"jsonrpc":"2.0","id":"git.status/service_unavailable","error":{"code":-32000,"message":"Service unavailable","data":{"code":"service_unavailable"}}}
 {"jsonrpc":"2.0","id":"git.diff","method":"derby/git.diff","params":{"project_id":"derby","scope":"staged","path":"README.md"}}
