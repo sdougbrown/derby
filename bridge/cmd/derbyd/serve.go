@@ -1,0 +1,242 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/sdougbrown/derby/bridge/internal/config"
+	pooconfig "github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/server"
+	"github.com/sdougbrown/poo/session/sqlite"
+	"github.com/sdougbrown/poo/ui/viewhost"
+	"github.com/sdougbrown/poo/wire"
+	"github.com/sdougbrown/poo/wire/protocol"
+	"github.com/sdougbrown/poo/wire/websocket"
+)
+
+// OwnerCheck uses the actual peer. Production will use the enrolled tsnet
+// node's LocalClient.WhoIs and the configured owner's login.
+type OwnerCheck interface {
+	IsOwner(context.Context, *http.Request) bool
+}
+
+var (
+	errTailnetOwnerCheckPending = errors.New("tailnet_owner_check_pending: production owner identity is not configured")
+	errDraining                 = errors.New("derbyd is draining")
+)
+
+type loopbackTestOwnerCheck struct{ value string }
+
+func (a loopbackTestOwnerCheck) IsOwner(ctx context.Context, r *http.Request) bool {
+	peer, err := netip.ParseAddrPort(r.RemoteAddr)
+	values := r.Header.Values("X-Test-Owner")
+	return ctx.Err() == nil && err == nil && peer.Addr().IsLoopback() && a.value != "" && len(values) == 1 && values[0] == a.value
+}
+
+// admissions lets a write outlive the initiating socket without outliving
+// the process's root lock. Each admitted operation owns its own entry.
+type admissions struct {
+	mu     sync.Mutex
+	sealed bool
+	active sync.WaitGroup
+}
+
+func (a *admissions) begin() (func(), bool) {
+	if a == nil {
+		return func() {}, true
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.sealed {
+		return nil, false
+	}
+	a.active.Add(1)
+	return sync.OnceFunc(a.active.Done), true
+}
+
+func (a *admissions) seal() {
+	a.mu.Lock()
+	a.sealed = true
+	a.mu.Unlock()
+}
+
+func (a *admissions) wait() { a.active.Wait() }
+
+type serveShutdown struct {
+	stop     func() error
+	drain    func()
+	closeHub func()
+	flush    func() error
+	unlock   func() error
+}
+
+func (s serveShutdown) run() error {
+	stopErr := s.stop()
+	s.drain()
+	s.closeHub()
+	return errors.Join(stopErr, s.flush(), s.unlock())
+}
+
+func serveV2(ctx context.Context, cfg config.Config, version, settingsPath string, owner OwnerCheck, stdout io.Writer) (err error) {
+	var factory *sessionFactory
+	var sessionDir string
+	lock, err := openV2(cfg, func(dir string) error {
+		settings, err := pooconfig.Load(settingsPath)
+		if err != nil {
+			return err
+		}
+		opts := baseServerOptions(settings, cfg.Roots.StateRoot, dir, version)
+		native, err := server.New(opts)
+		if err != nil {
+			return err
+		}
+		if err := openSessionDatabase(dir, settings, opts.Build); err != nil {
+			return err
+		}
+		catalog, err := openV2Catalog(cfg, version, true)
+		if err != nil {
+			return err
+		}
+		sessionDir = dir
+		factory, err = newSessionFactory(native, native, catalog.RegisteredProjects, cfg.Roots.StateRoot, dir)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if lock != nil {
+			err = errors.Join(err, lock.Close())
+		}
+	}()
+	factory.requests = new(admissions)
+	return serveLoopback(ctx, cfg.Network.BindAddr, stdout, owner, factory, version, func() error {
+		return checkpointSessions(sessionDir)
+	}, func() error {
+		err := lock.Close()
+		lock = nil
+		return err
+	})
+}
+
+func checkpointSessions(dir string) (err error) {
+	db, err := sqlite.Open(filepath.Join(dir, "sessions.db"))
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, db.Close()) }()
+	var busy, log, checkpointed int
+	if err := db.QueryRow("PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &log, &checkpointed); err != nil {
+		return err
+	}
+	if busy != 0 || log != checkpointed {
+		return fmt.Errorf("session database checkpoint incomplete (busy=%d, frames=%d/%d)", busy, checkpointed, log)
+	}
+	return nil
+}
+
+func serveLoopback(ctx context.Context, addr string, stdout io.Writer, owner OwnerCheck, factory *sessionFactory, version string, flush, unlock func() error) error {
+	peer, err := netip.ParseAddrPort(addr)
+	if err != nil || !peer.Addr().Is4() || !peer.Addr().IsLoopback() {
+		return fmt.Errorf("derbyd serve requires an IPv4 loopback listen address")
+	}
+	if owner == nil {
+		return errTailnetOwnerCheckPending
+	}
+	hub := wire.NewHub()
+	sockets, cancelSockets := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancelSockets()
+	endpoint, err := websocket.New(sockets, websocket.Options{
+		Wire: wire.Options{
+			Factory:   factory,
+			Hub:       hub,
+			View:      viewhost.New(viewhost.Options{}),
+			Extension: derbyExtension{bindings: factory.bindings, requests: factory.requests},
+			Build:     protocol.Build{Name: "derbyd", Version: version, PooVersion: "v0.27.2"},
+		},
+		RequestAuthenticator: owner.IsOwner,
+		IdleTimeout:          30 * time.Second,
+	})
+	if err != nil {
+		return err
+	}
+	mux := http.NewServeMux()
+	mux.Handle("GET /ws", endpoint)
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
+		if !owner.IsOwner(r.Context(), r) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	var connections admissions
+	httpServer := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		done, ok := connections.begin()
+		if !ok {
+			http.Error(w, "draining", http.StatusServiceUnavailable)
+			return
+		}
+		defer done()
+		mux.ServeHTTP(w, r)
+	})}
+	ln, err := net.Listen("tcp4", addr)
+	if err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- httpServer.Serve(ln) }()
+	_, serveErr := fmt.Fprintf(stdout, "listening on %s\n", ln.Addr())
+	if serveErr == nil {
+		select {
+		case <-ctx.Done():
+		case err := <-done:
+			serveErr = err
+			done = nil
+		}
+	}
+	shutdown := serveShutdown{
+		stop: func() error {
+			connections.seal()
+			err := ln.Close()
+			if done != nil {
+				if err := <-done; !errors.Is(err, net.ErrClosed) && !errors.Is(err, http.ErrServerClosed) {
+					serveErr = errors.Join(serveErr, err)
+				}
+			}
+			if errors.Is(err, net.ErrClosed) {
+				return nil
+			}
+			return err
+		},
+		drain: func() {
+			factory.requests.seal()
+			factory.requests.wait()
+		},
+		closeHub: func() {
+			hub.Close()
+			cancelSockets()
+		},
+		flush: func() error {
+			err := httpServer.Close()
+			connections.wait()
+			// A create/load may have returned from the factory just before
+			// the hub closed; wire rejects its registration and releases it.
+			factory.openings.Wait()
+			return errors.Join(err, flush())
+		},
+		unlock: unlock,
+	}
+	shutdownErr := shutdown.run()
+	if errors.Is(serveErr, net.ErrClosed) || errors.Is(serveErr, http.ErrServerClosed) {
+		serveErr = nil
+	}
+	return errors.Join(serveErr, shutdownErr)
+}

@@ -16,6 +16,7 @@ const (
 
 type derbyExtension struct {
 	bindings *store.Bindings
+	requests *admissions
 }
 
 func (derbyExtension) Methods() []string { return []string{bindingsMethod, deleteMethod} }
@@ -64,6 +65,11 @@ func (d derbyExtension) Dispatch(method string, raw json.RawMessage, _ wire.Noti
 		if p.SessionID == nil {
 			return nil, protocol.Errorf(protocol.CodeInvalidParams, protocol.DataInvalidParams, "session_id is required")
 		}
+		done, ok := d.requests.begin()
+		if !ok {
+			return nil, protocol.Errorf(protocol.CodeServerError, "service_unavailable", "%s", errDraining)
+		}
+		defer done()
 		known, err := d.bindings.Delete(*p.SessionID)
 		if err != nil {
 			return nil, protocol.Errorf(protocol.CodeServerError, "service_unavailable", "persist tombstone: %v", err)

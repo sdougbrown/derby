@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/sdougbrown/derby/bridge/internal/domain"
 	"github.com/sdougbrown/derby/bridge/internal/ledger"
@@ -23,6 +24,8 @@ type sessionFactory struct {
 	projects     func() ([]projects.ProjectRecord, error)
 	workspaces   string
 	bindings     *store.Bindings
+	requests     *admissions
+	openings     sync.WaitGroup
 }
 
 func newSessionFactory(factory wire.Factory, lister wire.SessionLister, projects func() ([]projects.ProjectRecord, error), root, sessionDir string) (*sessionFactory, error) {
@@ -44,6 +47,11 @@ func (f *sessionFactory) Capabilities() protocol.Capabilities {
 }
 
 func (f *sessionFactory) Create(ctx context.Context, p protocol.CreateParams, env wire.FactoryEnv) (*core.Session, *wire.Info, error) {
+	done, ok := f.requests.begin()
+	if !ok {
+		return nil, nil, unavailable(errDraining)
+	}
+	defer done()
 	if p.SessionDir != "" {
 		return nil, nil, sessionDirOverride
 	}
@@ -105,10 +113,25 @@ func (f *sessionFactory) publish(sess *core.Session, info *wire.Info, projectID 
 	if err := f.bindings.Publish(sess.ID(), projectID); err != nil {
 		return nil, nil, unavailable(errors.Join(err, sess.Close(), info.Release()))
 	}
+	f.trackOpening(info)
 	return sess, info, nil
 }
 
+func (f *sessionFactory) trackOpening(info *wire.Info) {
+	f.openings.Add(1)
+	release := info.Release
+	info.Release = sync.OnceValue(func() error {
+		defer f.openings.Done()
+		return release()
+	})
+}
+
 func (f *sessionFactory) Load(ctx context.Context, p protocol.LoadParams, env wire.FactoryEnv) (*core.Session, *wire.Info, error) {
+	done, ok := f.requests.begin()
+	if !ok {
+		return nil, nil, unavailable(errDraining)
+	}
+	defer done()
 	if p.SessionDir != "" {
 		return nil, nil, sessionDirOverride
 	}
@@ -118,10 +141,19 @@ func (f *sessionFactory) Load(ctx context.Context, p protocol.LoadParams, env wi
 	if _, ok := f.bindings.Lookup(p.SessionID); !ok {
 		return nil, nil, session.ErrSessionNotFound
 	}
-	return f.Factory.Load(ctx, p, env)
+	sess, info, err := f.Factory.Load(ctx, p, env)
+	if err == nil {
+		f.trackOpening(info)
+	}
+	return sess, info, err
 }
 
 func (f *sessionFactory) ListSessions(ctx context.Context, p protocol.ListParams) (protocol.ListResult, error) {
+	done, ok := f.requests.begin()
+	if !ok {
+		return protocol.ListResult{}, unavailable(errDraining)
+	}
+	defer done()
 	lookup := f.bindings.View()
 	// The native lister already reads and sorts the store once. Apply
 	// visibility to that range before taking the caller's page.
@@ -150,6 +182,11 @@ type forkFactory struct {
 }
 
 func (f forkFactory) Fork(ctx context.Context, p protocol.ForkParams, env wire.FactoryEnv) (*core.Session, *wire.Info, error) {
+	done, admitted := f.requests.begin()
+	if !admitted {
+		return nil, nil, unavailable(errDraining)
+	}
+	defer done()
 	if p.SessionDir != "" {
 		return nil, nil, sessionDirOverride
 	}

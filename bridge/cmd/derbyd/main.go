@@ -3,24 +3,19 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"log/slog"
-	"net"
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/sdougbrown/derby/bridge/internal/api"
-	"github.com/sdougbrown/derby/bridge/internal/avenor"
 	"github.com/sdougbrown/derby/bridge/internal/config"
-	"github.com/sdougbrown/derby/bridge/internal/runconfig"
-	derbyruntime "github.com/sdougbrown/derby/bridge/internal/runtime"
 	"github.com/sdougbrown/derby/bridge/internal/store"
 )
 
@@ -80,54 +75,19 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, lookupEnv
 	}
 }
 
-func runServe(ctx context.Context, cfg config.Config, version string, args []string, stdout, stderr io.Writer, lookupEnv func(string) (string, bool)) int {
+func runServe(ctx context.Context, cfg config.Config, version string, args []string, stdout, stderr io.Writer, _ func(string) (string, bool)) int {
 	fs := flag.NewFlagSet("derbyd serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	settings := fs.String("poo-settings", filepath.Join(cfg.Roots.ConfigRoot, "poo.json"), "explicit poo settings file")
+	testOwner := fs.String("loopback-test-owner", "", "test only: required X-Test-Owner header value")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	token := envOr(lookupEnv, "DERBY_OWNER_TOKEN")
-	logger := slog.New(slog.NewJSONHandler(stderr, nil))
-	avenorBinary, err := requiredExecutable(lookupEnv, "DERBY_AVENOR_BINARY", "avenor")
-	if err != nil {
-		fmt.Fprintf(stderr, "runtime: %v\n", err)
+	if *testOwner == "" {
+		fmt.Fprintln(stderr, errTailnetOwnerCheckPending)
 		return 1
 	}
-	opencodeBinary, err := requiredExecutable(lookupEnv, "DERBY_OPENCODE_BINARY", "opencode")
-	if err != nil {
-		fmt.Fprintf(stderr, "runtime: %v\n", err)
-		return 1
-	}
-	runtimeAdapter, err := avenor.NewAdapter(avenor.AdapterOptions{AvenorBinary: avenorBinary, Logger: logger, MaxStdoutBytes: cfg.Limits.Events.MaxStdoutBytes, MaxStderrBytes: cfg.Limits.Events.MaxStderrBytes, MaxRawEventBytes: cfg.Limits.Events.MaxJournalBytes})
-	if err != nil {
-		fmt.Fprintf(stderr, "runtime: %v\n", err)
-		return 1
-	}
-	var directClient derbyruntime.ChatClient
-	baseURL, hasBaseURL := lookupEnv("DERBY_DIRECT_BASE_URL")
-	if hasBaseURL && baseURL != "" {
-		apiKey, _ := lookupEnv("DERBY_DIRECT_API_KEY")
-		defaultModel, _ := lookupEnv("DERBY_DIRECT_MODEL")
-		directClient = &derbyruntime.OpenAIChatClient{BaseURL: baseURL, APIKey: apiKey, DefaultModel: defaultModel}
-	}
-	runtimeAgent := derbyruntime.NewRoutedRuntime(map[runconfig.BackendKind]derbyruntime.AgentRuntime{
-		runconfig.BackendPi:           runtimeAdapter,
-		runconfig.BackendOpenCodeHTTP: runtimeAdapter,
-		runconfig.BackendDirect:       derbyruntime.NewDirectRuntime(directClient),
-	})
-	server, _, err := api.NewCatalogServer(api.CatalogServerOptions{Config: cfg, Version: version, Token: token, UsePersistedCredential: strings.TrimSpace(token) == "", Logger: logger, Runtime: api.RuntimeOptions{Agent: runtimeAgent}, OpenCodeBinary: opencodeBinary})
-	if err != nil {
-		fmt.Fprintf(stderr, "bootstrap server: %v\n", err)
-		return 1
-	}
-	listener, err := net.Listen("tcp", cfg.Network.BindAddr)
-	if err != nil {
-		fmt.Fprintf(stderr, "listen: %v\n", err)
-		return 1
-	}
-	defer listener.Close()
-	fmt.Fprintf(stdout, "listening on %s\n", listener.Addr().String())
-	if err := server.ServeContext(ctx, listener); err != nil && !errors.Is(err, context.Canceled) {
+	if err := serveV2(ctx, cfg, version, *settings, loopbackTestOwnerCheck{value: *testOwner}, stdout); err != nil {
 		fmt.Fprintf(stderr, "serve: %v\n", err)
 		return 1
 	}
