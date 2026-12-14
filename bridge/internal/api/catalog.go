@@ -451,7 +451,7 @@ func (s *CatalogService) BindRoutes(_ *http.ServeMux, authenticated *http.ServeM
 	authenticated.HandleFunc("POST /api/v1/jobs/{jobId}/cancel", s.handleCancelJob)
 	authenticated.HandleFunc("POST /api/v1/jobs/{jobId}/retry", s.handleRetryJob)
 	authenticated.HandleFunc("GET /api/v1/jobs/{jobId}/artifacts", s.handleListJobArtifacts)
-	authenticated.HandleFunc("GET /api/v1/artifacts/{artifactId}", s.handleGetArtifact)
+	s.BindArtifactRoute(authenticated)
 	s.BindUploadRoutes(authenticated)
 	authenticated.HandleFunc("GET /api/v1/projects", s.handleListProjects)
 	authenticated.HandleFunc("GET /api/v1/projects/{projectId}", s.handleGetProject)

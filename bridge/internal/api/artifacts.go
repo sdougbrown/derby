@@ -101,9 +101,15 @@ func (s *CatalogService) handleListJobArtifacts(w http.ResponseWriter, r *http.R
 	WriteData(w, r, http.StatusOK, listView[artifactView]{Items: page, Page: pageMetaView{PageSize: pageSize, NextPageToken: next}})
 }
 
+// BindArtifactRoute mounts the artifact reader on an authenticated mux.
+func (s *CatalogService) BindArtifactRoute(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/v1/artifacts/{artifactId}", s.handleGetArtifact)
+}
+
 func (s *CatalogService) handleGetArtifact(w http.ResponseWriter, r *http.Request) {
 	artifactID := r.PathValue("artifactId")
-	if err := domain.ValidatePrefixedID("artifact_id", artifactID, "art"); err != nil || s.artifactStore == nil {
+	// Only v1 has an authoritative artifact producer and job reference.
+	if err := domain.ValidatePrefixedID("artifact_id", artifactID, "art"); err != nil || s.v2 || s.artifactStore == nil {
 		WriteError(w, r, notFoundError("artifact not found"))
 		return
 	}

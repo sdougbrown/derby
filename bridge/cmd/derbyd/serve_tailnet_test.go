@@ -13,9 +13,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/sdougbrown/derby/bridge/internal/api"
 	"github.com/sdougbrown/derby/bridge/internal/config"
 	"tailscale.com/client/local"
 	"tailscale.com/client/tailscale/apitype"
@@ -244,14 +246,20 @@ func TestTailnetOwnerGuardsHTTPAndWebSocket(t *testing.T) {
 	ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
 	defer stop()
 	ln := memnet.Listen("private node")
+	var admitted atomic.Bool
 	owner := TailnetOwner{login: ownerLogin, host: certHost, log: slog.New(slog.NewTextHandler(io.Discard, nil)), peers: whoIsFunc(func(context.Context, string) (*apitype.WhoIsResponse, error) {
+		if admitted.Load() {
+			return peer(ownerLogin), nil
+		}
 		return peer("other@example.net"), nil
 	})}
 	entry := ingress{Listener: ln, owner: owner, url: "https://" + certHost, closeNode: func() error { return nil }}
 	factory := sessionFactory{requests: new(admissions)}
+	catalog, err := api.NewCatalogService(api.CatalogOptions{V2: true, Config: readFixtureConfig(t, privateTestRoot(t))})
+	mustReadFixture(t, err)
 	done := make(chan error, 1)
 	go func() {
-		done <- serveHTTP(ctx, serveOptions{}, io.Discard, entry, &factory, nil, "test", func() error { return nil }, func() error { return nil })
+		done <- serveHTTP(ctx, serveOptions{}, io.Discard, entry, &factory, catalog, "test", func() error { return nil }, func() error { return nil })
 	}()
 	defer func() {
 		stop()
@@ -287,4 +295,33 @@ func TestTailnetOwnerGuardsHTTPAndWebSocket(t *testing.T) {
 			t.Errorf("%s: unexpected refusal: %d %s (%v)", path, resp.StatusCode, body, err)
 		}
 	}
+	call := func(method, path, origin string, want int, code string) {
+		r, err := http.NewRequestWithContext(ctx, method, "http://"+certHost+path, nil)
+		mustReadFixture(t, err)
+		r.Header.Set("Origin", origin)
+		r.Header.Set("Authorization", "Bearer no-fallback")
+		resp, err := client.Do(r)
+		mustReadFixture(t, err)
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		mustReadFixture(t, err)
+		if resp.StatusCode != want || !bytes.Contains(body, []byte(`"code":"`+code+`"`)) || resp.Header.Get("X-Request-ID") == "" {
+			t.Errorf("%s %s: status %d, body %s", method, path, resp.StatusCode, body)
+		}
+	}
+	const artifact = "/api/v1/artifacts/art_0123456789abcdef"
+	for _, route := range []struct{ method, path string }{
+		{"POST", "/api/v1/uploads"},
+		{"PUT", "/api/v1/uploads/upl_0123456789abcdef"},
+		{"GET", "/api/v1/uploads/upl_0123456789abcdef"},
+		{"GET", "/api/v1/media/med_0123456789abcdef"},
+		{"GET", artifact},
+	} {
+		admitted.Store(false)
+		call(route.method, route.path, "https://"+certHost, 403, "unauthenticated")
+		admitted.Store(true)
+		call(route.method, route.path, "https://other.example.net", 403, "unauthenticated")
+		call(route.method, route.path, "null", 403, "unauthenticated")
+	}
+	call("GET", artifact, "https://"+certHost, 404, "not_found")
 }
