@@ -39,7 +39,7 @@ If a restart fails after a credential change, Derby attempts to roll back the di
 Build a Derby binary first, then point the service command at that exact file.
 
 ```sh
-go build -o /absolute/path/to/derbyd ./bridge/cmd/derbyd
+go build -tags ts_omit_peerapiserver -o /absolute/path/to/derbyd ./bridge/cmd/derbyd
 ```
 
 `DERBY_AVENOR_BINARY` and `DERBY_OPENCODE_BINARY` must resolve to absolute, executable, non-symlink regular files owned by the current user or root and not writable by group/other; every path component must also pass Derby's ownership and mode checks. If a package manager prefix is group-writable or exposes a symlink, copy the verified executables into an owner-only directory and configure those copies. Keep the OpenCode copy named `opencode`: Derby constructs a minimal service `PATH` from the verified OpenCode and Avenor directories plus `/usr/bin:/bin`, because Avenor's ACP backend resolves the `opencode` command by name. Pi remains subject to the separately documented runtime-lifecycle blocker and is not made available by an arbitrary inherited shell `PATH`.

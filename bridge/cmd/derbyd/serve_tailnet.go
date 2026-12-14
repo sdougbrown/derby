@@ -20,6 +20,7 @@ import (
 	"tailscale.com/client/local"
 	"tailscale.com/client/tailscale/apitype"
 	"tailscale.com/envknob"
+	"tailscale.com/feature/buildfeatures"
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/logtail"
@@ -64,7 +65,8 @@ func (a TailnetOwner) refusal(ctx context.Context, r *http.Request) refusal {
 	if peer != nil && peer.Node != nil && peer.Node.IsTagged() {
 		return refuseTagged
 	}
-	if peer == nil || peer.UserProfile == nil || peer.UserProfile.LoginName == "" {
+	// Without the node, the tag check above cannot be enforced.
+	if peer == nil || peer.Node == nil || peer.UserProfile == nil || peer.UserProfile.LoginName == "" {
 		return refuseProfile
 	}
 	if peer.UserProfile.LoginName != a.login {
@@ -104,6 +106,7 @@ const (
 	errNodeStart    tailnetError = "tsnet_start_failed: check node enrollment, auth key, and tailnet connectivity"
 	errNodeHTTPS    tailnetError = "tsnet_https_unavailable: enable MagicDNS and HTTPS certificates on the tailnet"
 	errNodeListen   tailnetError = "tsnet_listen_failed: could not start private HTTPS on port 443"
+	errPeerAPI      tailnetError = "tsnet_peerapi_compiled_in: build derbyd with -tags ts_omit_peerapiserver"
 	errNodeCert     tailnetError = "tsnet_cert_unavailable: the node's HTTPS certificate could not be issued"
 	errNodeClose    tailnetError = "tsnet_close_failed: could not shut down the tailnet node"
 )
@@ -145,6 +148,11 @@ func (c tailnetConfig) prepare(roots config.RootsConfig, logs io.Writer) (func(c
 	}
 	log := slog.New(slog.NewTextHandler(logs, nil))
 	return func(ctx context.Context) (ingress, error) {
+		// PeerAPI is a second tailnet listener outside the owner check, and
+		// Tailscale can only remove it at compile time.
+		if buildfeatures.HasPeerAPIServer {
+			return ingress{}, errPeerAPI
+		}
 		lock, err := store.AcquireStateRootLock(dir)
 		if err != nil {
 			return ingress{}, errNodeDir

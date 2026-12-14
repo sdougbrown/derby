@@ -235,7 +235,7 @@ func serveHTTP(ctx context.Context, opts serveOptions, stdout io.Writer, entry i
 		w.WriteHeader(http.StatusNoContent)
 	})
 	var connections admissions
-	httpServer := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	httpServer := &http.Server{ReadHeaderTimeout: 5 * time.Second, DisableGeneralOptionsHandler: true, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		done, ok := connections.begin()
 		if !ok {
 			http.Error(w, "draining", http.StatusServiceUnavailable)

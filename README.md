@@ -91,7 +91,7 @@ go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json restore \
 Restore verifies modes, schemas, complete NDJSON, bounded hashes, and the absence of a pending catalog transaction before target mutation. Activation increments `activation_epoch`, invalidates unconsumed approvals, removes source process-ownership records, and atomically renames a verified locked sibling root into place. See `docs/operations/stage14-backup-restore.md` for limits, report fields, rollback behavior, and evidence boundaries.
 
 ```sh
-go build -o /absolute/path/to/derbyd ./bridge/cmd/derbyd
+go build -tags ts_omit_peerapiserver -o /absolute/path/to/derbyd ./bridge/cmd/derbyd
 go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json service install --binary /absolute/path/to/derbyd
 go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json service update --binary /absolute/path/to/derbyd
 go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json service restart

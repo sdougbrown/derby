@@ -111,7 +111,12 @@ fn build_derbyd(wait: &Wait, repo: &Path, binary: &Path) -> Option<ExitStatus> {
     let mut go = match Process::start(
         Command::new("go")
             .current_dir(repo)
-            .args(["build", "-mod=readonly", "-tags=derby_e2e", "-o"])
+            .args([
+                "build",
+                "-mod=readonly",
+                "-tags=derby_e2e,ts_omit_peerapiserver",
+                "-o",
+            ])
             .arg(binary)
             .arg("./bridge/cmd/derbyd"),
     ) {

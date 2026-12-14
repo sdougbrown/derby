@@ -54,6 +54,7 @@ func TestTailnetOwner(t *testing.T) {
 		{name: "lookup error", peer: peer(ownerLogin), err: errors.New("private lookup details"), want: refuseLookup},
 		{name: "missing response", want: refuseProfile},
 		{name: "missing profile", peer: &apitype.WhoIsResponse{Node: &tailcfg.Node{}}, want: refuseProfile},
+		{name: "missing node", peer: &apitype.WhoIsResponse{UserProfile: &tailcfg.UserProfile{LoginName: ownerLogin}}, want: refuseProfile},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var logs bytes.Buffer
@@ -263,10 +264,17 @@ func TestTailnetOwnerGuardsHTTPAndWebSocket(t *testing.T) {
 	}}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport}
-	for _, path := range []string{"/health", "/missing", "/ws"} {
-		r, err := http.NewRequestWithContext(ctx, "GET", "http://"+certHost+path, nil)
+	for _, path := range []string{"/health", "/missing", "/ws", "*"} {
+		method, url := "GET", "http://"+certHost+path
+		if path == "*" {
+			method, url = "OPTIONS", "http://"+certHost
+		}
+		r, err := http.NewRequestWithContext(ctx, method, url, nil)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if path == "*" {
+			r.URL.Opaque = "*"
 		}
 		r.Header.Set("Tailscale-User-Login", ownerLogin)
 		resp, err := client.Do(r)

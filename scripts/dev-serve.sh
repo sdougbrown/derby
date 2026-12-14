@@ -28,7 +28,7 @@ fi
 mkdir -p "$DEV_ROOT"
 
 echo "==> building derbyd"
-go build -o "$DEV_ROOT/derbyd" ./bridge/cmd/derbyd
+go build -tags ts_omit_peerapiserver -o "$DEV_ROOT/derbyd" ./bridge/cmd/derbyd
 
 CONFIG_ROOT="$DEV_ROOT/config"
 STATE_ROOT="$DEV_ROOT/state"
