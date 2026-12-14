@@ -110,6 +110,9 @@ func writeFakeTurn(path string, turn int, text string) {
 		fmt.Sprintf(`{"event":"agent.message_chunk","runtime_id":"rt_1","session_id":"session-1","seq":%d,"ts":1720000000001,"content":{"type":"text","text":%q}}`, base+2, text),
 		fmt.Sprintf(`{"event":"session.end","runtime_id":"rt_1","session_id":"session-1","seq":%d,"ts":1720000000002,"stop_reason":"end_turn","final_output":%q}`, base+3, text),
 	}
+	if os.Getenv("DERBY_AVENOR_HOLD_TURN") == "1" {
+		lines = lines[:len(lines)-1]
+	}
 	for _, line := range lines {
 		_, _ = file.WriteString(line + "\n")
 	}
@@ -171,7 +174,9 @@ func TestAdapterRefusesAttachmentsBeforeOwnershipOrProcessStart(t *testing.T) {
 func TestAdapterCancellationKillsAndReapsSIGTERMIgnoringProcess(t *testing.T) {
 	t.Setenv("DERBY_OWNER_TOKEN", "plaintext-secret")
 	binary := filepath.Join(t.TempDir(), "avenor")
-	script := "#!/bin/sh\nDERBY_AVENOR_ADAPTER_HELPER=1 exec " + strconv.Quote(os.Args[0]) + " -test.run=TestAvenorAdapterHelperProcess -- \"$@\"\n"
+	// The turn must still be running when Cancel arrives; a finished turn parks
+	// its session and leaves the process alive by design.
+	script := "#!/bin/sh\nDERBY_AVENOR_ADAPTER_HELPER=1 DERBY_AVENOR_HOLD_TURN=1 exec " + strconv.Quote(os.Args[0]) + " -test.run=TestAvenorAdapterHelperProcess -- \"$@\"\n"
 	if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
