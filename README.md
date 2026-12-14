@@ -13,9 +13,19 @@ Derby is a private AI engineering system with a Go bridge, frozen wire contracts
 
 ## Bridge commands
 
-All global flags precede the command. `--config` accepts a strict JSON config matching `contracts/config.schema.json`; `DERBY_*` values can override its network, root, limit, pagination, and validation settings. The bridge binds only to `127.0.0.1`.
+All global flags precede the command. `--config` accepts a strict JSON config matching `contracts/config.schema.json`; `DERBY_*` values can override its root, limit, pagination, and validation settings (network settings are for legacy commands and loopback tests).
 
-`derbyd serve` now serves the poo v0.27.3 wire on `/ws`, with the Derby binding and hide-only delete methods. It initializes a separate private v2 state root and refuses a v1 root; it does not migrate legacy state or serve the v1 REST/SSE API. Production serving is blocked on the tailnet owner check. For local testing only, opt in to an `X-Test-Owner` header value; this is not a production credential. Do not proxy this listener.
+`derbyd serve` serves the poo v0.27.3 wire on `/ws` and owner-only `/health`. It initializes a separate private v2 state root and refuses a v1 root; it does not migrate legacy state or serve the v1 REST/SSE API. Run one instance per Linux user with a dedicated tsnet node. Enable MagicDNS and HTTPS certificates, and restrict access to the node to its owner in the tailnet policy. Derby checks the actual peer's tailnet login on every request. There is no loopback, LAN, or host-IP app listener, and no token or forwarding-header bypass.
+
+```sh
+DERBY_STATE_ROOT=/absolute/path/to/new-v2-state \
+  derbyd serve --poo-settings /absolute/path/to/poo.json \
+  --tailnet-hostname derby-owner --owner-login owner@example.com \
+  --auth-key-file /absolute/path/to/private-key-file \
+  --tsnet-state-dir /absolute/path/to/private-node-state
+```
+
+Keep the auth-key file private (mode `0600`) and the node state directory at mode `0700`, outside the Derby state and backup roots. Do not include node identity in portable backups. Use the HTTPS address printed at startup; the assigned certificate domain is authoritative for the browser's Origin. The legacy `service` and backup/restore commands below are not v2 deployment instructions.
 
 Related mutable catalogs and their idempotency record are committed through a private write-ahead log. After an interruption, Derby rolls a complete pending transaction forward under the exclusive state-root lock before validating catalogs or serving requests.
 
@@ -25,7 +35,7 @@ DERBY_STATE_ROOT=/absolute/path/to/new-v2-state \
   --poo-settings /absolute/path/to/poo.json --loopback-test-owner fixture
 ```
 
-Run the real-daemon WebSocket integration from `client/` with `DERBY_REQUIRE_GO=1 cargo test --locked -p derby-link --test poo_ws -- --nocapture`. The `derby_e2e` tag enables the loopback test owner check, fake model, and socket controls. An ordinary build refuses to serve until production owner authentication is available.
+Run the loopback WebSocket integration from `client/` with `DERBY_REQUIRE_GO=1 cargo test --locked -p derby-link --test poo_ws -- --nocapture`. The `derby_e2e` tag enables the loopback test owner check, fake model, and socket controls; never deploy that build. The live tailnet test skips outside the `DERBY_LIVE_TAILNET=1` opt-in and never runs in CI. On `grace`, run `DERBY_LIVE_TAILNET=1 cargo test --locked -p derby-link --test poo_ws derbyd_live_tailnet_owner_and_browser_origin -- --nocapture`.
 
 Run presets are legacy v1 local-owner configuration. Print the versioned input template before creating a preset file, then manage presets under the same exclusive state-root lock used by the server:
 

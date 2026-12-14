@@ -6,11 +6,16 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
+	"fmt"
+	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/sdougbrown/derby/bridge/internal/config"
 )
 
 const maxText = 16 << 20
@@ -127,29 +132,51 @@ func (c *control) observe(id int, text []byte) {
 }
 
 func init() {
-	serveFixtureFlags = func(fs *flag.FlagSet) func(context.Context, *serveOptions) (context.Context, func(), error) {
+	serveFixtureFlags = func(fs *flag.FlagSet, cfg config.Config) func(context.Context, *serveOptions, *tailnetConfig) (context.Context, func(), error) {
 		testOwner := fs.String("loopback-test-owner", "", "test only: required X-Test-Owner header value")
 		dir := fs.String("e2e-fixture-dir", "", "enable the integration fixture in this disposable directory")
-		return func(ctx context.Context, opts *serveOptions) (context.Context, func(), error) {
-			if *testOwner != "" {
-				opts.owner = loopbackTestOwnerCheck{value: *testOwner}
+		live := fs.Bool("e2e-live-tailnet", false, "test only: enroll an ephemeral node")
+		logout := fs.Bool("e2e-logout-on-close", false, "test only: remove the ephemeral node at shutdown")
+		return func(ctx context.Context, opts *serveOptions, node *tailnetConfig) (context.Context, func(), error) {
+			if *live {
+				if os.Getenv("DERBY_LIVE_TAILNET") != "1" || *testOwner != "" || *dir == "" {
+					return nil, nil, fmt.Errorf("live fixture requires DERBY_LIVE_TAILNET=1 and cannot use loopback auth")
+				}
+				node.ephemeral, node.logoutOnClose = true, *logout
 			}
-			if *dir == "" || opts.owner == nil {
+			if *testOwner != "" {
+				addr := cfg.Network.BindAddr
+				if *dir != "" {
+					addr = "127.0.0.1:0"
+				}
+				opts.listen = func(context.Context) (ingress, error) {
+					return loopbackIngress(addr, loopbackTestOwnerCheck{value: *testOwner})
+				}
+			}
+			if *dir == "" || (*testOwner == "" && !*live) {
 				return ctx, func() {}, nil
 			}
 			ctx, cancel := context.WithTimeout(ctx, 8*time.Minute)
+			if *live {
+				path, closeModel, err := liveFixtureModel(*dir)
+				if err != nil {
+					cancel()
+					return nil, nil, err
+				}
+				opts.settingsPath = path
+				return ctx, func() { cancel(); closeModel() }, nil
+			}
 			c := &control{alive: make(map[int]*socketTap), report: report{Attaches: make(map[int][]int64), Prompts: make(map[int]int), Clients: make(map[int]json.RawMessage)}}
 			path, closeModel, err := fixtureModel(ctx, *dir, c)
 			if err != nil {
 				cancel()
 				return nil, nil, err
 			}
-			opts.addr = "127.0.0.1:0"
+			opts.settingsPath = path
+			opts.decorate = fixtureProfile
 			// Short enough that a run sees server pings, long enough that a
 			// pong delayed by a loaded host is not mistaken for a dead peer.
 			opts.idleTimeout = 2 * time.Second
-			opts.settingsPath = path
-			opts.decorate = fixtureProfile
 			opts.checkOwner = func(owner OwnerCheck) OwnerCheck { return observedOwner{OwnerCheck: owner, control: c} }
 			opts.mount = func(mux *http.ServeMux, endpoint http.Handler, owner OwnerCheck) { c.mount(ctx, mux, endpoint, owner) }
 			return ctx, func() { cancel(); closeModel() }, nil
@@ -158,6 +185,18 @@ func init() {
 }
 
 type loopbackTestOwnerCheck struct{ value string }
+
+func loopbackIngress(addr string, owner OwnerCheck) (ingress, error) {
+	peer, err := netip.ParseAddrPort(addr)
+	if err != nil || !peer.Addr().Is4() || !peer.Addr().IsLoopback() {
+		return ingress{}, fmt.Errorf("test fixture requires an IPv4 loopback listen address")
+	}
+	ln, err := net.Listen("tcp4", addr)
+	if err != nil {
+		return ingress{}, err
+	}
+	return ingress{Listener: ln, owner: owner, url: ln.Addr().String(), closeNode: func() error { return nil }}, nil
+}
 
 func (a loopbackTestOwnerCheck) IsOwner(ctx context.Context, r *http.Request) bool {
 	peer, err := netip.ParseAddrPort(r.RemoteAddr)
@@ -180,21 +219,12 @@ func (o observedOwner) IsOwner(ctx context.Context, r *http.Request) bool {
 	return false
 }
 
-func (c *control) mount(ctx context.Context, mux *http.ServeMux, endpoint http.Handler, owner OwnerCheck) {
-	protect := func(next http.HandlerFunc) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			if !owner.IsOwner(r.Context(), r) {
-				http.Error(w, "forbidden", http.StatusForbidden)
-				return
-			}
-			next(w, r)
-		}
-	}
-	mux.HandleFunc("GET /status", protect(c.serve))
-	mux.HandleFunc("POST /hold", protect(c.serve))
-	mux.HandleFunc("GET /held", protect(func(w http.ResponseWriter, r *http.Request) { c.awaitHeld(ctx, w, r) }))
-	mux.HandleFunc("POST /release", protect(c.serve))
-	mux.HandleFunc("POST /drop", protect(c.serve))
+func (c *control) mount(ctx context.Context, mux *http.ServeMux, endpoint http.Handler, _ OwnerCheck) {
+	mux.HandleFunc("GET /status", c.serve)
+	mux.HandleFunc("POST /hold", c.serve)
+	mux.HandleFunc("GET /held", func(w http.ResponseWriter, r *http.Request) { c.awaitHeld(ctx, w, r) })
+	mux.HandleFunc("POST /release", c.serve)
+	mux.HandleFunc("POST /drop", c.serve)
 	mux.HandleFunc("GET /ws", func(w http.ResponseWriter, r *http.Request) {
 		u := &upgrade{ResponseWriter: w, control: c, done: make(chan struct{})}
 		defer func() {

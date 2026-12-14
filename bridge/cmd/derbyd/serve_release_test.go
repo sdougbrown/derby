@@ -11,8 +11,8 @@ import (
 	"time"
 )
 
-func TestReleaseServeRequiresProductionOwnerCheck(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+func TestReleaseServeRequiresTailnetConfig(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
 	home := t.TempDir()
 	binary := filepath.Join(home, "derbyd")
@@ -35,8 +35,14 @@ func TestReleaseServeRequiresProductionOwnerCheck(t *testing.T) {
 	if out := run(2, "--loopback-test-owner", "fixture"); !bytes.Contains(out, []byte("flag provided but not defined")) {
 		t.Errorf("release recognized the test owner flag:\n%s", out)
 	}
-	if out := run(1); !bytes.Contains(out, []byte("tailnet_owner_check_pending")) || bytes.Contains(out, []byte("listening on")) {
-		t.Errorf("release did not refuse the missing production owner check:\n%s", out)
+	if out := run(1); !bytes.Contains(out, []byte("tailnet_owner_login_invalid")) || bytes.Contains(out, []byte("listening on")) {
+		t.Errorf("release did not refuse the missing owner login:\n%s", out)
+	}
+	if out := run(1, "--owner-login", "fixture@example.net"); !bytes.Contains(out, []byte("tailnet_hostname_invalid")) {
+		t.Errorf("release did not refuse the missing node configuration:\n%s", out)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".local", "state", "derby")); !os.IsNotExist(err) {
+		t.Fatalf("configuration refusal touched the state root: %v", err)
 	}
 	image, err := os.ReadFile(binary)
 	if err != nil {

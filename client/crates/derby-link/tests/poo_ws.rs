@@ -618,3 +618,254 @@ fn derbyd_replays_durable_run_after_drop_and_never_retries_403() {
         actual.len()
     );
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn derbyd_live_tailnet_owner_and_browser_origin() {
+    use std::net::ToSocketAddrs;
+    use tungstenite::{Error, client::IntoClientRequest};
+
+    if std::env::var("DERBY_LIVE_TAILNET").as_deref() != Ok("1") || std::env::var_os("CI").is_some()
+    {
+        eprintln!("SKIP: live tailnet test requires DERBY_LIVE_TAILNET=1 outside CI");
+        return;
+    }
+    fn status() -> Value {
+        let output = Command::new("tailscale")
+            .args(["status", "--json"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "tailscale status failed");
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+    let owner = "owner@example.invalid";
+    let grace = status();
+    assert_eq!(grace["Self"]["HostName"], "grace");
+    assert_eq!(
+        grace["User"][grace["Self"]["UserID"].to_string()]["LoginName"],
+        owner
+    );
+
+    let (signal, wake) = mpsc::sync_channel(1);
+    let wait = Wait {
+        end: Instant::now() + Duration::from_secs(570),
+        wake,
+    };
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../..")
+        .canonicalize()
+        .unwrap();
+    let scratch = repo.join(".cache");
+    fs::create_dir_all(&scratch).unwrap();
+    let root = tempfile::Builder::new()
+        .prefix("derby-test-")
+        .tempdir_in(scratch)
+        .unwrap();
+    let hostname = root
+        .path()
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_ascii_lowercase();
+    let key_file = std::path::PathBuf::from(std::env::var_os("HOME").unwrap())
+        .join("private/tailnet-authkey");
+    let binary = root.path().join("derbyd");
+    assert!(
+        build_derbyd(&wait, &repo, &binary)
+            .expect("live test requires Go")
+            .success()
+    );
+    eprintln!("live tailnet node hostname: {hostname}");
+
+    let start = |login: &str, logout: bool| {
+        let fixture_dir = root.path().join(if logout { "refuse" } else { "admit" });
+        fs::create_dir(&fixture_dir).unwrap();
+        let mut cmd = Command::new(&binary);
+        cmd.arg("--home")
+            .arg(root.path())
+            .args(["serve", "--e2e-live-tailnet", "--e2e-fixture-dir"])
+            .arg(fixture_dir)
+            .args([
+                "--tailnet-hostname",
+                &hostname,
+                "--owner-login",
+                login,
+                "--auth-key-file",
+            ])
+            .arg(&key_file)
+            .arg("--tsnet-state-dir")
+            .arg(root.path().join("tsnet"))
+            .env("DERBY_STATE_ROOT", root.path().join("data"))
+            .env("DERBY_BACKUP_ROOT", root.path().join("backups"))
+            .env("HOME", root.path())
+            .env("XDG_CONFIG_HOME", root.path());
+        if logout {
+            cmd.arg("--e2e-logout-on-close");
+        }
+        let mut host = Process::start(&mut cmd).unwrap();
+        let origin = host.output(&wait, "tailnet HTTPS readiness", |stdout| {
+            let mut line = String::new();
+            BufReader::new(stdout).read_line(&mut line)?;
+            line.trim()
+                .strip_prefix("listening on https://")
+                .map(|host| format!("https://{host}"))
+                .ok_or_else(|| io::Error::other("derbyd did not publish an HTTPS address"))
+        });
+        (host, origin)
+    };
+    let stop = |mut host: Process| {
+        if host.0.try_wait().unwrap().is_none() {
+            assert!(
+                Command::new("kill")
+                    .args(["-TERM", &host.0.id().to_string()])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        let end = Instant::now() + Duration::from_secs(15);
+        loop {
+            if let Some(code) = host.0.try_wait().unwrap() {
+                assert!(code.success(), "derbyd shutdown: {code}");
+                break;
+            }
+            assert!(
+                Instant::now() < end,
+                "derbyd did not shut down after SIGTERM"
+            );
+            thread::park_timeout(Duration::from_millis(50));
+        }
+    };
+    let (host, origin) = start(owner, false);
+    let domain = origin.strip_prefix("https://").unwrap();
+    let endpoint = format!("wss://{domain}/ws");
+    let clock = Cell::new(Duration::ZERO);
+    let mut native = driver(
+        NativeLink::new(&endpoint, CAPACITY).unwrap(),
+        &clock,
+        &signal,
+    );
+    wait.until("live initialize", || {
+        native.pump();
+        assert!(
+            !matches!(native.state(), State::Refused { .. }),
+            "live native dial refused: {:?}",
+            native.state()
+        );
+        attached(native.state()).then_some(())
+    });
+    let CallResult::SessionCreate(session) = call(
+        &wait,
+        &mut native,
+        Method::SessionCreate,
+        json!({"mode":"durable", "working_dir":"-"}),
+    ) else {
+        panic!("expected durable session");
+    };
+    let run = prompt(
+        &wait,
+        &mut native,
+        &root.path().join("submission.json"),
+        &session.session_id,
+        "live tailnet fixture",
+    );
+    wait.until("live model settled", || {
+        native.pump();
+        settled(native.store(), &session.session_id, &run)
+    });
+    drop(native);
+    eprintln!("live native owner admitted: initialize, create, prompt, settle");
+
+    for (browser_origin, expected) in [
+        ("https://foreign.example", 403),
+        ("null", 403),
+        (&origin, 101),
+    ] {
+        let mut request = endpoint.as_str().into_client_request().unwrap();
+        request
+            .headers_mut()
+            .insert("Origin", browser_origin.parse().unwrap());
+        let tcp = (domain, 443)
+            .to_socket_addrs()
+            .unwrap()
+            .find_map(|addr| {
+                TcpStream::connect_timeout(
+                    &addr,
+                    wait.remaining("browser connect")
+                        .min(Duration::from_secs(5)),
+                )
+                .ok()
+            })
+            .expect("connect browser to node");
+        let io_timeout = wait
+            .remaining("browser upgrade")
+            .min(Duration::from_secs(10));
+        tcp.set_read_timeout(Some(io_timeout)).unwrap();
+        tcp.set_write_timeout(Some(io_timeout)).unwrap();
+        match tungstenite::client_tls(request, tcp) {
+            Ok((mut ws, response)) => {
+                assert_eq!(response.status().as_u16(), expected);
+                let _ = ws.close(None);
+            }
+            Err(tungstenite::HandshakeError::Failure(Error::Http(response))) => {
+                assert_eq!(response.status().as_u16(), expected);
+            }
+            Err(err) => panic!("browser upgrade: {err}"),
+        }
+    }
+    eprintln!("live browser origin: foreign and null refused, assigned HTTPS origin admitted");
+    stop(host);
+    let (host, restarted_origin) = start("other-owner@example.invalid", true);
+    assert_eq!(
+        restarted_origin, origin,
+        "restart did not reuse enrolled node"
+    );
+    let dials = Cell::new(0);
+    let mut refused = driver(
+        CountDials {
+            link: NativeLink::new(&endpoint, CAPACITY).unwrap(),
+            dials: &dials,
+        },
+        &clock,
+        &signal,
+    );
+    wait.until("live wrong-owner refusal", || {
+        refused.pump();
+        if let State::Refused { reason } = refused.state() {
+            assert_eq!(*reason, Refusal::Http(403));
+            return Some(());
+        }
+        assert!(!attached(refused.state()), "wrong owner was admitted");
+        None
+    });
+    for _ in 0..8 {
+        clock.set(clock.get() + Duration::from_secs(60));
+        refused.pump();
+    }
+    assert_eq!(dials.get(), 1, "derby-link retried an owner refusal");
+    drop(refused);
+    eprintln!("live wrong owner refused with HTTP 403 and zero retries");
+    stop(host);
+
+    let end = Instant::now() + Duration::from_secs(15).min(wait.remaining("node removal"));
+    loop {
+        let listed = status()["Peer"].as_object().is_some_and(|peers| {
+            peers.values().any(|peer| {
+                peer["HostName"] == hostname
+                    || peer["DNSName"]
+                        .as_str()
+                        .is_some_and(|name| name.trim_end_matches('.') == domain)
+            })
+        });
+        if !listed {
+            eprintln!("tailscale status: ephemeral node {hostname} is gone");
+            break;
+        }
+        assert!(
+            Instant::now() < end,
+            "tailscale status still lists ephemeral node {hostname}"
+        );
+        thread::park_timeout(Duration::from_millis(200));
+    }
+}

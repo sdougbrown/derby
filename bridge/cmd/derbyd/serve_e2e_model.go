@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"os"
 	"path/filepath"
 
 	"github.com/sdougbrown/poo/config"
@@ -17,6 +18,19 @@ import (
 	"github.com/sdougbrown/poo/server"
 	"github.com/sdougbrown/poo/wire/conformance"
 )
+
+func liveFixtureModel(dir string) (string, func(), error) {
+	path := filepath.Join(dir, "live-poo.json")
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		return "", nil, os.ErrExist
+	}
+	model := conformance.NewFakeEndpoint(conformance.ScriptedAnswer{Text: "tailnet turn complete"})
+	if err := model.WriteSettings(path, "fixture", 32768, nil); err != nil {
+		model.Close()
+		return "", nil, err
+	}
+	return path, model.Close, nil
+}
 
 func fixtureModel(ctx context.Context, dir string, c *control) (string, func(), error) {
 	model := conformance.NewFakeEndpoint(

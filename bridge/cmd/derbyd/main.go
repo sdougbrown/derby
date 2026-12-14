@@ -78,17 +78,29 @@ func runServe(ctx context.Context, cfg config.Config, version string, args []str
 	fs := flag.NewFlagSet("derbyd serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	settings := fs.String("poo-settings", filepath.Join(cfg.Roots.ConfigRoot, "poo.json"), "explicit poo settings file")
-	setupFixture := serveFixtureFlags(fs)
+	node := tailnetConfig{}
+	fs.StringVar(&node.hostname, "tailnet-hostname", "", "single-label hostname for this tsnet node")
+	fs.StringVar(&node.login, "owner-login", "", "exact tailnet login allowed to use this instance")
+	fs.StringVar(&node.keyFile, "auth-key-file", "", "absolute path to a private Tailscale auth-key file")
+	fs.StringVar(&node.dir, "tsnet-state-dir", "", "absolute path to private tsnet state outside Derby backups")
+	setupFixture := serveFixtureFlags(fs, cfg)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	opts := serveOptions{addr: cfg.Network.BindAddr, settingsPath: *settings, idleTimeout: 30 * time.Second}
-	ctx, cleanup, err := setupFixture(ctx, &opts)
+	opts := serveOptions{settingsPath: *settings, idleTimeout: 30 * time.Second}
+	ctx, cleanup, err := setupFixture(ctx, &opts, &node)
 	if err != nil {
 		fmt.Fprintf(stderr, "serve fixture: %v\n", err)
 		return 1
 	}
 	defer cleanup()
+	if opts.listen == nil {
+		opts.listen, err = node.prepare(cfg.Roots, stderr)
+		if err != nil {
+			fmt.Fprintf(stderr, "serve: %v\n", err)
+			return 1
+		}
+	}
 	if err := serveV2(ctx, cfg, version, opts, stdout); err != nil {
 		fmt.Fprintf(stderr, "serve: %v\n", err)
 		return 1

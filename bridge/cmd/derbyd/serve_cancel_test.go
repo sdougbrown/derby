@@ -5,8 +5,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -20,10 +18,6 @@ import (
 	"github.com/sdougbrown/derby/bridge/internal/store"
 	"github.com/sdougbrown/poo/wire/conformance"
 )
-
-type refuseOwner struct{}
-
-func (refuseOwner) IsOwner(context.Context, *http.Request) bool { return false }
 
 func TestSIGTERMDuringSettingsReadNeverBinds(t *testing.T) {
 	const helperRoot = "DERBY_TEST_CANCEL_STATE"
@@ -40,7 +34,10 @@ func TestSIGTERMDuringSettingsReadNeverBinds(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		opts := serveOptions{addr: os.Getenv("DERBY_TEST_CANCEL_ADDR"), settingsPath: os.Getenv("DERBY_TEST_CANCEL_FIFO"), owner: refuseOwner{}}
+		opts := serveOptions{settingsPath: os.Getenv("DERBY_TEST_CANCEL_FIFO"), listen: func(context.Context) (ingress, error) {
+			t.Fatal("listener opened after cancellation")
+			return ingress{}, nil
+		}}
 		if err := serveV2(ctx, cfg, "test", opts, os.Stdout); err != nil {
 			t.Fatal(err)
 		}
@@ -62,16 +59,10 @@ func TestSIGTERMDuringSettingsReadNeverBinds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// An occupied address makes any bind attempt observable, even without a readiness line.
-	occupied, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer occupied.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestSIGTERMDuringSettingsReadNeverBinds$")
-	cmd.Env = append(os.Environ(), helperRoot+"="+root, "DERBY_TEST_CANCEL_FIFO="+fifo, "DERBY_TEST_CANCEL_ADDR="+occupied.Addr().String())
+	cmd.Env = append(os.Environ(), helperRoot+"="+root, "DERBY_TEST_CANCEL_FIFO="+fifo)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)

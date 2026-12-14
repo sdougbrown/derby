@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/netip"
 	"path/filepath"
 	"sync"
 	"time"
@@ -24,16 +23,13 @@ import (
 	"github.com/sdougbrown/poo/wire/websocket"
 )
 
-// OwnerCheck uses the actual peer. Production will use the enrolled tsnet
-// node's LocalClient.WhoIs and the configured owner's login.
 type OwnerCheck interface {
 	IsOwner(context.Context, *http.Request) bool
 }
 
 var (
-	errTailnetOwnerCheckPending = errors.New("tailnet_owner_check_pending: production owner identity is not configured")
-	errDraining                 = errors.New("derbyd is draining")
-	errHubTeardownPending       = errors.New("live session teardown did not complete; retaining the root lock until process exit")
+	errDraining           = errors.New("derbyd is draining")
+	errHubTeardownPending = errors.New("live session teardown did not complete; retaining the root lock until process exit")
 )
 
 // Keep descriptors reachable even if a GC runs before main exits.
@@ -106,24 +102,28 @@ func (s serveShutdown) run() error {
 }
 
 type serveOptions struct {
-	addr, settingsPath string
-	idleTimeout        time.Duration
-	owner              OwnerCheck
-	decorate           func(*server.Options)
-	mount              func(*http.ServeMux, http.Handler, OwnerCheck)
-	checkOwner         func(OwnerCheck) OwnerCheck
+	settingsPath string
+	idleTimeout  time.Duration
+	listen       func(context.Context) (ingress, error)
+	decorate     func(*server.Options)
+	mount        func(*http.ServeMux, http.Handler, OwnerCheck)
+	checkOwner   func(OwnerCheck) OwnerCheck
 }
 
-var serveFixtureFlags = func(*flag.FlagSet) func(context.Context, *serveOptions) (context.Context, func(), error) {
-	return func(ctx context.Context, _ *serveOptions) (context.Context, func(), error) {
+type ingress struct {
+	net.Listener
+	owner     OwnerCheck
+	url       string
+	closeNode func() error
+}
+
+var serveFixtureFlags = func(*flag.FlagSet, config.Config) func(context.Context, *serveOptions, *tailnetConfig) (context.Context, func(), error) {
+	return func(ctx context.Context, _ *serveOptions, _ *tailnetConfig) (context.Context, func(), error) {
 		return ctx, func() {}, nil
 	}
 }
 
 func serveV2(ctx context.Context, cfg config.Config, version string, options serveOptions, stdout io.Writer) (err error) {
-	if options.owner == nil {
-		return errTailnetOwnerCheckPending
-	}
 	var factory *sessionFactory
 	var sessionDir string
 	lock, err := openV2(cfg, func(dir string) error {
@@ -163,9 +163,20 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 		}
 	}()
 	factory.requests = new(admissions)
-	return serveLoopback(ctx, options, stdout, options.owner, factory, version, func() error {
+	flush := func() error {
 		return checkpointSessions(sessionDir)
-	}, func() error {
+	}
+	if ctx.Err() != nil {
+		return flush()
+	}
+	entry, err := options.listen(ctx)
+	if err != nil {
+		if ctx.Err() != nil {
+			return flush()
+		}
+		return errors.Join(err, flush())
+	}
+	return serveHTTP(ctx, options, stdout, entry, factory, version, flush, func() error {
 		err := lock.Close()
 		lock = nil
 		return err
@@ -191,14 +202,8 @@ func checkpointSessions(dir string) (err error) {
 	return nil
 }
 
-func serveLoopback(ctx context.Context, opts serveOptions, stdout io.Writer, owner OwnerCheck, factory *sessionFactory, version string, flush, unlock func() error) error {
-	peer, err := netip.ParseAddrPort(opts.addr)
-	if err != nil || !peer.Addr().Is4() || !peer.Addr().IsLoopback() {
-		return fmt.Errorf("derbyd serve requires an IPv4 loopback listen address")
-	}
-	if owner == nil {
-		return errTailnetOwnerCheckPending
-	}
+func serveHTTP(ctx context.Context, opts serveOptions, stdout io.Writer, entry ingress, factory *sessionFactory, version string, flush, unlock func() error) error {
+	owner := entry.owner
 	hub := wire.NewHub()
 	sockets, cancelSockets := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancelSockets()
@@ -218,7 +223,7 @@ func serveLoopback(ctx context.Context, opts serveOptions, stdout io.Writer, own
 		IdleTimeout:          opts.idleTimeout,
 	})
 	if err != nil {
-		return err
+		return errors.Join(err, entry.Close(), entry.closeNode(), flush())
 	}
 	mux := http.NewServeMux()
 	if opts.mount == nil {
@@ -227,10 +232,6 @@ func serveLoopback(ctx context.Context, opts serveOptions, stdout io.Writer, own
 		opts.mount(mux, endpoint, owner)
 	}
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		if !owner.IsOwner(r.Context(), r) {
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		}
 		w.WriteHeader(http.StatusNoContent)
 	})
 	var connections admissions
@@ -241,34 +242,33 @@ func serveLoopback(ctx context.Context, opts serveOptions, stdout io.Writer, own
 			return
 		}
 		defer done()
+		// Poo admits upgrades; the mux must not dispatch any other request
+		// before checking its owner, including misses and redirects.
+		if !wsUpgrade(r) && !owner.IsOwner(r.Context(), r) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
 		mux.ServeHTTP(w, r)
 	})}
-	var ln net.Listener
 	var done chan error
 	var serveErr error
 	if ctx.Err() == nil {
-		ln, serveErr = net.Listen("tcp4", opts.addr)
+		serving := make(chan error, 1)
+		done = serving
+		go func() { serving <- httpServer.Serve(entry.Listener) }()
+		_, serveErr = fmt.Fprintf(stdout, "listening on %s\n", entry.url)
 		if serveErr == nil {
-			serving := make(chan error, 1)
-			done = serving
-			go func() { serving <- httpServer.Serve(ln) }()
-			_, serveErr = fmt.Fprintf(stdout, "listening on %s\n", ln.Addr())
-			if serveErr == nil {
-				select {
-				case <-ctx.Done():
-				case serveErr = <-done:
-					done = nil
-				}
+			select {
+			case <-ctx.Done():
+			case serveErr = <-done:
+				done = nil
 			}
 		}
 	}
 	shutdown := serveShutdown{
 		stop: func() error {
 			connections.seal()
-			if ln == nil {
-				return nil
-			}
-			err := ln.Close()
+			err := entry.Close()
 			if done != nil {
 				if err := <-done; !errors.Is(err, net.ErrClosed) && !errors.Is(err, http.ErrServerClosed) {
 					serveErr = errors.Join(serveErr, err)
@@ -291,7 +291,7 @@ func serveLoopback(ctx context.Context, opts serveOptions, stdout io.Writer, own
 			// A create/load may have returned from the factory just before
 			// the hub closed; wire rejects its registration and releases it.
 			factory.openings.Wait()
-			return err
+			return errors.Join(err, entry.closeNode())
 		},
 		checkpoint: flush,
 		unlock:     unlock,
@@ -301,4 +301,8 @@ func serveLoopback(ctx context.Context, opts serveOptions, stdout io.Writer, own
 		serveErr = nil
 	}
 	return errors.Join(serveErr, shutdownErr)
+}
+
+func wsUpgrade(r *http.Request) bool {
+	return r.Method == http.MethodGet && r.URL.EscapedPath() == "/ws"
 }
