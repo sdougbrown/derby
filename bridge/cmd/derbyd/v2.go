@@ -2,8 +2,10 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/sdougbrown/derby/bridge/internal/api"
 	"github.com/sdougbrown/derby/bridge/internal/config"
@@ -22,6 +24,15 @@ import (
 
 const sqliteBackend = "sqlite"
 
+var errInvalidSQLitePath = errors.New("invalid_sqlite_path: SQLite paths must not contain '?' or '#'")
+
+func validateSQLitePath(path string) error {
+	if strings.ContainsAny(path, "?#") {
+		return fmt.Errorf("%w: %q", errInvalidSQLitePath, path)
+	}
+	return nil
+}
+
 func init() {
 	if err := pooconfig.RegisterStoreBackend(sqliteBackend, openSQLiteStore); err != nil {
 		panic(err)
@@ -29,6 +40,9 @@ func init() {
 }
 
 func openSQLiteStore(dir string, settings pooconfig.DurableSettings, build core.BuildInfo) (session.Store, error) {
+	if err := validateSQLitePath(dir); err != nil {
+		return nil, err
+	}
 	return sqlite.New(filepath.Join(dir, "sessions.db"), sqlite.WithBuild(build),
 		sqlite.WithLeaseOptions(sqlite.LeaseOptions{TTL: settings.LeaseTTL}),
 		sqlite.WithDurableOptions(session.DurableOptions{MaxResumptions: settings.MaxResumptions}))
@@ -36,6 +50,9 @@ func openSQLiteStore(dir string, settings pooconfig.DurableSettings, build core.
 
 func openV2(cfg config.Config, open func(sessionDir string) error) (*store.StateRootLock, error) {
 	root := cfg.Roots.StateRoot
+	if err := validateSQLitePath(root); err != nil {
+		return nil, err
+	}
 	if err := store.ValidateRootPath(root, "state root"); err != nil {
 		return nil, err
 	}

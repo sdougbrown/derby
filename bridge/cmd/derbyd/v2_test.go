@@ -8,7 +8,35 @@ import (
 
 	"github.com/sdougbrown/derby/bridge/internal/config"
 	"github.com/sdougbrown/derby/bridge/internal/store"
+	pooconfig "github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/core"
 )
+
+func TestSQLiteRejectsDSNDelimitersInStateRoot(t *testing.T) {
+	for _, name := range []string{"state?one", "state#one"} {
+		t.Run(name, func(t *testing.T) {
+			parent := privateTestRoot(t)
+			root := filepath.Join(parent, name)
+			cfg := config.Config{Roots: config.RootsConfig{StateRoot: root}}
+			settings := &pooconfig.Settings{Version: 1}
+			lock, err := openV2(cfg, func(dir string) error {
+				return openSessionDatabase(dir, settings, core.BuildInfo{})
+			})
+			if lock != nil {
+				defer lock.Close()
+			}
+			if !errors.Is(err, errInvalidSQLitePath) {
+				t.Errorf("openV2(%q): %v, want typed SQLite path refusal", root, err)
+			}
+			if err := checkpointSessions(filepath.Join(root, "sessions")); !errors.Is(err, errInvalidSQLitePath) {
+				t.Errorf("checkpoint(%q): %v, want the same refusal", root, err)
+			}
+			if entries, err := os.ReadDir(parent); err != nil || len(entries) != 0 {
+				t.Errorf("SQLite path refusal left state behind: %v, %v", entries, err)
+			}
+		})
+	}
+}
 
 func privateTestRoot(t *testing.T) string {
 	t.Helper()

@@ -142,6 +142,9 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 }
 
 func checkpointSessions(dir string) (err error) {
+	if err := validateSQLitePath(dir); err != nil {
+		return err
+	}
 	db, err := sqlite.Open(filepath.Join(dir, "sessions.db"))
 	if err != nil {
 		return err
