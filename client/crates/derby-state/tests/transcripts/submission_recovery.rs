@@ -383,6 +383,28 @@ fn dropped_ready_send_is_reissued_on_reconnect() {
 }
 
 #[test]
+fn second_dropped_ready_offer_reschedules_without_a_second_send() {
+    let mut c = open_live();
+    let first = super::submission::prepare(&mut c, prompt("keep trying"));
+    let id = super::submission::submission_id(&first).to_owned();
+    drop(first);
+    let retry = c.store.retry_due(c.connection);
+    assert_eq!(retry.len(), 1);
+    assert_eq!(retry[0].request_parts().unwrap().0, Method::RunPrompt);
+    assert!(
+        c.store.retry_due(c.connection).is_empty(),
+        "live retry already owns the offer"
+    );
+    drop(retry);
+    let commands = c.store.retry_due(c.connection);
+    assert!(!any(&commands, Method::RunPrompt));
+    let lookup = c.dispatch(find_lookup(&commands, &id));
+    assert!(c.result(lookup, json!({"status":"unknown"})).is_empty());
+    assert!(c.store.retry_due(c.connection).is_empty());
+    assert_forget(&[c.store.discard_submission("s", &id).unwrap()], &id);
+}
+
+#[test]
 fn transient_load_failure_rearms_non_restored_record() {
     let mut c = open_live();
     let send = super::submission::prepare(&mut c, prompt("keep trying"));

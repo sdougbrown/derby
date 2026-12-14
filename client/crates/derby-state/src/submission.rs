@@ -7,7 +7,10 @@ use crate::{
 use derby_wire::{CallResult, Event, Method, Reply, ReplyError, RequestId, poo};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::{Arc, Weak},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -54,6 +57,7 @@ pub struct SubmissionRequest {
     pub(crate) connection: Connection,
     pub(crate) attachment: Option<RequestId>,
     permit: Permit,
+    _retry: Option<Arc<()>>,
     pub(crate) method: Method,
     pub(crate) params: Value,
 }
@@ -140,7 +144,7 @@ enum Lifecycle {
         scope: Option<Scope>,
     },
     Ready {
-        prepared_on: Option<Scope>,
+        retry: Option<(Scope, Weak<()>)>,
     },
     InFlight {
         connection: Connection,
@@ -190,7 +194,8 @@ impl Outcome {
 
 enum Step {
     Persisted(Option<Scope>),
-    Prepare(Scope),
+    Prepare(Scope, Weak<()>),
+    RetireOffer(Scope),
     Bind { call: Call, permit: Permit },
     Consent(u64),
     Retire,
@@ -215,7 +220,7 @@ impl Entry {
 
         self.lifecycle = match (&self.lifecycle, step) {
             (Persisting { scope: Some(scope) }, Step::Persisted(Some(live))) if *scope == live => {
-                Ready { prepared_on: None }
+                Ready { retry: None }
             }
             (Persisting { .. }, Step::Retire) => Persisting { scope: None },
             (Persisting { .. }, Step::Persisted(_)) => Uncertain {
@@ -223,9 +228,27 @@ impl Entry {
                     original_request: None,
                 },
             },
-            (Ready { prepared_on }, Step::Prepare(scope)) if *prepared_on != Some(scope) => Ready {
-                prepared_on: Some(scope),
-            },
+            (Ready { retry }, Step::Prepare(scope, offer))
+                if retry
+                    .as_ref()
+                    .is_none_or(|(sent_on, _)| sent_on.0 != scope.0) =>
+            {
+                Ready {
+                    retry: Some((scope, offer)),
+                }
+            }
+            (
+                Ready {
+                    retry: Some((sent_on, offer)),
+                },
+                Step::RetireOffer(scope),
+            ) if sent_on.0 == scope.0 && (*sent_on != scope || offer.upgrade().is_none()) => {
+                Uncertain {
+                    cause: Unconfirmed {
+                        original_request: None,
+                    },
+                }
+            }
             (
                 Ready { .. },
                 Step::Bind {
@@ -385,13 +408,19 @@ impl Entry {
         )
     }
 
-    fn send(&self, (connection, attachment): Scope, permit: Permit) -> Command {
+    fn send(
+        &self,
+        (connection, attachment): Scope,
+        permit: Permit,
+        retry: Option<Arc<()>>,
+    ) -> Command {
         let mut params = self.record.params.clone();
         params["submission_id"] = Value::String(self.record.submission_id.clone());
         Command::Submission(SubmissionRequest {
             connection,
             attachment,
             permit,
+            _retry: retry,
             method: self.record.method(),
             params,
         })
@@ -626,6 +655,7 @@ fn lookup(session_id: &str, id: &str, (connection, attachment): Scope) -> Comman
         connection,
         attachment,
         permit: Permit::Lookup,
+        _retry: None,
         method: Method::SessionSubmission,
         params: json!({"session_id":session_id, "submission_id":id}),
     })
@@ -735,7 +765,7 @@ impl Store {
             return None;
         }
         if matches!(entry.lifecycle, Lifecycle::Ready { .. }) {
-            return Some(entry.send(scope.expect("live persistence scope"), Permit::Ready));
+            return Some(entry.send(scope.expect("live persistence scope"), Permit::Ready, None));
         }
         let session_id = session_id.clone();
         self.resolve_submissions(Some(&session_id), Some(id)).pop()
@@ -791,9 +821,17 @@ impl Store {
                     if record.is_some_and(|only| only != submission_id) {
                         continue;
                     }
-                    if entry.step(Step::Prepare(scope)) {
-                        commands.push(entry.send(scope, Permit::Ready));
-                    } else if entry.needs_lookup()
+                    if matches!(entry.lifecycle, Lifecycle::Ready { .. }) {
+                        // A dropped retry cannot spend another send allowance on this socket.
+                        if !entry.step(Step::RetireOffer(scope)) {
+                            let retry = Arc::new(());
+                            if entry.step(Step::Prepare(scope, Arc::downgrade(&retry))) {
+                                commands.push(entry.send(scope, Permit::Ready, Some(retry)));
+                            }
+                            continue;
+                        }
+                    }
+                    if entry.needs_lookup()
                         && !self
                             .operations
                             .values()
@@ -861,7 +899,7 @@ impl Store {
         if !entry.step(Step::Consent(consent)) {
             return Err(Unavailable::NotUnknown);
         }
-        Ok(entry.send((connection, s.confirmed_by), Permit::Resend(consent)))
+        Ok(entry.send((connection, s.confirmed_by), Permit::Resend(consent), None))
     }
 
     fn attached_submission(
