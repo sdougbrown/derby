@@ -240,6 +240,73 @@ fn call<C: Fn() -> Duration, R: FnMut() -> u64>(
     .unwrap()
 }
 
+fn prompt<C: Fn() -> Duration, R: FnMut() -> u64>(
+    wait: &Wait,
+    driver: &mut Driver<NativeLink, C, R>,
+    journal: &Path,
+    session_id: &str,
+    text: &str,
+) -> String {
+    wait.until("prompt ready to persist", || {
+        driver.pump();
+        match driver.dispatch(|store, _| {
+            match store.send_input(StoreCommand::Request {
+                method: Method::RunPrompt,
+                params: json!({"session_id":session_id,"text":text}),
+            }) {
+                Ok(command) => (Ok(()), vec![command]),
+                Err(error) => (Err(error), vec![]),
+            }
+        }) {
+            Ok(Ok(())) => Some(()),
+            Ok(Err(error)) => panic!("store refused prompt: {error:?}"),
+            Err(SubmitError::Busy) => None,
+            Err(error) => panic!("prompt: {error:?}; state={:?}", driver.state()),
+        }
+    });
+    let [effect]: [_; 1] = driver.take_submission_effects().try_into().unwrap();
+    let Effect::PersistSubmission(record) = effect else {
+        panic!("expected persistence");
+    };
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(journal)
+        .unwrap();
+    serde_json::to_writer(&file, &record).unwrap();
+    file.sync_all().unwrap();
+    if cfg!(unix) {
+        fs::File::open(journal.parent().unwrap())
+            .unwrap()
+            .sync_all()
+            .unwrap();
+    }
+    driver.submission_persisted(record.submission_id());
+    let run_id = wait.until("prompt admitted", || {
+        driver.pump();
+        match driver
+            .store()
+            .session(session_id)
+            .unwrap()
+            .submission()
+            .status()
+        {
+            Some(Status::Accepted {
+                acceptance: Acceptance::Prompt { run_id },
+                submission_id,
+            }) if submission_id == record.submission_id() => Some(run_id.clone()),
+            Some(Status::Refused(error)) => panic!("prompt refused: {error:?}"),
+            _ => None,
+        }
+    });
+    assert_eq!(
+        driver.take_submission_effects(),
+        [Effect::ForgetSubmission(record.submission_id().into())]
+    );
+    fs::remove_file(journal).unwrap();
+    run_id
+}
+
 fn attached(state: &State) -> bool {
     matches!(state, State::Attached { .. })
 }
@@ -354,49 +421,8 @@ fn derbyd_replays_durable_run_after_drop_and_never_retries_403() {
         serde_json::to_value(bindings).unwrap(),
         json!({"bindings":[{"session_id":id}]}),
     );
-    main.dispatch(|store, _| {
-        match store.send_input(StoreCommand::Request {
-            method: Method::RunPrompt,
-            params: json!({"session_id":id,"text":"permission turn"}),
-        }) {
-            Ok(command) => (Ok(()), vec![command]),
-            Err(error) => (Err(error), vec![]),
-        }
-    })
-    .unwrap()
-    .unwrap();
-    let [effect]: [_; 1] = main.take_submission_effects().try_into().unwrap();
-    let Effect::PersistSubmission(record) = effect else {
-        panic!("expected persistence");
-    };
     let journal = root.path().join("submission.json");
-    let file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&journal)
-        .unwrap();
-    serde_json::to_writer(&file, &record).unwrap();
-    file.sync_all().unwrap();
-    if cfg!(unix) {
-        fs::File::open(root.path()).unwrap().sync_all().unwrap();
-    }
-    main.submission_persisted(record.submission_id());
-    let run_id = wait.until("prompt admitted", || {
-        main.pump();
-        match main.store().session(id).unwrap().submission().status() {
-            Some(Status::Accepted {
-                acceptance: Acceptance::Prompt { run_id },
-                ..
-            }) => Some(run_id.clone()),
-            Some(Status::Refused(error)) => panic!("prompt refused: {error:?}"),
-            _ => None,
-        }
-    });
-    assert_eq!(
-        main.take_submission_effects(),
-        [Effect::ForgetSubmission(record.submission_id().into())]
-    );
-    fs::remove_file(journal).unwrap();
+    let run_id = prompt(&wait, &mut main, &journal, id, "permission turn");
     let (ask, opaque) = wait.until("permission ask", || {
         main.pump();
         assert!(
@@ -476,14 +502,7 @@ fn derbyd_replays_durable_run_after_drop_and_never_retries_403() {
             .then_some(())
     });
     control("POST", "/hold");
-    let CallResult::RunPrompt(held) = call(
-        &wait,
-        &mut main,
-        Method::RunPrompt,
-        json!({"session_id":id,"text":"hold this turn"}),
-    ) else {
-        panic!("held prompt result")
-    };
+    let held = prompt(&wait, &mut main, &journal, id, "hold this turn");
     control("GET", "/held");
     control("POST", "/drop?id=1");
     let retry = wait.until("server-side loss", || {
@@ -500,7 +519,7 @@ fn derbyd_replays_durable_run_after_drop_and_never_retries_403() {
     control("POST", "/release");
     let last = wait.until("run settled while client was disconnected", || {
         witness.pump();
-        settled(witness.store(), id, &held.run_id)
+        settled(witness.store(), id, &held)
     });
     assert_eq!(control("GET", "/status")["accepted"], 2);
     now.set(retry.due);
@@ -556,7 +575,7 @@ fn derbyd_replays_durable_run_after_drop_and_never_retries_403() {
         ((cursor + 1)..=last).collect::<Vec<_>>()
     );
     assert!(!actual.is_empty());
-    assert_eq!(settled(main.store(), id, &held.run_id), Some(last));
+    assert_eq!(settled(main.store(), id, &held), Some(last));
 
     let refused_dials = Cell::new(0);
     let link = NativeLink::for_loopback_test(&format!("ws://{addr}/ws"), CAPACITY, None).unwrap();

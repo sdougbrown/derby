@@ -120,7 +120,8 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
         self.waker = Some(waker);
     }
 
-    /// Register and queue one caller-owned request. `Busy` has no store or wire effects.
+    /// Register and queue one caller-owned request. Dispatch input through
+    /// `Store::send_input` instead. `Busy` has no store or wire effects.
     pub fn request(&mut self, method: Method, params: Value) -> Result<Ticket, SubmitError> {
         if matches!(
             method,
@@ -128,9 +129,9 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
                 | Method::SessionAttach
                 | Method::SessionLoad
                 | Method::PermissionAsk
-        ) || (matches!(method, Method::RunPrompt | Method::RunMessage)
-            && params.get("submission_id").is_some())
-        {
+                | Method::RunPrompt
+                | Method::RunMessage
+        ) {
             return Err(SubmitError::ManagedMethod);
         }
         self.admit()?;
@@ -354,12 +355,14 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
     fn drain(&mut self, observe: &mut impl FnMut(Connection, &str)) -> Option<Failure> {
         let mut terminal = None;
         while let Some(frame) = self.inbox.as_ref().and_then(Inbox::pop) {
-            if let Inbound::Text(text) = frame
-                // Nothing emitted during a drain may reach this socket or the next.
-                && let Err(cause @ (Failure::Unsupported { .. } | Failure::Refused(_))) =
-                    self.receive(&text, observe)
-            {
-                terminal.get_or_insert(cause);
+            if let Inbound::Text(text) = frame {
+                match self.receive(&text, observe) {
+                    Ok(commands) => self.enqueue(commands, true),
+                    Err(cause @ (Failure::Unsupported { .. } | Failure::Refused(_))) => {
+                        terminal.get_or_insert(cause);
+                    }
+                    Err(_) => {}
+                }
             }
         }
         terminal

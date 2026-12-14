@@ -91,6 +91,10 @@ fn ms(n: u64) -> Duration {
 
 impl Test {
     fn new(capacity: usize) -> Self {
+        Self::with_store(capacity, Store::default())
+    }
+
+    fn with_store(capacity: usize, store: Store) -> Self {
         let now = Rc::new(Cell::new(Duration::ZERO));
         let rng = Rc::new(Cell::new(u64::MAX));
         let clock = now.clone();
@@ -98,7 +102,7 @@ impl Test {
         let socket = Fake::default();
         let driver = Driver::new(
             socket.clone(),
-            Store::default(),
+            store,
             Timing {
                 handshake: ms(500),
                 backoff_base: ms(10),
@@ -226,7 +230,7 @@ fn full_outbound_returns_busy_without_registering_or_mutating() {
     t.attach();
     t.socket.writer(false);
     assert_eq!(
-        t.driver.request(Method::RunPrompt, json!({})).unwrap_err(),
+        t.driver.request(Method::RunCancel, json!({})).unwrap_err(),
         SubmitError::Busy
     );
     assert_eq!(
@@ -236,7 +240,7 @@ fn full_outbound_returns_busy_without_registering_or_mutating() {
     );
     assert_eq!(t.socket.frames().len(), 1);
     t.socket.writer(true);
-    let ticket = t.driver.request(Method::RunPrompt, json!({})).unwrap();
+    let ticket = t.driver.request(Method::RunCancel, json!({})).unwrap();
     assert_eq!(serde_json::to_value(ticket.id).unwrap(), 2);
     assert_eq!(t.socket.frames().len(), 2);
 }
@@ -310,9 +314,9 @@ fn uncertain_write_completes_once_and_is_not_resent_after_reconnect() {
     t.attach();
     let ticket = t
         .driver
-        .request(Method::RunPrompt, json!({"text":"write once"}))
+        .request(Method::RunCancel, json!({"session_id":"s","run_id":"r"}))
         .unwrap();
-    assert_eq!(t.socket.frames()[1]["method"], "run/prompt");
+    assert_eq!(t.socket.frames()[1]["method"], "run/cancel");
     t.fail(Failure::Transport("dropped".into()));
     assert!(matches!(
         ticket.result.try_recv().unwrap(),
@@ -324,7 +328,7 @@ fn uncertain_write_completes_once_and_is_not_resent_after_reconnect() {
     );
     let sent_before_loss = t.socket.frames();
     assert_eq!(
-        t.driver.request(Method::RunPrompt, json!({})).unwrap_err(),
+        t.driver.request(Method::RunCancel, json!({})).unwrap_err(),
         SubmitError::NotAttached
     );
     t.pump();
@@ -437,6 +441,101 @@ fn attach_error_does_not_reset_backoff() {
     assert!(!t.driver.store().session("s").unwrap().subscribed());
     t.fail(Failure::Transport("second loss".into()));
     assert_eq!(t.driver.state().timer().unwrap().due - t.now.get(), ms(20));
+}
+
+#[test]
+fn failure_drain_forgets_reconciled_submissions() {
+    drain_reconcile(|t| t.fail(Failure::Transport("lost during reconcile".into())));
+}
+
+#[test]
+fn stop_drain_forgets_reconciled_submissions() {
+    drain_reconcile(|t| {
+        t.driver.stop();
+        assert_eq!(*t.driver.state(), State::Stopped);
+    });
+}
+
+fn drain_reconcile(retire: impl Fn(&mut Test)) {
+    use derby_state::submission::{Acceptance, Effect, Status};
+
+    for replay in [true, false] {
+        let mut store = Store::default();
+        let record = serde_json::from_value(json!({
+            "submission_id":"lost-prompt","kind":"prompt","params":{"session_id":"s","text":"one"}
+        }))
+        .unwrap();
+        store.restore_submissions([record]).unwrap();
+        let mut t = Test::with_store(8, store);
+        t.socket.opened();
+        t.pump();
+        t.socket.init(json!({"protocol_version":1,
+            "build":{"name":"fake","version":"1","poo_version":"v0.27.3"},
+            "capabilities":{"attach":true,"live_state":true,"input_submissions":true,"compaction":false,"decider":false,"feeds":false,"history_origin":false,"jobs":false},
+            "models":{}}));
+        t.pump();
+        let frames = t.socket.frames();
+        let attach = frames
+            .iter()
+            .find(|f| f["method"] == "session/attach")
+            .unwrap();
+        if replay {
+            t.socket.put(json!({"jsonrpc":"2.0","method":"event","params":{"type":"run.started","session_id":"s","run_id":"r","seq":1,"prompt_hash":"h","trigger":"prompt","submission_id":"lost-prompt"}}));
+        }
+        t.socket.put(json!({"jsonrpc":"2.0","id":attach["id"],"result":{"session_id":"s","opening":1,"replayed":i64::from(replay)}}));
+        if !replay {
+            t.pump();
+            let frames = t.socket.frames();
+            let lookup = frames
+                .iter()
+                .find(|f| f["method"] == "session/submission")
+                .unwrap();
+            t.socket.put(json!({"jsonrpc":"2.0","id":lookup["id"],"result":{"status":"accepted","run_id":"r"}}));
+        }
+        let sent = t.socket.frames();
+        retire(&mut t);
+        assert_eq!(t.socket.frames(), sent, "sealed reconcile issued a request");
+        assert_eq!(
+            t.driver.store().session("s").unwrap().submission().status(),
+            Some(&Status::Accepted {
+                submission_id: "lost-prompt".into(),
+                acceptance: Acceptance::Prompt { run_id: "r".into() },
+            })
+        );
+        assert_eq!(
+            t.driver.take_submission_effects(),
+            [Effect::ForgetSubmission("lost-prompt".into())],
+            "replay={replay}"
+        );
+        if matches!(t.driver.state(), State::BackingOff { .. }) {
+            t.advance();
+            t.socket.opened();
+            t.pump();
+            let frames = t.socket.frames();
+            assert_eq!(frames.len(), 1, "old commands escaped onto the next socket");
+            assert_eq!(frames[0]["method"], "poo/initialize");
+        }
+    }
+}
+
+#[test]
+fn generic_request_rejects_input_methods_without_sending() {
+    let mut t = Test::new(4);
+    t.attach();
+    let sent = t.socket.frames();
+    for method in [Method::RunPrompt, Method::RunMessage] {
+        for params in [
+            json!({"session_id":"s","text":"one"}),
+            json!({"session_id":"s","text":"one","submission_id":"unchecked"}),
+        ] {
+            assert_eq!(
+                t.driver.request(method, params).unwrap_err(),
+                SubmitError::ManagedMethod
+            );
+        }
+    }
+    assert_eq!(t.socket.frames(), sent);
+    assert!(t.driver.take_submission_effects().is_empty());
 }
 
 #[test]
