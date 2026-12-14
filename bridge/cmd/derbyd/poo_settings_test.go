@@ -136,7 +136,7 @@ func sessionProfileSettings(t *testing.T, promptFile string) string {
 		"profile": "owner", "repl_profile": "interactive", "tui_profile": "interactive",
 		"profiles_files": []string{"profiles.json"},
 		"profiles": map[string]any{
-			"owner": map[string]string{"base": "base"},
+			"owner": map[string]string{"base": "search"},
 		},
 		"session": map[string]string{"dir": filepath.Join(dir, "poo")},
 	}); err != nil {
@@ -160,7 +160,7 @@ func TestDerbySessionProfilePrecedence(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := privateTestRoot(t)
-			srv, err := server.New(baseServerOptions(settings, root, "test"))
+			srv, err := server.New(pooServerOptions(settings, config.Overrides{}, root, "test"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -221,7 +221,7 @@ func TestPooCreateUsesConfiguredProfileUnlessExplicit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := baseServerOptions(settings, root, "test")
+	opts := pooServerOptions(settings, config.Overrides{}, root, "test")
 	opts.Profiles = append(opts.Profiles, profile.Profile{Name: "owner"})
 	srv, err := server.New(opts)
 	if err != nil {
@@ -230,7 +230,7 @@ func TestPooCreateUsesConfiguredProfileUnlessExplicit(t *testing.T) {
 	if got := srv.DefaultProfile(); got != "owner" {
 		t.Fatalf("server chose default profile %q, want owner", got)
 	}
-	for requested, wantRead := range map[string]bool{"": false, "base": true} {
+	for requested, wantRead := range map[string]bool{"": false, "search": true} {
 		sess, info, err := srv.Create(t.Context(), protocol.CreateParams{Profile: requested, Mode: "ephemeral"}, wire.FactoryEnv{})
 		if err != nil {
 			t.Fatal(err)

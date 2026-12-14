@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -106,7 +107,7 @@ type serveOptions struct {
 	settingsPath string
 	idleTimeout  time.Duration
 	listen       func(context.Context) (ingress, error)
-	decorate     func(*server.Options)
+	overrides    pooconfig.Overrides
 	mount        func(*http.ServeMux, http.Handler, OwnerCheck)
 	checkOwner   func(OwnerCheck) OwnerCheck
 }
@@ -124,20 +125,31 @@ var serveFixtureFlags = func(*flag.FlagSet, config.Config) func(context.Context,
 	}
 }
 
+func linkedPooVersion() string {
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, dep := range info.Deps {
+			if dep.Path == "github.com/sdougbrown/poo" {
+				if dep.Replace != nil {
+					return dep.Replace.Version
+				}
+				return dep.Version
+			}
+		}
+	}
+	return ""
+}
+
 func serveV2(ctx context.Context, cfg config.Config, version string, options serveOptions, stdout io.Writer) (err error) {
 	settings, err := loadPooSettings(options.settingsPath)
 	if err != nil {
 		return err
 	}
-	opts := baseServerOptions(settings, cfg.Roots.StateRoot, version)
-	if options.decorate != nil {
-		options.decorate(&opts)
-	}
+	opts := pooServerOptions(settings, options.overrides, cfg.Roots.StateRoot, version)
 	if name := cfg.Sessions.Profile; name != "" {
 		// Check the name without building the profile's runtime at startup.
-		if _, err := pooconfig.ResolveProfileName(pooconfig.BuildOptions{
-			Settings: opts.Settings, Profiles: opts.Profiles, Overrides: pooconfig.Overrides{Profile: name},
-		}); err != nil {
+		build := opts.BuildOptions()
+		build.Overrides.Profile = name
+		if _, err := pooconfig.ResolveProfileName(build); err != nil {
 			return domain.ValidationError{Field: "sessions.profile", Code: "invalid_value", Message: fmt.Sprintf("unknown poo profile %q", name)}
 		}
 	}
@@ -218,7 +230,7 @@ func serveHTTP(ctx context.Context, opts serveOptions, stdout io.Writer, entry i
 		Hub:       hub,
 		View:      viewhost.New(viewhost.Options{}),
 		Extension: derbyExtension{bindings: factory.bindings, requests: factory.requests, catalog: catalog},
-		Build:     protocol.Build{Name: "derbyd", Version: version, PooVersion: "v0.27.3"},
+		Build:     protocol.Build{Name: "derbyd", Version: version, PooVersion: linkedPooVersion()},
 	}
 	if catalog != nil {
 		wireOptions.ResolveAttachments = catalog.ResolveAttachments

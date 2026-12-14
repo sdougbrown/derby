@@ -8,16 +8,23 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	ws "github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+	pooclient "github.com/sdougbrown/poo/client"
 	pooconfig "github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/server"
+	"github.com/sdougbrown/poo/server/standard"
 	"github.com/sdougbrown/poo/session"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/conformance"
@@ -25,6 +32,60 @@ import (
 )
 
 const sessionTestOwner = "shared-store-test"
+
+func TestLoopbackOffersSameToolsAsPooServe(t *testing.T) {
+	dir, binDir := t.TempDir(), t.TempDir()
+	binary := filepath.Join(binDir, "poo")
+	build, cancelBuild := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancelBuild()
+	module, err := exec.CommandContext(build, "go", "list", "-m", "-f", "{{.Dir}}", "github.com/sdougbrown/poo").Output()
+	mustReadFixture(t, err)
+	// Build from poo's module so the CLI's own dependency replacements apply.
+	compile := exec.CommandContext(build, "go", "build", "-mod=readonly", "-o", binary, "./cmd/poo")
+	compile.Dir = strings.TrimSpace(string(module))
+	compile.Env = append(os.Environ(), "GOWORK=off")
+	if out, err := compile.CombinedOutput(); err != nil {
+		t.Fatalf("build pinned poo: %v\n%s", err, out)
+	}
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	for _, name := range pooconfig.EnvOverrideNames {
+		t.Setenv(name, "")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	path, closeModel, err := fixtureModel(ctx, dir, new(control))
+	mustReadFixture(t, err)
+	defer closeModel()
+	addr, stop := startSessionTestHost(t, ctx, privateTestRoot(t), path, pooconfig.Overrides{})
+	defer stop()
+	derby := dialSessionTest(t, ctx, addr)
+
+	cmd := exec.CommandContext(ctx, binary, "serve", "--settings", path, "--working-dir", dir)
+	cmd.Stderr = os.Stderr
+	stdin, err := cmd.StdinPipe()
+	mustReadFixture(t, err)
+	stdout, err := cmd.StdoutPipe()
+	mustReadFixture(t, err)
+	mustReadFixture(t, cmd.Start())
+	cli := pooclient.Start(stdout, stdin)
+	defer func() {
+		_ = stdin.Close()
+		<-cli.Done()
+		if err := cmd.Wait(); err != nil {
+			t.Errorf("poo serve exit: %v", err)
+		}
+	}()
+	mustReadFixture(t, cli.Call(protocol.MethodInitialize, protocol.InitializeParams{ProtocolVersions: []int{1}}, nil))
+	for _, profile := range []string{"", "search"} {
+		var got, want protocol.SessionInfo
+		mustReadFixture(t, cli.Call(protocol.MethodSessionCreate, protocol.CreateParams{WorkingDir: dir, Profile: profile}, &want))
+		derby.call(protocol.MethodSessionCreate, protocol.CreateParams{Profile: profile, WorkingDir: "-"}, &got)
+		if !slices.Equal(got.Tools, want.Tools) {
+			t.Errorf("profile %q tool offers differ: derbyd %v; poo serve %v", profile, got.Tools, want.Tools)
+		}
+	}
+}
 
 func TestLoopbackLivePooConfig(t *testing.T) {
 	if os.Getenv("DERBY_LIVE_POO_CONFIG") != "1" || os.Getenv("CI") != "" {
@@ -41,12 +102,13 @@ func TestLoopbackLivePooConfig(t *testing.T) {
 		t.Fatalf("cannot load the owner's poo settings (%T)", err)
 	}
 	root := privateTestRoot(t)
-	opts := baseServerOptions(settings, root, "test")
-	profile, err := pooconfig.ResolveProfileName(pooconfig.BuildOptions{
-		Settings: settings, Profiles: opts.Profiles, DefaultProfile: opts.DefaultProfile,
-	})
+	opts := pooServerOptions(settings, pooconfig.Overrides{}, root, "test")
+	profile, err := pooconfig.ResolveProfileName(opts.BuildOptions())
 	if err != nil {
 		t.Fatalf("cannot resolve the owner's poo profile (%T)", err)
+	}
+	if profile != "code" {
+		t.Fatal("owner's default profile is not code")
 	}
 	t.Logf("owner settings loaded; poo serve profile is %s", profile)
 	source, err := pooconfig.SessionDirectory(settings, pooconfig.Overrides{})
@@ -54,20 +116,38 @@ func TestLoopbackLivePooConfig(t *testing.T) {
 		t.Fatal("cannot resolve the owner's poo session directory")
 	}
 	dir := filepath.Join(t.TempDir(), "sessions")
-	if err := os.CopyFS(dir, os.DirFS(source)); err != nil {
+	store := os.DirFS(source)
+	if err := fs.WalkDir(store, ".", func(_ string, entry fs.DirEntry, err error) error {
+		if err == nil && entry.Name() == "auth.yaml" {
+			return errors.New("unexpected credential file in session store")
+		}
+		return err
+	}); err != nil {
+		t.Fatal("cannot verify the live session store is safe to copy")
+	}
+	if err := os.CopyFS(dir, store); err != nil {
 		t.Fatalf("cannot make a private copy of poo's session directory (%T)", err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
-	addr, stop := startSessionTestHost(t, ctx, root, path, func(opts *server.Options) {
-		opts.Overrides.SessionDir = dir
-	})
+	addr, stop := startSessionTestHost(t, ctx, root, path, pooconfig.Overrides{SessionDir: dir})
 	defer stop()
+	t.Log("derbyd reached loopback startup")
 	client := dialSessionTest(t, ctx, addr)
-	var created protocol.SessionInfo
-	client.call(protocol.MethodSessionCreate, protocol.CreateParams{WorkingDir: "-"}, &created)
-	if created.SessionID == "" || created.SessionDir != dir {
-		t.Fatal("session/create did not use the private poo session copy")
+	for _, requested := range []string{"", "interactive"} {
+		var created protocol.SessionInfo
+		client.call(protocol.MethodSessionCreate, protocol.CreateParams{WorkingDir: "-", Profile: requested}, &created)
+		if created.SessionID == "" || created.SessionDir != dir {
+			t.Fatal("session/create did not use the private poo session copy")
+		}
+		if requested == "interactive" {
+			if !slices.ContainsFunc(created.Tools, func(tool protocol.ToolInfo) bool { return tool.Name == "avenor_spawn" }) {
+				t.Fatal("interactive did not offer a tool from the Avenor CLI registry manifest")
+			}
+			t.Log("explicit interactive session created with the Avenor CLI registry")
+		} else {
+			t.Log("default code session created")
+		}
 	}
 }
 
@@ -104,7 +184,7 @@ func TestLoopbackSharesPooSessions(t *testing.T) {
 
 	start := func() (string, func()) {
 		t.Helper()
-		return startSessionTestHost(t, ctx, root, settingsPath, nil)
+		return startSessionTestHost(t, ctx, root, settingsPath, pooconfig.Overrides{})
 	}
 	addr, stop := start()
 	client := dialSessionTest(t, ctx, addr)
@@ -120,7 +200,7 @@ func TestLoopbackSharesPooSessions(t *testing.T) {
 	}
 	settings, err := pooconfig.Load(settingsPath)
 	mustReadFixture(t, err)
-	poo, err := server.New(baseServerOptions(settings, project, "test-poo"))
+	poo, err := server.New(standard.Options(settings, pooconfig.Overrides{}, project, core.BuildInfo{Name: "poo", Version: "test"}))
 	mustReadFixture(t, err)
 	_, _, err = poo.Load(ctx, protocol.LoadParams{SessionID: created.SessionID}, wire.FactoryEnv{})
 	if !errors.Is(err, session.ErrSessionLocked) {
@@ -183,14 +263,14 @@ func TestLoopbackSharesPooSessions(t *testing.T) {
 	client.call(protocol.MethodSessionAttach, protocol.AttachParams{SessionID: fromPoo.ID()}, &attached)
 }
 
-func startSessionTestHost(t *testing.T, ctx context.Context, root, settings string, decorate func(*server.Options)) (string, func()) {
+func startSessionTestHost(t *testing.T, ctx context.Context, root, settings string, overrides pooconfig.Overrides) (string, func()) {
 	t.Helper()
 	cfg := readFixtureConfig(t, root)
 	cfg.Roots.StateRoot = root
 	life, cancel := context.WithCancel(ctx)
 	ready, done := make(chan string, 1), make(chan error, 1)
 	go func() {
-		done <- serveV2(life, cfg, "test", serveOptions{settingsPath: settings, decorate: decorate, listen: func(context.Context) (ingress, error) {
+		done <- serveV2(life, cfg, "test", serveOptions{settingsPath: settings, overrides: overrides, listen: func(context.Context) (ingress, error) {
 			entry, err := loopbackIngress("127.0.0.1:0", loopbackTestOwnerCheck{value: sessionTestOwner})
 			if err == nil {
 				ready <- entry.url
@@ -221,10 +301,6 @@ func startSessionTestHost(t *testing.T, ctx context.Context, root, settings stri
 	case err := <-done:
 		cancel()
 		if os.Getenv("DERBY_LIVE_POO_CONFIG") == "1" {
-			var refusal *pooconfig.Error
-			if errors.As(err, &refusal) && refusal.Field == "profile" {
-				t.Fatalf("derbyd could not build the owner's profile (%s); see upstream composition blocker", refusal.Code)
-			}
 			t.Fatalf("derbyd stopped before listening (%T)", err)
 		}
 		t.Fatalf("derbyd stopped before listening: %v", err)

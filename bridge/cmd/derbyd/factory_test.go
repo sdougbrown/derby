@@ -67,7 +67,7 @@ func testFactory(t *testing.T) (*sessionFactory, *server.Server, string, string)
 		if _, err := catalog.RegisterProject("demo", project, "Demo"); err != nil {
 			return err
 		}
-		srv, err = server.New(baseServerOptions(settings, root, "test"))
+		srv, err = server.New(pooServerOptions(settings, pooconfig.Overrides{}, root, "test"))
 		if err != nil {
 			return err
 		}

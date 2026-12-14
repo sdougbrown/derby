@@ -173,7 +173,6 @@ func init() {
 				return nil, nil, err
 			}
 			opts.settingsPath = path
-			opts.decorate = fixtureProfile
 			// Short enough that a run sees server pings, long enough that a
 			// pong delayed by a loaded host is not mistaken for a dead peer.
 			opts.idleTimeout = 2 * time.Second

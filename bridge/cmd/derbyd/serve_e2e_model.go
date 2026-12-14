@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -12,10 +11,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/config/profile"
-	"github.com/sdougbrown/poo/core"
-	"github.com/sdougbrown/poo/server"
 	"github.com/sdougbrown/poo/wire/conformance"
 )
 
@@ -34,7 +29,7 @@ func liveFixtureModel(dir string) (string, func(), error) {
 
 func fixtureModel(ctx context.Context, dir string, c *control) (string, func(), error) {
 	model := conformance.NewFakeEndpoint(
-		conformance.ScriptedAnswer{ToolCalls: []conformance.ToolCall{{Name: "mark", Arguments: map[string]any{}}}},
+		conformance.ScriptedAnswer{ToolCalls: []conformance.ToolCall{{Name: "write", Arguments: map[string]any{"path": "mark.txt", "content": "marked"}}}},
 		conformance.ScriptedAnswer{Text: "permission turn complete"},
 		conformance.ScriptedAnswer{Text: "held turn complete"},
 	)
@@ -72,7 +67,15 @@ func fixtureModel(ctx context.Context, dir string, c *control) (string, func(), 
 	}))
 	close := func() { gate.Close(); model.Close() }
 	path := filepath.Join(dir, "e2e-poo.json")
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		close()
+		return "", nil, os.ErrExist
+	}
 	if err := model.WriteSettings(path, "fixture", 32768, map[string]any{
+		"profile": "fixture",
+		"profiles": map[string]any{"fixture": map[string]any{
+			"base": "code", "permission": map[string]string{"unmatched": "ask"},
+		}},
 		"session":   map[string]string{"dir": filepath.Join(dir, "poo")},
 		"endpoints": map[string]any{"fake": map[string]string{"endpoint": gate.URL + "/v1"}},
 	}); err != nil {
@@ -80,23 +83,4 @@ func fixtureModel(ctx context.Context, dir string, c *control) (string, func(), 
 		return "", nil, err
 	}
 	return path, close, nil
-}
-
-func fixtureProfile(opts *server.Options) {
-	opts.Profiles = []profile.Profile{{Name: "fixture", Tools: []string{"mark"}, Unmatched: "ask"}}
-	opts.DefaultProfile = "fixture"
-	opts.Tools = map[string]config.ToolFactory{"mark": func(config.ToolOptions) core.Tool { return mark{} }}
-}
-
-type mark struct{}
-type markArgs struct{}
-
-func (markArgs) Summary() string { return "mark a fixture response" }
-func (mark) Spec() core.ToolSpec {
-	return core.ToolSpec{Name: "mark", Description: "Mark a fixture response", Class: core.ClassSideEffecting,
-		Schema: json.RawMessage(`{"type":"object","additionalProperties":false}`)}
-}
-func (mark) Prepare(json.RawMessage, core.PrepareEnv) (core.Prepared, error) { return markArgs{}, nil }
-func (mark) Call(context.Context, core.Prepared, core.ToolEnv) (core.ToolResult, error) {
-	return core.ToolResult{Text: "marked"}, nil
 }
