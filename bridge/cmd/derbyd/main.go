@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -77,7 +76,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, lookupEnv
 func runServe(ctx context.Context, cfg config.Config, version string, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("derbyd serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	settings := fs.String("poo-settings", filepath.Join(cfg.Roots.ConfigRoot, "poo.json"), "explicit poo settings file")
+	settings := fs.String("poo-settings", "", "override poo settings discovery")
 	node := tailnetConfig{}
 	fs.StringVar(&node.hostname, "tailnet-hostname", "", "single-label hostname for this tsnet node")
 	fs.StringVar(&node.login, "owner-login", "", "exact tailnet login allowed to use this instance")

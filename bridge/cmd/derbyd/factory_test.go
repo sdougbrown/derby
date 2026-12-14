@@ -42,7 +42,7 @@ func testFactory(t *testing.T) (*sessionFactory, *server.Server, string, string)
 	model := conformance.NewFakeEndpoint()
 	t.Cleanup(model.Close)
 	path := filepath.Join(settingsDir, "poo.json")
-	if err := model.WriteSettings(path, "fixture", 32768, nil); err != nil {
+	if err := model.WriteSettings(path, "fixture", 32768, map[string]any{"profile": "base"}); err != nil {
 		t.Fatal(err)
 	}
 	settings, err := pooconfig.Load(path)

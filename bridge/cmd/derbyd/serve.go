@@ -132,7 +132,7 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 	var catalog *api.CatalogService
 	var sessionDir string
 	lock, err := openV2(cfg, func(dir string) error {
-		settings, err := pooconfig.Load(options.settingsPath)
+		settings, err := loadPooSettings(options.settingsPath)
 		if err != nil {
 			return err
 		}
@@ -191,6 +191,17 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 		lock = nil
 		return err
 	})
+}
+
+func loadPooSettings(explicit string) (*pooconfig.Settings, error) {
+	path, err := pooconfig.FindSettings(explicit, "")
+	if err != nil {
+		return nil, err
+	}
+	if path == "" {
+		return pooconfig.LoadDefaults()
+	}
+	return pooconfig.Load(path)
 }
 
 func checkpointSessions(dir string) (err error) {

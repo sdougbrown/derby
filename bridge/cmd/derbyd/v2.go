@@ -14,6 +14,8 @@ import (
 	pooconfig "github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/config/profile"
 	"github.com/sdougbrown/poo/config/profile/base"
+	"github.com/sdougbrown/poo/config/profile/code"
+	"github.com/sdougbrown/poo/config/profile/search"
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/server"
 	"github.com/sdougbrown/poo/session"
@@ -103,9 +105,9 @@ func baseServerOptions(settings *pooconfig.Settings, root, sessionDir, version s
 	return server.Options{
 		Settings:       settings,
 		WorkingDir:     root,
-		DefaultProfile: base.Name,
+		DefaultProfile: code.Name,
 		Overrides:      pooconfig.Overrides{SessionDir: sessionDir, SessionMode: string(session.ModeDurable)},
-		Profiles:       []profile.Profile{readonly},
+		Profiles:       []profile.Profile{readonly, code.Profile(), search.Profile()},
 		Tools: map[string]pooconfig.ToolFactory{
 			"read": func(opts pooconfig.ToolOptions) core.Tool { return read.New(read.WithInputs(opts.Inputs...)) },
 			"grep": func(pooconfig.ToolOptions) core.Tool { return grep.New() },

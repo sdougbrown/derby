@@ -25,7 +25,7 @@ func liveFixtureModel(dir string) (string, func(), error) {
 		return "", nil, os.ErrExist
 	}
 	model := conformance.NewFakeEndpoint(conformance.ScriptedAnswer{Text: "tailnet turn complete"})
-	if err := model.WriteSettings(path, "fixture", 32768, nil); err != nil {
+	if err := model.WriteSettings(path, "fixture", 32768, map[string]any{"profile": "base"}); err != nil {
 		model.Close()
 		return "", nil, err
 	}

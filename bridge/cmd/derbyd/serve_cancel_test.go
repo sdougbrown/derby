@@ -52,7 +52,7 @@ func TestSIGTERMDuringSettingsReadNeverBinds(t *testing.T) {
 	model := conformance.NewFakeEndpoint()
 	defer model.Close()
 	file := filepath.Join(input, "model.json")
-	if err := model.WriteSettings(file, "fixture", 32768, nil); err != nil {
+	if err := model.WriteSettings(file, "fixture", 32768, map[string]any{"profile": "base"}); err != nil {
 		t.Fatal(err)
 	}
 	settings, err := os.ReadFile(file)

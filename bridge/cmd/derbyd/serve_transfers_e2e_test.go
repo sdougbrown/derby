@@ -31,6 +31,7 @@ func TestLoopbackUploadRetention(t *testing.T) {
 	defer model.Close()
 	settings := filepath.Join(t.TempDir(), "poo.json")
 	mustReadFixture(t, model.WriteSettings(settings, "fixture", 32768, map[string]any{
+		"profile": "base",
 		"models": map[string]any{"fixture": map[string]any{
 			"endpoint": "fake", "model_id": "fixture", "api": "chat_completions", "tools_mode": "native",
 			"ops": []string{"chat"}, "context_limit": 32768, "inputs": []string{"text", "image"},
