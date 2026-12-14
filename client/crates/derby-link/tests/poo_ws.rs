@@ -361,6 +361,18 @@ fn derbyd_replays_durable_run_after_drop_and_never_retries_403() {
     };
     let (ask, opaque) = wait.until("permission ask", || {
         main.pump();
+        assert!(
+            attached(main.state()),
+            "connection lost before permission ask: {:?}",
+            main.state()
+        );
+        let run_events = events(main.store(), id);
+        assert!(
+            !run_events.iter().any(
+                |event| matches!(event, Event::RunSettled(settled) if settled.run_id == run.run_id)
+            ),
+            "permission run settled before asking: {run_events:?}"
+        );
         main.store()
             .session(id)
             .unwrap()
