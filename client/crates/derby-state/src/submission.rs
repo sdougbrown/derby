@@ -108,6 +108,9 @@ pub struct Uncertainty {
 pub enum Resolution {
     Unconfirmed,
     Unknown,
+    /// The session could not be found. The owner can discard the record,
+    /// or reconcile it by establishing the session again.
+    SessionMissing,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -160,6 +163,9 @@ enum Cause {
         original_request: Option<Call>,
         consent: Option<u64>,
     },
+    SessionMissing {
+        original_request: Option<Call>,
+    },
 }
 
 #[derive(Debug)]
@@ -192,6 +198,7 @@ enum Step {
     Unknown,
     Resolve(Outcome),
     Missing,
+    Resume,
     Discard,
 }
 
@@ -307,8 +314,31 @@ impl Entry {
                 },
             },
             (InFlight { .. } | Uncertain { .. }, Step::Resolve(outcome)) => Settled { outcome },
-            (Uncertain { .. } | Ready { .. } | Persisting { .. }, Step::Missing) => Settled {
-                outcome: Outcome::Refused(Refusal::from_code(Some("session_not_found"))),
+            (Uncertain { cause }, Step::Missing) => Uncertain {
+                cause: Cause::SessionMissing {
+                    original_request: match cause {
+                        Unconfirmed { original_request }
+                        | Unknown {
+                            original_request, ..
+                        }
+                        | Cause::SessionMissing { original_request } => *original_request,
+                    },
+                },
+            },
+            (Ready { .. }, Step::Missing) => Uncertain {
+                cause: Cause::SessionMissing {
+                    original_request: None,
+                },
+            },
+            (
+                Uncertain {
+                    cause: Cause::SessionMissing { original_request },
+                },
+                Step::Resume,
+            ) => Uncertain {
+                cause: Unconfirmed {
+                    original_request: *original_request,
+                },
             },
             (Uncertain { .. } | Ready { .. } | Persisting { .. }, Step::Discard) => Settled {
                 outcome: Outcome::Discarded,
@@ -331,6 +361,9 @@ impl Entry {
                     Cause::Unknown {
                         original_request, ..
                     } => (*original_request, Resolution::Unknown),
+                    Cause::SessionMissing { original_request } => {
+                        (*original_request, Resolution::SessionMissing)
+                    }
                 };
                 Status::Uncertain(Uncertainty {
                     original_request,
@@ -441,6 +474,12 @@ impl Submission {
         }
     }
 
+    pub(crate) fn resume_missing(&mut self) {
+        for entry in self.journal.values_mut() {
+            entry.step(Step::Resume);
+        }
+    }
+
     pub(crate) fn missing(&mut self) -> Commands {
         let ids: Vec<_> = self.journal.keys().cloned().collect();
         ids.into_iter()
@@ -546,8 +585,12 @@ impl Submission {
             }
             return None;
         };
-        let Ok(CallResult::SessionSubmission(result)) = outcome else {
-            return None;
+        let result = match outcome {
+            Ok(CallResult::SessionSubmission(result)) => result,
+            Err(error) if server_code(&error) == Some("session_not_found") => {
+                return self.advance(id, Step::Missing);
+            }
+            _ => return None,
         };
         match (
             result.status.as_str(),
@@ -563,6 +606,9 @@ impl Submission {
                 if !input_id.is_empty() =>
             {
                 self.accept(id, Acceptance::Message { input_id })
+            }
+            ("refused", _, None, None, Some(code)) if code == "session_not_found" => {
+                self.advance(id, Step::Missing)
             }
             ("refused", _, None, None, Some(code)) if !code.is_empty() => self.advance(
                 id,

@@ -750,6 +750,11 @@ impl Store {
                 OperationKind::View(view)
             }
         };
+        if matches!(kind, OperationKind::Load { .. })
+            && let Some(s) = session.and_then(|id| self.sessions.get_mut(id))
+        {
+            s.submission.resume_missing();
+        }
         self.operations.entry(id).or_insert(Operation {
             method,
             target,
@@ -796,6 +801,13 @@ impl Store {
         let session = self.sessions.entry(id.into()).or_default();
         if submissions && session.submission.needs_attachment() {
             return session.submission_attachment(id, true, live);
+        }
+        if submissions
+            && session.submission.has_unresolved()
+            && matches!(session.phase, Phase::Closed)
+            && matches!(&session.fault, Some(Fault::Refused { method: Method::SessionAttach, code: Some(code) }) if code == "session_not_found")
+        {
+            return Some(load_session(id));
         }
         if session.uncertain_load.is_some() {
             return Some(reconcile_attach(id));
@@ -1151,6 +1163,14 @@ impl Store {
                 }
                 let attach_miss = reply.method == Method::SessionAttach
                     && matches!(&outcome, Err(error) if matches!(server_code(error), Some("session_not_found" | "session_closed")));
+                let missing = matches!(reply.method, Method::SessionAttach | Method::SessionLoad)
+                    && matches!(&outcome, Err(error) if server_code(error) == Some("session_not_found"));
+                let probe_storage = self
+                    .capabilities
+                    .as_ref()
+                    .is_some_and(|c| c.input_submissions == Some(true))
+                    && attach_miss
+                    && s.submission.needs_attachment();
                 let was_subscribed = s.subscribed();
                 let reply = Reply {
                     id: call,
@@ -1158,9 +1178,14 @@ impl Store {
                     outcome,
                 };
                 let mut commands = session_reply(s, id, kind, reply, &self.operations, live);
-                if attach_miss && matches!(s.phase, Phase::Closed)
-                    || s.subscribed() && (!was_subscribed || s.confirmed_by == Some(call))
-                {
+                if missing {
+                    commands.extend(s.submission.missing());
+                }
+                if probe_storage && matches!(s.phase, Phase::Closed) {
+                    // An attach only checks the hub; one storage probe may still find it.
+                    commands.push(load_session(id));
+                } else if s.subscribed() && (!was_subscribed || s.confirmed_by == Some(call)) {
+                    s.submission.resume_missing();
                     commands.extend(self.resolve_submissions(Some(id), None));
                 }
                 commands
@@ -1359,7 +1384,6 @@ fn session_reply(
             vec![]
         }
         (_, Err(error)) => {
-            let mut commands = vec![];
             match (method, server_code(&error)) {
                 (Method::SessionAttach | Method::SessionLoad, Some("attach_reset")) => {
                     let boundary = match error {
@@ -1383,7 +1407,6 @@ fn session_reply(
                 }
                 (Method::SessionLoad, Some("session_not_found")) => {
                     s.close(call);
-                    commands = s.submission.missing();
                 }
                 (Method::SessionLoad, _) if matches!(&error, ReplyError::Server(_)) => {
                     s.close(call)
@@ -1400,7 +1423,7 @@ fn session_reply(
             } else if !s.recovering() {
                 s.fault = Some(fault);
             }
-            commands
+            vec![]
         }
         _ => vec![],
     }

@@ -1240,8 +1240,13 @@ fn assert_submission_progress(
         Some(Status::Uncertain(u)) if u.resolution == Resolution::Unconfirmed && online => {
             assert_eq!(active, 1, "stranded or multiply owned submission: {at:?}");
         }
-        Some(Status::Uncertain(u)) if u.resolution == Resolution::Unknown => {
-            assert_eq!(active, 0, "unknown should wait for the user: {at:?}");
+        Some(Status::Uncertain(u))
+            if matches!(
+                u.resolution,
+                Resolution::Unknown | Resolution::SessionMissing
+            ) =>
+        {
+            assert_eq!(active, 0, "record should wait for the user: {at:?}");
         }
         // Offline recovery waits for initialization. Persisting and Ready wait at the
         // host boundary; neither authorizes an already-bound send.
@@ -1258,6 +1263,7 @@ enum RecoveryStep {
     Reconcile,
     ReconcileMiss,
     Load,
+    ShutdownLoad,
     Refusal,
     Open,
     Lookup,
@@ -1311,6 +1317,12 @@ fn schedule_recovery(refusal: Option<&str>, dropped: bool, order: &[RecoveryStep
             }
             Miss | ReconcileMiss => c.error(attach.take().unwrap(), "session_not_found"),
             Load => c.result(load.take().unwrap(), info(2)),
+            ShutdownLoad => {
+                let call = load.take().unwrap();
+                let reply = c.resolve(json!({"jsonrpc":"2.0","id":call,"error":{
+                    "code":-32000,"message":"hub is closing","data":{"code":"session_not_found"}}}));
+                c.store.reply(c.connection, reply)
+            }
             Open => c.result(attach.take().unwrap(), attached(2, 0)),
             Refusal => c.error(send.take().unwrap(), refusal.unwrap()),
             SendResult => {
@@ -1391,6 +1403,10 @@ fn schedule_recovery(refusal: Option<&str>, dropped: bool, order: &[RecoveryStep
             }
         }
         assert_submission_progress(&c, id, online, [attach, load, lookup, send], (step, order));
+        assert_eq!(
+            c.session().submission().unresolved(id).is_none(),
+            forgotten == 1
+        );
         assert!(transmissions <= 1 && accepted <= 1 && forgotten <= accepted);
     }
     assert_eq!(
@@ -1417,6 +1433,12 @@ fn submission_resolver_orderings_never_strand_or_wedge() {
     let refusal = &[Refusal, Lookup][..];
     for (name, main, code, expected) in [
         ("NonRestoredMiss", misses, None, 42),
+        (
+            "ShutdownLoad",
+            &[Disconnect, Reconnect, Miss, ShutdownLoad][..],
+            None,
+            30,
+        ),
         ("LostLoad", lost_load, None, 90),
         ("DroppedRouteReconnect", dropped_send, None, 30),
         ("Busy", refusal, Some("busy"), 12),

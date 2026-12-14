@@ -85,6 +85,14 @@ fn non_restored_record_probes_storage_on_attach_miss() {
         any(&commands, Method::SessionLoad),
         "attach miss stranded {id} with no probe and no lookup ({state}): {commands:?}"
     );
+    assert!(matches!(c.session().submission().unresolved(&id),
+        Some(Status::Uncertain(u)) if u.resolution == derby_state::submission::Resolution::SessionMissing));
+    assert!(c.store.retry_due(c.connection).is_empty());
+    let retry = c
+        .store
+        .attach("s")
+        .expect("retry the dropped storage probe");
+    assert_eq!(retry.request_parts().unwrap().0, Method::SessionLoad);
 }
 
 #[test]

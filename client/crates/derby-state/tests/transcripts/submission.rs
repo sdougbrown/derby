@@ -487,35 +487,27 @@ fn restore_and_miss_attach() -> (Client, String, RequestId) {
 }
 
 #[test]
-fn missing_session_on_load_forgets_record_without_losing_draft() {
+fn shutdown_load_miss_keeps_record_until_later_attach() {
     let (mut c, id, load) = restore_and_miss_attach();
-    assert_forget(&c.error(load, "session_not_found"), &id);
+    let reply = c.resolve(json!({"jsonrpc":"2.0","id":load,"error":{
+        "code":-32000,"message":"hub is closing","data":{"code":"session_not_found"}}}));
+    assert!(c.store.reply(c.connection, reply).is_empty());
+    assert!(c.store.retry_due(c.connection).is_empty());
     let submission = c.session().submission();
-    assert!(submission.unresolved(&id).is_none());
+    assert!(matches!(submission.unresolved(&id),
+        Some(Status::Uncertain(u)) if u.resolution == Resolution::SessionMissing));
     assert_eq!(
         submission.draft().unwrap().params()["text"],
         "keep this draft"
     );
-    assert_eq!(
-        submission.status(),
-        Some(Status::Refused(Refusal::Server {
-            code: Some("session_not_found".into())
-        }))
-    );
     let attach = c.store.attach("s").unwrap();
     let attach = c.dispatch(&attach);
     let commands = c.result(attach, attached(3, 0));
-    assert!(
-        commands
-            .iter()
-            .all(|command| command.request_parts().unwrap().0 == Method::SessionLiveState)
+    let lookup = c.dispatch(find_lookup(&commands, &id));
+    assert_forget(
+        &c.result(lookup, json!({"status":"accepted","run_id":"r"})),
+        &id,
     );
-    let fresh = persistence(
-        c.store
-            .send_input(input(Method::RunPrompt, "keep this draft"))
-            .unwrap(),
-    );
-    assert_ne!(fresh.submission_id(), id);
 }
 
 #[test]
