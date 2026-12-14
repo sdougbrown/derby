@@ -68,12 +68,20 @@ type Runner struct {
 }
 
 func NewRunner(stateRoot string, forbiddenSegments, forbiddenPrefixes []string) (*Runner, error) {
-	executable, err := fixedExecutable()
-	if err != nil {
-		return nil, err
-	}
 	hooks := pathJoin(stateRoot, "git-hooks")
 	if err := ensurePrivateDirectory(hooks); err != nil {
+		return nil, err
+	}
+	return newRunner(hooks, forbiddenSegments, forbiddenPrefixes)
+}
+
+func NewReadRunner(forbiddenSegments, forbiddenPrefixes []string) (*Runner, error) {
+	return newRunner(os.DevNull, forbiddenSegments, forbiddenPrefixes)
+}
+
+func newRunner(hooks string, forbiddenSegments, forbiddenPrefixes []string) (*Runner, error) {
+	executable, err := fixedExecutable()
+	if err != nil {
 		return nil, err
 	}
 	segments := make(map[string]bool, len(forbiddenSegments))

@@ -251,7 +251,7 @@ func TestTailnetOwnerGuardsHTTPAndWebSocket(t *testing.T) {
 	factory := sessionFactory{requests: new(admissions)}
 	done := make(chan error, 1)
 	go func() {
-		done <- serveHTTP(ctx, serveOptions{}, io.Discard, entry, &factory, "test", func() error { return nil }, func() error { return nil })
+		done <- serveHTTP(ctx, serveOptions{}, io.Discard, entry, &factory, nil, "test", func() error { return nil }, func() error { return nil })
 	}()
 	defer func() {
 		stop()

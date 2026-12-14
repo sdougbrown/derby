@@ -71,7 +71,7 @@ func (s *CatalogService) buildProjectContext(snapshot stateSnapshot, projectID s
 		}
 	}
 	sort.Slice(tasks, func(i, j int) bool { return tasks[i].TaskID < tasks[j].TaskID })
-	git, err := snapshotGitState(canonical, s.config.Roots.StateRoot, s.config.Validation.Project.ForbiddenPathSegments, s.config.Validation.Project.ForbiddenPathPrefixes)
+	git, err := snapshotGitState(context.Background(), canonical, s.config.Validation.Project.ForbiddenPathSegments, s.config.Validation.Project.ForbiddenPathPrefixes)
 	if err != nil {
 		return "", err
 	}
@@ -163,17 +163,17 @@ func findProjectContextMessage(messages []messageRecord, jobID string) (messageR
 	return messageRecord{}, false
 }
 
-func snapshotGitState(root, stateRoot string, forbiddenSegments, forbiddenPrefixes []string) (gitSnapshot, error) {
+func snapshotGitState(ctx context.Context, root string, forbiddenSegments, forbiddenPrefixes []string) (gitSnapshot, error) {
 	if _, err := os.Lstat(filepath.Join(root, ".git")); os.IsNotExist(err) {
 		return gitSnapshot{Repository: false}, nil
 	} else if err != nil {
 		return gitSnapshot{}, err
 	}
-	runner, err := derbygit.NewRunner(stateRoot, forbiddenSegments, forbiddenPrefixes)
+	runner, err := derbygit.NewReadRunner(forbiddenSegments, forbiddenPrefixes)
 	if err != nil {
 		return gitSnapshot{}, err
 	}
-	head, err := runner.Snapshot(context.Background(), root)
+	head, err := runner.Snapshot(ctx, root)
 	if err != nil {
 		return gitSnapshot{}, err
 	}

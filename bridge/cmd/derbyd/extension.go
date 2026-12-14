@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 
+	"github.com/sdougbrown/derby/bridge/internal/api"
 	"github.com/sdougbrown/derby/bridge/internal/store"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
@@ -17,9 +20,23 @@ const (
 type derbyExtension struct {
 	bindings *store.Bindings
 	requests *admissions
+	catalog  *api.CatalogService
 }
 
-func (derbyExtension) Methods() []string { return []string{bindingsMethod, deleteMethod} }
+var catalogReads = []map[string]readMethod{projectReads}
+
+func (d derbyExtension) Methods() []string {
+	methods := []string{bindingsMethod, deleteMethod}
+	if d.catalog != nil {
+		for _, area := range catalogReads {
+			for method := range area {
+				methods = append(methods, method)
+			}
+		}
+		slices.Sort(methods)
+	}
+	return methods
+}
 
 func (derbyExtension) Capabilities() map[string]any {
 	return map[string]any{"derby": map[string]int{"version": 1}}
@@ -79,6 +96,16 @@ func (d derbyExtension) Dispatch(method string, raw json.RawMessage, _ wire.Noti
 		}
 		return struct{}{}, nil
 	default:
+		if d.catalog != nil {
+			for _, area := range catalogReads {
+				if read := area[method]; read != nil {
+					// Poo's extension dispatch provides no context tied to socket disconnect.
+					ctx, cancel := context.WithTimeout(context.Background(), d.catalog.ReadDeadline())
+					defer cancel()
+					return read(ctx, d.catalog, raw)
+				}
+			}
+		}
 		return nil, protocol.Errorf(protocol.CodeMethodNotFound, protocol.DataMethodNotFound, "no method %q", method)
 	}
 }

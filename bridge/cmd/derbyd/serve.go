@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sdougbrown/derby/bridge/internal/api"
 	"github.com/sdougbrown/derby/bridge/internal/config"
 	"github.com/sdougbrown/derby/bridge/internal/store"
 	pooconfig "github.com/sdougbrown/poo/config"
@@ -125,6 +126,7 @@ var serveFixtureFlags = func(*flag.FlagSet, config.Config) func(context.Context,
 
 func serveV2(ctx context.Context, cfg config.Config, version string, options serveOptions, stdout io.Writer) (err error) {
 	var factory *sessionFactory
+	var catalog *api.CatalogService
 	var sessionDir string
 	lock, err := openV2(cfg, func(dir string) error {
 		settings, err := pooconfig.Load(options.settingsPath)
@@ -142,7 +144,7 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 		if err := openSessionDatabase(dir, settings, opts.Build); err != nil {
 			return err
 		}
-		catalog, err := openV2Catalog(cfg, version, true)
+		catalog, err = openV2Catalog(cfg, version, true)
 		if err != nil {
 			return err
 		}
@@ -176,7 +178,7 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 		}
 		return errors.Join(err, flush())
 	}
-	return serveHTTP(ctx, options, stdout, entry, factory, version, flush, func() error {
+	return serveHTTP(ctx, options, stdout, entry, factory, catalog, version, flush, func() error {
 		err := lock.Close()
 		lock = nil
 		return err
@@ -202,7 +204,7 @@ func checkpointSessions(dir string) (err error) {
 	return nil
 }
 
-func serveHTTP(ctx context.Context, opts serveOptions, stdout io.Writer, entry ingress, factory *sessionFactory, version string, flush, unlock func() error) error {
+func serveHTTP(ctx context.Context, opts serveOptions, stdout io.Writer, entry ingress, factory *sessionFactory, catalog *api.CatalogService, version string, flush, unlock func() error) error {
 	owner := entry.owner
 	hub := wire.NewHub()
 	sockets, cancelSockets := context.WithCancel(context.WithoutCancel(ctx))
@@ -216,7 +218,7 @@ func serveHTTP(ctx context.Context, opts serveOptions, stdout io.Writer, entry i
 			Factory:   factory,
 			Hub:       hub,
 			View:      viewhost.New(viewhost.Options{}),
-			Extension: derbyExtension{bindings: factory.bindings, requests: factory.requests},
+			Extension: derbyExtension{bindings: factory.bindings, requests: factory.requests, catalog: catalog},
 			Build:     protocol.Build{Name: "derbyd", Version: version, PooVersion: "v0.27.3"},
 		},
 		RequestAuthenticator: wsOwner.IsOwner,

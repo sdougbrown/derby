@@ -226,15 +226,11 @@ func TestGitContextUsesSanitizedApprovedRunner(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "untracked.txt"), []byte("dirty"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	stateRoot := t.TempDir()
-	if err := os.Chmod(stateRoot, 0o700); err != nil {
-		t.Fatal(err)
-	}
 	cfg, err := config.Default(filepath.Join(t.TempDir(), "home"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := snapshotGitState(root, stateRoot, cfg.Validation.Project.ForbiddenPathSegments, cfg.Validation.Project.ForbiddenPathPrefixes)
+	snapshot, err := snapshotGitState(t.Context(), root, cfg.Validation.Project.ForbiddenPathSegments, cfg.Validation.Project.ForbiddenPathPrefixes)
 	if err != nil {
 		t.Fatal(err)
 	}

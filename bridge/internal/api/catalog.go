@@ -1418,6 +1418,13 @@ func (s *CatalogService) handleRetryJob(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *CatalogService) requireSnapshot(w http.ResponseWriter, r *http.Request) (stateSnapshot, *APIError) {
+	return s.readSnapshot(r.Context())
+}
+
+func (s *CatalogService) readSnapshot(ctx context.Context) (stateSnapshot, *APIError) {
+	if err := ctx.Err(); err != nil {
+		return stateSnapshot{}, serviceUnavailableError(err)
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	snapshot, err := s.loadSnapshot()
@@ -1634,24 +1641,61 @@ func loadOptionalJSON[T any](path string, zero T) (T, error) {
 	}
 }
 
+func (s *CatalogService) ReadDeadline() time.Duration {
+	return time.Duration(s.config.Limits.HTTP.WriteTimeoutSeconds) * time.Second
+}
+
+type PageQuery struct {
+	size, token          string
+	defaultSize, maxSize int
+	tokenLimit           int
+}
+
+func (s *CatalogService) httpPage(r *http.Request) PageQuery {
+	query := r.URL.Query()
+	return PageQuery{size: query.Get("page_size"), token: query.Get("page_token"), defaultSize: s.config.Pagination.DefaultPageSize, maxSize: s.config.Pagination.MaxPageSize}
+}
+
+func (s *CatalogService) PublishedPage(size *int64, token string) PageQuery {
+	maxSize := min(100, s.config.Pagination.MaxPageSize)
+	page := PageQuery{token: token, defaultSize: min(50, maxSize, s.config.Pagination.DefaultPageSize), maxSize: maxSize, tokenLimit: 512}
+	if size != nil {
+		page.size = strconv.FormatInt(*size, 10)
+	}
+	return page
+}
+
 func (s *CatalogService) parsePagination(r *http.Request) (int, int, *APIError) {
-	pageSize := s.config.Pagination.DefaultPageSize
-	if raw := strings.TrimSpace(r.URL.Query().Get("page_size")); raw != "" {
+	return s.httpPage(r).parse()
+}
+
+func (p PageQuery) parse() (int, int, *APIError) {
+	pageSize := p.defaultSize
+	if raw := strings.TrimSpace(p.size); raw != "" {
 		parsed, err := strconv.Atoi(raw)
-		if err != nil || parsed <= 0 || parsed > s.config.Pagination.MaxPageSize {
+		if err != nil || parsed <= 0 || parsed > p.maxSize {
 			return 0, 0, &APIError{Status: http.StatusBadRequest, Code: "invalid_request", Message: "invalid page_size"}
 		}
 		pageSize = parsed
 	}
 	start := 0
-	if raw := strings.TrimSpace(r.URL.Query().Get("page_token")); raw != "" {
+	raw := strings.TrimSpace(p.token)
+	if raw != "" || p.tokenLimit > 0 && utf8.RuneCountInString(p.token) > p.tokenLimit {
 		parsed, err := strconv.Atoi(raw)
-		if err != nil || parsed < 0 {
+		if err != nil || parsed < 0 || p.tokenLimit > 0 && utf8.RuneCountInString(p.token) > p.tokenLimit {
 			return 0, 0, &APIError{Status: http.StatusBadRequest, Code: "invalid_pagination", Message: "invalid page_token"}
 		}
 		start = parsed
 	}
 	return pageSize, start, nil
+}
+
+func writeRead(w http.ResponseWriter, r *http.Request, data any, err *APIError) {
+	if err != nil {
+		WriteError(w, r, err)
+		return
+	}
+	WriteData(w, r, http.StatusOK, data)
 }
 
 func slicePage[T any](items []T, start, pageSize int) ([]T, string) {
