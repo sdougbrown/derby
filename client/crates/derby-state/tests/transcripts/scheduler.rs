@@ -898,6 +898,7 @@ fn submit_reply_and_view_update_cannot_cross_the_session_switch() {
 enum SubmissionOutcome {
     Replay,
     Accepted,
+    RestartReopen,
     Refused,
     Unknown,
     UnknownThenEvent,
@@ -909,6 +910,7 @@ enum SubmissionStep {
     Eof,
     Reconnect,
     Attach,
+    Load,
     Stale,
     SavedSend,
     Pull,
@@ -923,11 +925,20 @@ fn schedule_submission(outcome: SubmissionOutcome, order: &[SubmissionStep]) {
     use SubmissionStep::*;
     let mut c = submission::open();
     let old = c.connection;
-    let input = submission::prepare(&mut c, submission::input(Method::RunPrompt, "prompt"));
+    let record = submission::persistence(
+        c.store
+            .send_input(submission::input(Method::RunPrompt, "prompt"))
+            .unwrap(),
+    );
+    let input = c
+        .store
+        .submission_persisted(record.submission_id())
+        .unwrap();
     let id = submission::submission_id(&input);
     let sent = c.dispatch(&input);
     let mut stale = Some(c.resolve(json!({"jsonrpc":"2.0","id":sent,"result":{"run_id":"r"}})));
     let mut attach = None;
+    let mut load = None;
     let mut pull = None;
     let mut lookup = None;
     let mut resent = None;
@@ -949,7 +960,7 @@ fn schedule_submission(outcome: SubmissionOutcome, order: &[SubmissionStep]) {
             admissions += 1;
         }
     };
-    if matches!(outcome, Replay | Accepted) {
+    if matches!(outcome, Replay | Accepted | RestartReopen) {
         admit(&input);
     }
     let event = |c: &mut Client| {
@@ -970,15 +981,35 @@ fn schedule_submission(outcome: SubmissionOutcome, order: &[SubmissionStep]) {
                 vec![]
             }
             Reconnect => {
+                if outcome == RestartReopen {
+                    c = submission::restart(record.clone());
+                }
                 c.reconnect();
-                let call = submission::reattach(&mut c);
+                let call = if outcome == RestartReopen {
+                    let commands = c.initialize_features(true, None, true);
+                    c.expect(commands, Method::SessionAttach, json!({"session_id":"s"}))
+                } else {
+                    submission::reattach(&mut c)
+                };
                 attach = Some(call);
                 if outcome == Replay {
                     assert!(event(&mut c).is_empty());
                 }
                 vec![]
             }
+            Attach if outcome == RestartReopen => {
+                let commands = c.error(attach.unwrap(), "session_not_found");
+                assert!(
+                    matches!(
+                        c.session().submission().unresolved(id),
+                        Some(Status::Uncertain(_))
+                    ),
+                    "attach miss settled a restored record before load: {order:?}"
+                );
+                commands
+            }
             Attach => c.result(attach.unwrap(), attached(2, i64::from(outcome == Replay))),
+            Load => c.result(load.unwrap(), info(1)),
             Stale => c.store.reply(old, stale.take().unwrap()),
             SavedSend => {
                 if c.try_dispatch(&input).is_some() {
@@ -987,11 +1018,14 @@ fn schedule_submission(outcome: SubmissionOutcome, order: &[SubmissionStep]) {
                 }
                 vec![]
             }
-            Pull => c.result(pull.unwrap(), minimal(2, 2)),
+            Pull => c.result(
+                pull.unwrap(),
+                minimal(if outcome == RestartReopen { 1 } else { 2 }, 2),
+            ),
             Lookup => {
                 assert!(c.store.is_pending(c.connection, lookup.unwrap()));
                 let result = match outcome {
-                    Accepted => json!({"status":"accepted","run_id":"r"}),
+                    Accepted | RestartReopen => json!({"status":"accepted","run_id":"r"}),
                     Refused => json!({"status":"refused","error_code":"invalid_params"}),
                     Unknown | UnknownThenEvent | Evicted => json!({"status":"unknown"}),
                     Replay => unreachable!(),
@@ -1035,12 +1069,24 @@ fn schedule_submission(outcome: SubmissionOutcome, order: &[SubmissionStep]) {
                 .request_parts()
                 .unwrap_or_else(|| panic!("unexpected {command:?}"));
             match method {
+                Method::SessionLoad => {
+                    assert_eq!((outcome, *step), (RestartReopen, Attach));
+                    assert!(load.is_none());
+                    load = Some(c.dispatch(command));
+                }
                 Method::SessionLiveState => {
                     assert!(pull.is_none());
                     pull = Some(c.dispatch(command));
                 }
                 Method::SessionSubmission => {
-                    assert_eq!(*step, Attach);
+                    assert_eq!(
+                        *step,
+                        if outcome == RestartReopen {
+                            Load
+                        } else {
+                            Attach
+                        }
+                    );
                     assert_ne!(outcome, Replay, "replay had the receipt");
                     assert_eq!(params, &json!({"session_id":"s","submission_id":id}));
                     assert!(lookup.is_none());
@@ -1098,15 +1144,23 @@ fn schedule_submission(outcome: SubmissionOutcome, order: &[SubmissionStep]) {
 fn submission_orderings(outcome: SubmissionOutcome, order: &mut Vec<SubmissionStep>) -> usize {
     use SubmissionOutcome::*;
     use SubmissionStep::*;
+    let opened = if outcome == RestartReopen {
+        Load
+    } else {
+        Attach
+    };
     let mut choices = vec![
         (Eof, None),
         (Reconnect, Some(Eof)),
         (Stale, Some(Eof)),
         (Attach, Some(Reconnect)),
-        (Pull, Some(Attach)),
+        (Pull, Some(opened)),
     ];
+    if outcome == RestartReopen {
+        choices.push((Load, Some(Attach)));
+    }
     if outcome != Replay {
-        choices.push((Lookup, Some(Attach)));
+        choices.push((Lookup, Some(opened)));
     }
     if matches!(outcome, Unknown | UnknownThenEvent) {
         choices.extend([(Consent, Some(Lookup)), (ResendReply, Some(Consent))]);
@@ -1144,6 +1198,7 @@ fn lost_prompt_orderings_never_admit_twice_or_resend_without_consent() {
     for (outcome, expected) in [
         (Replay, 4),
         (Accepted, 10),
+        (RestartReopen, 12),
         (Refused, 10),
         (Unknown, 28),
         (UnknownThenEvent, 160),

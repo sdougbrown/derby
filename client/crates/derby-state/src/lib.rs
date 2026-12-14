@@ -239,11 +239,6 @@ impl Session {
         self.fault = None;
     }
 
-    fn missing(&mut self, call: RequestId) -> Commands {
-        self.close(call);
-        self.submission.forget_restored("session_not_found")
-    }
-
     fn history(&self, id: &str) -> Option<Command> {
         Some(request(
             Method::SessionHistory,
@@ -778,15 +773,15 @@ impl Store {
         session.attach(id, live)
     }
 
-    /// Explicitly open a durable session known closed (successful close, private
-    /// EOF, attach not_found, or a closed row from session/list). Never retried.
+    /// Open a closed durable session, or probe storage for a restored record
+    /// whose session is absent from the hub. Never retried automatically.
     pub fn load(&mut self, id: &str) -> Option<Command> {
         self.capabilities.as_ref()?;
         if self.establishing(id).is_some() {
             return None;
         }
         let session = self.sessions.get_mut(id)?;
-        if !session.durable
+        if !(session.durable || session.submission.has_restored())
             || session.uncertain_load.is_some()
             || !matches!(session.phase, Phase::Closed)
         {
@@ -980,7 +975,8 @@ impl Store {
                 })
                 .map(|s| match reply.outcome {
                     Err(error) if server_code(&error) == Some("session_not_found") => {
-                        s.missing(reply.id)
+                        s.close(reply.id);
+                        vec![]
                     }
                     outcome => s
                         .submission
@@ -1100,12 +1096,12 @@ impl Store {
                         _ => {}
                     }
                 }
-                if let OperationKind::Attach {
-                    reconcile: Some(original),
-                    ..
-                } = &kind
-                {
-                    if s.uncertain_load != Some(*original) {
+                let reconcile = match &kind {
+                    OperationKind::Attach { reconcile, .. } => *reconcile,
+                    _ => None,
+                };
+                if let Some(original) = reconcile {
+                    if s.uncertain_load != Some(original) {
                         return vec![];
                     }
                     if matches!(&outcome, Ok(CallResult::SessionAttach(info)) if info.session_id == id)
@@ -1125,6 +1121,11 @@ impl Store {
                         request: call,
                     });
                 }
+                // Attach only checks the live hub; probe storage before discarding a restored input.
+                let load_restored = reply.method == Method::SessionAttach
+                    && reconcile.is_none()
+                    && s.submission.has_restored()
+                    && matches!(&outcome, Err(error) if server_code(error) == Some("session_not_found"));
                 let reply = Reply {
                     id: call,
                     method: reply.method,
@@ -1135,6 +1136,9 @@ impl Store {
                 let mut commands = session_reply(s, id, kind, reply, &self.operations, live);
                 if submissions && establishing && s.subscribed() && s.confirmed_by == Some(call) {
                     commands.extend(s.submission.lookups(id, connection, s.confirmed_by));
+                }
+                if load_restored {
+                    commands.extend(self.load(id));
                 }
                 commands
             }
@@ -1246,6 +1250,7 @@ fn session_reply(
         (OperationKind::Load { replay }, Ok(CallResult::SessionLoad(info)))
             if info.session_id == id =>
         {
+            s.durable = info.mode != "ephemeral";
             s.confirm(call, info.opening, info.history_before_seq, true);
             opened(s, id, replay, live, operations)
         }
@@ -1281,7 +1286,8 @@ fn session_reply(
                 }
                 Err(error) => {
                     if recovery && server_code(&error) == Some("session_not_found") {
-                        return s.missing(call);
+                        s.close(call);
+                        return vec![];
                     }
                     if server_code(&error) == Some("session_closed") && can_close() {
                         s.close(call);
@@ -1310,7 +1316,7 @@ fn session_reply(
                         return live_reply(s, id, call, state, operations);
                     }
                     Err(error) if server_code(&error) == Some("session_not_found") => {
-                        return s.missing(call);
+                        s.close(call);
                     }
                     Err(error) if server_code(&error) == Some("session_closed") && can_close() => {
                         s.close(call)
@@ -1347,10 +1353,14 @@ fn session_reply(
                     return vec![];
                 }
                 (Method::SessionAttach, Some("session_not_found")) => {
-                    commands = s.missing(call);
+                    s.close(call);
                     if recovery_attach {
-                        return commands;
+                        return vec![];
                     }
+                }
+                (Method::SessionLoad, Some("session_not_found")) => {
+                    s.close(call);
+                    commands = s.submission.forget_restored("session_not_found");
                 }
                 (Method::SessionLoad, _) if matches!(&error, ReplyError::Server(_)) => {
                     s.close(call)

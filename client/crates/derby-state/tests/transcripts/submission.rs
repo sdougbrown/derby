@@ -3,7 +3,7 @@ use derby_state::submission::{
     Acceptance, Effect, Record, Refusal, Resolution, Status, Unavailable,
 };
 
-fn persistence(command: Command) -> Record {
+pub(super) fn persistence(command: Command) -> Record {
     let Command::SubmissionEffect(Effect::PersistSubmission(record)) = command else {
         panic!("the first effect must persist the input, not send it: {command:?}");
     };
@@ -108,7 +108,7 @@ fn crash_after_send_restores_and_reconciles_without_resending() {
     }
 }
 
-fn restart(record: Record) -> Client {
+pub(super) fn restart(record: Record) -> Client {
     let record = serde_json::from_slice(&serde_json::to_vec(&record).unwrap()).unwrap();
     let mut c = Client::new();
     c.store.restore_submissions([record]).unwrap();
@@ -363,12 +363,140 @@ fn acceptance_after_non_terminal_invalid_params_still_settles() {
 }
 
 #[test]
-fn missing_session_on_restore_forgets_record_without_losing_draft() {
-    for method in [
-        Method::SessionAttach,
-        Method::SessionLiveState,
-        Method::SessionSubmission,
-    ] {
+fn restored_record_survives_attach_miss_and_reconciles_after_load() {
+    for replay in [false, true] {
+        let (mut c, id, load) = restore_and_miss_attach();
+        if replay {
+            assert!(
+                c.event(
+                    1,
+                    "run.started",
+                    json!({
+                        "prompt_hash":"hash","trigger":"prompt","submission_id":id
+                    })
+                )
+                .is_empty()
+            );
+        }
+        let commands = c.result(load, info(1));
+        if replay {
+            assert!(!commands.iter().any(|command| {
+                command
+                    .request_parts()
+                    .is_some_and(|(method, _)| method == Method::SessionSubmission)
+            }));
+            let effects: Vec<_> = commands
+                .into_iter()
+                .filter(|command| matches!(command, Command::SubmissionEffect(_)))
+                .collect();
+            assert_forget(&effects, &id);
+        } else {
+            let lookup = c.dispatch(find_lookup(&commands, &id));
+            assert_forget(
+                &c.result(lookup, json!({"status":"accepted","run_id":"r"})),
+                &id,
+            );
+        }
+        let submission = c.session().submission();
+        assert_eq!(
+            submission.status(),
+            Some(&Status::Accepted {
+                submission_id: id,
+                acceptance: Acceptance::Prompt { run_id: "r".into() },
+            })
+        );
+        assert!(submission.draft().is_none());
+    }
+}
+
+fn restore_and_miss_attach() -> (Client, String, RequestId) {
+    let mut c = open();
+    let record = persistence(
+        c.store
+            .send_input(input(Method::RunPrompt, "keep this draft"))
+            .unwrap(),
+    );
+    let id = record.submission_id().to_owned();
+    let send = c.store.submission_persisted(&id).unwrap();
+    c.dispatch(&send);
+    let mut c = restart(record);
+    let commands = c.initialize_features(true, None, true);
+    let attach = c.expect(commands, Method::SessionAttach, json!({"session_id":"s"}));
+    let commands = c.error(attach, "session_not_found");
+    assert!(
+        matches!(
+            c.session().submission().unresolved(&id),
+            Some(Status::Uncertain(_))
+        ),
+        "attach miss settled {id} before load: {commands:?}"
+    );
+    let load = c.expect(commands, Method::SessionLoad, json!({"session_id":"s"}));
+    (c, id, load)
+}
+
+#[test]
+fn missing_session_on_load_forgets_record_without_losing_draft() {
+    let (mut c, id, load) = restore_and_miss_attach();
+    assert_forget(&c.error(load, "session_not_found"), &id);
+    let submission = c.session().submission();
+    assert!(submission.unresolved(&id).is_none());
+    assert_eq!(
+        submission.draft().unwrap().params()["text"],
+        "keep this draft"
+    );
+    assert_eq!(
+        submission.status(),
+        Some(&Status::Refused(Refusal::Server {
+            code: Some("session_not_found".into())
+        }))
+    );
+    let attach = c.store.attach("s").unwrap();
+    let attach = c.dispatch(&attach);
+    let commands = c.result(attach, attached(3, 0));
+    assert!(
+        commands
+            .iter()
+            .all(|command| command.request_parts().unwrap().0 == Method::SessionLiveState)
+    );
+    let fresh = persistence(
+        c.store
+            .send_input(input(Method::RunPrompt, "keep this draft"))
+            .unwrap(),
+    );
+    assert_ne!(fresh.submission_id(), id);
+}
+
+#[test]
+fn transient_or_lost_load_does_not_settle_restored_record() {
+    for lost in [false, true] {
+        let (mut c, id, load) = restore_and_miss_attach();
+        if lost {
+            c.reconnect();
+            assert!(c.session().uncertain_load().is_some());
+            let commands = c.initialize_features(true, None, true);
+            let attach = c.expect(commands, Method::SessionAttach, json!({"session_id":"s"}));
+            assert!(
+                c.error(attach, "session_not_found").is_empty(),
+                "do not retry an uncertain load automatically"
+            );
+        } else {
+            assert!(c.error(load, "session_locked").is_empty());
+        }
+        assert!(matches!(
+            c.session().submission().unresolved(&id),
+            Some(Status::Uncertain(_))
+        ));
+        assert_eq!(
+            c.session().submission().draft().unwrap().submission_id(),
+            id
+        );
+        assert!(c.store.load("s").is_some(), "allow an explicit load");
+    }
+}
+
+#[test]
+fn live_reads_cannot_settle_a_restored_record_as_missing() {
+    for method in [Method::SessionLiveState, Method::SessionSubmission] {
         let record = persistence(
             open()
                 .store
@@ -379,9 +507,7 @@ fn missing_session_on_restore_forgets_record_without_losing_draft() {
         let mut c = restart(record);
         let commands = c.initialize_features(true, None, true);
         let attach = c.expect(commands, Method::SessionAttach, json!({"session_id":"s"}));
-        let reconcile = if method == Method::SessionAttach {
-            attach
-        } else {
+        let reconcile = {
             let commands = c.result(attach, attached(2, 0));
             let command = commands
                 .iter()
@@ -389,33 +515,11 @@ fn missing_session_on_restore_forgets_record_without_losing_draft() {
                 .unwrap();
             c.dispatch(command)
         };
-        assert_forget(&c.error(reconcile, "session_not_found"), &id);
-        let submission = c.session().submission();
-        assert!(submission.unresolved(&id).is_none());
-        assert_eq!(
-            submission.draft().unwrap().params()["text"],
-            "keep this draft"
-        );
-        assert_eq!(
-            submission.status(),
-            Some(&Status::Refused(Refusal::Server {
-                code: Some("session_not_found".into())
-            }))
-        );
-        let attach = c.store.attach("s").unwrap();
-        let attach = c.dispatch(&attach);
-        let commands = c.result(attach, attached(3, 0));
-        assert!(
-            commands
-                .iter()
-                .all(|command| command.request_parts().unwrap().0 == Method::SessionLiveState)
-        );
-        let fresh = persistence(
-            c.store
-                .send_input(input(Method::RunPrompt, "keep this draft"))
-                .unwrap(),
-        );
-        assert_ne!(fresh.submission_id(), id);
+        assert!(c.error(reconcile, "session_not_found").is_empty());
+        assert!(matches!(
+            c.session().submission().unresolved(&id),
+            Some(Status::Uncertain(_))
+        ));
     }
 }
 

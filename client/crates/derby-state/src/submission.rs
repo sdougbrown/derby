@@ -165,6 +165,10 @@ impl Submission {
         self.journal.values().map(|entry| &entry.record)
     }
 
+    pub(crate) fn has_restored(&self) -> bool {
+        self.journal.values().any(|entry| entry.restored)
+    }
+
     pub(crate) fn has_unresolved(&self) -> bool {
         !self.journal.is_empty()
     }
