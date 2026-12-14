@@ -196,6 +196,11 @@ impl PendingCalls {
         id
     }
 
+    /// Discard an allocated ID that was never sent.
+    pub fn discard(&mut self, id: RequestId) {
+        self.calls.remove(&id);
+    }
+
     /// A matched response consumes the call once, including on malformed results.
     pub fn resolve(&mut self, response: Response) -> Result<Reply, UnknownResponseId> {
         let Response {

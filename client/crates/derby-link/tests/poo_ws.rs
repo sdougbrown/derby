@@ -5,7 +5,7 @@ use derby_link::{
 };
 use derby_state::{
     Command as StoreCommand, Entry, Store,
-    submission::{Acceptance, Status},
+    submission::{Acceptance, Effect, Status},
 };
 use derby_wire::{CallResult, Event, Method, poo};
 use serde_json::{Value, json};
@@ -365,6 +365,22 @@ fn derbyd_replays_durable_run_after_drop_and_never_retries_403() {
     })
     .unwrap()
     .unwrap();
+    let [effect]: [_; 1] = main.take_submission_effects().try_into().unwrap();
+    let Effect::PersistSubmission(record) = effect else {
+        panic!("expected persistence");
+    };
+    let journal = root.path().join("submission.json");
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&journal)
+        .unwrap();
+    serde_json::to_writer(&file, &record).unwrap();
+    file.sync_all().unwrap();
+    if cfg!(unix) {
+        fs::File::open(root.path()).unwrap().sync_all().unwrap();
+    }
+    main.submission_persisted(record.submission_id());
     let run_id = wait.until("prompt admitted", || {
         main.pump();
         match main.store().session(id).unwrap().submission().status() {
@@ -376,6 +392,11 @@ fn derbyd_replays_durable_run_after_drop_and_never_retries_403() {
             _ => None,
         }
     });
+    assert_eq!(
+        main.take_submission_effects(),
+        [Effect::ForgetSubmission(record.submission_id().into())]
+    );
+    fs::remove_file(journal).unwrap();
     let (ask, opaque) = wait.until("permission ask", || {
         main.pump();
         assert!(

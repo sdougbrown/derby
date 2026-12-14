@@ -81,12 +81,19 @@ impl Client {
     }
 
     fn dispatch(&mut self, command: &Command) -> RequestId {
-        let Command::Request { method, .. } = command else {
-            panic!("not a request");
-        };
-        let id = self.pending.register(*method);
-        self.store.sent_command(self.connection, id, command);
-        id
+        self.try_dispatch(command)
+            .expect("request registration was refused")
+    }
+
+    fn try_dispatch(&mut self, command: &Command) -> Option<RequestId> {
+        let (method, _) = command.request_parts().expect("not a request");
+        let id = self.pending.register(method);
+        if self.store.sent_command(self.connection, id, command) {
+            Some(id)
+        } else {
+            self.pending.discard(id);
+            None
+        }
     }
 
     fn resolve(&mut self, response: Value) -> Reply {

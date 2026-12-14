@@ -1,5 +1,130 @@
 use super::*;
-use derby_state::submission::{Acceptance, Refusal, Resolution, Status, Unavailable};
+use derby_state::submission::{
+    Acceptance, Effect, Record, Refusal, Resolution, Status, Unavailable,
+};
+
+fn persistence(command: Command) -> Record {
+    let Command::SubmissionEffect(Effect::PersistSubmission(record)) = command else {
+        panic!("the first effect must persist the input, not send it: {command:?}");
+    };
+    record
+}
+
+#[test]
+fn crash_before_persistence_ack_never_sends_and_restores_the_draft() {
+    let mut c = open();
+    let record = persistence(
+        c.store
+            .send_input(input(Method::RunPrompt, "unsent"))
+            .unwrap(),
+    );
+    let id = record.submission_id().to_owned();
+    assert_eq!(c.session().submission().status(), Some(&Status::Persisting));
+    let restarted = restart(record);
+    assert_eq!(
+        restarted
+            .session()
+            .submission()
+            .draft()
+            .unwrap()
+            .submission_id(),
+        id
+    );
+    assert!(matches!(
+        restarted.session().submission().status(),
+        Some(Status::Uncertain(_))
+    ));
+}
+
+#[test]
+fn late_persistence_ack_reconciles_on_the_new_attachment_without_sending() {
+    let mut c = open();
+    let record = persistence(
+        c.store
+            .send_input(input(Method::RunPrompt, "pending fsync"))
+            .unwrap(),
+    );
+    c.reconnect();
+    let attach = reattach(&mut c);
+    let commands = c.result(attach, attached(2, 0));
+    assert!(
+        commands
+            .iter()
+            .all(|c| c.request_parts().unwrap().0 == Method::SessionLiveState)
+    );
+    let lookup = c
+        .store
+        .submission_persisted(record.submission_id())
+        .expect("reconcile the acknowledged record");
+    assert_eq!(lookup.request_parts().unwrap().0, Method::SessionSubmission);
+    let request = c.dispatch(&lookup);
+    assert!(c.result(request, json!({"status":"unknown"})).is_empty());
+}
+
+#[test]
+fn crash_after_send_restores_and_reconciles_without_resending() {
+    for outcome in ["accepted", "unknown"] {
+        let mut c = open();
+        let record = persistence(
+            c.store
+                .send_input(input(Method::RunPrompt, "lost reply"))
+                .unwrap(),
+        );
+        let id = record.submission_id().to_owned();
+        let command = c.store.submission_persisted(&id).unwrap();
+        assert!(
+            c.store.submission_persisted(&id).is_none(),
+            "one acknowledgment can release at most one send"
+        );
+        let sent = c.dispatch(&command);
+        assert!(c.store.is_pending(c.connection, sent));
+        let mut c = restart(record);
+        let commands = c.initialize_features(true, None, true);
+        let attach = c.expect(commands, Method::SessionAttach, json!({"session_id":"s"}));
+        let commands = c.result(attach, attached(2, 0));
+        let lookup = find_lookup(&commands, &id);
+        let lookup = c.dispatch(lookup);
+        let commands = c.result(
+            lookup,
+            if outcome == "accepted" {
+                json!({"status":"accepted","run_id":"r"})
+            } else {
+                json!({"status":"unknown"})
+            },
+        );
+        if outcome == "accepted" {
+            assert_forget(&commands, &id);
+            assert!(c.session().submission().draft().is_none());
+        } else {
+            assert!(commands.is_empty());
+            assert!(
+                matches!(c.session().submission().status(), Some(Status::Uncertain(u)) if u.resolution == Resolution::Unknown)
+            );
+            assert_eq!(
+                c.session().submission().draft().unwrap().submission_id(),
+                id
+            );
+        }
+    }
+}
+
+fn restart(record: Record) -> Client {
+    let record = serde_json::from_slice(&serde_json::to_vec(&record).unwrap()).unwrap();
+    let mut c = Client::new();
+    c.store.restore_submissions([record]).unwrap();
+    c
+}
+
+fn find_lookup<'a>(commands: &'a [Command], id: &str) -> &'a Command {
+    commands.iter().find(|command| matches!(command.request_parts(), Some((Method::SessionSubmission, params)) if params["submission_id"] == id)).unwrap()
+}
+
+pub(super) fn assert_forget(commands: &[Command], id: &str) {
+    assert!(
+        matches!(commands, [Command::SubmissionEffect(Effect::ForgetSubmission(found))] if found == id),
+        "expected one forget for {id}, got {commands:?}"
+    );
+}
 
 pub(super) fn open() -> Client {
     let mut c = Client::new();
@@ -30,13 +155,16 @@ pub(super) fn reattach(c: &mut Client) -> RequestId {
     )
 }
 
+pub(super) fn prepare(c: &mut Client, command: Command) -> Command {
+    let record = persistence(c.store.send_input(command).unwrap());
+    c.store
+        .submission_persisted(record.submission_id())
+        .unwrap()
+}
+
 pub(super) fn submission_id(command: &Command) -> &str {
-    let Command::Request { params, .. } = command else {
-        panic!("expected request")
-    };
-    params["submission_id"]
+    command.request_parts().unwrap().1["submission_id"]
         .as_str()
-        .filter(|id| !id.is_empty())
         .unwrap()
 }
 
@@ -44,30 +172,20 @@ pub(super) fn submission_id(command: &Command) -> &str {
 fn inline_attachment_message_keeps_bytes_on_uncertain_resend() {
     let mut c = open();
     let attachments = json!([{"data":"iVBORw0KGgo=","media_type":"image/png"}]);
-    let command = c.store.send_input(Command::Request {
-        method: Method::RunMessage,
-        params: json!({"session_id":"s", "text":"image", "mode":"follow_up", "attachments":attachments}),
-    }).unwrap();
+    let command = prepare(
+        &mut c,
+        Command::Request {
+            method: Method::RunMessage,
+            params: json!({"session_id":"s", "text":"image", "mode":"follow_up", "attachments":attachments}),
+        },
+    );
     let id = submission_id(&command);
     let sent = c.dispatch(&command);
     assert!(c.store.is_pending(c.connection, sent));
     c.reconnect();
     let attach = reattach(&mut c);
     let commands = c.result(attach, attached(2, 0));
-    let lookup = c.dispatch(
-        commands
-            .iter()
-            .find(|command| {
-                matches!(
-                    command,
-                    Command::Request {
-                        method: Method::SessionSubmission,
-                        ..
-                    }
-                )
-            })
-            .unwrap(),
-    );
+    let lookup = c.dispatch(find_lookup(&commands, id));
     assert!(c.result(lookup, json!({"status":"unknown"})).is_empty());
     assert!(
         matches!(c.session().submission().status(), Some(Status::Uncertain(u))
@@ -77,24 +195,10 @@ fn inline_attachment_message_keeps_bytes_on_uncertain_resend() {
         c.session().submission().draft().unwrap().params()["attachments"],
         attachments
     );
-    let resent = c.store.resend_input("s").unwrap();
-    assert_eq!(submission_id(&resent), id);
-    let (
-        Command::Request {
-            method: a,
-            params: p,
-        },
-        Command::Request {
-            method: b,
-            params: q,
-        },
-    ) = (&command, &resent)
-    else {
-        unreachable!()
-    };
-    assert_eq!((a, p), (b, q));
+    let resent = c.store.resend_input("s", id).unwrap();
+    assert_eq!(resent.request_parts(), command.request_parts());
     let call = c.dispatch(&resent);
-    assert!(c.result(call, json!({"input_id":"image-input"})).is_empty());
+    assert_forget(&c.result(call, json!({"input_id":"image-input"})), id);
     assert!(
         matches!(c.session().submission().status(), Some(Status::Accepted { submission_id, acceptance: Acceptance::Message { input_id } })
         if submission_id == id && input_id == "image-input")
@@ -105,34 +209,7 @@ fn inline_attachment_message_keeps_bytes_on_uncertain_resend() {
 #[test]
 fn changed_draft_gets_new_id_and_conflict_keeps_it() {
     let mut c = open();
-    let original = c
-        .store
-        .send_input(input(Method::RunPrompt, "original"))
-        .unwrap();
-    c.dispatch(&original);
-    c.reconnect();
-    let attach = reattach(&mut c);
-    let commands = c.result(attach, attached(2, 0));
-    let lookup = c.dispatch(
-        commands
-            .iter()
-            .find(|command| {
-                matches!(
-                    command,
-                    Command::Request {
-                        method: Method::SessionSubmission,
-                        ..
-                    }
-                )
-            })
-            .unwrap(),
-    );
-    assert_eq!(
-        c.store
-            .send_input(input(Method::RunPrompt, "edited"))
-            .unwrap_err(),
-        Unavailable::Uncertain
-    );
+    let (old, lookup) = lost(&mut c, Method::RunPrompt, "original");
     assert!(c.result(lookup, json!({"status":"unknown"})).is_empty());
     assert_eq!(
         c.store
@@ -140,18 +217,123 @@ fn changed_draft_gets_new_id_and_conflict_keeps_it() {
             .unwrap_err(),
         Unavailable::Uncertain
     );
-    let edited = c
-        .store
-        .send_input(input(Method::RunPrompt, "edited"))
-        .unwrap();
-    assert_ne!(submission_id(&original), submission_id(&edited));
+    let edited = prepare(&mut c, input(Method::RunPrompt, "edited"));
+    let id = submission_id(&edited);
+    assert_ne!(old, id);
     let request = c.dispatch(&edited);
-    assert!(c.error(request, "submission_conflict").is_empty());
+    assert_forget(&c.error(request, "submission_conflict"), id);
     assert_eq!(
         c.session().submission().status(),
         Some(&Status::Refused(Refusal::SubmissionConflict))
     );
     let draft = c.session().submission().draft().unwrap();
-    assert_eq!(draft.submission_id, submission_id(&edited));
+    assert_eq!(draft.submission_id(), id);
     assert_eq!(draft.params()["text"], "edited");
+}
+
+fn lost(c: &mut Client, method: Method, text: &str) -> (String, RequestId) {
+    let command = prepare(c, input(method, text));
+    let id = submission_id(&command).to_owned();
+    c.dispatch(&command);
+    c.reconnect();
+    let attach = reattach(c);
+    let commands = c.result(attach, attached(2, 0));
+    (id.clone(), c.dispatch(find_lookup(&commands, &id)))
+}
+
+fn receipt(c: &mut Client, id: &str) -> Vec<Command> {
+    c.event(
+        1,
+        "run.started",
+        json!({"prompt_hash":"hash","trigger":"prompt","submission_id":id}),
+    )
+}
+
+#[test]
+fn edited_draft_does_not_drop_late_receipt() {
+    let mut c = open();
+    let (old, lookup) = lost(&mut c, Method::RunPrompt, "old");
+    assert!(c.result(lookup, json!({"status":"unknown"})).is_empty());
+    let edited = prepare(&mut c, input(Method::RunPrompt, "new"));
+    c.dispatch(&edited);
+    assert_forget(&receipt(&mut c, &old), &old);
+    let submission = c.session().submission();
+    assert!(submission.unresolved(&old).is_none());
+    assert_eq!(submission.draft().unwrap().params()["text"], "new");
+    assert_eq!(submission.status(), Some(&Status::Sending));
+}
+
+#[test]
+fn stale_consent_never_targets_the_newer_draft() {
+    let mut c = open();
+    let (old, lookup) = lost(&mut c, Method::RunPrompt, "old");
+    assert!(c.result(lookup, json!({"status":"unknown"})).is_empty());
+    let (new, lookup) = lost(&mut c, Method::RunPrompt, "new");
+    assert!(c.result(lookup, json!({"status":"unknown"})).is_empty());
+    assert_ne!(old, new);
+    let resend = c.store.resend_input("s", &old).unwrap();
+    assert_eq!(
+        submission_id(&resend),
+        old,
+        "consent granted only to the old draft"
+    );
+    assert_eq!(resend.request_parts().unwrap().1["text"], "old");
+    assert_forget(&receipt(&mut c, &old), &old);
+    assert!(
+        c.try_dispatch(&resend).is_none(),
+        "the same-generation receipt revoked the send"
+    );
+    assert_eq!(
+        c.store.resend_input("s", &old).unwrap_err(),
+        Unavailable::NotUnknown
+    );
+    assert!(c.store.resend_input("s", &new).is_ok());
+}
+
+#[test]
+fn transient_resend_refusal_does_not_prove_original_refused() {
+    for code in ["not_running", "busy", "session_not_found", "internal_error"] {
+        let mut c = open();
+        let (old, lookup) = lost(&mut c, Method::RunMessage, "old");
+        assert!(c.result(lookup, json!({"status":"unknown"})).is_empty());
+        let resend = c.store.resend_input("s", &old).unwrap();
+        let retry = c.dispatch(&resend);
+        assert!(
+            c.error(retry, code).is_empty(),
+            "transient {code} forgot the record"
+        );
+        assert!(
+            matches!(c.session().submission().unresolved(&old), Some(Status::Uncertain(u)) if u.submission_id == old)
+        );
+    }
+}
+
+#[test]
+fn lookup_reply_is_owned_by_its_submission_id_even_after_that_record_settles() {
+    let mut c = open();
+    let (old, lookup) = lost(&mut c, Method::RunPrompt, "old");
+    assert!(c.result(lookup, json!({"status":"unknown"})).is_empty());
+    let new = prepare(&mut c, input(Method::RunPrompt, "new"));
+    let new = submission_id(&new).to_owned();
+    // Persisted authorization without a wire send is still unresolved on EOF.
+    c.reconnect();
+    let attach = reattach(&mut c);
+    let commands = c.result(attach, attached(2, 0));
+    let old_lookup = c.dispatch(find_lookup(&commands, &old));
+    let new_lookup = c.dispatch(find_lookup(&commands, &new));
+    assert_forget(&receipt(&mut c, &old), &old);
+    assert!(
+        c.result(old_lookup, json!({"status":"accepted","run_id":"r"}))
+            .is_empty()
+    );
+    assert!(
+        matches!(c.session().submission().unresolved(&new), Some(Status::Uncertain(u)) if u.resolution == Resolution::Unconfirmed)
+    );
+    assert_forget(
+        &c.result(
+            new_lookup,
+            json!({"status":"refused","error_code":"invalid_params"}),
+        ),
+        &new,
+    );
 }

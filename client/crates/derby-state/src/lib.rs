@@ -39,6 +39,26 @@ pub struct UncertainLoad {
 pub enum Command {
     Request { method: Method, params: Value },
     Answer(Value),
+    Submission(submission::SubmissionRequest),
+    SubmissionEffect(submission::Effect),
+}
+
+impl Command {
+    pub fn request_parts(&self) -> Option<(Method, &Value)> {
+        match self {
+            Self::Request { method, params } => Some((*method, params)),
+            Self::Submission(request) => Some((request.method, &request.params)),
+            _ => None,
+        }
+    }
+
+    pub fn into_request(self) -> Option<(Method, Value)> {
+        match self {
+            Self::Request { method, params } => Some((method, params)),
+            Self::Submission(request) => Some((request.method, request.params)),
+            _ => None,
+        }
+    }
 }
 
 type Commands = Vec<Command>;
@@ -165,6 +185,7 @@ impl Session {
     }
 
     fn retire(&mut self, phase: Phase) {
+        self.submission.retire();
         self.phase = phase;
         self.asks.clear();
         self.live.fresh = false;
@@ -296,7 +317,7 @@ impl Session {
         self.fail_recovery(fault);
     }
 
-    fn apply(&mut self, event: Box<Event>, seq: i64) -> bool {
+    fn apply(&mut self, event: Box<Event>, seq: i64, commands: &mut Commands) -> bool {
         if seq <= self.seq {
             return true;
         }
@@ -306,7 +327,7 @@ impl Session {
         if let Event::PermissionAnswered(e) = event.as_ref() {
             self.asks.remove(&e.ask_id);
         }
-        self.submission.observe(&event);
+        commands.extend(self.submission.observe(&event));
         self.transcript.push(Entry::Event(event));
         self.seq = seq;
         true
@@ -408,7 +429,6 @@ enum OperationKind {
     },
     SendInput {
         submission_id: String,
-        resending: bool,
     },
     Submission {
         submission_id: String,
@@ -497,9 +517,7 @@ impl Store {
                 OperationKind::View(ViewOperation::Submit(_)) => {
                     s.settings.lose_submit(connection, request)
                 }
-                OperationKind::SendInput { submission_id, .. } => {
-                    s.submission.lose(connection, request, &submission_id);
-                }
+                OperationKind::SendInput { submission_id } => s.submission.lose(&submission_id),
                 _ => {}
             }
         }
@@ -547,6 +565,9 @@ impl Store {
                     s.pages = Some(cause.pages());
                     s.history(id)
                 }
+                Phase::Idle if attach && s.opening.is_none() && s.submission.has_unresolved() => {
+                    Some(reconcile_attach(id))
+                }
                 Phase::Idle if attach && s.reconnect => s.attach(id, live),
                 _ => None,
             });
@@ -568,14 +589,29 @@ impl Store {
     /// observes create, close, list and fork requests initiated by the caller.
     /// Use `attach` and `load` to initiate those operations, not this hook.
     pub fn sent(&mut self, connection: Connection, id: RequestId, method: Method, params: &Value) {
-        self.register(connection, id, method, params, false);
+        self.register(connection, id, method, params, false, None);
     }
 
-    /// Bind a returned request to its own ID; unrelated reads do not own its work.
-    pub fn sent_command(&mut self, connection: Connection, id: RequestId, command: &Command) {
-        if let Command::Request { method, params } = command {
-            self.register(connection, id, *method, params, true);
+    /// Bind a returned request to its own ID. A refused registration must not go on the wire.
+    pub fn sent_command(
+        &mut self,
+        connection: Connection,
+        id: RequestId,
+        command: &Command,
+    ) -> bool {
+        if self.is_pending(connection, id) {
+            return false;
         }
+        let Some((method, params)) = command.request_parts() else {
+            return false;
+        };
+        let submission = match command {
+            Command::Submission(request) if request.connection == connection => Some(request),
+            Command::Submission(_) => return false,
+            _ => None,
+        };
+        self.register(connection, id, method, params, true, submission);
+        self.is_pending(connection, id)
     }
 
     fn register(
@@ -585,6 +621,7 @@ impl Store {
         method: Method,
         params: &Value,
         emitted: bool,
+        submission: Option<&submission::SubmissionRequest>,
     ) {
         if self.connection != Some(connection) || self.operations.contains_key(&id) {
             return;
@@ -649,27 +686,33 @@ impl Store {
                 }
             }
             Method::SessionHistory | Method::SessionLiveState => OperationKind::Other,
-            Method::RunPrompt | Method::RunMessage if emitted => {
-                let Some(submission_id) = params["submission_id"].as_str() else {
+            Method::RunPrompt | Method::RunMessage | Method::SessionSubmission if emitted => {
+                let (Some(command), Some(session), Some(submission_id)) =
+                    (submission, session, params["submission_id"].as_str())
+                else {
                     return;
                 };
-                let Some(s) = session.and_then(|id| self.sessions.get_mut(id)) else {
+                let Some(s) = self.sessions.get_mut(session) else {
                     return;
                 };
-                if !s.submission.matches(submission_id, method) {
+                if !s.subscribed() || s.confirmed_by != command.attachment {
                     return;
                 }
-                OperationKind::SendInput {
-                    submission_id: submission_id.into(),
-                    resending: s.submission.sending(),
-                }
-            }
-            Method::SessionSubmission if emitted => {
-                let Some(submission_id) = params["submission_id"].as_str() else {
-                    return;
-                };
-                OperationKind::Submission {
-                    submission_id: submission_id.into(),
+                if method == Method::SessionSubmission {
+                    if !matches!(s.submission.unresolved(submission_id), Some(submission::Status::Uncertain(_)))
+                        || self.operations.values().any(|op| matches!(&op.kind, OperationKind::Submission { submission_id: pending } if pending == submission_id) && op.target.as_ref().is_some_and(|t| t.session == session && t.confirmed == s.confirmation())) {
+                        return;
+                    }
+                    OperationKind::Submission {
+                        submission_id: submission_id.into(),
+                    }
+                } else {
+                    if !s.submission.register_send(submission_id, command, id) {
+                        return;
+                    }
+                    OperationKind::SendInput {
+                        submission_id: submission_id.into(),
+                    }
                 }
             }
             _ => {
@@ -805,13 +848,15 @@ impl Store {
                         && s.subscribed()
                     {
                         let id = id.to_owned();
+                        let mut commands = vec![];
                         if !event
                             .position()
                             .map(|(_, seq)| seq)
-                            .is_some_and(|seq| seq > 0 && s.apply(event, seq))
+                            .is_some_and(|seq| seq > 0 && s.apply(event, seq, &mut commands))
                         {
                             return s.recover(&id, Recovery::ReplayGap);
                         }
+                        return commands;
                     }
                 }
             }
@@ -917,25 +962,20 @@ impl Store {
             OperationKind::View(op) => target
                 .map(|target| self.view_reply(connection, target, op, reply))
                 .unwrap_or_default(),
-            OperationKind::SendInput {
-                submission_id,
-                resending,
-            } => {
-                if let Some(s) = target.and_then(|target| self.sessions.get_mut(&target.session)) {
-                    s.submission
-                        .send_reply(connection, &submission_id, resending, reply);
-                }
-                vec![]
-            }
-            OperationKind::Submission { submission_id } => {
-                if let Some(target) = target
-                    && let Some(s) = self.sessions.get_mut(&target.session)
-                    && s.confirmation() == target.confirmed
-                {
-                    s.submission.lookup_reply(&submission_id, reply.outcome);
-                }
-                vec![]
-            }
+            OperationKind::SendInput { submission_id } => target
+                .and_then(|target| self.sessions.get_mut(&target.session))
+                .and_then(|s| s.submission.send_reply(&submission_id, reply))
+                .into_iter()
+                .collect(),
+            OperationKind::Submission { submission_id } => target
+                .and_then(|target| {
+                    self.sessions
+                        .get_mut(&target.session)
+                        .filter(|s| s.confirmation() == target.confirmed)
+                })
+                .and_then(|s| s.submission.lookup_reply(&submission_id, reply.outcome))
+                .into_iter()
+                .collect(),
             kind => self.session_operation_reply(target, kind, reply, connection),
         };
         if let Some(id) = refresh {
@@ -1081,7 +1121,7 @@ impl Store {
                     matches!(reply.method, Method::SessionAttach | Method::SessionLoad);
                 let mut commands = session_reply(s, id, kind, reply, &self.operations, live);
                 if submissions && establishing && s.subscribed() && s.confirmed_by == Some(call) {
-                    commands.extend(s.submission.lookup(id));
+                    commands.extend(s.submission.lookups(id, connection, s.confirmed_by));
                 }
                 commands
             }
@@ -1101,12 +1141,13 @@ fn opened(
     if !replay_contiguous(&replay, s.seq) {
         return s.recover(id, Recovery::ReplayGap);
     }
+    let mut commands = vec![];
     for event in replay {
         let seq = event.position().expect("validated replay position").1;
-        s.apply(Box::new(event), seq);
+        s.apply(Box::new(event), seq, &mut commands);
     }
     s.phase = Phase::Subscribed;
-    let mut commands: Commands = s.history(id).into_iter().collect();
+    commands.extend(s.history(id));
     if live && s.opening.is_some() && !s.live.fresh && !pull_pending(operations, id, s.opening) {
         commands.push(s.pull(id));
     }

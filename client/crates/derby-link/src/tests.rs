@@ -440,6 +440,120 @@ fn attach_error_does_not_reset_backoff() {
 }
 
 #[test]
+fn stale_submission_command_does_not_cross_reconnect() {
+    use derby_state::{
+        Command,
+        submission::{Effect, Resolution, Status},
+    };
+    for replay in [true, false] {
+        let mut t = Test::new(8);
+        let initialize = || {
+            json!({"protocol_version":1,
+            "build":{"name":"fake","version":"1","poo_version":"v0.27.3"},
+            "capabilities":{"attach":true,"live_state":true,"input_submissions":true,"compaction":false,"decider":false,"feeds":false,"history_origin":false,"jobs":false},
+            "models":{}})
+        };
+        t.pump();
+        t.socket.opened();
+        t.pump();
+        t.socket.init(initialize());
+        t.pump();
+        let create = t.driver.request(Method::SessionCreate, json!({})).unwrap();
+        t.socket.put(json!({"jsonrpc":"2.0","id":create.id,"result":{"session_id":"s","opening":1,"mode":"durable","models":{"chat":"fixture"}}}));
+        t.pump();
+        t.driver
+            .dispatch(|s, _| {
+                (
+                    (),
+                    vec![
+                        s.send_input(Command::Request {
+                            method: Method::RunPrompt,
+                            params: json!({"session_id":"s","text":"one"}),
+                        })
+                        .unwrap(),
+                    ],
+                )
+            })
+            .unwrap();
+        assert!(
+            !t.socket
+                .frames()
+                .iter()
+                .any(|f| f["method"] == "run/prompt"),
+            "sent before persistence"
+        );
+        let [effect]: [_; 1] = t.driver.take_submission_effects().try_into().unwrap();
+        let Effect::PersistSubmission(record) = effect else {
+            panic!("expected persistence");
+        };
+        let id = record.submission_id();
+        let stale = t
+            .driver
+            .dispatch(|s, _| {
+                let command = s.submission_persisted(id).unwrap();
+                let Command::Submission(request) = &command else {
+                    unreachable!()
+                };
+                (Command::Submission(request.clone()), vec![command])
+            })
+            .unwrap();
+        assert_eq!(
+            t.socket
+                .frames()
+                .iter()
+                .filter(|f| f["method"] == "run/prompt")
+                .count(),
+            1
+        );
+        t.fail(Failure::Transport("lost ack".into()));
+        t.advance();
+        t.socket.opened();
+        t.pump();
+        t.socket.init(initialize());
+        t.pump();
+        let frames = t.socket.frames();
+        let attach = frames
+            .iter()
+            .find(|f| f["method"] == "session/attach")
+            .unwrap();
+        if replay {
+            t.socket.put(json!({"jsonrpc":"2.0","method":"event","params":{"type":"run.started","session_id":"s","run_id":"r","seq":1,"prompt_hash":"h","trigger":"prompt","submission_id":id}}));
+        }
+        t.socket.put(json!({"jsonrpc":"2.0","id":attach["id"],"result":{"session_id":"s","opening":1,"replayed":i64::from(replay)}}));
+        t.pump();
+        if replay {
+            assert_eq!(
+                t.driver.take_submission_effects(),
+                [Effect::ForgetSubmission(id.into())]
+            );
+        } else {
+            let frames = t.socket.frames();
+            let lookup = frames
+                .iter()
+                .find(|f| f["method"] == "session/submission")
+                .unwrap();
+            t.socket
+                .put(json!({"jsonrpc":"2.0","id":lookup["id"],"result":{"status":"unknown"}}));
+            t.pump();
+        }
+        let state = t.driver.store().session("s").unwrap().submission().status();
+        assert!(if replay {
+            matches!(state, Some(Status::Accepted { .. }))
+        } else {
+            matches!(state, Some(Status::Uncertain(u)) if u.resolution == Resolution::Unknown)
+        });
+        t.driver.dispatch(|_, _| ((), vec![stale])).unwrap();
+        assert!(
+            !t.socket
+                .frames()
+                .iter()
+                .any(|f| f["method"] == "run/prompt"),
+            "saved prompt escaped the reducer fence"
+        );
+    }
+}
+
+#[test]
 fn native_writer_progresses_while_one_text_frame_is_still_arriving() {
     use std::{io::Write, net::TcpListener, sync::mpsc, thread};
     // Ordering, not timing: the server holds an inbound text frame unfinished

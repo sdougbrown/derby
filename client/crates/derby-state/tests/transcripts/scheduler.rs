@@ -901,6 +901,7 @@ enum SubmissionOutcome {
     Refused,
     Unknown,
     UnknownThenEvent,
+    Evicted,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -909,6 +910,7 @@ enum SubmissionStep {
     Reconnect,
     Attach,
     Stale,
+    SavedSend,
     Pull,
     Lookup,
     Consent,
@@ -921,10 +923,7 @@ fn schedule_submission(outcome: SubmissionOutcome, order: &[SubmissionStep]) {
     use SubmissionStep::*;
     let mut c = submission::open();
     let old = c.connection;
-    let input = c
-        .store
-        .send_input(submission::input(Method::RunPrompt, "prompt"))
-        .unwrap();
+    let input = submission::prepare(&mut c, submission::input(Method::RunPrompt, "prompt"));
     let id = submission::submission_id(&input);
     let sent = c.dispatch(&input);
     let mut stale = Some(c.resolve(json!({"jsonrpc":"2.0","id":sent,"result":{"run_id":"r"}})));
@@ -933,17 +932,17 @@ fn schedule_submission(outcome: SubmissionOutcome, order: &[SubmissionStep]) {
     let mut lookup = None;
     let mut resent = None;
     let mut transmitted = 1;
-    let mut admissions = 0;
+    // An evicted admission still happened, but no longer fences a duplicate.
+    let mut admissions = usize::from(outcome == Evicted);
     let mut retained = HashMap::new();
+    let mut forgotten = 0;
     let mut admit = |command: &Command| {
-        let Command::Request { method, params } = command else {
-            panic!("not an input")
-        };
+        let (method, params) = command.request_parts().unwrap();
         let id = submission::submission_id(command);
-        if let Some(body) = retained.insert(id.to_owned(), (*method, params.clone())) {
+        if let Some(body) = retained.insert(id.to_owned(), (method, params.clone())) {
             assert_eq!(
                 body,
-                (*method, params.clone()),
+                (method, params.clone()),
                 "ID reused with changed input"
             );
         } else {
@@ -966,7 +965,7 @@ fn schedule_submission(outcome: SubmissionOutcome, order: &[SubmissionStep]) {
                 c.store.disconnected(old);
                 assert!(
                     matches!(c.session().submission().status(), Some(Status::Uncertain(u))
-                    if (u.connection, u.request, u.submission_id.as_str(), u.resolution) == (old, sent, id, Resolution::Unconfirmed))
+                    if (u.original_request, u.submission_id.as_str(), u.resolution) == (Some((old, sent)), id, Resolution::Unconfirmed))
                 );
                 vec![]
             }
@@ -981,19 +980,26 @@ fn schedule_submission(outcome: SubmissionOutcome, order: &[SubmissionStep]) {
             }
             Attach => c.result(attach.unwrap(), attached(2, i64::from(outcome == Replay))),
             Stale => c.store.reply(old, stale.take().unwrap()),
+            SavedSend => {
+                if c.try_dispatch(&input).is_some() {
+                    admit(&input);
+                    panic!("stale prompt crossed reconnect: {outcome:?} {order:?}");
+                }
+                vec![]
+            }
             Pull => c.result(pull.unwrap(), minimal(2, 2)),
             Lookup => {
                 assert!(c.store.is_pending(c.connection, lookup.unwrap()));
                 let result = match outcome {
                     Accepted => json!({"status":"accepted","run_id":"r"}),
                     Refused => json!({"status":"refused","error_code":"invalid_params"}),
-                    Unknown | UnknownThenEvent => json!({"status":"unknown"}),
+                    Unknown | UnknownThenEvent | Evicted => json!({"status":"unknown"}),
                     Replay => unreachable!(),
                 };
                 c.result(lookup.unwrap(), result)
             }
             Consent => {
-                let retry = c.store.resend_input("s");
+                let retry = c.store.resend_input("s", id);
                 if matches!(
                     c.session().submission().status(),
                     Some(Status::Accepted { .. })
@@ -1017,9 +1023,17 @@ fn schedule_submission(outcome: SubmissionOutcome, order: &[SubmissionStep]) {
             }
         };
         for command in &commands {
-            let Command::Request { method, params } = command else {
-                panic!("unexpected {command:?}")
-            };
+            if let Command::SubmissionEffect(derby_state::submission::Effect::ForgetSubmission(
+                found,
+            )) = command
+            {
+                assert_eq!(found, id);
+                forgotten += 1;
+                continue;
+            }
+            let (method, params) = command
+                .request_parts()
+                .unwrap_or_else(|| panic!("unexpected {command:?}"));
             match method {
                 Method::SessionLiveState => {
                     assert!(pull.is_none());
@@ -1040,7 +1054,10 @@ fn schedule_submission(outcome: SubmissionOutcome, order: &[SubmissionStep]) {
         }
         if let Some(Status::Uncertain(u)) = c.session().submission().status() {
             assert_eq!(u.submission_id, id);
-            assert_eq!(c.session().submission().draft().unwrap().submission_id, id);
+            assert_eq!(
+                c.session().submission().draft().unwrap().submission_id(),
+                id
+            );
         }
     }
     assert_eq!(
@@ -1049,14 +1066,23 @@ fn schedule_submission(outcome: SubmissionOutcome, order: &[SubmissionStep]) {
         "duplicate admission: {outcome:?} {order:?}"
     );
     assert!((1..=2).contains(&transmitted));
-    if outcome == Refused {
+    assert_eq!(forgotten, usize::from(outcome != Evicted));
+    if outcome == Evicted {
+        assert_eq!(transmitted, 1);
+        assert!(
+            matches!(c.session().submission().unresolved(id), Some(Status::Uncertain(u)) if u.resolution == Resolution::Unknown)
+        );
+    } else if outcome == Refused {
         assert_eq!(
             c.session().submission().status(),
             Some(&Status::Refused(Refusal::Server {
                 code: Some("invalid_params".into())
             }))
         );
-        assert_eq!(c.session().submission().draft().unwrap().submission_id, id);
+        assert_eq!(
+            c.session().submission().draft().unwrap().submission_id(),
+            id
+        );
     } else {
         assert_eq!(
             c.session().submission().status(),
@@ -1088,6 +1114,9 @@ fn submission_orderings(outcome: SubmissionOutcome, order: &mut Vec<SubmissionSt
     if outcome == UnknownThenEvent {
         choices.push((Event, Some(Attach)));
     }
+    if outcome == Evicted {
+        choices.push((SavedSend, Some(Attach)));
+    }
     if order.len() == choices.len() {
         schedule_submission(outcome, order);
         return 1;
@@ -1118,6 +1147,7 @@ fn lost_prompt_orderings_never_admit_twice_or_resend_without_consent() {
         (Refused, 10),
         (Unknown, 28),
         (UnknownThenEvent, 160),
+        (Evicted, 36),
     ] {
         let count = submission_orderings(outcome, &mut Vec::new());
         println!("InputSubmission {outcome:?}: {count} orderings");

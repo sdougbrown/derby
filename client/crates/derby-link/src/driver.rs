@@ -2,18 +2,17 @@ use crate::{
     Failure, Inbound, Inbox, Link, MAX_TEXT, Outbound, Refusal, State, Timer, Timing,
     machine::{self, Effect, Event},
 };
-use derby_state::{Command, Connection, Store};
+use derby_state::{Command, Connection, Store, submission};
 use derby_wire::{
     CallResult, Incoming, Method, PendingCalls, ReplyError, RequestId, WireError, poo,
 };
 use rune_core::machine::Seq;
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     num::NonZeroUsize,
     sync::mpsc::{self, Receiver, Sender, SyncSender},
     time::Duration,
-    vec::IntoIter,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -63,7 +62,8 @@ pub struct Driver<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> {
     store: Store,
     inbox: Option<Inbox>,
     attempt_calls: Option<AttemptCalls>,
-    commands: IntoIter<Command>,
+    commands: VecDeque<Command>,
+    submission_effects: Vec<submission::Effect>,
     ping: Option<[u8; 4]>,
     deadline: Option<Deadline>,
     waker: Option<SyncSender<()>>,
@@ -91,7 +91,8 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
             store,
             inbox: None,
             attempt_calls: None,
-            commands: Vec::new().into_iter(),
+            commands: VecDeque::new(),
+            submission_effects: Vec::new(),
             ping: None,
             deadline: None,
             waker: None,
@@ -127,7 +128,9 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
                 | Method::SessionAttach
                 | Method::SessionLoad
                 | Method::PermissionAsk
-        ) {
+        ) || (matches!(method, Method::RunPrompt | Method::RunMessage)
+            && params.get("submission_id").is_some())
+        {
             return Err(SubmitError::ManagedMethod);
         }
         self.admit()?;
@@ -163,9 +166,32 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
             &mut self.store,
             self.attempt_calls.as_ref().unwrap().connection,
         );
-        self.commands = commands.into_iter();
+        self.enqueue(commands, false);
         self.flush();
         Ok(result)
+    }
+
+    /// Effects for the host's durable submission journal, in reducer order.
+    pub fn take_submission_effects(&mut self) -> Vec<submission::Effect> {
+        std::mem::take(&mut self.submission_effects)
+    }
+
+    /// Deliver the host's persistence acknowledgment even during backpressure or EOF.
+    pub fn submission_persisted(&mut self, id: &str) {
+        if let Some(command) = self.store.submission_persisted(id) {
+            self.commands.push_back(command);
+            self.flush();
+        }
+    }
+
+    fn enqueue(&mut self, commands: Vec<Command>, sealed: bool) {
+        for command in commands {
+            match command {
+                Command::SubmissionEffect(effect) => self.submission_effects.push(effect),
+                _ if !sealed => self.commands.push_back(command),
+                _ => {}
+            }
+        }
     }
 
     fn admit(&self) -> Result<(), SubmitError> {
@@ -174,7 +200,7 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
         {
             return Err(SubmitError::NotAttached);
         }
-        if self.commands.len() != 0 || self.ping.is_some() || !self.link.writable() {
+        if !self.commands.is_empty() || self.ping.is_some() || !self.link.writable() {
             return Err(SubmitError::Busy);
         }
         Ok(())
@@ -264,7 +290,7 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
 
     fn prepare_input(&mut self) -> bool {
         self.flush();
-        if self.commands.len() != 0 {
+        if !self.commands.is_empty() {
             return false;
         }
         if matches!(self.state, State::Attaching(_))
@@ -304,9 +330,7 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
             Inbound::Text(text) => {
                 self.advance(Event::Activity);
                 let commands = self.receive(&text, observe)?;
-                if !sealed {
-                    self.commands = commands.into_iter();
-                }
+                self.enqueue(commands, sealed);
             }
         }
         Ok(())
@@ -358,11 +382,10 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
                         calls: PendingCalls::default(),
                         tickets: HashMap::new(),
                     });
-                    self.commands = vec![Store::initialize(
+                    self.commands.push_back(Store::initialize(
                         "derby".into(),
                         env!("CARGO_PKG_VERSION").into(),
-                    )]
-                    .into_iter();
+                    ));
                 }
                 Effect::Ping(token) => self.ping = Some(token),
                 Effect::Retire(cause) => {
@@ -370,7 +393,7 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
                         inbox.fail(cause.clone());
                     }
                     self.link.close();
-                    self.commands = Vec::new().into_iter();
+                    self.commands.clear();
                     self.ping = None;
                     self.deadline = None;
                     if let Some(s) = self.attempt_calls.take() {
@@ -400,18 +423,22 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
             let frame = if let Some(token) = self.ping.take() {
                 Outbound::Ping(token)
             } else {
-                let Some(command) = self.commands.next() else {
+                let Some(command) = self.commands.pop_front() else {
                     break;
                 };
                 let s = self.attempt_calls.as_mut().unwrap();
                 Outbound::Text(match command {
                     Command::Answer(response) => response.to_string(),
-                    Command::Request { method, .. } => {
+                    command => {
+                        let (method, _) = command
+                            .request_parts()
+                            .expect("only wire commands are queued");
                         let id = s.calls.register(method);
-                        self.store.sent_command(s.connection, id, &command);
-                        let Command::Request { params, .. } = command else {
-                            unreachable!()
-                        };
+                        if !self.store.sent_command(s.connection, id, &command) {
+                            s.calls.discard(id);
+                            continue;
+                        }
+                        let (_, params) = command.into_request().unwrap();
                         request(id, method, params)
                     }
                 })
