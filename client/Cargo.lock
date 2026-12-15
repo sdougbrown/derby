@@ -816,6 +816,7 @@ name = "derby-ui"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "derby-hosts",
  "derby-link",
  "derby-state",
  "derby-theme",

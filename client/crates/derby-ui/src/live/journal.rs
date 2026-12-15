@@ -42,7 +42,7 @@ pub(super) fn key(id: &str) -> String {
 }
 impl Journal {
     pub fn open(root: &Path, host: &HostDescriptor, store: &mut Store) -> io::Result<Self> {
-        let dir = root.join(key(&host.id));
+        let dir = root.join(key(host.id.as_str()));
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         {

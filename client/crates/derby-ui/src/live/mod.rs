@@ -19,32 +19,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub type HostId = String;
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HostKind {
-    Local,
-    Remote,
-}
-#[derive(Clone, Debug)]
-pub struct HostDescriptor {
-    pub id: HostId,
-    pub kind: HostKind,
-    pub name: String,
-    pub endpoint: String,
-    pub identity: Option<String>,
-}
+pub use derby_hosts::{HostDescriptor, HostId, HostKind};
 const CAPACITY: NonZeroUsize = NonZeroUsize::new(128).unwrap();
-impl HostDescriptor {
-    fn native(&self) -> Result<NativeLink, &'static str> {
-        let prefix = match self.kind {
-            HostKind::Local => "unix:/",
-            HostKind::Remote => "wss://",
-        };
-        if self.id.trim().is_empty() || !self.endpoint.starts_with(prefix) {
-            return Err("Invalid host");
-        }
-        NativeLink::new(&self.endpoint, CAPACITY).map_err(|_| "Invalid endpoint")
-    }
+fn native(host: &HostDescriptor) -> Result<NativeLink, &'static str> {
+    host.validate().map_err(|_| "Invalid host")?;
+    NativeLink::new(&host.endpoint, CAPACITY).map_err(|_| "Invalid endpoint")
 }
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Default)]
 pub enum Status {
@@ -138,7 +117,7 @@ impl LiveHost {
         let (host, port) = Self::channels(descriptor.clone());
         std::thread::spawn(move || {
             let start = || {
-                let link = descriptor.native()?;
+                let link = native(&descriptor)?;
                 let transfer = link.transfer().map_err(|_| "Transfers unavailable")?;
                 run(link, transfer, &descriptor, root, &port, &notify)
             };

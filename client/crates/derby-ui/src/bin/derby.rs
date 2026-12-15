@@ -12,7 +12,12 @@ fn main() {
             if let Ok(endpoint) = std::env::var("DERBY_ENDPOINT") {
                 use derby_ui::live::*;
                 let mut state = state;
-                let id = std::env::var("DERBY_HOST_ID").unwrap_or_else(|_| endpoint.clone());
+                use sha2::{Digest, Sha256};
+                let id = HostId::new(
+                    std::env::var("DERBY_HOST_ID")
+                        .unwrap_or_else(|_| format!("{:x}", Sha256::digest(endpoint.as_bytes()))),
+                )
+                .expect("invalid DERBY_HOST_ID");
                 let host = HostDescriptor {
                     id: id.clone(),
                     kind: if endpoint.starts_with("unix:") {
@@ -20,7 +25,7 @@ fn main() {
                     } else {
                         HostKind::Remote
                     },
-                    name: id.clone(),
+                    name: id.to_string(),
                     endpoint,
                     identity: None,
                 };

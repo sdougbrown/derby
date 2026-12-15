@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 fn host(id: &str) -> HostDescriptor {
     HostDescriptor {
-        id: id.into(),
+        id: HostId::new(id).unwrap(),
         kind: HostKind::Remote,
         name: "Derby".into(),
         endpoint: "wss://derby.test/ws".into(),
@@ -17,15 +17,15 @@ fn host(id: &str) -> HostDescriptor {
 #[test]
 fn endpoints_are_transport_specific() {
     let mut h = host("remote");
-    assert!(h.native().is_ok());
+    assert!(native(&h).is_ok());
     h.endpoint = "ws://example.test/ws".into();
-    assert!(h.native().is_err());
+    assert!(native(&h).is_err());
     h.endpoint = "unix:/tmp/socket".into();
-    assert!(h.native().is_err());
+    assert!(native(&h).is_err());
     h.kind = HostKind::Local;
-    assert_eq!(h.native().is_ok(), cfg!(unix));
+    assert_eq!(native(&h).is_ok(), cfg!(unix));
     h.endpoint = "unix:relative".into();
-    assert!(h.native().is_err());
+    assert!(native(&h).is_err());
 }
 struct Fake(mpsc::Sender<Inbox>, mpsc::Sender<Value>);
 impl Link for Fake {
@@ -103,13 +103,13 @@ impl Peer {
         let (tx, rx) = mpsc::channel();
         let (send, frames) = mpsc::channel();
         let (notify, wake) = mpsc::channel();
-        let (live, port) = LiveHost::channels(host("../local"));
+        let (live, port) = LiveHost::channels(host("remote"));
         let root = dir.path().to_owned();
         let thread = std::thread::spawn(move || {
             run(
                 Fake(tx, send),
                 Transfers,
-                &host("../local"),
+                &host("remote"),
                 root,
                 &port,
                 &|| {
@@ -121,7 +121,7 @@ impl Peer {
         let mut manager = HostManager::default();
         manager.0.insert(live.descriptor.id.clone(), live);
         let state = crate::State {
-            model: Model::live(manager, "../local".into()),
+            model: Model::live(manager, HostId::new("remote").unwrap()),
             ..Default::default()
         };
         let mut ui = app()
@@ -355,7 +355,7 @@ fn image_prompt_survives_disconnect_in_only_its_host_journal() {
     drop(ui);
     p.thread.join().unwrap();
     let mut restored = Store::default();
-    let j = Journal::open(dir.path(), &host("../local"), &mut restored).unwrap();
+    let j = Journal::open(dir.path(), &host("remote"), &mut restored).unwrap();
     assert_eq!(j.dir.parent(), Some(dir.path()));
     assert_eq!(j.saved().drafts["s"], "look");
     assert_eq!(j.saved().selected.as_deref(), Some("s"));
