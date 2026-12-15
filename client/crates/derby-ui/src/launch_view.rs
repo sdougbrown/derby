@@ -305,19 +305,21 @@ pub(crate) fn screen(s: &State, f: Frame) -> Option<El> {
                     .color(k.c.text_muted),
             )
             .child(
-                action(f, "confirm-remove", "Remove", true, move |s, tx| {
-                    let l = launch(s);
-                    let mut next = l.places.clone();
-                    next.remove(&id);
-                    match l.save(next) {
+                action(
+                    f,
+                    "confirm-remove",
+                    "Remove",
+                    true,
+                    move |s, tx| match super::remove(s, &id) {
                         Ok(()) => {
+                            let l = launch(s);
                             l.message = None;
                             l.page = Page::Chooser;
                             tx.focus_when_shown("add-server", true);
                         }
-                        Err(e) => l.message = Some(e),
-                    }
-                })
+                        Err(e) => launch(s).message = Some(e),
+                    },
+                )
                 .w_full(),
             )
         }

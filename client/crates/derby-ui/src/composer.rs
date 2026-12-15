@@ -83,13 +83,19 @@ pub(super) fn control(
                 #[cfg(target_arch = "wasm32")]
                 return web::pick(tx, id);
                 #[cfg(not(target_arch = "wasm32"))]
-                return tx.open_files(Default::default(), move |s: &mut State, result, _| {
-                    match result {
-                        Ok(Some(files)) => s.model.attach(id, files),
-                        Err(_) => s.model.notice = Some("Cannot open file picker".into()),
-                        _ => {}
-                    }
-                });
+                {
+                    let host = s.active_host().cloned();
+                    return tx.open_files(Default::default(), move |s: &mut State, result, _| {
+                        let Some(model) = s.host_model_mut(host.as_ref()) else {
+                            return;
+                        };
+                        match result {
+                            Ok(Some(files)) => model.attach(id, files),
+                            Err(_) => model.notice = Some("Cannot open file picker".into()),
+                            _ => {}
+                        }
+                    });
+                }
             }
             s.model.dispatch(action.clone())
         })

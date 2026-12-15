@@ -201,14 +201,15 @@ fn saved_switch_resets_transients_keeps_appearance_and_confirms_active_removal()
     store.save(&places).unwrap();
     let (mut s, _) = start(tmp.path(), |_| local(false, false));
     assert!(s.model.status.is_some());
-    assert_eq!(launch(&mut s).current.as_ref(), Some(&a));
+    assert_eq!(s.active_host(), Some(&a.id));
+    assert!(launch(&mut s).inactive.contains_key(&b.id));
     s.appearance.scheme = derby_theme::Scheme::Light;
     s.filter.text = "old filter".into();
     s.rename.text = "old title".into();
     let mut rt = ui(s);
     click(&mut rt, "host-trigger");
     click(&mut rt, &format!("switch-{}", b.id));
-    assert_eq!(launch(&mut rt.state).current.as_ref(), Some(&b));
+    assert_eq!(rt.state.active_host(), Some(&b.id));
     assert!(rt.state.filter.text.is_empty() && rt.state.rename.text.is_empty());
     assert_eq!(rt.state.appearance().scheme, derby_theme::Scheme::Light);
     assert_eq!(store.load().unwrap().active(), Some(&b.id));
@@ -217,7 +218,8 @@ fn saved_switch_resets_transients_keeps_appearance_and_confirms_active_removal()
     click(&mut rt, &format!("remove-{}", b.id));
     assert_eq!(store.load().unwrap().active(), Some(&b.id));
     click(&mut rt, "confirm-remove");
-    assert!(store.load().unwrap().active().is_none());
+    assert_eq!(store.load().unwrap().active(), Some(&a.id));
+    assert_eq!(rt.state.active_host(), Some(&a.id));
     assert_eq!(store.load().unwrap().hosts(), &[a]);
 }
 
@@ -267,7 +269,7 @@ fn conflicting_places_edit_preserves_the_live_host() {
     let (mut s, _) = start(tmp.path(), |_| local(false, false));
     store(tmp.path()).save(&Places::new()).unwrap();
     switch_host(&mut s, server("127.0.0.1:1", &places));
-    assert_eq!(launch(&mut s).current.as_ref(), Some(&initial));
+    assert_eq!(s.active_host(), Some(&initial.id));
     assert!(s.model.status.is_some());
     assert_eq!(store(tmp.path()).load().unwrap(), Places::new());
 }

@@ -384,7 +384,7 @@ pub fn app() -> App<State> {
         poll: Some(|s, now, tx| {
             let work = work::source::poll(s, now, tx);
             #[cfg(not(target_arch = "wasm32"))]
-            if launch::poll(s) || s.model.poll() {
+            if launch::poll(s) {
                 return true;
             }
             #[cfg(target_arch = "wasm32")]

@@ -1,4 +1,4 @@
-//! Native launch flow. The previous connection remains usable until the next place is saved.
+//! Native launch flow. Places own the descriptors; only a successful save can switch or remove a host.
 #[path = "launch_menu.rs"]
 mod menu;
 pub(crate) use menu::{menu, trigger};
@@ -22,6 +22,7 @@ use derby_hosts::{
 use service::{Local, Task};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeMap,
     env,
     path::PathBuf,
     sync::{Arc, mpsc},
@@ -56,7 +57,10 @@ pub(crate) struct Launch {
     worker: Worker,
     page: Page,
     form: remote::Form,
-    current: Option<HostDescriptor>,
+    // State.model owns current. The map contains every other live model, never current.
+    current: Option<HostId>,
+    inactive: BTreeMap<HostId, Model>,
+    probes: BTreeMap<HostId, mpsc::Receiver<Local>>,
     pending: Option<Pending>,
     local: Option<Local>,
     message: Option<String>,
@@ -129,6 +133,8 @@ impl Launch {
             worker,
             places: Places::new(),
             current: None,
+            inactive: BTreeMap::new(),
+            probes: BTreeMap::new(),
             page: Page::Chooser,
             form: Default::default(),
             pending: None,
@@ -146,11 +152,29 @@ impl Launch {
             .places
             .active()
             .and_then(|id| self.places.get(id))
+            .or_else(|| self.places.hosts().first())
             .cloned();
         s.launch = Some(Box::new(self));
-        match active {
-            Some(host) => switch_host(s, host),
-            None => launch(s).begin(Task::Check, None),
+        let Some(active) = active else {
+            launch(s).begin(Task::Check, None);
+            return;
+        };
+        switch_host(s, active.clone());
+        let l = launch(s);
+        let Some(root) = &l.root else { return };
+        for host in l.places.hosts().iter().filter(|h| h.id != active.id) {
+            match host.kind {
+                HostKind::Remote => {
+                    l.inactive.insert(
+                        host.id.clone(),
+                        live(host.clone(), root.clone(), l.wake.clone()),
+                    );
+                }
+                HostKind::Local => {
+                    l.probes
+                        .insert(host.id.clone(), l.run(Task::Check, Some(host)));
+                }
+            }
         }
     }
 
@@ -181,6 +205,11 @@ impl Launch {
     }
 
     fn default_host(&self) -> Result<HostDescriptor, String> {
+        if let Some(saved) = self.places.local()
+            && parse_local_endpoint(&saved.endpoint).ok().as_ref() == self.socket.as_ref()
+        {
+            return Ok(saved.clone());
+        }
         HostDescriptor::local(
             HostId::local(),
             "This computer",
@@ -195,16 +224,19 @@ impl Launch {
         if self.pending.is_some() {
             return;
         }
-        let socket = connect
-            .as_ref()
-            .and_then(|h| parse_local_endpoint(&h.endpoint).ok())
-            .filter(|p| Some(p) != self.socket.as_ref());
-        let (send, result) = mpsc::channel();
+        let result = self.run(task, connect.as_ref());
         self.pending = Some(Pending {
             task,
             connect,
             result,
         });
+    }
+
+    fn run(&self, task: Task, host: Option<&HostDescriptor>) -> mpsc::Receiver<Local> {
+        let socket = host
+            .and_then(|h| parse_local_endpoint(&h.endpoint).ok())
+            .filter(|p| Some(p) != self.socket.as_ref());
+        let (send, result) = mpsc::channel();
         let worker = self.worker.clone();
         let wake = self.wake.clone();
         thread::spawn(move || {
@@ -212,6 +244,11 @@ impl Launch {
                 wake();
             }
         });
+        result
+    }
+
+    fn connected(&self, id: &HostId) -> bool {
+        self.current.as_ref() == Some(id) || self.inactive.contains_key(id)
     }
 }
 
@@ -220,7 +257,7 @@ fn switch_host(s: &mut State, host: HostDescriptor) {
         launch(s).message = Some(e.to_string());
         return;
     }
-    if host.kind == HostKind::Remote {
+    if host.kind == HostKind::Remote || launch(s).connected(&host.id) {
         connect(s, host);
         return;
     }
@@ -231,7 +268,7 @@ fn switch_host(s: &mut State, host: HostDescriptor) {
 
 fn connect(s: &mut State, host: HostDescriptor) {
     let l = launch(s);
-    let Some(root) = l.root.clone() else {
+    if l.root.is_none() && !l.connected(&host.id) {
         l.message = Some("No host state directory".into());
         return;
     };
@@ -250,29 +287,117 @@ fn connect(s: &mut State, host: HostDescriptor) {
         l.message = Some(e);
         return;
     }
-    l.current = Some(host.clone());
+    if !l.connected(&host.id) {
+        l.inactive.insert(
+            host.id.clone(),
+            live(host.clone(), l.root.clone().unwrap(), l.wake.clone()),
+        );
+    }
     l.page = Page::Sessions;
     l.form = Default::default();
     l.pending = None;
     l.message = None;
-    let model = live(host, root, l.wake.clone());
-    *s = State {
-        appearance: s.appearance,
-        store: s.store.take(),
-        launch: s.launch.take(),
-        ..State::new(model)
-    };
+    s.swap_host(Some(host.id));
+    s.drawer = false;
+    s.filter = Default::default();
+    s.model.dispatch(crate::Action::Filter(String::new()));
+}
+
+impl State {
+    pub(crate) fn active_host(&self) -> Option<&HostId> {
+        self.launch.as_ref()?.current.as_ref()
+    }
+
+    pub(crate) fn host_model_mut(&mut self, id: Option<&HostId>) -> Option<&mut Model> {
+        if self.active_host() == id {
+            Some(&mut self.model)
+        } else {
+            self.launch.as_mut()?.inactive.get_mut(id?)
+        }
+    }
+
+    fn swap_host(&mut self, target: Option<HostId>) {
+        let l = self.launch.as_mut().unwrap();
+        if target == l.current {
+            return;
+        }
+        let mut next = match &target {
+            Some(id) => l.inactive.remove(id).expect("connected host"),
+            None => Model::load(vec![], vec![], Default::default()),
+        };
+        std::mem::swap(&mut self.model, &mut next);
+        if let Some(old) = std::mem::replace(&mut l.current, target) {
+            next.dispatch(crate::Action::Cancel);
+            l.inactive.insert(old, next);
+        }
+        self.menu_anchor = None;
+        self.rename = Default::default();
+        self.previews.clear();
+    }
+}
+
+fn remove(s: &mut State, id: &HostId) -> Result<(), String> {
+    let l = launch(s);
+    let mut next = l.places.clone();
+    next.remove(id);
+    let active = l.current.as_ref() == Some(id);
+    let replacement = next
+        .hosts()
+        .iter()
+        .find(|h| l.inactive.contains_key(&h.id))
+        .map(|h| h.id.clone());
+    if active {
+        next.set_active(replacement.as_ref())
+            .map_err(|e| e.to_string())?;
+    }
+    l.save(next)?;
+    l.probes.remove(id);
+    if active {
+        s.swap_host(replacement);
+    }
+    launch(s).inactive.remove(id);
+    Ok(())
 }
 
 pub(crate) fn poll(s: &mut State) -> bool {
+    let mut changed = poll_launch(s);
+    changed |= s.model.poll();
+    if let Some(l) = &mut s.launch {
+        for model in l.inactive.values_mut() {
+            changed |= model.poll();
+        }
+    }
+    changed
+}
+
+fn poll_launch(s: &mut State) -> bool {
     let Some(l) = s.launch.as_deref_mut() else {
         return false;
     };
+    let mut changed = false;
+    l.probes.retain(|id, rx| {
+        let Ok(local) = rx.try_recv() else {
+            return true;
+        };
+        if local.probe.running
+            && local.error.is_none()
+            && l.current.as_ref() != Some(id)
+            && let Some(host) = l.places.get(id)
+        {
+            l.inactive.entry(id.clone()).or_insert_with(|| {
+                let mut model = live(host.clone(), l.root.clone().unwrap(), l.wake.clone());
+                model.dispatch(crate::Action::Filter(s.filter.text.clone()));
+                model
+            });
+            changed = true;
+        }
+        false
+    });
     let Some(job) = &l.pending else {
-        return false;
+        return changed;
     };
     let Ok(local) = job.result.try_recv() else {
-        return false;
+        return changed;
     };
     let job = l.pending.take().unwrap();
     let ready = local.probe.running && local.error.is_none();
@@ -356,7 +481,7 @@ pub(crate) fn menu_scene(s: &mut State) {
     .unwrap();
     l.places.upsert(host.clone()).unwrap();
     l.places.set_active(Some(&host.id)).unwrap();
-    l.current = Some(host);
+    l.current = Some(host.id);
     l.page = Page::Menu;
     s.model.status = Some("Connected".into());
 }

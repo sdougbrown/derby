@@ -7,7 +7,7 @@ const TRIGGER: &str = "host-trigger";
 
 pub(crate) fn trigger(s: &State, f: Frame) -> Option<El> {
     let l = s.launch.as_ref()?;
-    let host = l.current.as_ref()?;
+    let host = l.places.get(l.current.as_ref()?)?;
     let status = s.model.status.as_deref().unwrap_or("Offline");
     let k = f.k;
     Some(
@@ -75,7 +75,7 @@ pub(crate) fn menu(s: &State, f: Frame) -> Option<El> {
     if l.page != Page::Menu {
         return None;
     }
-    let current = l.current.as_ref()?;
+    let current = l.places.get(l.current.as_ref()?)?;
     let k = f.k;
     let status = s.model.status.as_deref().unwrap_or("Offline");
     let mut card = col()
