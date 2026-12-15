@@ -81,6 +81,8 @@ pub enum Unavailable {
     FormPending,
     SubmitPending,
     Uncertain(UncertainSubmit),
+    #[cfg(not(target_arch = "wasm32"))]
+    Reconciling(derby_state::settings::UncertainSubmit),
     NoDraft,
     ForkUnverified,
     Table(String),
@@ -96,6 +98,8 @@ impl Unavailable {
             Self::FormPending => "Loading settings…",
             Self::SubmitPending => "Applying…",
             Self::Uncertain(_) => "Outcome unknown — checking status",
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Reconciling(_) => "Outcome unknown — checking status",
             Self::NoDraft => "No changes",
             Self::ForkUnverified => "Fork unavailable: the session store hasn’t been verified.",
             Self::Table(reason) => reason,
@@ -147,6 +151,21 @@ struct Picker {
 }
 
 impl Settings {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn observe(&mut self, f: crate::live::settings::Form) {
+        self.fields = f.fields;
+        self.effective = f.effective;
+        if f.error.is_none()
+            && f.unavailable.is_none()
+            && (self.draft().as_ref() == Some(&self.effective)
+                || matches!(self.unavailable, Some(Unavailable::SubmitPending)))
+        {
+            self.draft = None;
+            self.picker = None;
+        }
+        self.error = f.error;
+        self.unavailable = f.unavailable;
+    }
     pub fn new(fields: Vec<FormField>, effective: Values) -> Self {
         Self {
             fields,

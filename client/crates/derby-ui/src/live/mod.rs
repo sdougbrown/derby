@@ -1,6 +1,7 @@
 //! Each host has one owner. Rune only sees complete, replaceable projections.
 mod composer;
 mod journal;
+pub(crate) mod settings;
 mod sidebar;
 mod transcript;
 use crate::model::Action;
@@ -83,12 +84,14 @@ pub(crate) struct Snapshot {
     pub catalog: Arc<sidebar::Catalog>,
     pub transcript: transcript::Projection,
     pub editor: composer::Editor,
+    pub form: settings::Form,
     pub connection: Option<derby_state::Connection>,
     pub selected: Option<String>,
     pub notice: Option<String>,
     pub blocked: Option<&'static str>,
 }
 enum Input {
+    Settings(crate::settings::Request),
     Edit(String, String),
     Compose(String, crate::draft::Request, Vec<PathBuf>),
     Answer(
@@ -176,6 +179,9 @@ impl LiveHost {
     pub(crate) fn action(&self, a: Action) {
         self.send(Input::Action(a))
     }
+    pub(crate) fn settings(&self, r: crate::settings::Request) {
+        self.send(Input::Settings(r))
+    }
     pub(crate) fn edit(&self, id: String, text: String) {
         self.send(Input::Edit(id, text))
     }
@@ -248,6 +254,11 @@ fn run<L: Link, T: Transfer>(
         for input in port.rx.try_iter() {
             match input {
                 Input::Stop => stop = true,
+                Input::Settings(req) => {
+                    if !settings::submit(&mut driver, req) {
+                        sidebar.notice = Some("Cannot change settings right now".into())
+                    }
+                }
                 Input::Edit(id, text) => {
                     journal.edit().drafts.insert(id, text);
                 }
@@ -315,6 +326,10 @@ fn run<L: Link, T: Transfer>(
         port.out.publish(
             Snapshot {
                 status,
+                form: selected
+                    .as_ref()
+                    .map(|id| settings::project(driver.store(), id, &composer.actions))
+                    .unwrap_or_default(),
                 selected,
                 blocked,
                 catalog: sidebar.catalog.clone(),

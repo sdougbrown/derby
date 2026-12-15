@@ -163,6 +163,10 @@ impl Model {
         }
         let selected = next.selected.clone();
         if let Some(id) = &selected {
+            self.settings
+                .entry(id.clone())
+                .or_insert_with(|| Settings::new(vec![], Default::default()))
+                .observe(std::mem::take(&mut next.form));
             let draft = self.drafts.entry(id.clone()).or_default();
             if (selection_changed || !draft.editable()) && draft.edit.text != next.editor.text {
                 draft.edit = rune::TextEdit::new(&next.editor.text);
@@ -282,6 +286,16 @@ impl Model {
     }
     pub fn settings_mut(&mut self, id: &str) -> Option<&mut Settings> {
         self.settings.get_mut(id)
+    }
+    pub(crate) fn submit_settings(&mut self, _id: &str) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(live) = &self.live
+            && let Some(form) = self.settings.get_mut(_id)
+        {
+            for r in form.requests.drain(..) {
+                live.host().settings(r)
+            }
+        }
     }
     pub fn working(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]

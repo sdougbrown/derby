@@ -40,7 +40,8 @@ fn choose(s: &mut State, field: Field, value: &str) {
     if let Some(id) = s.model.selected().map(|session| session.id.clone())
         && let Some(form) = s.model.settings_mut(&id)
     {
-        form.choose(id, field, value);
+        form.choose(id.clone(), field, value);
+        s.model.submit_settings(&id);
     }
 }
 
@@ -231,7 +232,8 @@ fn notice(frame: Frame, form: &Settings) -> Option<El> {
                 if let Some(id) = s.model.selected().map(|session| session.id.clone())
                     && let Some(form) = s.model.settings_mut(&id)
                 {
-                    form.retry(id);
+                    form.retry(id.clone());
+                    s.model.submit_settings(&id);
                 }
             }),
         );
