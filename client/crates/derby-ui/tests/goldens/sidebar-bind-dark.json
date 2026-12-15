@@ -1,0 +1,186 @@
+{
+  "bounds": [
+    0.0,
+    0.0,
+    1280.0,
+    800.0
+  ],
+  "children": [
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1280.0,
+        800.0
+      ],
+      "children": [
+        {
+          "bounds": [
+            0.0,
+            0.0,
+            1280.0,
+            800.0
+          ],
+          "children": [
+            {
+              "bounds": [
+                432.0,
+                289.0,
+                416.0,
+                222.0
+              ],
+              "children": [
+                {
+                  "bounds": [
+                    432.0,
+                    289.0,
+                    416.0,
+                    50.0
+                  ],
+                  "children": [
+                    {
+                      "bounds": [
+                        448.0,
+                        305.0,
+                        366.0,
+                        16.0
+                      ],
+                      "name": "Bind to project",
+                      "role": "label"
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus"
+                      ],
+                      "bounds": [
+                        814.0,
+                        303.0,
+                        20.0,
+                        20.0
+                      ],
+                      "key": "close",
+                      "name": "Close",
+                      "role": "button",
+                      "states": [
+                        "focused"
+                      ]
+                    }
+                  ],
+                  "key": "header",
+                  "role": "group"
+                },
+                {
+                  "bounds": [
+                    432.0,
+                    339.0,
+                    416.0,
+                    172.0
+                  ],
+                  "children": [
+                    {
+                      "bounds": [
+                        448.0,
+                        339.0,
+                        384.0,
+                        20.0
+                      ],
+                      "name": "Check shell startup time",
+                      "role": "label"
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus"
+                      ],
+                      "bounds": [
+                        448.0,
+                        371.0,
+                        384.0,
+                        28.0
+                      ],
+                      "key": "bind-atlas",
+                      "name": "atlas",
+                      "role": "button"
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus"
+                      ],
+                      "bounds": [
+                        448.0,
+                        403.0,
+                        384.0,
+                        28.0
+                      ],
+                      "key": "bind-quarry",
+                      "name": "quarry",
+                      "role": "button"
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus"
+                      ],
+                      "bounds": [
+                        448.0,
+                        435.0,
+                        384.0,
+                        28.0
+                      ],
+                      "key": "bind-tide",
+                      "name": "tide",
+                      "role": "button"
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus"
+                      ],
+                      "bounds": [
+                        448.0,
+                        467.0,
+                        384.0,
+                        28.0
+                      ],
+                      "key": "cancel",
+                      "name": "Cancel",
+                      "role": "button"
+                    }
+                  ],
+                  "key": "body",
+                  "role": "group"
+                }
+              ],
+              "key": "session-dialog-dialog",
+              "name": "Bind to project",
+              "role": "dialog",
+              "states": [
+                "modal"
+              ]
+            }
+          ],
+          "key": "session-dialog-layer",
+          "role": "group"
+        }
+      ],
+      "key": "kit-root",
+      "role": "group"
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1.0,
+        1.0
+      ],
+      "role": "status",
+      "states": [
+        "live-polite"
+      ]
+    }
+  ],
+  "name": "Derby",
+  "role": "window"
+}

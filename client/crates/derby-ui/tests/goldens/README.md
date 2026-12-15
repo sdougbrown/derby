@@ -1,0 +1,15 @@
+# Sidebar goldens
+
+From the repository root on Linux x86-64:
+
+```sh
+python3 scripts/derby-swiftshader.py
+cd client
+cargo test --locked -p derby-ui --test goldens
+# After reviewing a deliberate change:
+DERBY_BLESS=1 cargo test --locked -p derby-ui --test goldens
+```
+
+The installer fetches only the SwiftShader ICD, Vulkan loader, manifest and licence notice from Chrome for Testing 138.0.7204.168 into `.cache/swiftshader`, verifying SHA-256 for each. The test checks that pin offline. Without the ICD only `fixture_goldens` skips locally; recording and GitHub Actions require it. The desktop app never loads this cache. Change the renderer pin and regenerate these files in the same commit.
+
+`cargo run --locked -p derby-ui --bin derby -- --list-scenes` lists the fixtures. Each uses bundled Inter and IBM Plex Mono, both `--theme dark` and `--theme light`, and `--at 0 --settle --size 1280x800 --scale 1`. The test runs Rune's `--snap` and `--tree` separately and compares exact PNG bytes and the entire `accessibility` object (pretty-printed JSON). Other Vulkan implementations are not interchangeable.

@@ -1,0 +1,166 @@
+{
+  "bounds": [
+    0.0,
+    0.0,
+    1280.0,
+    800.0
+  ],
+  "children": [
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1280.0,
+        800.0
+      ],
+      "children": [
+        {
+          "bounds": [
+            0.0,
+            0.0,
+            1280.0,
+            800.0
+          ],
+          "children": [
+            {
+              "bounds": [
+                432.0,
+                319.0,
+                416.0,
+                162.0
+              ],
+              "children": [
+                {
+                  "bounds": [
+                    432.0,
+                    319.0,
+                    416.0,
+                    50.0
+                  ],
+                  "children": [
+                    {
+                      "bounds": [
+                        448.0,
+                        335.0,
+                        366.0,
+                        16.0
+                      ],
+                      "name": "Delete session?",
+                      "role": "label"
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus"
+                      ],
+                      "bounds": [
+                        814.0,
+                        333.0,
+                        20.0,
+                        20.0
+                      ],
+                      "key": "close",
+                      "name": "Close",
+                      "role": "button",
+                      "states": [
+                        "focused"
+                      ]
+                    }
+                  ],
+                  "key": "header",
+                  "role": "group"
+                },
+                {
+                  "bounds": [
+                    432.0,
+                    369.0,
+                    416.0,
+                    112.0
+                  ],
+                  "children": [
+                    {
+                      "bounds": [
+                        448.0,
+                        369.0,
+                        384.0,
+                        20.0
+                      ],
+                      "name": "Review cache invalidation",
+                      "role": "label"
+                    },
+                    {
+                      "bounds": [
+                        448.0,
+                        401.0,
+                        384.0,
+                        20.0
+                      ],
+                      "name": "This hides the session in Derby. Its history is kept.",
+                      "role": "label"
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus"
+                      ],
+                      "bounds": [
+                        448.0,
+                        437.0,
+                        67.2,
+                        28.0
+                      ],
+                      "key": "cancel",
+                      "name": "Cancel",
+                      "role": "button"
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus"
+                      ],
+                      "bounds": [
+                        523.2,
+                        437.0,
+                        63.9,
+                        28.0
+                      ],
+                      "key": "confirm-delete",
+                      "name": "Delete",
+                      "role": "button"
+                    }
+                  ],
+                  "key": "body",
+                  "role": "group"
+                }
+              ],
+              "key": "session-dialog-dialog",
+              "name": "Delete session?",
+              "role": "dialog",
+              "states": [
+                "modal"
+              ]
+            }
+          ],
+          "key": "session-dialog-layer",
+          "role": "group"
+        }
+      ],
+      "key": "kit-root",
+      "role": "group"
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1.0,
+        1.0
+      ],
+      "role": "status",
+      "states": [
+        "live-polite"
+      ]
+    }
+  ],
+  "name": "Derby",
+  "role": "window"
+}

@@ -49,6 +49,8 @@ jobs:
         with:
           path: client/.tools
           key: ${{ runner.os }}-${{ runner.arch }}-derby-wire-tools-${{ hashFiles('scripts/regen-derby-wire.sh') }}
+      - name: Install pinned SwiftShader for headless Rune goldens
+        run: python3 scripts/derby-swiftshader.py
       - name: Run Rust workspace tests
         working-directory: client
         run: cargo test --workspace --locked
