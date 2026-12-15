@@ -218,14 +218,13 @@ fn write_config(dir: &Path, path: &Path, config: &Value, replace: bool) -> io::R
     let mut temp = tempfile::NamedTempFile::new_in(dir)?;
     serde_json::to_writer_pretty(&mut temp, config)?;
     temp.as_file().sync_all()?;
-    let result = if replace {
+    if replace {
         temp.persist(path).map(|_| ()).map_err(|e| e.error)
     } else {
         temp.persist_noclobber(path)
             .map(|_| ())
             .map_err(|e| e.error)
-    };
-    result
+    }
 }
 
 fn prepare(home: &Path, path: &Path, socket: &Path) -> io::Result<()> {
