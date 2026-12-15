@@ -115,6 +115,7 @@ type serveOptions struct {
 type ingress struct {
 	net.Listener
 	owner       OwnerCheck
+	web         http.Handler
 	connContext func(context.Context, net.Conn) context.Context
 	url         string
 	closeNode   func() error
@@ -253,6 +254,9 @@ func serveHTTP(ctx context.Context, opts serveOptions, stdout io.Writer, entry i
 		return errors.Join(err, entry.Close(), entry.closeNode(), flush())
 	}
 	mux := http.NewServeMux()
+	if entry.web != nil {
+		mux.Handle("/", entry.web)
+	}
 	if opts.mount == nil {
 		mux.Handle("GET /ws", endpoint)
 	} else {
@@ -286,6 +290,11 @@ func serveHTTP(ctx context.Context, opts serveOptions, stdout io.Writer, entry i
 				return
 			}
 			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		// Refuse dot segments before ServeMux redirects to a cleaned path.
+		if entry.web != nil && strings.Contains("/"+r.URL.Path+"/", "/../") {
+			http.NotFound(w, r)
 			return
 		}
 		mux.ServeHTTP(w, r)

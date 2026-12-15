@@ -325,5 +325,5 @@ func openTailnet(ctx context.Context, node tailnetNode, login string, log *slog.
 		}
 		return nil
 	}
-	return ingress{Listener: ln, owner: TailnetOwner{peers: client, login: login, host: host, log: log}, url: "https://" + host, closeNode: closeNode}, nil
+	return ingress{Listener: ln, owner: TailnetOwner{peers: client, login: login, host: host, log: log}, web: packagedWeb(), url: "https://" + host, closeNode: closeNode}, nil
 }

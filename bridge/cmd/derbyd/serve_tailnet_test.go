@@ -253,7 +253,7 @@ func TestTailnetOwnerGuardsHTTPAndWebSocket(t *testing.T) {
 		}
 		return peer("other@example.net"), nil
 	})}
-	entry := ingress{Listener: ln, owner: owner, url: "https://" + certHost, closeNode: func() error { return nil }}
+	entry := ingress{Listener: ln, owner: owner, url: "https://" + certHost, web: testWeb(t), closeNode: func() error { return nil }}
 	factory := sessionFactory{requests: new(admissions)}
 	catalog, err := api.NewCatalogService(api.CatalogOptions{V2: true, Config: readFixtureConfig(t, privateTestRoot(t))})
 	mustReadFixture(t, err)
@@ -272,7 +272,7 @@ func TestTailnetOwnerGuardsHTTPAndWebSocket(t *testing.T) {
 	}}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport}
-	for _, path := range []string{"/health", "/missing", "/ws", "*"} {
+	for _, path := range []string{"/health", "/missing", "/ws", "/", "/app_bg.wasm", "/snippets/lib/inline.js", "*"} {
 		method, url := "GET", "http://"+certHost+path
 		if path == "*" {
 			method, url = "OPTIONS", "http://"+certHost
@@ -324,4 +324,17 @@ func TestTailnetOwnerGuardsHTTPAndWebSocket(t *testing.T) {
 		call(route.method, route.path, "null", 403, "unauthenticated")
 	}
 	call("GET", artifact, "https://"+certHost, 404, "not_found")
+	for _, path := range []string{"/", "/app_bg.wasm", "/snippets/lib/inline.js"} {
+		for origin, want := range map[string]int{"https://" + certHost: 200, "null": 403, "https://other.example.net": 403} {
+			r, err := http.NewRequestWithContext(ctx, "GET", "http://"+certHost+path, nil)
+			mustReadFixture(t, err)
+			r.Header.Set("Origin", origin)
+			resp, err := client.Do(r)
+			mustReadFixture(t, err)
+			resp.Body.Close()
+			if resp.StatusCode != want || resp.Header.Get("Access-Control-Allow-Origin") != "" {
+				t.Errorf("%s from %s: %s", path, origin, resp.Status)
+			}
+		}
+	}
 }

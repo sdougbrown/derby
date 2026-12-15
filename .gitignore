@@ -5,6 +5,7 @@
 /.cache/
 /client/.tools/
 /client/target/
+/bridge/cmd/derbyd/web/
 __pycache__/
 *.pyc
 ios/Config/LocalSigning.xcconfig
