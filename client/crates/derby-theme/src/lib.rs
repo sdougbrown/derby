@@ -85,6 +85,37 @@ impl WorkStyle {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct GitStyle {
+    pub code: TextStyle,
+    pub addition: Color,
+    pub removal: Color,
+    pub file_header: Color,
+    pub hunk_header: Color,
+    pub status: Color,
+    pub dirty: Color,
+    pub clean: Color,
+    pub current: Color,
+    pub metadata: Color,
+}
+
+impl GitStyle {
+    pub fn new(k: &Kit, work: WorkStyle) -> Self {
+        Self {
+            code: k.text(CODE),
+            addition: work.surface.mix(work.done, 0.14),
+            removal: work.surface.mix(work.failed, 0.14),
+            file_header: k.c.layer_01,
+            hunk_header: work.header,
+            status: k.c.text_base,
+            dirty: work.waiting,
+            clean: work.done,
+            current: work.done,
+            metadata: work.header,
+        }
+    }
+}
+
 pub struct SourceStyle {
     pub row_height: f32,
     pub selected: Color,
@@ -436,9 +467,19 @@ fn work_contrast_meets_aa_at_every_scale() {
                     }
                     .kit_for(dark, layout);
                     let style = WorkStyle::new(k, Density::Compact, layout);
+                    let git = GitStyle::new(k, style);
                     let source = SourceStyle::new(k, style);
                     let editor = source.editor_kit(k);
                     for (fg, bg) in [
+                        (k.c.text_base, git.addition),
+                        (k.c.text_base, git.removal),
+                        (k.c.text_base, git.file_header),
+                        (git.hunk_header, style.surface),
+                        (git.metadata, style.surface),
+                        (git.status, style.surface),
+                        (git.dirty, style.surface),
+                        (git.clean, style.surface),
+                        (git.current, style.surface),
                         (source.dirty, style.surface),
                         (source.saved, style.surface),
                         (source.read_only, style.surface),
