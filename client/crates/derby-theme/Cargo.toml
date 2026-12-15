@@ -1,0 +1,9 @@
+[package]
+name = "derby-theme"
+version = "0.1.0"
+edition.workspace = true
+publish = false
+
+[dependencies]
+rune.workspace = true
+rune-kit-core.workspace = true
