@@ -19,6 +19,35 @@ pub const PROSE: TextStyle = TextStyle::new(15.0, 400.0).lh(24.0);
 pub const CODE: TextStyle = TextStyle::new(13.0, 400.0).mono().lh(21.0);
 pub const COLUMN: f32 = 736.0;
 
+pub struct ComposerStyle {
+    pub field: Color,
+    pub border: Color,
+    pub focus: Color,
+    pub chip: Color,
+    pub busy: Color,
+    pub ready: Color,
+    pub warning: Color,
+    pub refusal: Color,
+    pub target: f32,
+}
+
+impl ComposerStyle {
+    pub fn new(k: &Kit, touch: bool) -> Self {
+        let c = &k.c;
+        Self {
+            field: c.layer_01,
+            border: c.border_base,
+            focus: c.bg_accent,
+            chip: c.surface_raised,
+            busy: c.text_muted,
+            ready: c.success.fg,
+            warning: c.warning.fg,
+            refusal: c.danger.fg,
+            target: if touch { 44.0 } else { 32.0 },
+        }
+    }
+}
+
 pub struct TranscriptStyle {
     pub markdown: MarkdownStyle,
     pub tool: Color,
@@ -239,6 +268,10 @@ fn build(dark: bool, accent: Accent) -> Kit {
     k.ty.ui_medium = TextStyle::new(14.0, 500.0).lh(20.0);
     k.ty.body = TextStyle::new(14.0, 400.0).lh(24.0);
     k.ty.mono = TextStyle::new(12.5, 400.0).mono().lh(20.0);
+    k.metrics.text_area = Some(rune_kit_core::TextAreaMetrics {
+        style: PROSE,
+        padding: 11.0,
+    });
     k.radius = Radius {
         xs: 2.0,
         sm: 4.0,
@@ -257,6 +290,37 @@ fn build(dark: bool, accent: Accent) -> Kit {
     buttons.regular.radius = k.radius.md;
     k.metrics.button = Some(buttons);
     k
+}
+
+#[test]
+fn composer_text_and_focus_contrast_at_every_scale() {
+    for dark in [true, false] {
+        for accent in Accent::ALL {
+            for font_size in [FontSize::Small, FontSize::Default, FontSize::Large] {
+                let k = Appearance {
+                    accent,
+                    font_size,
+                    ..Appearance::default()
+                }
+                .kit(dark);
+                let style = ComposerStyle::new(k, true);
+                for bg in [style.field, style.chip, k.c.bg_base] {
+                    for fg in [
+                        k.c.text_base,
+                        style.busy,
+                        style.ready,
+                        style.warning,
+                        style.refusal,
+                        style.focus,
+                    ] {
+                        let a = fg.luminance() + 0.05;
+                        let b = bg.luminance() + 0.05;
+                        assert!(a.max(b) / a.min(b) >= 4.5, "{} on {}", fg.hex(), bg.hex());
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[test]
