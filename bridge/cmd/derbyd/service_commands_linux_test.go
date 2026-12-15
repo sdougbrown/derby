@@ -253,6 +253,82 @@ func testServiceLifecycle(t *testing.T, makeSpec func(*testing.T) serviceSpec) {
 	}
 }
 
+func TestUpdateRepairsCompleteUnloadedService(t *testing.T) {
+	previous := resolveFixedServiceCommand
+	resolveFixedServiceCommand = func(candidates []string) (string, error) { return candidates[0], nil }
+	defer func() { resolveFixedServiceCommand = previous }()
+
+	spec := newManagedServiceSpec(t)
+	stubHealth(t, spec, func() int { return 204 })
+	definition, err := renderServiceDefinition(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configBytes, err := json.MarshalIndent(spec.Config, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	configBytes = append(configBytes, '\n')
+	if err := writeManagedFileAtomicWithParentPolicy(spec.DefinitionPath, definition, 0o600, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeManagedFileAtomic(spec.ManagedBinary, []byte("old"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeManagedFileAtomic(spec.ManagedConfig, configBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	binary := writeExecutable(t, filepath.Join(spec.Home, "release"))
+	loaded, enabled, active := false, false, false
+	runner := fakeRunner{run: func(path string, args []string) ([]byte, []byte, error) {
+		switch path {
+		case loginctlPath:
+			return []byte("yes\n"), nil, nil
+		case systemctlPath:
+			if len(args) < 2 || args[0] != "--user" {
+				t.Fatalf("unexpected systemctl %v", args)
+			}
+			switch args[1] {
+			case "daemon-reload":
+				_, statErr := os.Lstat(spec.DefinitionPath)
+				loaded = statErr == nil
+			case "enable":
+				enabled, active = true, true
+			case "show":
+				state := "not-found"
+				if loaded {
+					state = "loaded"
+				}
+				unit := "not-found"
+				if enabled {
+					unit = "enabled"
+				}
+				activeState := "inactive"
+				if active {
+					activeState = "active"
+				}
+				return []byte("LoadState=" + state + "\nUnitFileState=" + unit + "\nActiveState=" + activeState + "\nFragmentPath=" + spec.DefinitionPath + "\n"), nil, nil
+			default:
+				t.Fatalf("unexpected systemctl %v", args)
+			}
+			return nil, nil, nil
+		default:
+			if len(args) == 1 && args[0] == "version" {
+				return []byte(`{"has_peer_api_server":false}`), nil, nil
+			}
+			t.Fatalf("unexpected command %s %v", path, args)
+			return nil, nil, nil
+		}
+	}}
+	result, err := installOrUpdateService(context.Background(), runner, spec, binary, true)
+	if err != nil {
+		t.Fatalf("update failed: %v", err)
+	}
+	if result.Operation != "update" || result.Checks == nil || !result.Checks.Healthy || !loaded || !enabled || !active {
+		t.Fatalf("result=%+v loaded=%t enabled=%t active=%t", result, loaded, enabled, active)
+	}
+}
+
 func TestActivateManagedServiceUsesSystemdUserEnableNow(t *testing.T) {
 	previous := resolveFixedServiceCommand
 	resolveFixedServiceCommand = func(candidates []string) (string, error) { return candidates[0], nil }

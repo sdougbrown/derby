@@ -303,7 +303,18 @@ func installOrUpdateService(ctx context.Context, runner commandRunner, spec serv
 	if err != nil {
 		return serviceOperationResult{}, err
 	}
-	if requireExisting && !installed {
+	previous, err := captureManagedFileStates(
+		managedFileState{Path: spec.ManagedBinary, Mode: 0o700},
+		managedFileState{Path: spec.RollbackBinary, Mode: 0o700},
+		managedFileState{Path: spec.ManagedConfig, Mode: 0o600},
+		managedFileState{Path: spec.RollbackConfig, Mode: 0o600},
+		managedFileState{Path: spec.DefinitionPath, Mode: 0o600, SharedParent: true},
+	)
+	if err != nil {
+		return serviceOperationResult{}, err
+	}
+	complete := previous[0].Exists && previous[2].Exists && previous[4].Exists
+	if requireExisting && !installed && !complete {
 		return serviceOperationResult{}, fmt.Errorf("managed service is not installed")
 	}
 	if !requireExisting && installed {
@@ -332,17 +343,7 @@ func installOrUpdateService(ctx context.Context, runner commandRunner, spec serv
 			return serviceOperationResult{}, err
 		}
 	}
-	previous, err := captureManagedFileStates(
-		managedFileState{Path: spec.ManagedBinary, Mode: 0o700},
-		managedFileState{Path: spec.RollbackBinary, Mode: 0o700},
-		managedFileState{Path: spec.ManagedConfig, Mode: 0o600},
-		managedFileState{Path: spec.RollbackConfig, Mode: 0o600},
-		managedFileState{Path: spec.DefinitionPath, Mode: 0o600, SharedParent: true},
-	)
-	if err != nil {
-		return serviceOperationResult{}, err
-	}
-	if requireExisting && (!previous[0].Exists || !previous[2].Exists || !previous[4].Exists) {
+	if requireExisting && !complete {
 		return serviceOperationResult{}, fmt.Errorf("managed service files are incomplete")
 	}
 	if !requireExisting {
@@ -379,7 +380,7 @@ func installOrUpdateService(ctx context.Context, runner commandRunner, spec serv
 		return serviceOperationResult{}, err
 	}
 	defer removeIfExists(stagedDefinition)
-	if requireExisting {
+	if requireExisting && installed {
 		stopped, err := stopManagedService(ctx, runner, spec)
 		if err != nil {
 			if stopped {

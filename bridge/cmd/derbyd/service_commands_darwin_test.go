@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sdougbrown/derby/bridge/internal/config"
 )
@@ -24,17 +25,21 @@ type terminalBuffer struct {
 func (*terminalBuffer) derbyTerminalOutput() {}
 
 type fakeLaunchdState struct {
-	bootstrapped   bool
-	listening      bool
-	definitionPath string
-	managedBinary  string
+	bootstrapped      bool
+	listening         bool
+	definitionPath    string
+	managedBinary     string
+	afterBootoutStale int
+	stalePrints       int
 }
 
 func (state *fakeLaunchdState) run(path string, args []string) ([]byte, []byte, error) {
 	switch path {
 	case launchctlPath:
 		if len(args) >= 2 && args[0] == "print" && strings.Contains(args[1], serviceName()) {
-			if !state.bootstrapped {
+			if state.stalePrints > 0 {
+				state.stalePrints--
+			} else if !state.bootstrapped {
 				return nil, []byte("Could not find service"), errors.New("missing")
 			}
 			return []byte("service = {\n\tpath = " + state.definitionPath + "\n\ttype = LaunchAgent\n\tprogram = " + state.managedBinary + "\n\tstate = running\n}\n"), nil, nil
@@ -45,6 +50,7 @@ func (state *fakeLaunchdState) run(path string, args []string) ([]byte, []byte, 
 		if len(args) >= 1 && args[0] == "bootout" {
 			state.bootstrapped = false
 			state.listening = false
+			state.stalePrints = state.afterBootoutStale
 			return nil, nil, nil
 		}
 		if len(args) >= 1 && args[0] == "bootstrap" {
@@ -59,6 +65,87 @@ func (state *fakeLaunchdState) run(path string, args []string) ([]byte, []byte, 
 
 	}
 	return nil, nil, nil
+}
+
+func TestStopManagedServiceWaitsForLaunchdBootout(t *testing.T) {
+	previousResolve := resolveFixedServiceCommand
+	resolveFixedServiceCommand = func(candidates []string) (string, error) { return candidates[0], nil }
+	defer func() { resolveFixedServiceCommand = previousResolve }()
+	previousTimeout, previousInterval := launchdStopTimeout, launchdStopPollInterval
+	launchdStopTimeout, launchdStopPollInterval = time.Second, time.Millisecond
+	defer func() {
+		launchdStopTimeout, launchdStopPollInterval = previousTimeout, previousInterval
+	}()
+
+	spec := serviceSpec{Name: serviceName(), DefinitionPath: "/tmp/derby.plist", ManagedBinary: "/tmp/derbyd"}
+	state := &fakeLaunchdState{
+		bootstrapped:      true,
+		definitionPath:    spec.DefinitionPath,
+		managedBinary:     spec.ManagedBinary,
+		afterBootoutStale: 2,
+	}
+	installed, err := stopManagedService(context.Background(), fakeRunner{run: state.run}, spec)
+	if err != nil || !installed || state.bootstrapped || state.stalePrints != 0 {
+		t.Fatalf("installed=%t bootstrapped=%t stale=%d err=%v", installed, state.bootstrapped, state.stalePrints, err)
+	}
+}
+
+func TestUpdateRepairsCompleteUnbootstrappedService(t *testing.T) {
+	previous := resolveFixedServiceCommand
+	resolveFixedServiceCommand = func(candidates []string) (string, error) { return candidates[0], nil }
+	defer func() { resolveFixedServiceCommand = previous }()
+
+	spec := newManagedServiceSpec(t)
+	stubHealth(t, spec, func() int { return 204 })
+	definition, err := renderServiceDefinition(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configBytes, err := json.MarshalIndent(spec.Config, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	configBytes = append(configBytes, '\n')
+	if err := writeManagedFileAtomicWithParentPolicy(spec.DefinitionPath, definition, 0o600, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeManagedFileAtomic(spec.ManagedBinary, []byte("old"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeManagedFileAtomic(spec.ManagedConfig, configBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	binary := writeExecutable(t, filepath.Join(spec.Home, "release"))
+	state := &fakeLaunchdState{bootstrapped: false, definitionPath: spec.DefinitionPath, managedBinary: spec.ManagedBinary}
+	runner := fakeRunner{run: func(path string, args []string) ([]byte, []byte, error) {
+		if path == launchctlPath {
+			return state.run(path, args)
+		}
+		if len(args) == 1 && args[0] == "version" {
+			return []byte(`{"has_peer_api_server":false}`), nil, nil
+		}
+		t.Fatalf("unexpected command %s %v", path, args)
+		return nil, nil, nil
+	}}
+	result, err := installOrUpdateService(context.Background(), runner, spec, binary, true)
+	if err != nil {
+		t.Fatalf("update failed: %v", err)
+	}
+	if result.Operation != "update" || result.Checks == nil || !result.Checks.Healthy || !state.bootstrapped {
+		t.Fatalf("result=%+v state=%+v", result, state)
+	}
+}
+
+func TestUpdateRefusesWithoutCompleteManagedFiles(t *testing.T) {
+	previous := resolveFixedServiceCommand
+	resolveFixedServiceCommand = func(candidates []string) (string, error) { return candidates[0], nil }
+	defer func() { resolveFixedServiceCommand = previous }()
+
+	spec := newManagedServiceSpec(t)
+	state := &fakeLaunchdState{bootstrapped: false}
+	if _, err := installOrUpdateService(context.Background(), fakeRunner{run: state.run}, spec, "/release", true); err == nil || !strings.Contains(err.Error(), "not installed") {
+		t.Fatalf("err=%v", err)
+	}
 }
 
 func TestRunTokenRotatePersistsOnlyDigestAndRestartsManagedService(t *testing.T) {

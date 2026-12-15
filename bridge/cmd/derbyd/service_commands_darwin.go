@@ -9,10 +9,16 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
 	launchctlPath = "/bin/launchctl"
+)
+
+var (
+	launchdStopTimeout      = 10 * time.Second
+	launchdStopPollInterval = 100 * time.Millisecond
 )
 
 func serviceName() string { return "com.sdougbrown.derby.v2" }
@@ -61,14 +67,26 @@ func stopManagedService(ctx context.Context, runner commandRunner, spec serviceS
 	if _, stderr, err := runFixedCommand(ctx, runner, []string{launchctlPath}, "bootout", domain+"/"+spec.Name); err != nil {
 		return true, fmt.Errorf("launchctl bootout: %s", strings.TrimSpace(string(stderr)))
 	}
-	installed, err = managedServiceInstalled(ctx, runner, spec)
-	if err != nil {
-		return true, err
+	deadline := time.Now().Add(launchdStopTimeout)
+	for {
+		installed, err = managedServiceInstalled(ctx, runner, spec)
+		if err != nil {
+			return true, err
+		}
+		if !installed {
+			return true, nil
+		}
+		if !time.Now().Before(deadline) {
+			return true, fmt.Errorf("launch agent remained bootstrapped after bootout")
+		}
+		timer := time.NewTimer(launchdStopPollInterval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return true, fmt.Errorf("waiting for launch agent bootout: %w", ctx.Err())
+		case <-timer.C:
+		}
 	}
-	if installed {
-		return true, fmt.Errorf("launch agent remained bootstrapped after bootout")
-	}
-	return true, nil
 }
 
 func activateManagedService(ctx context.Context, runner commandRunner, spec serviceSpec) error {
