@@ -777,6 +777,7 @@ dependencies = [
  "derby-state",
  "derby-wire",
  "httparse",
+ "js-sys",
  "rune-core",
  "rustls",
  "serde_json",
@@ -784,6 +785,7 @@ dependencies = [
  "tungstenite",
  "url",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
  "webpki-roots 0.26.11",
 ]

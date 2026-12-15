@@ -3,6 +3,7 @@
 use super::{Control, DIAL, Endpoint, Mode, NativeLink, Stream, dial};
 use crate::{
     Transfer, TransferResult, TransferTicket,
+    transfer::{MAX_JSON, MAX_MEDIA, decode, interrupted, metadata, validate},
     upload::{Failure, Metadata, Operation, Request},
 };
 use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned, pki_types::ServerName};
@@ -18,8 +19,6 @@ use std::{
 };
 use url::Position;
 
-const MAX_JSON: usize = 64 * 1024;
-const MAX_MEDIA: usize = 25 * 1024 * 1024;
 const MAX_HEAD: usize = 16 * 1024;
 
 type Task = Box<dyn FnOnce(Option<&Origin>) + Send>;
@@ -92,25 +91,6 @@ impl Transfer for NativeTransfer {
             origin?.exchange(&format!("media/{id}"), Body::Empty, MAX_MEDIA)
         })
     }
-}
-
-fn validate(id: &str, prefix: &str) -> TransferResult<()> {
-    if id.strip_prefix(prefix).is_some_and(|s| {
-        (16..=32).contains(&s.len())
-            && s.bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-    }) {
-        Ok(())
-    } else {
-        Err(Failure::Interrupted)
-    }
-}
-fn interrupted<E>(_: E) -> Failure {
-    Failure::Interrupted
-}
-fn metadata(bytes: &[u8]) -> TransferResult<Metadata> {
-    let mut envelope: serde_json::Value = serde_json::from_slice(bytes).map_err(interrupted)?;
-    serde_json::from_value(envelope["data"].take()).map_err(interrupted)
 }
 
 enum Body<'a> {
@@ -216,15 +196,7 @@ impl Origin {
         }
         stream.flush().map_err(interrupted)?;
         let (status, bytes) = response(stream, limit).map_err(interrupted)?;
-        if status == if method == "GET" { 200 } else { 201 } {
-            return Ok(bytes);
-        }
-        let envelope: serde_json::Value = serde_json::from_slice(&bytes).map_err(interrupted)?;
-        let code = envelope["error"]["code"]
-            .as_str()
-            .ok_or(Failure::Interrupted)?
-            .to_owned();
-        Err(Failure::Server { status, code })
+        decode(method, status, bytes)
     }
 }
 

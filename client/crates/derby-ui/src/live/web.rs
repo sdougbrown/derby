@@ -1,6 +1,6 @@
 use super::*;
 use crate::model::Model;
-use derby_link::{Waker, WebLink, WebTransfer};
+use derby_link::{Waker, WebLink};
 use std::{cell::Cell, rc::Rc};
 
 // One page, one pump. Socket callbacks and UI input only mark it ready;
@@ -29,7 +29,8 @@ impl LiveHost {
             })
         };
         let journal = Journal::memory(link.endpoint());
-        let mut step = pump(link, WebTransfer, Store::default(), journal, signal.clone())?;
+        let transfer = link.transfer();
+        let mut step = pump(link, transfer, Store::default(), journal, signal.clone())?;
         let (tx, rx) = mpsc::channel();
         let mut deadline = None;
         let poll = Box::new(move |tx: &mut rune::Tx| {

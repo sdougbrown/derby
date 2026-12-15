@@ -5,6 +5,7 @@ mod driver;
 mod machine;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
+mod transfer;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
@@ -16,6 +17,10 @@ pub use native::{NativeLink, NativeTransfer};
 pub use web::{WebLink, WebTransfer};
 
 use derby_state::submission::upload;
+#[cfg(not(target_arch = "wasm32"))]
+pub type UploadFile = std::fs::File;
+#[cfg(target_arch = "wasm32")]
+pub type UploadFile = web_sys::File;
 pub type TransferResult<T> = Result<T, upload::Failure>;
 pub type TransferTicket<T> = std::sync::mpsc::Receiver<TransferResult<T>>;
 
@@ -25,7 +30,7 @@ pub trait Transfer {
     fn upload(
         &self,
         request: upload::Request,
-        file: Option<std::fs::File>,
+        file: Option<UploadFile>,
     ) -> std::sync::mpsc::Receiver<(upload::Request, TransferResult<upload::Metadata>)>;
     fn status(&self, id: &str) -> TransferTicket<upload::Metadata>;
     fn media(&self, id: &str) -> TransferTicket<Vec<u8>>;
