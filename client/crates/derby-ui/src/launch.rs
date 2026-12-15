@@ -189,6 +189,11 @@ impl Launch {
     }
 
     fn save(&mut self, next: Places) -> Result<(), String> {
+        if self.store.is_none() && self.root.is_none() && self.current.is_some() {
+            // In-memory scene; no desktop profile.
+            self.places = next;
+            return Ok(());
+        }
         // Don't replace a corrupt file, or a newer edit from another window.
         if self.load()? != self.places {
             return Err("Saved places changed. Reopen Derby to reload them.".into());
@@ -299,11 +304,62 @@ fn connect(s: &mut State, host: HostDescriptor) {
     l.message = None;
     s.swap_host(Some(host.id));
     s.drawer = false;
-    s.filter = Default::default();
-    s.model.dispatch(crate::Action::Filter(String::new()));
+    s.clear_filter();
 }
 
 impl State {
+    pub(crate) fn hosts(&self) -> impl DoubleEndedIterator<Item = (&HostDescriptor, &Model)> {
+        self.launch.iter().flat_map(move |l| {
+            l.places.hosts().iter().filter_map(move |host| {
+                let model = if self.active_host() == Some(&host.id) {
+                    &self.model
+                } else {
+                    l.inactive.get(&host.id)?
+                };
+                Some((host, model))
+            })
+        })
+    }
+
+    pub(crate) fn multi_host(&self) -> bool {
+        self.launch
+            .as_ref()
+            .is_some_and(|l| l.current.is_some() && !l.inactive.is_empty())
+    }
+
+    pub(crate) fn activate_host(&mut self, id: Option<&HostId>) -> bool {
+        if id == self.active_host() {
+            return true;
+        }
+        let Some(id) = id else {
+            return false;
+        };
+        let l = launch(self);
+        if !l.inactive.contains_key(id) {
+            return false;
+        }
+        let mut next = l.places.clone();
+        if let Err(e) = next
+            .set_active(Some(id))
+            .map_err(|e| e.to_string())
+            .and_then(|_| l.save(next))
+        {
+            l.message = Some(e);
+            l.page = Page::Chooser;
+            return false;
+        }
+        self.swap_host(Some(id.clone()));
+        true
+    }
+
+    pub(crate) fn filter_inactive(&mut self) {
+        if let Some(l) = &mut self.launch {
+            for model in l.inactive.values_mut() {
+                model.dispatch(crate::Action::Filter(self.filter.text.clone()));
+            }
+        }
+    }
+
     pub(crate) fn active_host(&self) -> Option<&HostId> {
         self.launch.as_ref()?.current.as_ref()
     }

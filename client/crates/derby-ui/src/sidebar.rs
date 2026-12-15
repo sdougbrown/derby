@@ -2,6 +2,7 @@ use crate::{
     Frame, State,
     model::{Action, Mode, Row},
 };
+use derby_hosts::{HostDescriptor, HostId};
 use derby_theme::{HEADING, Layout, TOUCH};
 use rune::{El, Key, KeyEvent, Tx, col, el, icon, row, text};
 use rune_kit_core::{
@@ -9,35 +10,119 @@ use rune_kit_core::{
     shell::{Sidebar, SidebarRow},
 };
 
+// Host IDs exclude ':'; the remaining key is opaque, even if a session ID contains ':'.
+pub(super) fn qualify(host: Option<&HostId>, key: String) -> String {
+    match host {
+        Some(id) => format!("host-{id}:{key}"),
+        None => key,
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
 impl State {
+    pub(crate) fn active_host(&self) -> Option<&HostId> {
+        None
+    }
+    pub(crate) fn activate_host(&mut self, id: Option<&HostId>) -> bool {
+        id.is_none()
+    }
+    fn host_model_mut(&mut self, id: Option<&HostId>) -> Option<&mut crate::Model> {
+        id.is_none().then_some(&mut self.model)
+    }
+    fn multi_host(&self) -> bool {
+        false
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Group<'a> {
+    host: Option<&'a HostDescriptor>,
+    model: &'a crate::Model,
+}
+
+impl<'a> Group<'a> {
+    fn id(self) -> Option<&'a HostId> {
+        self.host.map(|h| &h.id)
+    }
+    fn key(self, key: String) -> String {
+        qualify(self.id(), key)
+    }
+}
+
+impl State {
+    // Keep places order stable on activation. Resolve only the virtual rows Rune requests.
+    fn groups(&self) -> impl DoubleEndedIterator<Item = Group<'_>> {
+        let single = (self.active_host().is_none())
+            .then_some(Group {
+                host: None,
+                model: &self.model,
+            })
+            .into_iter();
+        #[cfg(not(target_arch = "wasm32"))]
+        let single = single.chain(self.hosts().map(|(host, model)| Group {
+            host: Some(host),
+            model,
+        }));
+        single
+    }
+
+    fn row_at(&self, mut index: usize) -> (Group<'_>, &Row) {
+        for group in self.groups() {
+            if let Some(row) = group.model.rows.get(index) {
+                return (group, row);
+            }
+            index -= group.model.rows.len();
+        }
+        unreachable!("outside virtual row count")
+    }
+
+    pub(super) fn selection_index(&self) -> Option<usize> {
+        let before: usize = self
+            .groups()
+            .take_while(|g| g.id() != self.active_host())
+            .map(|g| g.model.rows.len())
+            .sum();
+        Some(before + self.model.selected_row()?)
+    }
+
+    fn apply_filter(&mut self) {
+        self.model
+            .dispatch(Action::Filter(self.filter.text.clone()));
+        #[cfg(not(target_arch = "wasm32"))]
+        self.filter_inactive();
+    }
+
+    pub(super) fn clear_filter(&mut self) {
+        self.filter = Default::default();
+        self.apply_filter();
+    }
+
     pub(super) fn focus_selection(&self, tx: &mut Tx) {
         let Some(session) = self.model.selected() else {
             tx.focus("filter", true);
             return;
         };
-        let key = format!("session-{}", session.id);
+        let key = qualify(self.active_host(), format!("session-{}", session.id));
         tx.focus_when_shown(key.clone(), true);
         tx.scroll_into_view(key);
     }
 
     fn navigate(&mut self, frame: Frame, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        let rows = &self.model.rows;
-        let current = self.model.selected_row();
-        let mut items = rows.iter().enumerate().filter_map(|(i, r)| {
-            if let Row::Session(id) = r {
-                Some((i, id))
-            } else {
-                None
-            }
-        });
+        let current = self.selection_index();
+        let len: usize = self.groups().map(|g| g.model.rows.len()).sum();
+        let mut items = (0..len).filter(|&i| matches!(self.row_at(i).1, Row::Session(_)));
         let target = match ev.key {
-            Key::Down => items.find(|(i, _)| current.is_none_or(|c| *i > c)),
-            Key::Up => items.rfind(|(i, _)| current.is_none_or(|c| *i < c)),
+            Key::Down => items.find(|i| current.is_none_or(|c| *i > c)),
+            Key::Up => items.rfind(|i| current.is_none_or(|c| *i < c)),
             Key::Home => items.next(),
             Key::End => items.next_back(),
             _ => return false,
         };
-        if let Some((i, id)) = target {
+        if let Some(i) = target {
+            let (group, Row::Session(id)) = self.row_at(i) else {
+                unreachable!()
+            };
+            let (host, id) = (group.id().cloned(), id.clone());
             if matches!(ev.key, Key::Home | Key::End) {
                 tx.scroll_to_instant(
                     "sidebar-scroll",
@@ -45,7 +130,9 @@ impl State {
                     i as f32 * frame.layout.target(self.appearance.density.row_height()),
                 );
             }
-            self.perform(frame, Action::Select(id.clone()), tx);
+            if self.activate_host(host.as_ref()) {
+                self.perform(frame, Action::Select(id), tx);
+            }
         }
         true
     }
@@ -54,16 +141,46 @@ impl State {
 fn item(s: &State, frame: crate::Frame, i: usize) -> El {
     let k = frame.k;
     let c = &k.c;
-    let item = &s.model.rows[i];
-    let key = item.key();
+    let (group, item) = s.row_at(i);
+    let model = group.model;
+    let owner = group.id().cloned();
+    let current = s.active_host() == group.id();
+    let key = group.key(item.key());
     let height = frame.layout.target(s.appearance.density.row_height());
     match item {
         Row::Heading { project_id, count } => {
-            let name = s
-                .model
+            let name = model
                 .project(project_id.as_deref())
                 .map_or("Unbound", |p| &p.name);
-            let collapsed = s.model.collapsed(project_id);
+            let collapsed = model.collapsed(project_id);
+            let chip = group.host.filter(|_| s.multi_host()).map(|host| {
+                let status = model
+                    .status
+                    .as_deref()
+                    .unwrap_or("Connected")
+                    .split(' ')
+                    .next()
+                    .unwrap();
+                let label = if status == "Connected" {
+                    host.name.clone()
+                } else {
+                    format!("{} · {status}", host.name)
+                };
+                text(&label)
+                    .label(&label)
+                    .font(k.ty.small_medium)
+                    .color(c.text_muted)
+                    .truncate()
+                    .max_w(if frame.layout == Layout::Medium {
+                        74.0
+                    } else {
+                        126.0
+                    })
+                    .px(4.0)
+                    .radius(k.radius.md)
+                    .fill(c.layer_01)
+            });
+            let toggle_host = owner.clone();
             let project = project_id.clone();
             let toggle = row()
                 .role("button")
@@ -88,10 +205,14 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                     )
                     .color(c.icon_muted),
                 )
-                .on_press(move |s: &mut State| s.model.dispatch(Action::Toggle(project.clone())));
-            if let Some(p) = s.model.project(project_id.as_deref()) {
+                .on_press(move |s: &mut State| {
+                    if let Some(model) = s.host_model_mut(toggle_host.as_ref()) {
+                        model.dispatch(Action::Toggle(project.clone()));
+                    }
+                });
+            if let Some(p) = model.project(project_id.as_deref()) {
                 let id = p.id.clone();
-                let active = s.model.work_project().is_some_and(|p| p.id == id);
+                let active = current && model.work_project().is_some_and(|p| p.id == id);
                 row()
                     .focus_group()
                     .w_full()
@@ -105,14 +226,14 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                     })
                     .child(
                         toggle
-                            .key(format!("project-{id}"))
+                            .key(group.key(format!("project-{id}")))
                             .w(frame.layout.target(28.0))
                             .center()
                             .label(format!("{name} sessions, {count}")),
                     )
                     .child(
                         row()
-                            .key(format!("work-{id}"))
+                            .key(group.key(format!("work-{id}")))
                             .role("button")
                             .label(format!("Open work for {name}"))
                             .focus_selected(true)
@@ -135,11 +256,14 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                                     .truncate(),
                             )
                             .child(text(count.to_string()).font(k.ty.ui).color(c.text_muted))
+                            .children(chip)
                             .on_press(move |s: &mut State, tx: &mut Tx| {
-                                s.perform(frame, Action::OpenWork(id.clone()), tx)
+                                if s.activate_host(owner.as_ref()) {
+                                    s.perform(frame, Action::OpenWork(id.clone()), tx)
+                                }
                             }),
                     )
-                    .child(crate::menu::project_trigger(s, frame, &p.id))
+                    .child(crate::menu::project_trigger(s, frame, group.id(), &p.id))
             } else {
                 toggle
                     .w_full()
@@ -151,23 +275,27 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                             .truncate(),
                     )
                     .child(text(count.to_string()).font(k.ty.ui).color(c.text_muted))
+                    .children(chip)
             }
         }
         Row::Session(id) => {
-            let session = s.model.session(id).unwrap();
-            let selected = s.model.selected().is_some_and(|v| v.id == *id);
+            let session = model.session(id).unwrap();
+            let selected = current && model.selected().is_some_and(|v| v.id == *id);
+            let select_host = owner.clone();
             let target = id.clone();
             let mut r = SidebarRow::new(&session.title)
                 .height(height)
                 .selected(selected)
                 .depth(1)
                 .on_select(move |s: &mut State, tx| {
-                    s.perform(frame, Action::Select(target.clone()), tx)
+                    if s.activate_host(select_host.as_ref()) {
+                        s.perform(frame, Action::Select(target.clone()), tx)
+                    }
                 });
             let target = id.clone();
             let editing = !frame.compact() && selected && s.model.mode() == Mode::Rename;
             let mut marker = None;
-            if let Some(t) = s.model.transcript(id) {
+            if let Some(t) = model.transcript(id) {
                 if t.ask().is_some() {
                     marker = Some(if frame.layout == Layout::Medium {
                         el().size(8.0, 8.0)
@@ -193,7 +321,7 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                     row()
                         .center_y()
                         .children(marker)
-                        .child(crate::menu::row_trigger(s, frame, id)),
+                        .child(crate::menu::row_trigger(s, frame, group.id(), id)),
                 );
             } else if let Some(marker) = marker {
                 r = r.trailing(marker);
@@ -213,25 +341,33 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                 );
             }
             let target = id.clone();
+            let key_host = owner.clone();
+            let project = session.project_id.clone();
             let mut built = r.build(k).role("listitem").a11y_selected(selected).on_key(
                 move |s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
                     match ev.key {
                         Key::Left => {
-                            let Some(project) = s
-                                .model
-                                .session(&target)
-                                .and_then(|s| s.project_id.as_deref())
-                            else {
+                            let Some(project) = &project else {
                                 return false;
                             };
-                            tx.scroll_into_view(format!("group-{project}"));
-                            tx.focus_when_shown(format!("work-{project}"), true);
+                            tx.scroll_into_view(qualify(
+                                key_host.as_ref(),
+                                format!("group-{project}"),
+                            ));
+                            tx.focus_when_shown(
+                                qualify(key_host.as_ref(), format!("work-{project}")),
+                                true,
+                            );
                         }
-                        Key::Function(2) => {
-                            s.perform(frame, Action::Begin(target.clone(), Mode::Rename), tx)
-                        }
-                        Key::Delete => {
-                            s.perform(frame, Action::Begin(target.clone(), Mode::Delete), tx)
+                        Key::Function(2) | Key::Delete => {
+                            if s.activate_host(key_host.as_ref()) {
+                                let mode = if ev.key == Key::Delete {
+                                    Mode::Delete
+                                } else {
+                                    Mode::Rename
+                                };
+                                s.perform(frame, Action::Begin(target.clone(), mode), tx)
+                            }
                         }
                         _ => return s.navigate(frame, ev, tx),
                     }
@@ -240,9 +376,11 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
             );
             if !editing {
                 let id = id.clone();
-                let anchor = item.key();
+                let anchor = key.clone();
                 built = built.on_secondary_press(move |s: &mut State, _, tx| {
-                    crate::menu::open_row(s, &id, anchor.clone(), tx);
+                    if s.activate_host(owner.as_ref()) {
+                        crate::menu::open_row(s, &id, anchor.clone(), tx);
+                    }
                 });
             }
             if selected {
@@ -396,7 +534,7 @@ pub fn view(s: &State, frame: Frame) -> El {
         .width(None)
         .on_edit(|s: &mut State| &mut s.filter)
         .on_change(|s: &mut State, tx| {
-            s.model.dispatch(Action::Filter(s.filter.text.clone()));
+            s.apply_filter();
             tx.scroll_to_instant("sidebar-scroll", 0.0, 0.0)
         });
     if frame.layout != Layout::Wide {
@@ -436,7 +574,9 @@ pub fn view(s: &State, frame: Frame) -> El {
         .header(node)
         .header(filter)
         .footer(crate::silks::trigger(k));
-    if s.model.is_empty() {
+    let empty = s.groups().all(|g| g.model.is_empty());
+    let len = s.groups().map(|g| g.model.rows.len()).sum();
+    if empty {
         sidebar = sidebar.header(
             col()
                 .center()
@@ -445,14 +585,17 @@ pub fn view(s: &State, frame: Frame) -> El {
         );
     }
     sidebar = sidebar.header(new);
-    if !s.model.is_empty() && s.model.rows.is_empty() {
+    if !empty && len == 0 {
         sidebar = sidebar.header(text("No matches").font(k.ty.ui).color(c.text_muted));
     }
     let sidebar = sidebar
         .row_height(height)
         .virtual_rows(
-            s.model.rows.len(),
-            |s: &State, i| s.model.rows[i].key().into(),
+            len,
+            |s: &State, i| {
+                let (group, row) = s.row_at(i);
+                group.key(row.key()).into()
+            },
             move |s, i| item(s, frame, i),
         )
         .build(k)

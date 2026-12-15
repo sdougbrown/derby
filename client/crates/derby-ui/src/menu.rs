@@ -1,18 +1,24 @@
 use crate::{
     Frame, State, horse,
     model::{Action, Mode},
+    sidebar::qualify,
 };
+use derby_hosts::HostId;
 use rune::{Align, Color, El, HasPopup, Side, Tx, col, el, row, text};
 
 pub(crate) const TRIGGER: &str = "session-actions";
 const LABEL: &str = "Session actions";
 const PROJECT: &str = "project-actions-";
 
-pub fn project_trigger(s: &State, frame: Frame, id: &str) -> El {
-    let anchor = format!("{PROJECT}{id}");
+pub fn project_trigger(s: &State, frame: Frame, host: Option<&HostId>, id: &str) -> El {
+    let anchor = qualify(host, format!("{PROJECT}{id}"));
+    let owner = host.cloned();
     overflow(s, frame, &anchor)
         .label("Project actions")
         .on_press(move |s: &mut State, tx: &mut Tx| {
+            if !s.activate_host(owner.as_ref()) {
+                return;
+            }
             s.drawer = false;
             s.menu_anchor = Some(anchor.clone());
             tx.focus_when_shown("open-work", true);
@@ -21,7 +27,7 @@ pub fn project_trigger(s: &State, frame: Frame, id: &str) -> El {
 
 fn dismiss(s: &mut State, frame: Frame, tx: &mut Tx) {
     if let Some(anchor) = s.menu_anchor.take()
-        && anchor.starts_with(PROJECT)
+        && anchor.starts_with(&qualify(s.active_host(), PROJECT.into()))
     {
         s.drawer = frame.compact();
         tx.focus_when_shown(anchor, true);
@@ -32,12 +38,16 @@ pub fn trigger(s: &State, frame: Frame) -> El {
     overflow(s, frame, TRIGGER).on_press(|s: &mut State, tx: &mut Tx| open(s, TRIGGER.into(), tx))
 }
 
-pub fn row_trigger(s: &State, frame: Frame, id: &str) -> El {
-    let anchor = format!("session-{id}");
+pub fn row_trigger(s: &State, frame: Frame, host: Option<&HostId>, id: &str) -> El {
+    let anchor = qualify(host, format!("session-{id}"));
+    let owner = host.cloned();
     let id = id.to_owned();
     overflow(s, frame, &anchor)
-        .key(format!("actions-{id}"))
+        .key(qualify(host, format!("actions-{id}")))
         .on_press(move |s: &mut State, tx: &mut Tx| {
+            if !s.activate_host(owner.as_ref()) {
+                return;
+            }
             open_row(s, &id, anchor.clone(), tx);
         })
 }
@@ -162,7 +172,9 @@ fn item(frame: Frame, key: &str, label: &str, action: Action) -> El {
 
 pub fn view(s: &State, frame: Frame) -> Option<El> {
     let anchor = s.menu_anchor.as_deref()?;
-    let (anchor, card) = if let Some(id) = anchor.strip_prefix(PROJECT) {
+    let (anchor, card) = if let Some(id) =
+        anchor.strip_prefix(&qualify(s.active_host(), PROJECT.into()))
+    {
         let project = Some(id.to_owned());
         let label = if s.model.collapsed(&project) {
             "Expand"

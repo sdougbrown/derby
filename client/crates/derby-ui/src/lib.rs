@@ -105,12 +105,11 @@ impl State {
     }
 
     fn begin(&mut self, id: &str, mode: Mode) {
-        let hidden_row = self.model.selected_row().is_none();
+        if mode == Mode::Rename && self.model.selected_row().is_none() {
+            self.clear_filter();
+        }
         self.model.dispatch(Action::Begin(id.into(), mode));
         if mode == Mode::Rename && self.model.mode() == mode {
-            if hidden_row {
-                self.filter = TextEdit::default();
-            }
             self.rename = TextEdit::default();
             self.rename.text = self.model.selected().unwrap().title.clone();
             self.rename.focus = self.rename.text.len();
@@ -134,7 +133,7 @@ impl State {
         match action {
             Action::Begin(ref id, mode) => self.begin(id, mode),
             Action::New | Action::NewIn(_) | Action::BackToSessions => {
-                self.filter = TextEdit::default();
+                self.clear_filter();
                 self.model.dispatch(action);
             }
             _ => self.model.dispatch(action),
@@ -148,7 +147,7 @@ impl State {
         }
         if reveal
             && !frame.compact()
-            && let Some(i) = self.model.selected_row()
+            && let Some(i) = self.selection_index()
         {
             tx.scroll_to_instant(
                 "sidebar-scroll",
