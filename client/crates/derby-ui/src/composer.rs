@@ -117,6 +117,7 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
         })
         .on_submit(move |s: &mut State, _| s.model.dispatch(submit.clone()))
         .build(&field_kit)
+        .min_h(style.target)
         .key("message");
     let mode = s.model.working().then_some(draft.mode);
     let primary = s.model.primary() == Some(Primary::Send);

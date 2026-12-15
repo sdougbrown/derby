@@ -85,6 +85,8 @@ impl ComposerStyle {
 }
 
 pub struct TranscriptStyle {
+    pub layout: Layout,
+    pub prose: TextStyle,
     pub markdown: MarkdownStyle,
     pub tool: Color,
     pub permission: Color,
@@ -92,11 +94,18 @@ pub struct TranscriptStyle {
 }
 
 impl TranscriptStyle {
-    pub fn new(k: &Kit, density: Density) -> Self {
+    pub fn new(k: &Kit, density: Density, layout: Layout) -> Self {
         let c = &k.c;
         let gap = density.gap();
+        let prose = match layout {
+            Layout::Compact if k.text(PROSE).size > PROSE.size => {
+                TextStyle::new(16.0, 400.0).lh(26.0)
+            }
+            Layout::Compact => PROSE,
+            _ => k.text(PROSE),
+        };
         let markdown = MarkdownStyle::from_kit(k)
-            .body_font(k.text(PROSE))
+            .body_font(prose)
             .heading_font(1, k.text(TextStyle::new(21.0, 600.0).lh(28.0)))
             .heading_font(2, k.text(PROJECT))
             .heading_font(3, k.text(TextStyle::new(16.0, 600.0).lh(24.0)))
@@ -111,6 +120,8 @@ impl TranscriptStyle {
             .code_block_radius(k.radius.lg)
             .syntax_highlight(true);
         Self {
+            layout,
+            prose,
             markdown,
             tool: c.layer_01,
             permission: c.surface_raised,
@@ -390,7 +401,7 @@ fn transcript_contrast_meets_aa_at_every_scale() {
                 ..Appearance::default()
             }
             .kit(dark);
-            let style = TranscriptStyle::new(k, Density::Comfortable);
+            let style = TranscriptStyle::new(k, Density::Comfortable, Layout::Wide);
             let c = &k.c;
             let check = |fg: Color, bg: Color| {
                 let a = fg.luminance() + 0.05;

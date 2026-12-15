@@ -38,6 +38,8 @@ pub fn mark(k: &Kit) -> El {
     print(k, 24.0).a11y_hidden()
 }
 
-pub fn preview(k: &Kit) -> El {
-    print(k, 156.0).role("img").label("Derby")
+pub fn preview(k: &Kit, compact: bool) -> El {
+    print(k, if compact { 108.0 } else { 156.0 })
+        .role("img")
+        .label("Derby")
 }

@@ -45,7 +45,7 @@ impl Default for State {
             filter: TextEdit::default(),
             rename: TextEdit::default(),
             menu_anchor: None,
-            silks: SheetState::default(),
+            silks: silks::state(),
             appearance: Appearance::default(),
             store: None,
             save_failed: false,
@@ -252,7 +252,12 @@ fn main_pane(s: &State, frame: Frame) -> El {
             .child(menu::trigger(s, frame));
         main.child(header)
     };
-    let transcript = conversation::view(s, k, &session.id, project.map_or("Unbound", |p| &p.path));
+    let transcript = conversation::view(
+        s,
+        frame,
+        &session.id,
+        project.map_or("Unbound", |p| &p.path),
+    );
     let composer = composer::view(s, frame);
     main.child(
         row()
@@ -274,12 +279,11 @@ fn main_pane(s: &State, frame: Frame) -> El {
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     let frame = Frame::new(s, cx);
-    let k = frame.k;
     let mut layer = vec![];
     layer.extend(frame.drawer(s));
     layer.extend(menu::session(s, frame));
     overlay(s, frame, &mut layer);
-    silks::sheet(s, k, cx, &mut layer);
+    silks::sheet(s, frame, cx, &mut layer);
     frame.build(s, main_pane(s, frame), layer)
 }
 

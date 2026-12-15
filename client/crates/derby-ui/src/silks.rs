@@ -1,12 +1,25 @@
 use crate::{State, horse};
 use derby_theme::{Accent, Appearance, Density, FontSize, Scheme};
 use rune::{Cx, El, HasPopup, col, el, row, text};
-use rune_kit_core::{Button, ButtonVariant, Kit, SegmentedControl, Sheet};
+use rune_kit_core::{
+    Button, ButtonVariant, Kit, SegmentedControl, Sheet, SheetConfig, SheetDetent, SheetState,
+};
+
+pub fn state() -> SheetState {
+    SheetState::with_config(
+        SheetConfig::default()
+            .desktop_breakpoint(derby_theme::MEDIUM)
+            .detents(&[SheetDetent::Large]),
+    )
+}
 
 pub fn trigger(k: &Kit) -> El {
     Button::new("Appearance")
         .variant(ButtonVariant::Ghost)
-        .on_press(|s: &mut State| drop(s.silks.open()))
+        .on_press(|s: &mut State| {
+            s.drawer = false;
+            drop(s.silks.open())
+        })
         .build(k)
         .key("appearance")
         .has_popup(HasPopup::Dialog)
@@ -30,10 +43,12 @@ fn choices<T: Copy + Eq + 'static, const N: usize>(
         })
 }
 
-pub fn sheet(s: &State, k: &Kit, cx: &Cx<State>, layer: &mut Vec<El>) {
+pub fn sheet(s: &State, frame: crate::Frame, cx: &Cx<State>, layer: &mut Vec<El>) {
     if !s.silks.is_open() {
         return;
     }
+    let k = frame.k;
+    let compact = frame.compact();
     let a = s.appearance;
     let scheme = choices(
         ["System", "Dark", "Light"],
@@ -42,19 +57,26 @@ pub fn sheet(s: &State, k: &Kit, cx: &Cx<State>, layer: &mut Vec<El>) {
         |a, v| a.scheme = v,
     );
     let mut accent = choices(
-        ["Oxide", "Race green", "Cobalt", "Crimson"],
+        [
+            "Oxide",
+            if compact { "Green" } else { "Race green" },
+            "Cobalt",
+            "Crimson",
+        ],
         Accent::ALL,
         a.accent,
         |a, v| a.accent = v,
     );
-    for (i, value) in Accent::ALL.iter().enumerate() {
-        accent = accent.trailing(
-            i,
-            el().size(10.0, 10.0)
-                .radius(5.0)
-                .fill(value.color(k.dark))
-                .a11y_hidden(),
-        );
+    if !compact {
+        for (i, value) in Accent::ALL.iter().enumerate() {
+            accent = accent.trailing(
+                i,
+                el().size(10.0, 10.0)
+                    .radius(5.0)
+                    .fill(value.color(k.dark))
+                    .a11y_hidden(),
+            );
+        }
     }
     let density = choices(
         ["Comfortable", "Compact"],
@@ -71,7 +93,7 @@ pub fn sheet(s: &State, k: &Kit, cx: &Cx<State>, layer: &mut Vec<El>) {
     let mut body = col()
         .w_full()
         .gap(16.0)
-        .child(row().w_full().center().child(horse::preview(k)));
+        .child(row().w_full().center().child(horse::preview(k, compact)));
     for (label, control) in [
         ("Color scheme", scheme),
         ("Accent", accent),
@@ -104,8 +126,13 @@ pub fn sheet(s: &State, k: &Kit, cx: &Cx<State>, layer: &mut Vec<El>) {
         .title("Silks")
         .description("Appearance")
         .dialog_width(544.0)
-        .close_button(false)
-        .focus_return("appearance")
+        .close_button(compact)
+        .grabber(!compact)
+        .focus_return(if compact {
+            "open-sessions"
+        } else {
+            "appearance"
+        })
         .child(body)
         .footer(row().child(el().grow(1.0)).child(done))
         .bind(|s: &mut State| &mut s.silks)

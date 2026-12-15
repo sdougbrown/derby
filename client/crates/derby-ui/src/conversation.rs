@@ -1,9 +1,11 @@
 use crate::{State, model::Action, transcript::*};
-use derby_theme::{CODE, PROSE, TranscriptStyle};
+use derby_theme::{CODE, Layout, TranscriptStyle};
 use rune::{Color, El, ScrollSpec, SurfaceFit, Tx, col, el, icon, row, text};
 use rune_kit_core::{Button, ButtonVariant, Kit, Markdown, Spinner};
 
-pub fn view(s: &State, k: &Kit, session: &str, path: &str) -> El {
+pub fn view(s: &State, frame: crate::Frame, session: &str, path: &str) -> El {
+    let k = frame.k;
+    let style = TranscriptStyle::new(k, s.appearance.density, frame.layout);
     let pane = col()
         .key("transcript")
         .role("region")
@@ -29,11 +31,10 @@ pub fn view(s: &State, k: &Kit, session: &str, path: &str) -> El {
             )
             .child(
                 text("Type a message to start")
-                    .font(k.text(PROSE))
+                    .font(style.prose)
                     .color(k.c.text_base),
             );
     };
-    let style = TranscriptStyle::new(k, s.appearance.density);
     let scroll_key = format!("messages-{session}");
     let id = session.to_owned();
     let mut scroll = col()
@@ -42,6 +43,7 @@ pub fn view(s: &State, k: &Kit, session: &str, path: &str) -> El {
         .min_h(0.0)
         .w_full()
         .scroll(ScrollSpec::stick_bottom())
+        .scroll_anchor()
         .on_scroll_tail_gap_if(1.0, move |s: &mut State, above| {
             let Some(t) = s.model.transcript_mut(&id) else {
                 return false;
@@ -121,7 +123,12 @@ impl Card<'_> {
                 .w_full()
                 .gap(4.0)
                 .child(text("You").font(k.ty.ui_medium).color(c.text_muted))
-                .child(text(message).font(k.text(PROSE)).color(c.text_base).wrap()),
+                .child(
+                    text(message)
+                        .font(self.style.prose)
+                        .color(c.text_base)
+                        .wrap_anywhere(),
+                ),
             Entry::Message { source, streaming } => {
                 let markdown = if *streaming {
                     Markdown::for_stream(source.stream_key())
@@ -131,6 +138,8 @@ impl Card<'_> {
                 let mut message = col().w_full().gap(8.0).child(
                     markdown
                         .style(self.style.markdown.clone())
+                        .scroll_wide(self.style.layout != Layout::Wide)
+                        .wrap_anywhere(true)
                         .tasks_read_only()
                         .selectable(true)
                         .streaming_motion(false)
@@ -201,28 +210,34 @@ impl Card<'_> {
                 backend,
                 status: state,
                 waiting,
-            } => self.panel(self.style.tool).child(
-                row()
-                    .w_full()
-                    .gap(12.0)
-                    .center_y()
-                    .px(12.0)
-                    .py(self.style.gap)
-                    .child(
-                        text(label)
-                            .font(k.ty.ui_medium)
-                            .color(c.text_base)
-                            .grow(1.0)
-                            .truncate(),
+            } => {
+                let name = text(label).font(k.ty.ui_medium).color(c.text_base);
+                let marker = status(
+                    k,
+                    state,
+                    if *waiting { c.warning.fg } else { c.text_muted },
+                    *waiting,
+                );
+                let detail = quiet(backend.clone());
+                let body = if self.style.layout == Layout::Compact {
+                    col().gap(4.0).child(name.wrap_anywhere()).child(
+                        row()
+                            .center_y()
+                            .gap(8.0)
+                            .child(detail.grow(1.0).shrink())
+                            .child(marker),
                     )
-                    .child(quiet(backend.clone()))
-                    .child(status(
-                        k,
-                        state,
-                        if *waiting { c.warning.fg } else { c.text_muted },
-                        *waiting,
-                    )),
-            ),
+                } else {
+                    row()
+                        .gap(12.0)
+                        .center_y()
+                        .child(name.grow(1.0).truncate())
+                        .child(detail)
+                        .child(marker)
+                };
+                self.panel(self.style.tool)
+                    .child(body.w_full().px(12.0).py(self.style.gap))
+            }
             Entry::Counts { running, waiting } => {
                 quiet(format!("Children · {running} running · {waiting} waiting"))
             }
@@ -238,9 +253,9 @@ impl Card<'_> {
                 if n.disclosure.expanded {
                     panel = panel.child(
                         text(bounded(&n.detail, false).0)
-                            .font(k.text(PROSE))
+                            .font(self.style.prose)
                             .color(c.text_base)
-                            .wrap()
+                            .wrap_anywhere()
                             .px(12.0)
                             .pb(12.0),
                     );
@@ -251,7 +266,12 @@ impl Card<'_> {
                 .gap(4.0)
                 .w_full()
                 .child(quiet("Saved output".into()))
-                .child(text(&raw.0).font(k.ty.ui).color(c.text_base).wrap()),
+                .child(
+                    text(&raw.0)
+                        .font(k.ty.ui)
+                        .color(c.text_base)
+                        .wrap_anywhere(),
+                ),
             Entry::Unknown(kind) => quiet(format!("Session event · {kind}")),
         }
     }
@@ -268,6 +288,7 @@ impl Card<'_> {
         let id = self.session.to_owned();
         let i = self.index;
         control
+            .min_h(self.style.layout.target(0.0))
             .role("button")
             .focusable(true)
             .press_on_return()
@@ -310,6 +331,7 @@ impl Card<'_> {
                 text(label)
                     .font(k.ty.ui_medium)
                     .color(k.c.text_base)
+                    .shrink()
                     .truncate(),
             )
             .child(
@@ -317,6 +339,7 @@ impl Card<'_> {
                     .font(k.ty.ui)
                     .color(k.c.text_muted)
                     .grow(1.0)
+                    .shrink()
                     .truncate(),
             );
         self.toggle(header, false)
@@ -334,7 +357,12 @@ impl Card<'_> {
             large |= truncated;
             content = content
                 .child(text(*title).font(k.ty.ui).color(k.c.text_muted).pt(4.0))
-                .child(text(plain).font(k.text(CODE)).color(k.c.text_base).wrap());
+                .child(
+                    text(plain)
+                        .font(k.text(CODE))
+                        .color(k.c.text_base)
+                        .wrap_anywhere(),
+                );
         }
         if large || d.more {
             let label = if d.more { "Show less" } else { "Show more" };
@@ -394,7 +422,7 @@ impl Card<'_> {
                 .label(label)
                 .focusable(true)
                 .press_on_return()
-                .h(32.0)
+                .h(self.style.layout.target(32.0))
                 .px(16.0)
                 .center()
                 .radius(k.radius.md)
@@ -410,11 +438,15 @@ impl Card<'_> {
                     .child(title.color(c.text_base)),
             }
         };
+        let actions = if self.style.layout == Layout::Compact {
+            col()
+        } else {
+            row().center_y()
+        };
         panel.child(
-            row()
+            actions
                 .w_full()
                 .gap(8.0)
-                .center_y()
                 .px(12.0)
                 .pb(12.0)
                 .child(
@@ -422,7 +454,7 @@ impl Card<'_> {
                         .font(k.ty.ui)
                         .color(c.text_muted)
                         .grow(1.0)
-                        .wrap(),
+                        .wrap_anywhere(),
                 )
                 .child(decision("Deny", Decision::Deny))
                 .child(decision("Allow", Decision::Allow)),

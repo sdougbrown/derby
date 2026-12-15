@@ -14,6 +14,7 @@ pub fn view(s: &State, k: &Kit, style: &ComposerStyle, id: &str, draft: &Draft) 
         .role("group")
         .label("Attachments")
         .scroll_x()
+        .scroll_x_wheel(true)
         .w_full()
         .gap(8.0)
         .py(8.0);
