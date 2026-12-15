@@ -163,6 +163,11 @@ impl Projection {
                     _ => {}
                 },
                 Row::History(h) => {
+                    if matches!(h.type_.as_str(), "message" | "input" | "prompt")
+                        && matches!(h.role.as_deref(), Some("system" | "developer"))
+                    {
+                        continue;
+                    }
                     let text = h.text.as_deref().unwrap_or_default();
                     match h.type_.as_str() {
                         "message" if h.role.as_deref() == Some("assistant") => {
@@ -295,6 +300,24 @@ fn children(p: &mut Projection, feed: &derby_state::AvenorStatus) {
                 .unwrap_or_default() as usize,
         });
     }
+}
+
+#[test]
+fn history_never_attributes_system_context_to_the_user() {
+    let mut p = Projection::default();
+    for (seq, role) in ["system", "developer", "user", "assistant"]
+        .into_iter()
+        .enumerate()
+    {
+        let item = serde_json::json!({"seq":seq+1,"type":"message","role":role,"text":role});
+        p.row(
+            &[Row::History(Box::new(
+                serde_json::from_value(item).unwrap(),
+            ))],
+            &mut None,
+        );
+    }
+    assert!(matches!(&p.entries[..], [Entry::User(text), Entry::Message { .. }] if text == "user"));
 }
 
 #[test]
