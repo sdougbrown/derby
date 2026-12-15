@@ -2,6 +2,7 @@
 //! view sends stable session/project IDs, never virtual row positions.
 use crate::{
     draft::{AttachmentAction, Draft, Recovery, Request},
+    settings::Settings,
     transcript::{Answer, Transcript},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -26,6 +27,7 @@ pub struct Session {
 pub enum Mode {
     Browse,
     Rename,
+    Settings,
     Bind,
     Delete,
 }
@@ -86,6 +88,7 @@ pub struct Model {
     sessions: BTreeMap<String, Session>,
     transcripts: BTreeMap<String, Transcript>,
     drafts: BTreeMap<String, Draft>,
+    settings: BTreeMap<String, Settings>,
     pub requests: Vec<(String, Request)>,
     hidden: BTreeSet<String>,
     collapsed: BTreeSet<Option<String>>,
@@ -104,6 +107,7 @@ impl Model {
             sessions: BTreeMap::new(),
             transcripts: BTreeMap::new(),
             drafts: BTreeMap::new(),
+            settings: BTreeMap::new(),
             requests: vec![],
             hidden,
             collapsed: BTreeSet::new(),
@@ -160,12 +164,21 @@ impl Model {
     pub fn draft_mut(&mut self, id: &str) -> Option<&mut Draft> {
         self.drafts.get_mut(id)
     }
+    pub fn settings(&self) -> Option<&Settings> {
+        self.settings.get(&self.selected()?.id)
+    }
+    pub fn settings_mut(&mut self, id: &str) -> Option<&mut Settings> {
+        self.settings.get_mut(id)
+    }
     pub fn working(&self) -> bool {
         self.selected()
             .and_then(|s| self.transcript(&s.id))
             .is_some_and(|t| t.streaming() || t.ask().is_some())
     }
     pub fn primary(&self) -> Option<Primary> {
+        if self.mode == Mode::Settings {
+            return None;
+        }
         if self.work_project().is_some_and(|p| {
             p.work.tab == crate::work::Tab::Source && p.work.source.editor.is_some()
         }) {
@@ -301,7 +314,12 @@ impl Model {
             }
             Select(id) if self.sessions.contains_key(&id) => return self.select(id),
             Begin(id, mode) if self.active(&id, Mode::Browse) => {
-                if mode == Mode::Rename && self.selected_row().is_none() {
+                if mode == Mode::Settings {
+                    self.settings
+                        .entry(id)
+                        .or_insert_with(crate::fixtures::settings)
+                        .reset();
+                } else if mode == Mode::Rename && self.selected_row().is_none() {
                     self.collapsed.remove(&self.sessions[&id].project_id);
                     self.filter.clear();
                     self.group();
@@ -324,6 +342,7 @@ impl Model {
                 self.sessions.get_mut(&id).unwrap().project_id = target;
             }
             ConfirmDelete(id) if self.active(&id, Mode::Delete) => {
+                self.settings.remove(&id);
                 self.hidden.insert(id.clone());
                 self.sessions.remove(&id);
                 self.transcripts.remove(&id);

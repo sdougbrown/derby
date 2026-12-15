@@ -42,6 +42,24 @@ fn selected(s: &mut State) {
     s.model.dispatch(Action::Select("b".into()));
 }
 
+pub fn settings() -> crate::settings::Settings {
+    use crate::settings::{FormField, Settings, Values};
+    Settings::new(
+        vec![
+            FormField::select(
+                "models.chat",
+                "Chat model",
+                &["fixture", "deepseek-v4.1-flash"],
+            ),
+            FormField::select("reasoning", "Reasoning", &["low", "medium", "high"]),
+        ],
+        Values {
+            chat_model: Some("fixture".into()),
+            reasoning: Some("low".into()),
+        },
+    )
+}
+
 fn transcript<'a>(s: &'a mut State, prompt: &str) -> &'a mut Transcript {
     selected(s);
     let t = s.model.transcript_mut("b").unwrap();

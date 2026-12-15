@@ -8,6 +8,7 @@ mod frame;
 mod horse;
 mod menu;
 pub mod model;
+pub mod settings;
 mod sidebar;
 mod silks;
 mod store;
@@ -132,6 +133,7 @@ impl State {
                 tx.focus_when_shown("rename", true);
             }
             Mode::Delete | Mode::Bind => tx.focus_when_shown("cancel", true),
+            Mode::Settings => tx.focus_when_shown("settings-close", true),
         }
     }
 }
@@ -305,6 +307,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     layer.extend(frame.drawer(s));
     layer.extend(menu::view(s, frame));
     overlay(s, frame, &mut layer);
+    settings::sheet(s, frame, &mut layer);
     work::source::confirmation(s, frame, &mut layer);
     silks::sheet(s, frame, cx, &mut layer);
     frame.build(s, main_pane(s, frame), layer)
