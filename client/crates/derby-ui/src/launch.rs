@@ -6,6 +6,9 @@ pub(crate) use menu::{menu, trigger};
 mod remote;
 #[path = "launch_service.rs"]
 mod service;
+#[cfg(test)]
+#[path = "launch_tests.rs"]
+mod tests;
 #[path = "launch_view.rs"]
 mod view;
 use crate::{
@@ -293,4 +296,67 @@ pub(crate) fn poll(s: &mut State) -> bool {
         connect(s, host);
     }
     true
+}
+
+pub(crate) fn chooser_scene(s: &mut State) {
+    let stopped = || Local {
+        missing_binary: false,
+        probe: derby_hosts::LocalProbe {
+            installed: true,
+            ..Default::default()
+        },
+        error: None,
+    };
+    let mut l = Launch::new(
+        None,
+        None,
+        Some("/run/derby/derbyd.sock".into()),
+        Arc::new(|| {}),
+        Arc::new(move |_, _| stopped()),
+    );
+    let host = HostDescriptor::remote(
+        HostId::new("studio").unwrap(),
+        "Studio",
+        "wss://studio.tailnet.ts.net/ws",
+        Some("Work".into()),
+    )
+    .unwrap();
+    l.places.upsert(host).unwrap();
+    l.local = Some(stopped());
+    s.launch = Some(Box::new(l));
+}
+
+pub(crate) fn remote_scene(s: &mut State) {
+    chooser_scene(s);
+    let l = launch(s);
+    l.page = Page::Remote;
+    l.form.name.text = "Workshop".into();
+    l.form.address.text = "http://workshop/ws".into();
+    l.form.error = l.form.descriptor(&l.places).err();
+}
+
+pub(crate) fn working_scene(s: &mut State) {
+    chooser_scene(s);
+    launch(s).pending = Some(Pending {
+        task: Task::Install,
+        connect: None,
+        result: mpsc::channel().1,
+    });
+}
+
+pub(crate) fn menu_scene(s: &mut State) {
+    chooser_scene(s);
+    let l = launch(s);
+    let host = HostDescriptor::remote(
+        HostId::new("oak").unwrap(),
+        "Oak Hill",
+        "wss://oak.tailnet.ts.net/ws",
+        None,
+    )
+    .unwrap();
+    l.places.upsert(host.clone()).unwrap();
+    l.places.set_active(Some(&host.id)).unwrap();
+    l.current = Some(host);
+    l.page = Page::Menu;
+    s.model.status = Some("Connected".into());
 }

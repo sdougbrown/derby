@@ -1,0 +1,278 @@
+{
+  "bounds": [
+    0.0,
+    0.0,
+    1280.0,
+    800.0
+  ],
+  "children": [
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1280.0,
+        800.0
+      ],
+      "children": [
+        {
+          "actions": [
+            "scroll-up",
+            "scroll-down",
+            "set-scroll-offset"
+          ],
+          "bounds": [
+            388.0,
+            90.5,
+            504.0,
+            619.0
+          ],
+          "children": [
+            {
+              "actions": [
+                "scroll-into-view"
+              ],
+              "bounds": [
+                388.0,
+                90.5,
+                504.0,
+                619.0
+              ],
+              "children": [
+                {
+                  "actions": [
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    420.0,
+                    138.5,
+                    316.0,
+                    40.0
+                  ],
+                  "name": "Derby",
+                  "role": "label"
+                },
+                {
+                  "actions": [
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    420.0,
+                    236.5,
+                    440.0,
+                    24.0
+                  ],
+                  "name": "Where should this Derby look for sessions?",
+                  "role": "label"
+                },
+                {
+                  "actions": [
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    420.0,
+                    280.5,
+                    440.0,
+                    24.0
+                  ],
+                  "name": "This computer",
+                  "role": "label"
+                },
+                {
+                  "actions": [
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    420.0,
+                    312.5,
+                    440.0,
+                    24.0
+                  ],
+                  "key": "local-status",
+                  "name": "Installed, not running",
+                  "role": "status",
+                  "states": [
+                    "live-polite"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    420.0,
+                    344.5,
+                    440.0,
+                    44.0
+                  ],
+                  "key": "local-action",
+                  "name": "Start Derby",
+                  "role": "button"
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    420.0,
+                    396.5,
+                    440.0,
+                    44.0
+                  ],
+                  "key": "local-check",
+                  "name": "Check again",
+                  "role": "button"
+                },
+                {
+                  "actions": [
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    420.0,
+                    469.5,
+                    440.0,
+                    20.0
+                  ],
+                  "name": "Saved places",
+                  "role": "label"
+                },
+                {
+                  "actions": [
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    420.0,
+                    497.5,
+                    385.2,
+                    20.0
+                  ],
+                  "name": "Studio",
+                  "role": "label"
+                },
+                {
+                  "actions": [
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    813.2,
+                    498.5,
+                    46.8,
+                    18.0
+                  ],
+                  "name": "Server",
+                  "role": "label"
+                },
+                {
+                  "actions": [
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    420.0,
+                    525.5,
+                    440.0,
+                    20.0
+                  ],
+                  "name": "wss://studio.tailnet.ts.net/ws",
+                  "role": "label"
+                },
+                {
+                  "actions": [
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    420.0,
+                    553.5,
+                    440.0,
+                    20.0
+                  ],
+                  "name": "Work",
+                  "role": "label"
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    420.0,
+                    581.5,
+                    354.3,
+                    44.0
+                  ],
+                  "key": "connect-studio",
+                  "name": "Connect to Studio",
+                  "role": "button"
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    782.3,
+                    581.5,
+                    77.8,
+                    44.0
+                  ],
+                  "key": "remove-studio",
+                  "name": "Remove Studio",
+                  "role": "button"
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    420.0,
+                    633.5,
+                    440.0,
+                    44.0
+                  ],
+                  "key": "add-server",
+                  "name": "Add a server",
+                  "role": "button"
+                }
+              ],
+              "key": "choose",
+              "role": "group"
+            }
+          ],
+          "key": "launch-card",
+          "name": "Derby",
+          "role": "main",
+          "scroll": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "states": [
+            "clips"
+          ]
+        }
+      ],
+      "key": "kit-root",
+      "role": "group"
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1.0,
+        1.0
+      ],
+      "role": "status",
+      "states": [
+        "live-polite"
+      ]
+    }
+  ],
+  "name": "Derby",
+  "role": "window"
+}

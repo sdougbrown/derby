@@ -25,6 +25,7 @@ pub(super) const MISSING: &str = "Could not find derbyd. Set DERBY_DERYBD to its
 
 pub(super) struct Local {
     pub probe: LocalProbe,
+    pub missing_binary: bool,
     pub error: Option<String>,
 }
 
@@ -40,15 +41,24 @@ pub(super) fn work(task: Task, socket: Option<PathBuf>) -> Local {
             .as_deref()
             .map_or_else(probe_default_local, probe_local);
         if probe.running || error.is_some() {
-            return Local { probe, error };
+            return Local {
+                probe,
+                error,
+                missing_binary: false,
+            };
         }
         if task == Task::Check {
-            let error = (!probe.installed && binary().is_none()).then(|| MISSING.into());
-            return Local { probe, error };
+            let missing_binary = !probe.installed && binary().is_none();
+            return Local {
+                probe,
+                error: None,
+                missing_binary,
+            };
         }
         if Instant::now() >= deadline {
             return Local {
                 probe,
+                missing_binary: false,
                 error: Some("Derby did not become ready within 30 seconds.".into()),
             };
         }
@@ -125,13 +135,11 @@ fn service(
     mut command: impl FnMut(&mut Command, Duration) -> Result<Vec<u8>, String>,
 ) -> Result<(), String> {
     let version = command(Command::new(bin).arg("version"), Duration::from_secs(10))?;
-    #[derive(serde::Deserialize)]
-    struct Version {
-        has_peer_api_server: bool,
-    }
-    let guard: Version =
-        serde_json::from_slice(&version).map_err(|_| "Cannot verify the derbyd PeerAPI guard.")?;
-    if guard.has_peer_api_server {
+    let has_peer_api_server = serde_json::from_slice::<Value>(&version)
+        .ok()
+        .and_then(|v| v["has_peer_api_server"].as_bool())
+        .ok_or("Cannot verify the derbyd PeerAPI guard.")?;
+    if has_peer_api_server {
         return Err(
             "This derbyd includes the PeerAPI server. Use a build with ts_omit_peerapiserver."
                 .into(),
@@ -263,5 +271,101 @@ fn run(cmd: &mut Command, timeout: Duration) -> Result<Vec<u8>, String> {
                     .map_or_else(|| "derbyd timed out".into(), |e| e.to_string()));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn install_and_restart_use_private_config_and_literal_arguments() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let config = home.join("config/local-service.json");
+        let bin = home.join("a directory/derbyd");
+        let socket = home.join("runtime/derbyd.sock");
+        for task in [Task::Install, Task::Start] {
+            let mut calls = vec![];
+            service(task, home, &config, &socket, &bin, |cmd, _| {
+                assert_eq!(cmd.get_program(), bin);
+                calls.push(
+                    cmd.get_args()
+                        .map(|s| s.to_str().unwrap().to_owned())
+                        .collect::<Vec<_>>(),
+                );
+                Ok(br#"{"has_peer_api_server":false}"#.to_vec())
+            })
+            .unwrap();
+            let mut args = vec![
+                "--home",
+                home.to_str().unwrap(),
+                "--config",
+                config.to_str().unwrap(),
+                "service",
+            ];
+            if task == Task::Install {
+                args.extend(["install", "--binary", bin.to_str().unwrap()]);
+            } else {
+                args.push("restart");
+            }
+            assert_eq!(calls, [vec!["version"], args]);
+        }
+        let mut value: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+        assert_eq!(
+            value.as_object_mut().unwrap().remove("service"),
+            Some(json!({"local_socket": socket}))
+        );
+        let template: Value = serde_json::from_str(include_str!(
+            "../../../../contracts/fixtures/config/valid/defaults.json"
+        ))
+        .unwrap();
+        assert_eq!(value, template);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(config.metadata().unwrap().mode() & 0o777, 0o600);
+            assert_eq!(
+                config.parent().unwrap().metadata().unwrap().mode() & 0o777,
+                0o700
+            );
+        }
+    }
+
+    #[test]
+    fn unguarded_binary_and_conflicting_config_stop_before_install() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let config = root.join("local-service.json");
+        let attempt = |version: &str| {
+            service(
+                Task::Install,
+                root,
+                &config,
+                &root.join("socket"),
+                &root.join("bin"),
+                |cmd, _| {
+                    assert!(cmd.get_args().eq(["version"]));
+                    Ok(version.as_bytes().to_vec())
+                },
+            )
+        };
+        for version in [
+            r#"{"has_peer_api_server":true}"#,
+            "{}",
+            "[false]",
+            "not JSON",
+        ] {
+            assert!(attempt(version).unwrap_err().contains("PeerAPI"));
+            assert!(!config.exists());
+        }
+        let existing = br#"{"service":{"local_socket":"/other"}}"#;
+        fs::write(&config, existing).unwrap();
+        assert!(
+            attempt(r#"{"has_peer_api_server":false}"#)
+                .unwrap_err()
+                .contains(config.to_str().unwrap())
+        );
+        assert_eq!(fs::read(&config).unwrap(), existing);
     }
 }

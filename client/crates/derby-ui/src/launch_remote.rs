@@ -51,7 +51,7 @@ impl Form {
         let identity = self.identity.text.trim();
         HostDescriptor::remote(
             id,
-            name,
+            name.to_owned(),
             endpoint,
             (!identity.is_empty()).then(|| identity.into()),
         )
@@ -127,9 +127,9 @@ pub(super) fn view(l: &Launch, f: Frame) -> El {
                 }
             })
             .on_change(|s: &mut State, _| launch(s).form.error = None)
+            .on_submit(submit)
             .build(k)
-            .key(key)
-            .on_submit(submit);
+            .key(key);
         let mut row = col()
             .w_full()
             .gap(4.0)

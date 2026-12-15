@@ -224,6 +224,22 @@ fn silks(s: &mut State) {
 
 pub type Scene = (&'static str, fn(&mut State));
 pub const SCENES: &[Scene] = &[
+    #[cfg(not(target_arch = "wasm32"))]
+    ("launch-chooser", crate::launch::chooser_scene),
+    #[cfg(not(target_arch = "wasm32"))]
+    ("phone-launch-chooser", |s| {
+        crate::launch::chooser_scene(s);
+        s.capture_safe_area = Some([47.0, 0.0, 34.0, 0.0]);
+    }),
+    #[cfg(not(target_arch = "wasm32"))]
+    ("launch-remote", crate::launch::remote_scene),
+    #[cfg(not(target_arch = "wasm32"))]
+    ("launch-working", crate::launch::working_scene),
+    #[cfg(not(target_arch = "wasm32"))]
+    ("host-menu", |s| {
+        selected(s);
+        crate::launch::menu_scene(s);
+    }),
     ("model-picker", model_picker),
     ("model-picker-filtered", |s| {
         selected(s);

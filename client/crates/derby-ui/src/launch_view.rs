@@ -120,8 +120,9 @@ fn local(l: &Launch, f: Frame) -> El {
     if let Some(e) = &local.error {
         body = body.child(warning(f, e));
     }
-    let missing = local.error.as_deref() == Some(service::MISSING);
-    if !missing && reason != Some(LocalProbeReason::Unsupported) {
+    if local.missing_binary {
+        body = body.child(warning(f, service::MISSING));
+    } else if reason != Some(LocalProbeReason::Unsupported) {
         body = body.child(
             action(f, "local-action", label, true, move |s, _| {
                 let l = launch(s);
@@ -134,7 +135,7 @@ fn local(l: &Launch, f: Frame) -> El {
         );
     }
     if !p.running || local.error.is_some() {
-        let retry = if reason.is_some() || (!missing && local.error.is_some()) {
+        let retry = if reason.is_some() || local.error.is_some() {
             "Retry"
         } else {
             "Check again"
@@ -198,6 +199,7 @@ fn saved(l: &Launch, f: Frame) -> El {
                     .font(k.ty.small_medium)
                     .color(k.c.text_muted)
                     .px(6.0)
+                    .py(3.0)
                     .radius(k.radius.md)
                     .border(1.0, k.c.border_base),
             );
@@ -252,6 +254,11 @@ pub(crate) fn screen(s: &State, f: Frame) -> Option<El> {
     let k = f.k;
     let pad = if f.compact() { 20.0 } else { 32.0 };
     let mut body = col()
+        .key(match l.page {
+            Page::Chooser => "choose",
+            Page::Remote => "add",
+            _ => "remove",
+        })
         .w_full()
         .padding(pad)
         .gap(20.0)
