@@ -1,6 +1,6 @@
 use super::*;
 use crate::model::{Action, Session};
-use derby_link::{SubmitError, Ticket};
+use derby_link::{CallError, SubmitError, Ticket};
 use derby_wire::{CallResult, Method, poo};
 use serde_json::{Value, json};
 
@@ -20,6 +20,7 @@ pub(super) struct Sidebar {
     ticket: Option<(Ticket, Method, Value)>,
     select: Option<(String, bool)>,
     created: Option<String>,
+    auto_title: Option<(String, String)>,
 }
 impl Sidebar {
     fn refresh(&mut self) {
@@ -30,6 +31,11 @@ impl Sidebar {
         self.ticket = None;
         self.refresh();
     }
+    pub fn auto_title(&mut self, id: String, title: String) {
+        if self.auto_title.is_none() {
+            self.auto_title = Some((id, title));
+        }
+    }
     pub fn action(&mut self, a: Action, j: &mut Journal) {
         use Action::*;
         self.notice = None;
@@ -39,12 +45,25 @@ impl Sidebar {
             j.edit().selected = Some(id);
             return;
         }
+        if let SetNewProject(project) = a {
+            j.edit().new_project = project;
+            j.edit().new_location_chosen = true;
+            return;
+        }
         if self.pending.is_some() || self.ticket.is_some() {
             self.notice = Some("Still updating sessions. Try again.".into());
             return;
         }
         self.pending = Some(match a {
             NewIn(slug) => (Method::SessionCreate, json!({"working_dir":slug})),
+            RegisterProject {
+                project_id,
+                root_path,
+                name,
+            } => (
+                Method::ProjectsRegister,
+                json!({"project_id": project_id, "root_path": root_path, "name": name}),
+            ),
             Fork(id) if self.catalog.sessions.get(&id).is_some_and(|s| s.can_fork) => {
                 (Method::SessionFork, json!({"session_id":id}))
             }
@@ -61,6 +80,10 @@ impl Sidebar {
             match ticket.result.try_recv() {
                 Ok(Ok(reply)) => self.receive(reply, params, j, d.store()),
                 Err(mpsc::TryRecvError::Empty) => self.ticket = Some((ticket, method, params)),
+                Ok(Err(CallError::Server(error))) if method == Method::ProjectsRegister => {
+                    self.notice = Some(format!("Could not add folder: {}", error.message));
+                    self.refresh()
+                }
                 _ => {
                     self.notice = Some(
                         match method {
@@ -71,6 +94,7 @@ impl Sidebar {
                                 "Could not confirm the fork. Check the session list."
                             }
                             Method::SessionRename => "Could not confirm the new name.",
+                            Method::ProjectsRegister => "Could not add folder.",
                             Method::ConversationsDelete => "Could not confirm deletion.",
                             _ => "Could not update sessions.",
                         }
@@ -81,12 +105,20 @@ impl Sidebar {
                         Method::SessionCreate
                             | Method::SessionFork
                             | Method::SessionRename
+                            | Method::ProjectsRegister
                             | Method::ConversationsDelete
                     ) {
                         self.refresh()
                     }
                 }
             }
+        }
+        if self.auto_title.is_some() && self.pending.is_none() && self.ticket.is_none() {
+            let (id, title) = self.auto_title.take().unwrap();
+            self.pending = Some((
+                Method::SessionRename,
+                json!({"session_id": id, "name": title.trim()}),
+            ));
         }
         if let Some((method, params)) = self.pending.take() {
             match d.request(method, params.clone()) {
@@ -169,16 +201,16 @@ impl Sidebar {
                     }
                     let can_fork = row.mode == "logged"
                         && store.capabilities().is_some_and(|c| c.fork == Some(true));
+                    let name = row.name.filter(|s| !s.is_empty());
                     self.building.sessions.insert(
                         id.clone(),
                         Session {
-                            title: row
-                                .name
-                                .filter(|s| !s.is_empty())
-                                .unwrap_or_else(|| id.clone()),
+                            title: name.clone().unwrap_or_else(|| "Untitled".into()),
                             id,
                             project_id: project_id.clone(),
                             can_fork,
+                            working_dir: row.working_dir,
+                            untitled: name.is_none(),
                         },
                     );
                 }
@@ -202,11 +234,29 @@ impl Sidebar {
                 return self.refresh();
             }
             CallResult::SessionRename(_) => return self.refresh(),
+            CallResult::ProjectsRegister(info) => {
+                j.edit().new_project = Some(info.id.to_string());
+                j.edit().new_location_chosen = true;
+                return self.refresh();
+            }
             _ => None,
         };
     }
     fn finish(&mut self, j: &mut Journal) {
         self.catalog = Arc::new(std::mem::take(&mut self.building));
+        if !j.saved().new_location_chosen {
+            let next = self.catalog.projects.keys().next().cloned();
+            if j.saved().new_project != next {
+                j.edit().new_project = next;
+            }
+        } else if j
+            .saved()
+            .new_project
+            .as_ref()
+            .is_some_and(|id| !self.catalog.projects.contains_key(id))
+        {
+            j.edit().new_project = None;
+        }
         j.edit().bindings = self
             .catalog
             .sessions

@@ -6,6 +6,8 @@ use derby_state::{actions::Actions, settings as core};
 pub(crate) struct Form {
     pub fields: Vec<FormField>,
     pub effective: Values,
+    pub reasoning_levels: std::collections::BTreeMap<String, Vec<String>>,
+    pub reasoning_settable: std::collections::BTreeMap<String, bool>,
     pub unavailable: Option<Unavailable>,
     pub error: Option<SettingsError>,
 }
@@ -55,19 +57,56 @@ pub(super) fn project(store: &Store, id: &str, actions: &Actions) -> Form {
         .into_iter()
         .flatten()
         .find(|a| a.intent == "model.select" && !a.enabled)
-        .map(|a| a.reason);
-    if let Some(fields) = settings.snapshot().and_then(|v| v.fields.as_ref()) {
-        form.fields = fields
-            .iter()
-            .map(|f| FormField {
-                name: f.name.clone(),
-                kind: f.kind.clone(),
-                label: f.label.clone(),
-                options: f.options.clone().unwrap_or_default(),
-                masked: f.masked.unwrap_or(false),
-                unavailable: blocked.clone(),
-            })
-            .collect();
+        .map(|_| "Available between runs.".to_string());
+    if let Some(snapshot) = settings.snapshot() {
+        if let Some(fields) = snapshot.fields.as_ref() {
+            form.fields = fields
+                .iter()
+                .map(|f| FormField {
+                    name: f.name.clone(),
+                    kind: f.kind.clone(),
+                    label: f.label.clone(),
+                    options: f.options.clone().unwrap_or_default(),
+                    masked: f.masked.unwrap_or(false),
+                    unavailable: blocked.clone(),
+                })
+                .collect();
+        }
+        if let Some(derived) = snapshot.derived.as_ref() {
+            for (name, condition) in derived {
+                let Some(table) = &condition.table else {
+                    continue;
+                };
+                if condition.from != "models.chat" {
+                    continue;
+                }
+                match name.as_str() {
+                    "reasoning_levels" => {
+                        for (model, value) in table {
+                            let Some(items) = value.as_array() else {
+                                continue;
+                            };
+                            form.reasoning_levels.insert(
+                                model.clone(),
+                                items
+                                    .iter()
+                                    .filter_map(serde_json::Value::as_str)
+                                    .map(str::to_owned)
+                                    .collect(),
+                            );
+                        }
+                    }
+                    "reasoning_settable" => {
+                        for (model, value) in table {
+                            if let Some(enabled) = value.as_bool() {
+                                form.reasoning_settable.insert(model.clone(), enabled);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
     }
     use core::SettingsError as E;
     form.error = settings.error().map(|e| match e {

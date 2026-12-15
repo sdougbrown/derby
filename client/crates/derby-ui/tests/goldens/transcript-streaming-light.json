@@ -77,7 +77,7 @@
                                     0.0,
                                     48.0,
                                     288.0,
-                                    120.0
+                                    156.0
                                   ],
                                   "children": [
                                     {
@@ -87,7 +87,7 @@
                                         190.3,
                                         20.0
                                       ],
-                                      "name": "local",
+                                      "name": "workstation",
                                       "role": "label"
                                     },
                                     {
@@ -158,6 +158,27 @@
                                       "key": "new",
                                       "name": "New session",
                                       "role": "button"
+                                    },
+                                    {
+                                      "actions": [
+                                        "click",
+                                        "focus",
+                                        "expand"
+                                      ],
+                                      "bounds": [
+                                        8.0,
+                                        168.0,
+                                        272.0,
+                                        28.0
+                                      ],
+                                      "description": "Choose where new sessions start",
+                                      "hasPopup": "menu",
+                                      "key": "new-location",
+                                      "name": "New session location: Isolated workspace",
+                                      "role": "button",
+                                      "states": [
+                                        "collapsed"
+                                      ]
                                     }
                                   ],
                                   "key": "sidebar-header",
@@ -171,9 +192,9 @@
                                   ],
                                   "bounds": [
                                     0.0,
-                                    168.0,
+                                    204.0,
                                     288.0,
-                                    564.0
+                                    528.0
                                   ],
                                   "children": [
                                     {
@@ -182,7 +203,7 @@
                                       ],
                                       "bounds": [
                                         0.0,
-                                        168.0,
+                                        204.0,
                                         288.0,
                                         336.0
                                       ],
@@ -193,7 +214,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            168.0,
+                                            204.0,
                                             272.0,
                                             28.0
                                           ],
@@ -207,7 +228,7 @@
                                               ],
                                               "bounds": [
                                                 8.0,
-                                                168.0,
+                                                204.0,
                                                 28.0,
                                                 28.0
                                               ],
@@ -226,7 +247,7 @@
                                               ],
                                               "bounds": [
                                                 36.0,
-                                                168.0,
+                                                204.0,
                                                 212.0,
                                                 28.0
                                               ],
@@ -237,7 +258,7 @@
                                                   ],
                                                   "bounds": [
                                                     239.3,
-                                                    172.0,
+                                                    208.0,
                                                     8.7,
                                                     20.0
                                                   ],
@@ -258,7 +279,7 @@
                                               ],
                                               "bounds": [
                                                 248.0,
-                                                168.0,
+                                                204.0,
                                                 32.0,
                                                 28.0
                                               ],
@@ -283,7 +304,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            196.0,
+                                            232.0,
                                             272.0,
                                             28.0
                                           ],
@@ -304,7 +325,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            224.0,
+                                            260.0,
                                             272.0,
                                             28.0
                                           ],
@@ -315,7 +336,7 @@
                                               ],
                                               "bounds": [
                                                 258.0,
-                                                231.0,
+                                                267.0,
                                                 14.0,
                                                 14.0
                                               ],
@@ -340,7 +361,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            252.0,
+                                            288.0,
                                             272.0,
                                             28.0
                                           ],
@@ -358,7 +379,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            280.0,
+                                            316.0,
                                             272.0,
                                             28.0
                                           ],
@@ -372,7 +393,7 @@
                                               ],
                                               "bounds": [
                                                 8.0,
-                                                280.0,
+                                                316.0,
                                                 28.0,
                                                 28.0
                                               ],
@@ -391,7 +412,7 @@
                                               ],
                                               "bounds": [
                                                 36.0,
-                                                280.0,
+                                                316.0,
                                                 212.0,
                                                 28.0
                                               ],
@@ -402,7 +423,7 @@
                                                   ],
                                                   "bounds": [
                                                     239.5,
-                                                    284.0,
+                                                    320.0,
                                                     8.6,
                                                     20.0
                                                   ],
@@ -423,7 +444,7 @@
                                               ],
                                               "bounds": [
                                                 248.0,
-                                                280.0,
+                                                316.0,
                                                 32.0,
                                                 28.0
                                               ],
@@ -448,7 +469,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            308.0,
+                                            344.0,
                                             272.0,
                                             28.0
                                           ],
@@ -469,7 +490,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            336.0,
+                                            372.0,
                                             272.0,
                                             28.0
                                           ],
@@ -487,7 +508,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            364.0,
+                                            400.0,
                                             272.0,
                                             28.0
                                           ],
@@ -501,7 +522,7 @@
                                               ],
                                               "bounds": [
                                                 8.0,
-                                                364.0,
+                                                400.0,
                                                 28.0,
                                                 28.0
                                               ],
@@ -520,7 +541,7 @@
                                               ],
                                               "bounds": [
                                                 36.0,
-                                                364.0,
+                                                400.0,
                                                 212.0,
                                                 28.0
                                               ],
@@ -531,7 +552,7 @@
                                                   ],
                                                   "bounds": [
                                                     242.3,
-                                                    368.0,
+                                                    404.0,
                                                     5.7,
                                                     20.0
                                                   ],
@@ -552,7 +573,7 @@
                                               ],
                                               "bounds": [
                                                 248.0,
-                                                364.0,
+                                                400.0,
                                                 32.0,
                                                 28.0
                                               ],
@@ -577,7 +598,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            392.0,
+                                            428.0,
                                             272.0,
                                             28.0
                                           ],
@@ -598,12 +619,12 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            420.0,
+                                            456.0,
                                             272.0,
                                             28.0
                                           ],
                                           "key": "unbound",
-                                          "name": "Unbound, 2",
+                                          "name": "Isolated, 2",
                                           "role": "button",
                                           "states": [
                                             "expanded"
@@ -618,7 +639,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            448.0,
+                                            484.0,
                                             272.0,
                                             28.0
                                           ],
@@ -639,7 +660,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            476.0,
+                                            512.0,
                                             272.0,
                                             28.0
                                           ],
@@ -827,77 +848,86 @@
                               "children": [
                                 {
                                   "bounds": [
-                                    308.0,
-                                    64.0,
-                                    856.9,
-                                    20.0
+                                    288.0,
+                                    48.0,
+                                    992.0,
+                                    52.0
                                   ],
-                                  "name": "Review cache invalidation",
-                                  "role": "label"
+                                  "children": [
+                                    {
+                                      "bounds": [
+                                        308.0,
+                                        64.0,
+                                        837.9,
+                                        20.0
+                                      ],
+                                      "name": "Review cache invalidation",
+                                      "role": "label"
+                                    },
+                                    {
+                                      "bounds": [
+                                        1180.9,
+                                        64.0,
+                                        31.1,
+                                        20.0
+                                      ],
+                                      "name": "atlas",
+                                      "role": "label"
+                                    },
+                                    {
+                                      "actions": [
+                                        "click",
+                                        "focus",
+                                        "expand"
+                                      ],
+                                      "bounds": [
+                                        1228.0,
+                                        60.0,
+                                        32.0,
+                                        28.0
+                                      ],
+                                      "hasPopup": "menu",
+                                      "key": "session-actions",
+                                      "name": "Session actions",
+                                      "role": "button",
+                                      "states": [
+                                        "collapsed"
+                                      ]
+                                    }
+                                  ],
+                                  "key": "session-header",
+                                  "role": "group"
                                 },
                                 {
                                   "bounds": [
-                                    1172.9,
-                                    64.0,
-                                    47.1,
-                                    20.0
-                                  ],
-                                  "name": "atlas",
-                                  "role": "label"
-                                },
-                                {
-                                  "actions": [
-                                    "click",
-                                    "focus",
-                                    "expand"
-                                  ],
-                                  "bounds": [
-                                    1228.0,
-                                    60.0,
-                                    32.0,
-                                    28.0
-                                  ],
-                                  "hasPopup": "menu",
-                                  "key": "session-actions",
-                                  "name": "Session actions",
-                                  "role": "button",
-                                  "states": [
-                                    "collapsed"
-                                  ]
-                                },
-                                {
-                                  "actions": [
-                                    "focus"
-                                  ],
-                                  "bounds": [
-                                    416.0,
+                                    288.0,
                                     100.0,
-                                    736.0,
-                                    538.0
+                                    992.0,
+                                    676.0
                                   ],
                                   "children": [
                                     {
                                       "actions": [
-                                        "scroll-up",
-                                        "scroll-down",
-                                        "set-scroll-offset"
+                                        "focus"
                                       ],
                                       "bounds": [
                                         416.0,
                                         100.0,
                                         736.0,
-                                        538.0
+                                        570.0
                                       ],
                                       "children": [
                                         {
                                           "actions": [
-                                            "scroll-into-view"
+                                            "scroll-up",
+                                            "scroll-down",
+                                            "set-scroll-offset"
                                           ],
                                           "bounds": [
                                             416.0,
-                                            120.0,
+                                            100.0,
                                             736.0,
-                                            48.0
+                                            570.0
                                           ],
                                           "children": [
                                             {
@@ -908,10 +938,25 @@
                                                 416.0,
                                                 120.0,
                                                 736.0,
-                                                20.0
+                                                44.0
                                               ],
-                                              "name": "You",
-                                              "role": "label"
+                                              "children": [
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    452.0,
+                                                    130.0,
+                                                    688.0,
+                                                    24.0
+                                                  ],
+                                                  "name": "Which cache entries can we keep after a route changes?",
+                                                  "role": "label"
+                                                }
+                                              ],
+                                              "key": "entry-0",
+                                              "role": "group"
                                             },
                                             {
                                               "actions": [
@@ -919,65 +964,9 @@
                                               ],
                                               "bounds": [
                                                 416.0,
-                                                144.0,
+                                                180.0,
                                                 736.0,
-                                                24.0
-                                              ],
-                                              "name": "Which cache entries can we keep after a route changes?",
-                                              "role": "label"
-                                            }
-                                          ],
-                                          "key": "entry-0",
-                                          "role": "group"
-                                        },
-                                        {
-                                          "actions": [
-                                            "scroll-into-view"
-                                          ],
-                                          "bounds": [
-                                            416.0,
-                                            184.0,
-                                            736.0,
-                                            112.0
-                                          ],
-                                          "children": [
-                                            {
-                                              "actions": [
-                                                "scroll-into-view"
-                                              ],
-                                              "bounds": [
-                                                416.0,
-                                                184.0,
-                                                736.0,
-                                                48.0
-                                              ],
-                                              "key": "b0",
-                                              "name": "The cache has two indexes. Route IDs are stable across edits, but the reverse index depends on the path.",
-                                              "role": "label"
-                                            },
-                                            {
-                                              "actions": [
-                                                "scroll-into-view"
-                                              ],
-                                              "bounds": [
-                                                416.0,
-                                                244.0,
-                                                736.0,
-                                                24.0
-                                              ],
-                                              "key": "b1",
-                                              "name": "I’m checking where update_route invalidates the old path and whether",
-                                              "role": "label"
-                                            },
-                                            {
-                                              "actions": [
-                                                "scroll-into-view"
-                                              ],
-                                              "bounds": [
-                                                416.0,
-                                                276.0,
-                                                736.0,
-                                                20.0
+                                                112.0
                                               ],
                                               "children": [
                                                 {
@@ -986,145 +975,79 @@
                                                   ],
                                                   "bounds": [
                                                     416.0,
-                                                    279.0,
-                                                    14.0,
-                                                    14.0
+                                                    180.0,
+                                                    736.0,
+                                                    48.0
                                                   ],
-                                                  "name": "Loading",
-                                                  "role": "progress-indicator"
+                                                  "key": "b0",
+                                                  "name": "The cache has two indexes. Route IDs are stable across edits, but the reverse index depends on the path.",
+                                                  "role": "label"
                                                 },
                                                 {
                                                   "actions": [
                                                     "scroll-into-view"
                                                   ],
                                                   "bounds": [
-                                                    438.0,
-                                                    276.0,
-                                                    54.9,
+                                                    416.0,
+                                                    240.0,
+                                                    736.0,
+                                                    24.0
+                                                  ],
+                                                  "key": "b1",
+                                                  "name": "I’m checking where update_route invalidates the old path and whether",
+                                                  "role": "label"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    416.0,
+                                                    272.0,
+                                                    736.0,
                                                     20.0
                                                   ],
+                                                  "children": [
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        416.0,
+                                                        275.0,
+                                                        14.0,
+                                                        14.0
+                                                      ],
+                                                      "name": "Loading",
+                                                      "role": "progress-indicator"
+                                                    },
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        438.0,
+                                                        272.0,
+                                                        54.9,
+                                                        20.0
+                                                      ],
+                                                      "name": "Working",
+                                                      "role": "label"
+                                                    }
+                                                  ],
+                                                  "key": "streaming",
                                                   "name": "Working",
-                                                  "role": "label"
+                                                  "role": "status",
+                                                  "states": [
+                                                    "live-polite"
+                                                  ]
                                                 }
                                               ],
-                                              "key": "streaming",
-                                              "name": "Working",
-                                              "role": "status",
-                                              "states": [
-                                                "live-polite"
-                                              ]
+                                              "key": "entry-1",
+                                              "role": "group"
                                             }
                                           ],
-                                          "key": "entry-1",
-                                          "role": "group"
-                                        }
-                                      ],
-                                      "key": "messages-b",
-                                      "role": "scroll-view",
-                                      "scroll": [
-                                        0.0,
-                                        0.0,
-                                        0.0
-                                      ],
-                                      "states": [
-                                        "clips"
-                                      ]
-                                    }
-                                  ],
-                                  "key": "transcript",
-                                  "name": "Transcript",
-                                  "role": "region"
-                                },
-                                {
-                                  "actions": [
-                                    "click",
-                                    "focus",
-                                    "expand"
-                                  ],
-                                  "bounds": [
-                                    416.0,
-                                    638.0,
-                                    103.6,
-                                    32.0
-                                  ],
-                                  "hasPopup": "dialog",
-                                  "key": "model-chip",
-                                  "name": "Chat model: deepseek-v4",
-                                  "role": "button",
-                                  "states": [
-                                    "collapsed"
-                                  ]
-                                },
-                                {
-                                  "bounds": [
-                                    523.6,
-                                    638.0,
-                                    120.8,
-                                    32.0
-                                  ],
-                                  "description": "Wait for the run to finish.",
-                                  "hasPopup": "dialog",
-                                  "key": "effort-chip",
-                                  "name": "Reasoning: Low",
-                                  "role": "button",
-                                  "states": [
-                                    "disabled",
-                                    "collapsed"
-                                  ]
-                                },
-                                {
-                                  "bounds": [
-                                    416.0,
-                                    670.0,
-                                    736.0,
-                                    86.0
-                                  ],
-                                  "children": [
-                                    {
-                                      "bounds": [
-                                        416.0,
-                                        670.0,
-                                        736.0,
-                                        46.0
-                                      ],
-                                      "children": [
-                                        {
-                                          "actions": [
-                                            "scroll-up",
-                                            "scroll-down",
-                                            "set-scroll-offset"
-                                          ],
-                                          "bounds": [
-                                            427.0,
-                                            681.0,
-                                            714.0,
-                                            24.0
-                                          ],
-                                          "children": [
-                                            {
-                                              "actions": [
-                                                "click",
-                                                "focus",
-                                                "set-value",
-                                                "replace-selected-text",
-                                                "set-text-selection",
-                                                "scroll-into-view"
-                                              ],
-                                              "bounds": [
-                                                427.0,
-                                                681.0,
-                                                714.0,
-                                                24.0
-                                              ],
-                                              "description": "Shift+Tab cycles reasoning while idle.",
-                                              "key": "input",
-                                              "name": "Message",
-                                              "placeholder": "Message",
-                                              "role": "multiline-text-input",
-                                              "value": ""
-                                            }
-                                          ],
-                                          "key": "scroll",
+                                          "key": "messages-b",
                                           "role": "scroll-view",
                                           "scroll": [
                                             0.0,
@@ -1136,128 +1059,223 @@
                                           ]
                                         }
                                       ],
-                                      "key": "message",
-                                      "role": "group"
+                                      "key": "transcript",
+                                      "name": "Transcript",
+                                      "role": "region"
                                     },
                                     {
-                                      "actions": [
-                                        "click",
-                                        "focus"
-                                      ],
                                       "bounds": [
-                                        424.0,
-                                        716.0,
-                                        59.6,
-                                        32.0
+                                        416.0,
+                                        670.0,
+                                        736.0,
+                                        86.0
                                       ],
                                       "children": [
                                         {
                                           "bounds": [
-                                            432.0,
-                                            722.0,
-                                            43.6,
-                                            20.0
+                                            416.0,
+                                            670.0,
+                                            736.0,
+                                            46.0
                                           ],
-                                          "name": "Attach",
-                                          "role": "label"
-                                        }
-                                      ],
-                                      "key": "attach",
-                                      "name": "Add attachment",
-                                      "role": "button"
-                                    },
-                                    {
-                                      "bounds": [
-                                        491.6,
-                                        716.0,
-                                        300.0,
-                                        32.0
-                                      ],
-                                      "children": [
-                                        {
-                                          "actions": [
-                                            "click",
-                                            "focus"
+                                          "children": [
+                                            {
+                                              "actions": [
+                                                "scroll-up",
+                                                "scroll-down",
+                                                "set-scroll-offset"
+                                              ],
+                                              "bounds": [
+                                                427.0,
+                                                681.0,
+                                                714.0,
+                                                24.0
+                                              ],
+                                              "children": [
+                                                {
+                                                  "actions": [
+                                                    "click",
+                                                    "focus",
+                                                    "set-value",
+                                                    "replace-selected-text",
+                                                    "set-text-selection",
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    427.0,
+                                                    681.0,
+                                                    714.0,
+                                                    24.0
+                                                  ],
+                                                  "description": "Shift+Tab cycles reasoning while idle.",
+                                                  "key": "input",
+                                                  "name": "Message",
+                                                  "placeholder": "Message",
+                                                  "role": "multiline-text-input",
+                                                  "value": ""
+                                                }
+                                              ],
+                                              "key": "scroll",
+                                              "role": "scroll-view",
+                                              "scroll": [
+                                                0.0,
+                                                0.0,
+                                                0.0
+                                              ],
+                                              "states": [
+                                                "clips"
+                                              ]
+                                            }
                                           ],
-                                          "bounds": [
-                                            491.6,
-                                            716.0,
-                                            100.0,
-                                            32.0
-                                          ],
-                                          "description": "Guide the current run",
-                                          "key": "segment0",
-                                          "name": "Steer",
-                                          "position": 1,
-                                          "role": "radio-button",
-                                          "states": [
-                                            "checked"
-                                          ]
+                                          "key": "message",
+                                          "role": "group"
                                         },
                                         {
                                           "actions": [
                                             "click",
                                             "focus"
                                           ],
+                                          "bounds": [
+                                            424.0,
+                                            716.0,
+                                            32.0,
+                                            32.0
+                                          ],
+                                          "key": "attach",
+                                          "name": "Add attachment",
+                                          "role": "button"
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "expand"
+                                          ],
+                                          "bounds": [
+                                            464.0,
+                                            716.0,
+                                            123.6,
+                                            32.0
+                                          ],
+                                          "hasPopup": "dialog",
+                                          "key": "model-chip",
+                                          "name": "Chat model: deepseek-v4",
+                                          "role": "button",
+                                          "states": [
+                                            "collapsed"
+                                          ]
+                                        },
+                                        {
                                           "bounds": [
                                             591.6,
                                             716.0,
-                                            100.0,
+                                            63.5,
                                             32.0
                                           ],
-                                          "description": "Queue a message after this run",
-                                          "key": "segment1",
-                                          "name": "Follow-up",
-                                          "position": 2,
-                                          "role": "radio-button",
+                                          "description": "Wait for the run to finish.",
+                                          "key": "effort-chip",
+                                          "name": "Reasoning: Low",
+                                          "role": "button",
                                           "states": [
-                                            "unchecked"
+                                            "disabled"
                                           ]
                                         },
                                         {
-                                          "actions": [
-                                            "click",
-                                            "focus"
-                                          ],
                                           "bounds": [
-                                            691.6,
+                                            663.1,
                                             716.0,
-                                            100.0,
+                                            300.0,
                                             32.0
                                           ],
-                                          "description": "Stop the current run and send this message",
-                                          "key": "segment2",
-                                          "name": "Interrupt",
-                                          "position": 3,
-                                          "role": "radio-button",
+                                          "children": [
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus"
+                                              ],
+                                              "bounds": [
+                                                663.1,
+                                                716.0,
+                                                100.0,
+                                                32.0
+                                              ],
+                                              "description": "Guide the current run",
+                                              "key": "segment0",
+                                              "name": "Steer",
+                                              "position": 1,
+                                              "role": "radio-button",
+                                              "states": [
+                                                "checked"
+                                              ]
+                                            },
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus"
+                                              ],
+                                              "bounds": [
+                                                763.1,
+                                                716.0,
+                                                100.0,
+                                                32.0
+                                              ],
+                                              "description": "Queue a message after this run",
+                                              "key": "segment1",
+                                              "name": "Follow-up",
+                                              "position": 2,
+                                              "role": "radio-button",
+                                              "states": [
+                                                "unchecked"
+                                              ]
+                                            },
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus"
+                                              ],
+                                              "bounds": [
+                                                863.1,
+                                                716.0,
+                                                100.0,
+                                                32.0
+                                              ],
+                                              "description": "Stop the current run and send this message",
+                                              "key": "segment2",
+                                              "name": "Interrupt",
+                                              "position": 3,
+                                              "role": "radio-button",
+                                              "states": [
+                                                "unchecked"
+                                              ]
+                                            }
+                                          ],
+                                          "key": "message-mode",
+                                          "name": "Message mode",
+                                          "role": "radio-group",
+                                          "setSize": 3
+                                        },
+                                        {
+                                          "bounds": [
+                                            1112.0,
+                                            716.0,
+                                            32.0,
+                                            32.0
+                                          ],
+                                          "description": "Guide the current run",
+                                          "key": "send",
+                                          "name": "Steer",
+                                          "role": "button",
                                           "states": [
-                                            "unchecked"
+                                            "disabled"
                                           ]
                                         }
                                       ],
-                                      "key": "message-mode",
-                                      "name": "Message mode",
-                                      "role": "radio-group",
-                                      "setSize": 3
-                                    },
-                                    {
-                                      "bounds": [
-                                        1076.5,
-                                        716.0,
-                                        67.6,
-                                        32.0
-                                      ],
-                                      "description": "Guide the current run",
-                                      "key": "send",
-                                      "name": "Steer",
-                                      "role": "button",
-                                      "states": [
-                                        "disabled"
-                                      ]
+                                      "key": "composer",
+                                      "name": "Composer",
+                                      "role": "group"
                                     }
                                   ],
-                                  "key": "composer",
-                                  "name": "Composer",
+                                  "key": "session-body",
                                   "role": "group"
                                 }
                               ],
@@ -1288,7 +1306,7 @@
                 "collapse"
               ],
               "bounds": [
-                12.0,
+                79.0,
                 12.0,
                 24.0,
                 24.0
@@ -1318,7 +1336,7 @@
               "bounds": [
                 12.0,
                 778.0,
-                1169.2,
+                1147.2,
                 20.0
               ],
               "name": "~/Code/atlas",

@@ -48,6 +48,7 @@ pub(super) fn fetch_metadata<L: derby_link::Link>(
 pub(crate) struct Projection {
     entries: Vec<Entry>,
     asks: Vec<(Ask, Value)>,
+    activity: Vec<Activity>,
     pub active: bool,
 }
 impl Projection {
@@ -82,6 +83,7 @@ impl Projection {
             }
         }
         t.entries = entries;
+        t.activity = self.activity.clone();
         t.replace_asks(self.asks.iter().map(|(a, _)| Ask {
             ask_id: a.ask_id.clone(),
             run_id: a.run_id.clone(),
@@ -287,7 +289,87 @@ pub(super) fn project(s: &Session) -> Projection {
             ask.id().clone(),
         ));
     }
+    if let Some(live) = s.live().authoritative() {
+        if let Some(jobs) = &live.jobs {
+            let mut rows: Vec<_> = jobs
+                .values()
+                .filter(|job| matches!(job.status.as_str(), "running" | "restarting" | "suspended"))
+                .collect();
+            rows.sort_by(|a, b| {
+                a.started_at
+                    .cmp(&b.started_at)
+                    .then(a.handle.cmp(&b.handle))
+            });
+            for job in rows {
+                let label = if job.handle.is_empty() {
+                    job.tool.clone()
+                } else {
+                    format!("{} {}", job.tool, job.handle)
+                };
+                p.activity.push(Activity {
+                    kind: ActivityKind::Job,
+                    label,
+                    detail: job.status.clone(),
+                    waiting: false,
+                });
+            }
+        }
+        if let Some(feeds) = &live.feeds {
+            let mut rows: Vec<_> = feeds
+                .values()
+                .filter(|feed| {
+                    feed.name != "avenor-status"
+                        && matches!(feed.status.as_str(), "running" | "restarting" | "suspended")
+                })
+                .collect();
+            rows.sort_by(|a, b| a.name.cmp(&b.name));
+            for feed in rows {
+                let detail = match feed.target.as_ref().and_then(|target| target.first()) {
+                    Some(target) => format!("{} → {target}", feed.status),
+                    None => feed.status.clone(),
+                };
+                p.activity.push(Activity {
+                    kind: ActivityKind::Feed,
+                    label: feed.name.clone(),
+                    detail,
+                    waiting: feed.status == "restarting" || feed.status == "suspended",
+                });
+            }
+        }
+    }
     if let Some(feed) = s.live().avenor() {
+        if let Some(children) = &feed.children {
+            for child in children.values() {
+                let value = |key: &str| child[key].as_str().unwrap_or_default().to_owned();
+                p.activity.push(Activity {
+                    kind: ActivityKind::Avenor,
+                    label: value("label"),
+                    detail: format!("{} · {}", value("backend"), value("status")),
+                    waiting: child["pending_permission"].as_bool() == Some(true),
+                });
+            }
+        } else {
+            let running = feed.value["nested_total"].as_u64().unwrap_or_default();
+            if running > 0 {
+                p.activity.push(Activity {
+                    kind: ActivityKind::Avenor,
+                    label: format!("{running} avenor runs"),
+                    detail: if feed.value["pending_permission"]
+                        .as_u64()
+                        .unwrap_or_default()
+                        > 0
+                    {
+                        "waiting for permission".into()
+                    } else {
+                        "active".into()
+                    },
+                    waiting: feed.value["pending_permission"]
+                        .as_u64()
+                        .unwrap_or_default()
+                        > 0,
+                });
+            }
+        }
         children(&mut p, feed)
     }
     p

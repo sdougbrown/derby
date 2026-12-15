@@ -6,6 +6,7 @@ pub mod draft;
 mod fixtures;
 mod frame;
 mod horse;
+mod icons;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod launch;
 pub mod live;
@@ -23,7 +24,8 @@ use derby_theme::{Appearance, FAMILIES, FONTS, HEADING};
 pub use fixtures::SCENES;
 use frame::Frame;
 use model::{Action, Mode, Model};
-use rune::{App, AppSpec, Cx, El, TextEdit, Tx, col, row, text};
+use rune::{App, AppSpec, Cx, El, TextEdit, Tx, col, icon, row, text};
+use rune_kit_core::glyphs;
 use rune_kit_core::{Button, ButtonVariant, Dialog, SheetState, shell::PaneState};
 #[cfg(not(target_arch = "wasm32"))]
 pub use store::AppearanceStore;
@@ -168,6 +170,27 @@ impl State {
     }
 }
 
+pub(crate) fn local_host_name() -> Option<String> {
+    if let Ok(name) = std::env::var("DERBY_HOST_NAME") {
+        let name = name.trim();
+        if !name.is_empty() {
+            return Some(name.to_owned());
+        }
+    }
+    derby_hosts::local_host_name()
+}
+
+pub(crate) fn connection_color(k: &rune_kit_core::Kit, status: &str) -> rune::Color {
+    let status = status.to_ascii_lowercase();
+    if status.starts_with("connected") {
+        k.c.success.fg
+    } else if status.starts_with("offline") || status.starts_with("refused") {
+        k.c.danger.fg
+    } else {
+        k.c.warning.fg
+    }
+}
+
 fn button(frame: Frame, key: &str, label: &str, action: Action) -> El {
     Button::new(label)
         .variant(ButtonVariant::Ghost)
@@ -291,6 +314,7 @@ fn main_pane(s: &State, frame: Frame) -> El {
         main
     } else {
         let header = row()
+            .key("session-header")
             .h(52.0)
             .w_full()
             .px(gutter)
@@ -306,14 +330,27 @@ fn main_pane(s: &State, frame: Frame) -> El {
             .child(if frame.chips_in_header() {
                 settings::chips(s, frame).max_w(296.0)
             } else {
-                text(project.map_or("Unbound", |p| &p.name))
-                    .font(k.ty.ui)
-                    .color(k.c.text_muted)
+                row()
+                    .gap(6.0)
+                    .center_y()
                     .max_w(152.0)
-                    .truncate()
                     .px(8.0)
                     .radius(k.radius.md)
                     .border(1.0, k.c.border_base)
+                    .child(
+                        icon(&glyphs::FOLDER, 13.0).color(
+                            session
+                                .project_id
+                                .as_deref()
+                                .map_or(k.c.icon_muted, |id| derby_theme::project_color(k, id)),
+                        ),
+                    )
+                    .child(
+                        text(project.map_or("Isolated", |p| &p.name))
+                            .font(k.ty.ui)
+                            .color(k.c.text_muted)
+                            .truncate(),
+                    )
             })
             .child(menu::trigger(s, frame));
         main.child(header)
@@ -336,11 +373,12 @@ fn main_pane(s: &State, frame: Frame) -> El {
         s,
         frame,
         &session.id,
-        project.map_or("Unbound", |p| &p.path),
+        project.map_or("Isolated workspace", |p| &p.path),
     );
     let composer = composer::view(s, frame);
     main.child(
         row()
+            .key("session-body")
             .w_full()
             .grow(1.0)
             .center()

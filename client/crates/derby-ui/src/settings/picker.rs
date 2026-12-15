@@ -1,8 +1,10 @@
 use super::{Field, Picker, Settings, SettingsError, Unavailable};
 use crate::{Frame, State};
 use derby_theme::PickerStyle;
+use rune::Icon;
 use rune::{
-    Align, AutoComplete, Color, El, HasPopup, Key, KeyEvent, Side, TextEdit, Tx, col, el, row, text,
+    Align, AutoComplete, Color, El, HasPopup, Key, KeyEvent, Side, TextEdit, Tx, col, el, icon,
+    row, text,
 };
 use rune_kit_core::TextInput;
 
@@ -20,11 +22,22 @@ impl Field {
     fn display(self, value: &str) -> String {
         let mut label = value.to_owned();
         if self == Self::Reasoning
+            && !label.eq_ignore_ascii_case("default")
             && let Some(first) = label.get_mut(..1)
         {
             first.make_ascii_uppercase();
         }
+        if self == Self::Reasoning && label.eq_ignore_ascii_case("default") {
+            return "Default".into();
+        }
         label
+    }
+
+    fn icon(self) -> &'static Icon {
+        match self {
+            Self::ChatModel => &crate::icons::SMART_TOY,
+            Self::Reasoning => &crate::icons::PSYCHOLOGY,
+        }
     }
 }
 
@@ -58,7 +71,7 @@ pub(crate) fn cycle(s: &mut State) {
     }
     let next = levels
         .iter()
-        .position(|v| Some(v) == form.effective.reasoning.as_ref())
+        .position(|v| Some(v.as_str()) == form.effective.reasoning.as_deref())
         .map_or(0, |i| (i + 1) % levels.len());
     let level = levels[next].clone();
     choose(s, Field::Reasoning, &level);
@@ -83,10 +96,10 @@ fn rank(value: &str, query: &str) -> Option<(bool, usize, usize)> {
 }
 
 impl Picker {
-    fn results<'a>(&self, form: &'a Settings) -> Vec<&'a str> {
+    fn results(&self, form: &Settings) -> Vec<String> {
         let options = form.options(self.field);
         if self.field == Field::Reasoning {
-            return options.iter().map(String::as_str).collect();
+            return options;
         }
         let query = self.search.text.to_lowercase();
         let mut hits = options
@@ -94,7 +107,7 @@ impl Picker {
             .filter_map(|v| Some((rank(v, &query)?, v.as_str())))
             .collect::<Vec<_>>();
         hits.sort_unstable();
-        hits.into_iter().map(|(_, v)| v).collect()
+        hits.into_iter().map(|(_, v)| v.to_owned()).collect()
     }
 }
 
@@ -119,8 +132,7 @@ fn navigate(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Enter => {
             if let Some(value) = results.get(picker.active) {
                 let field = picker.field;
-                let value = value.to_string();
-                choose(s, field, &value);
+                choose(s, field, value);
             }
             return true;
         }
@@ -164,7 +176,7 @@ fn invalid(form: &Settings, field: Field) -> bool {
     matches!(form.error, Some(SettingsError::Field { field: f, .. }) if f == field)
 }
 
-fn notice(frame: Frame, form: &Settings) -> Option<El> {
+fn notice_form(frame: Frame, form: &Settings, working: bool) -> Option<El> {
     let k = frame.k;
     let mut messages = Vec::new();
     if let Some((field, value)) = &form.draft
@@ -174,7 +186,7 @@ fn notice(frame: Frame, form: &Settings) -> Option<El> {
     }
     if let Some(reason) = &form.unavailable {
         messages.push(reason.reason().to_owned());
-    } else {
+    } else if !working {
         for field in &form.fields {
             if field.field().is_some()
                 && let Some(reason) = field.reason()
@@ -241,60 +253,104 @@ fn notice(frame: Frame, form: &Settings) -> Option<El> {
     Some(line)
 }
 
+fn reasoning_color(k: &rune_kit_core::Kit, value: Option<&str>) -> Color {
+    match value.unwrap_or("default").to_ascii_lowercase().as_str() {
+        "minimal" | "low" => k.c.bg_accent,
+        "medium" | "persistent" => k.c.success.fg,
+        "high" => k.c.warning.fg,
+        "xhigh" | "max" => k.c.danger.fg,
+        _ => k.c.text_muted,
+    }
+}
+
+pub(crate) fn notice(s: &State, frame: Frame) -> Option<El> {
+    let form = s.model.settings()?;
+    if form.picker.is_some() {
+        return None;
+    }
+    notice_form(frame, form, s.model.working())
+}
+
 pub(crate) fn chips(s: &State, frame: Frame) -> El {
-    let mut panel = col().w_full();
     let form = s.model.settings();
-    let mut chips = row().w_full().gap(4.0);
+    let working = s.model.working();
+    let k = frame.k;
+    let target = frame.layout.target(32.0);
+    let mut chips = row().gap(4.0).center_y();
     for field in [Field::ChatModel, Field::Reasoning] {
         let reason = match form {
-            None => Some(Unavailable::NoSelection.reason()),
-            Some(_) if field == Field::Reasoning && s.model.working() => {
-                Some("Wait for the run to finish.")
+            None => Some(Unavailable::NoSelection.reason().to_owned()),
+            Some(_) if field == Field::Reasoning && working => {
+                Some("Wait for the run to finish.".to_owned())
             }
-            Some(f) => f.reason(field),
+            Some(f) => f.reason(field).map(str::to_owned),
         };
         let value = form
             .filter(|f| f.field(field).is_some_and(|def| !def.masked))
-            .and_then(|f| f.effective.get(field));
+            .and_then(|f| f.effective.get(field))
+            .filter(|v| !v.is_empty());
         let label = match field {
-            Field::ChatModel => value.unwrap_or("Chat model").into(),
-            Field::Reasoning => format!("Reasoning: {}", field.display(value.unwrap_or("Not set"))),
+            Field::ChatModel => value.unwrap_or("Model").to_owned(),
+            Field::Reasoning => field.display(value.unwrap_or("default")),
         };
-        let mut chip = action(frame, field.chip(), &label)
-            .has_popup(HasPopup::Dialog)
-            .expanded(
-                form.and_then(|f| f.picker.as_ref())
-                    .is_some_and(|p| p.field == field),
-            )
-            .invalid(form.is_some_and(|f| invalid(f, field)));
-        if field == Field::ChatModel {
-            chip = chip.shrink().label(format!("Chat model: {label}"));
-        }
+        let accessible = match field {
+            Field::ChatModel => format!("Chat model: {label}"),
+            Field::Reasoning => format!("Reasoning: {label}"),
+        };
+        let tint = match field {
+            Field::ChatModel => k.c.bg_accent,
+            Field::Reasoning => reasoning_color(k, value),
+        };
+        let mut chip = row()
+            .key(field.chip())
+            .role("button")
+            .label(&accessible)
+            .focusable(true)
+            .press_on_return()
+            .min_w(target)
+            .h(target)
+            .center()
+            .gap(6.0)
+            .px(8.0)
+            .radius(k.radius.md)
+            .focus_ring(2.0, -1.0, k.c.bg_accent)
+            .hover(k.c.hover)
+            .press(k.c.pressed)
+            .child(icon(field.icon(), 14.0).color(tint))
+            .child(
+                text(&label)
+                    .font(k.ty.ui)
+                    .color(k.c.text_muted)
+                    .truncate()
+                    .shrink()
+                    .min_w(0.0),
+            );
         chip = if let Some(reason) = reason {
             chip.disabled(true).focusable(false).description(reason)
         } else {
-            chip.on_press(move |s: &mut State, tx: &mut Tx| {
-                if let Some(form) = current(s) {
-                    form.open(field, "");
-                    tx.focus_when_shown(
-                        if field == Field::ChatModel {
-                            SEARCH
-                        } else {
-                            LIST
-                        },
-                        true,
-                    );
-                }
-            })
+            chip.has_popup(HasPopup::Dialog)
+                .expanded(
+                    form.and_then(|f| f.picker.as_ref())
+                        .is_some_and(|p| p.field == field),
+                )
+                .invalid(form.is_some_and(|f| invalid(f, field)))
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    if let Some(form) = current(s) {
+                        form.open(field, "");
+                        tx.focus_when_shown(
+                            if field == Field::ChatModel {
+                                SEARCH
+                            } else {
+                                LIST
+                            },
+                            true,
+                        );
+                    }
+                })
         };
         chips = chips.child(chip);
     }
-    if let Some(form) = form
-        && form.picker.is_none()
-    {
-        panel = panel.children(notice(frame, form));
-    }
-    panel.child(chips)
+    chips
 }
 
 fn search(frame: Frame, picker: &Picker, form: &Settings, active: Option<String>) -> El {
@@ -406,12 +462,12 @@ pub(crate) fn popover(s: &State, frame: Frame) -> Option<El> {
     }
     let blocked = form.reason(field).is_some() || (!models && s.model.working());
     for (i, value) in results.into_iter().enumerate() {
-        let mut label = field.display(value);
-        if form.effective.get(field) == Some(value) {
+        let mut label = field.display(&value);
+        if form.effective.get(field) == Some(value.as_str()) {
             label.push_str(" (current)");
         }
         let mut item = row()
-            .key(option(value))
+            .key(option(&value))
             .role("option")
             .label(&label)
             .a11y_selected(i == picker.active)
@@ -438,5 +494,9 @@ pub(crate) fn popover(s: &State, frame: Frame) -> Option<El> {
         }
         list = list.child(item.disabled(blocked));
     }
-    Some(panel.children(notice(frame, form)).child(list))
+    Some(
+        panel
+            .children(notice_form(frame, form, s.model.working()))
+            .child(list),
+    )
 }

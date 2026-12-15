@@ -27,7 +27,7 @@
                 44.0,
                 0.0,
                 220.0,
-                168.0
+                220.0
               ],
               "children": [
                 {
@@ -37,7 +37,7 @@
                     122.3,
                     20.0
                   ],
-                  "name": "local",
+                  "name": "workstation",
                   "role": "label"
                 },
                 {
@@ -108,6 +108,27 @@
                   "key": "new",
                   "name": "New session",
                   "role": "button"
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "expand"
+                  ],
+                  "bounds": [
+                    52.0,
+                    168.0,
+                    204.0,
+                    44.0
+                  ],
+                  "description": "Choose where new sessions start",
+                  "hasPopup": "menu",
+                  "key": "new-location",
+                  "name": "New session location: Isolated workspace",
+                  "role": "button",
+                  "states": [
+                    "collapsed"
+                  ]
                 }
               ],
               "key": "sidebar-header",
@@ -121,9 +142,9 @@
               ],
               "bounds": [
                 44.0,
-                168.0,
                 220.0,
-                117.0
+                220.0,
+                65.0
               ],
               "children": [
                 {
@@ -132,7 +153,7 @@
                   ],
                   "bounds": [
                     44.0,
-                    168.0,
+                    220.0,
                     220.0,
                     528.0
                   ],
@@ -143,7 +164,7 @@
                       ],
                       "bounds": [
                         52.0,
-                        168.0,
+                        220.0,
                         204.0,
                         44.0
                       ],
@@ -157,7 +178,7 @@
                           ],
                           "bounds": [
                             52.0,
-                            168.0,
+                            220.0,
                             44.0,
                             44.0
                           ],
@@ -176,7 +197,7 @@
                           ],
                           "bounds": [
                             96.0,
-                            168.0,
+                            220.0,
                             116.0,
                             44.0
                           ],
@@ -187,7 +208,7 @@
                               ],
                               "bounds": [
                                 203.3,
-                                180.0,
+                                232.0,
                                 8.7,
                                 20.0
                               ],
@@ -208,7 +229,7 @@
                           ],
                           "bounds": [
                             212.0,
-                            168.0,
+                            220.0,
                             44.0,
                             44.0
                           ],
@@ -233,7 +254,7 @@
                       ],
                       "bounds": [
                         52.0,
-                        212.0,
+                        264.0,
                         204.0,
                         44.0
                       ],
@@ -247,7 +268,7 @@
                           ],
                           "bounds": [
                             204.0,
-                            212.0,
+                            264.0,
                             44.0,
                             44.0
                           ],
@@ -277,7 +298,7 @@
                       ],
                       "bounds": [
                         52.0,
-                        256.0,
+                        308.0,
                         204.0,
                         44.0
                       ],
@@ -288,7 +309,7 @@
                           ],
                           "bounds": [
                             190.0,
-                            271.0,
+                            323.0,
                             14.0,
                             14.0
                           ],
@@ -304,7 +325,7 @@
                           ],
                           "bounds": [
                             204.0,
-                            256.0,
+                            308.0,
                             44.0,
                             44.0
                           ],
@@ -334,7 +355,7 @@
                       ],
                       "bounds": [
                         52.0,
-                        300.0,
+                        352.0,
                         204.0,
                         44.0
                       ],
@@ -348,7 +369,7 @@
                           ],
                           "bounds": [
                             204.0,
-                            300.0,
+                            352.0,
                             44.0,
                             44.0
                           ],
@@ -375,7 +396,7 @@
                       ],
                       "bounds": [
                         52.0,
-                        344.0,
+                        396.0,
                         204.0,
                         44.0
                       ],
@@ -389,7 +410,7 @@
                           ],
                           "bounds": [
                             52.0,
-                            344.0,
+                            396.0,
                             44.0,
                             44.0
                           ],
@@ -408,7 +429,7 @@
                           ],
                           "bounds": [
                             96.0,
-                            344.0,
+                            396.0,
                             116.0,
                             44.0
                           ],
@@ -419,7 +440,7 @@
                               ],
                               "bounds": [
                                 203.5,
-                                356.0,
+                                408.0,
                                 8.6,
                                 20.0
                               ],
@@ -440,7 +461,7 @@
                           ],
                           "bounds": [
                             212.0,
-                            344.0,
+                            396.0,
                             44.0,
                             44.0
                           ],
@@ -465,7 +486,7 @@
                       ],
                       "bounds": [
                         52.0,
-                        388.0,
+                        440.0,
                         204.0,
                         44.0
                       ],
@@ -479,7 +500,7 @@
                           ],
                           "bounds": [
                             204.0,
-                            388.0,
+                            440.0,
                             44.0,
                             44.0
                           ],
@@ -509,7 +530,7 @@
                       ],
                       "bounds": [
                         52.0,
-                        432.0,
+                        484.0,
                         204.0,
                         44.0
                       ],
@@ -523,7 +544,7 @@
                           ],
                           "bounds": [
                             204.0,
-                            432.0,
+                            484.0,
                             44.0,
                             44.0
                           ],
@@ -550,7 +571,7 @@
                       ],
                       "bounds": [
                         52.0,
-                        476.0,
+                        528.0,
                         204.0,
                         44.0
                       ],
@@ -564,7 +585,7 @@
                           ],
                           "bounds": [
                             52.0,
-                            476.0,
+                            528.0,
                             44.0,
                             44.0
                           ],
@@ -583,7 +604,7 @@
                           ],
                           "bounds": [
                             96.0,
-                            476.0,
+                            528.0,
                             116.0,
                             44.0
                           ],
@@ -594,7 +615,7 @@
                               ],
                               "bounds": [
                                 206.3,
-                                488.0,
+                                540.0,
                                 5.7,
                                 20.0
                               ],
@@ -615,7 +636,7 @@
                           ],
                           "bounds": [
                             212.0,
-                            476.0,
+                            528.0,
                             44.0,
                             44.0
                           ],
@@ -640,7 +661,7 @@
                       ],
                       "bounds": [
                         52.0,
-                        520.0,
+                        572.0,
                         204.0,
                         44.0
                       ],
@@ -654,7 +675,7 @@
                           ],
                           "bounds": [
                             204.0,
-                            520.0,
+                            572.0,
                             44.0,
                             44.0
                           ],
@@ -684,12 +705,12 @@
                       ],
                       "bounds": [
                         52.0,
-                        564.0,
+                        616.0,
                         204.0,
                         44.0
                       ],
                       "key": "unbound",
-                      "name": "Unbound, 2",
+                      "name": "Isolated, 2",
                       "role": "button",
                       "states": [
                         "expanded"
@@ -704,7 +725,7 @@
                       ],
                       "bounds": [
                         52.0,
-                        608.0,
+                        660.0,
                         204.0,
                         44.0
                       ],
@@ -718,7 +739,7 @@
                           ],
                           "bounds": [
                             204.0,
-                            608.0,
+                            660.0,
                             44.0,
                             44.0
                           ],
@@ -751,7 +772,7 @@
               "scroll": [
                 0.0,
                 0.0,
-                411.0
+                463.0
               ],
               "states": [
                 "clips"
@@ -799,87 +820,92 @@
           "children": [
             {
               "bounds": [
-                284.0,
-                16.0,
-                140.0,
-                20.0
+                264.0,
+                0.0,
+                536.0,
+                52.0
               ],
-              "name": "Review cache invalidation",
-              "role": "label"
+              "children": [
+                {
+                  "bounds": [
+                    284.0,
+                    16.0,
+                    244.9,
+                    20.0
+                  ],
+                  "name": "Review cache invalidation",
+                  "role": "label"
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "expand"
+                  ],
+                  "bounds": [
+                    536.9,
+                    4.0,
+                    123.6,
+                    44.0
+                  ],
+                  "hasPopup": "dialog",
+                  "key": "model-chip",
+                  "name": "Chat model: deepseek-v4",
+                  "role": "button",
+                  "states": [
+                    "collapsed"
+                  ]
+                },
+                {
+                  "bounds": [
+                    664.5,
+                    4.0,
+                    63.5,
+                    44.0
+                  ],
+                  "description": "Wait for the run to finish.",
+                  "key": "effort-chip",
+                  "name": "Reasoning: Low",
+                  "role": "button",
+                  "states": [
+                    "disabled"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "expand"
+                  ],
+                  "bounds": [
+                    736.0,
+                    4.0,
+                    44.0,
+                    44.0
+                  ],
+                  "hasPopup": "menu",
+                  "key": "session-actions",
+                  "name": "Session actions",
+                  "role": "button",
+                  "states": [
+                    "collapsed"
+                  ]
+                }
+              ],
+              "key": "session-header",
+              "role": "group"
             },
             {
-              "actions": [
-                "click",
-                "focus",
-                "expand"
-              ],
               "bounds": [
-                432.0,
-                4.0,
-                103.6,
-                44.0
-              ],
-              "hasPopup": "dialog",
-              "key": "model-chip",
-              "name": "Chat model: deepseek-v4",
-              "role": "button",
-              "states": [
-                "collapsed"
-              ]
-            },
-            {
-              "bounds": [
-                539.6,
-                4.0,
-                120.8,
-                44.0
-              ],
-              "description": "Wait for the run to finish.",
-              "hasPopup": "dialog",
-              "key": "effort-chip",
-              "name": "Reasoning: Low",
-              "role": "button",
-              "states": [
-                "disabled",
-                "collapsed"
-              ]
-            },
-            {
-              "actions": [
-                "click",
-                "focus",
-                "expand"
-              ],
-              "bounds": [
-                736.0,
-                4.0,
-                44.0,
-                44.0
-              ],
-              "hasPopup": "menu",
-              "key": "session-actions",
-              "name": "Session actions",
-              "role": "button",
-              "states": [
-                "collapsed"
-              ]
-            },
-            {
-              "actions": [
-                "focus"
-              ],
-              "bounds": [
-                284.0,
+                264.0,
                 52.0,
-                496.0,
-                99.0
+                536.0,
+                293.0
               ],
               "children": [
                 {
                   "actions": [
-                    "scroll-up",
-                    "scroll-down",
-                    "set-scroll-offset"
+                    "focus"
                   ],
                   "bounds": [
                     284.0,
@@ -890,13 +916,15 @@
                   "children": [
                     {
                       "actions": [
-                        "scroll-into-view"
+                        "scroll-up",
+                        "scroll-down",
+                        "set-scroll-offset"
                       ],
                       "bounds": [
                         284.0,
-                        11.0,
+                        52.0,
                         496.0,
-                        48.0
+                        99.0
                       ],
                       "children": [
                         {
@@ -905,41 +933,28 @@
                           ],
                           "bounds": [
                             284.0,
-                            11.0,
+                            15.0,
                             496.0,
-                            20.0
+                            44.0
                           ],
-                          "name": "You",
-                          "role": "label"
+                          "children": [
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                320.0,
+                                25.0,
+                                448.0,
+                                24.0
+                              ],
+                              "name": "What happens to the cache after an import?",
+                              "role": "label"
+                            }
+                          ],
+                          "key": "entry-0",
+                          "role": "group"
                         },
-                        {
-                          "actions": [
-                            "scroll-into-view"
-                          ],
-                          "bounds": [
-                            284.0,
-                            35.0,
-                            496.0,
-                            24.0
-                          ],
-                          "name": "What happens to the cache after an import?",
-                          "role": "label"
-                        }
-                      ],
-                      "key": "entry-0",
-                      "role": "group"
-                    },
-                    {
-                      "actions": [
-                        "scroll-into-view"
-                      ],
-                      "bounds": [
-                        284.0,
-                        75.0,
-                        496.0,
-                        76.0
-                      ],
-                      "children": [
                         {
                           "actions": [
                             "scroll-into-view"
@@ -948,21 +963,7 @@
                             284.0,
                             75.0,
                             496.0,
-                            48.0
-                          ],
-                          "key": "b0",
-                          "name": "The importer clears the entire route cache after each batch. Even unchanged routes have to be fetched again.",
-                          "role": "label"
-                        },
-                        {
-                          "actions": [
-                            "scroll-into-view"
-                          ],
-                          "bounds": [
-                            284.0,
-                            131.0,
-                            496.0,
-                            20.0
+                            76.0
                           ],
                           "children": [
                             {
@@ -971,92 +972,101 @@
                               ],
                               "bounds": [
                                 284.0,
-                                134.0,
-                                14.0,
-                                14.0
+                                75.0,
+                                496.0,
+                                48.0
                               ],
-                              "name": "Loading",
-                              "role": "progress-indicator"
+                              "key": "b0",
+                              "name": "The importer clears the entire route cache after each batch. Even unchanged routes have to be fetched again.",
+                              "role": "label"
                             },
                             {
                               "actions": [
                                 "scroll-into-view"
                               ],
                               "bounds": [
-                                306.0,
+                                284.0,
                                 131.0,
-                                54.9,
+                                496.0,
                                 20.0
                               ],
+                              "children": [
+                                {
+                                  "actions": [
+                                    "scroll-into-view"
+                                  ],
+                                  "bounds": [
+                                    284.0,
+                                    134.0,
+                                    14.0,
+                                    14.0
+                                  ],
+                                  "name": "Loading",
+                                  "role": "progress-indicator"
+                                },
+                                {
+                                  "actions": [
+                                    "scroll-into-view"
+                                  ],
+                                  "bounds": [
+                                    306.0,
+                                    131.0,
+                                    54.9,
+                                    20.0
+                                  ],
+                                  "name": "Working",
+                                  "role": "label"
+                                }
+                              ],
+                              "key": "streaming",
                               "name": "Working",
-                              "role": "label"
+                              "role": "status",
+                              "states": [
+                                "live-polite"
+                              ]
                             }
                           ],
-                          "key": "streaming",
-                          "name": "Working",
-                          "role": "status",
-                          "states": [
-                            "live-polite"
-                          ]
+                          "key": "entry-1",
+                          "role": "group"
                         }
                       ],
-                      "key": "entry-1",
-                      "role": "group"
+                      "key": "messages-b",
+                      "role": "scroll-view",
+                      "scroll": [
+                        0.0,
+                        57.0,
+                        57.0
+                      ],
+                      "states": [
+                        "clips"
+                      ]
                     }
                   ],
-                  "key": "messages-b",
-                  "role": "scroll-view",
-                  "scroll": [
-                    0.0,
-                    61.0,
-                    61.0
-                  ],
-                  "states": [
-                    "clips"
-                  ]
-                }
-              ],
-              "key": "transcript",
-              "name": "Transcript",
-              "role": "region"
-            },
-            {
-              "bounds": [
-                284.0,
-                151.0,
-                496.0,
-                174.0
-              ],
-              "children": [
+                  "key": "transcript",
+                  "name": "Transcript",
+                  "role": "region"
+                },
                 {
                   "bounds": [
                     284.0,
                     151.0,
                     496.0,
-                    70.0
+                    174.0
                   ],
                   "children": [
                     {
-                      "actions": [
-                        "scroll-up",
-                        "scroll-down",
-                        "set-scroll-offset"
-                      ],
                       "bounds": [
-                        295.0,
-                        162.0,
-                        474.0,
-                        48.0
+                        284.0,
+                        151.0,
+                        496.0,
+                        70.0
                       ],
                       "children": [
                         {
                           "actions": [
-                            "click",
-                            "focus",
-                            "set-value",
-                            "replace-selected-text",
-                            "set-text-selection",
-                            "scroll-into-view"
+                            "scroll-up",
+                            "scroll-down",
+                            "set-scroll-offset"
                           ],
                           "bounds": [
                             295.0,
@@ -1064,43 +1074,125 @@
                             474.0,
                             48.0
                           ],
-                          "description": "Shift+Tab cycles reasoning while idle.",
-                          "key": "input",
-                          "name": "Message",
-                          "placeholder": "Message",
-                          "role": "multiline-text-input",
-                          "selection": [
-                            2,
-                            52,
-                            2,
-                            52
+                          "children": [
+                            {
+                              "actions": [
+                                "click",
+                                "focus",
+                                "set-value",
+                                "replace-selected-text",
+                                "set-text-selection",
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                295.0,
+                                162.0,
+                                474.0,
+                                48.0
+                              ],
+                              "description": "Shift+Tab cycles reasoning while idle.",
+                              "key": "input",
+                              "name": "Message",
+                              "placeholder": "Message",
+                              "role": "multiline-text-input",
+                              "selection": [
+                                2,
+                                52,
+                                2,
+                                52
+                              ],
+                              "value": "Keep unchanged routes warm.\nCheck the hit rate before and after the next import."
+                            }
                           ],
-                          "value": "Keep unchanged routes warm.\nCheck the hit rate before and after the next import."
+                          "key": "scroll",
+                          "role": "scroll-view",
+                          "scroll": [
+                            0.0,
+                            0.0,
+                            0.0
+                          ],
+                          "states": [
+                            "clips"
+                          ]
                         }
                       ],
-                      "key": "scroll",
-                      "role": "scroll-view",
-                      "scroll": [
-                        0.0,
-                        0.0,
-                        0.0
+                      "key": "message",
+                      "role": "group"
+                    },
+                    {
+                      "bounds": [
+                        292.0,
+                        221.0,
+                        480.0,
+                        44.0
                       ],
-                      "states": [
-                        "clips"
-                      ]
-                    }
-                  ],
-                  "key": "message",
-                  "role": "group"
-                },
-                {
-                  "bounds": [
-                    292.0,
-                    221.0,
-                    480.0,
-                    44.0
-                  ],
-                  "children": [
+                      "children": [
+                        {
+                          "actions": [
+                            "click",
+                            "focus"
+                          ],
+                          "bounds": [
+                            292.0,
+                            221.0,
+                            160.0,
+                            44.0
+                          ],
+                          "description": "Guide the current run",
+                          "key": "segment0",
+                          "name": "Steer",
+                          "position": 1,
+                          "role": "radio-button",
+                          "states": [
+                            "checked"
+                          ]
+                        },
+                        {
+                          "actions": [
+                            "click",
+                            "focus"
+                          ],
+                          "bounds": [
+                            452.0,
+                            221.0,
+                            160.0,
+                            44.0
+                          ],
+                          "description": "Queue a message after this run",
+                          "key": "segment1",
+                          "name": "Follow-up",
+                          "position": 2,
+                          "role": "radio-button",
+                          "states": [
+                            "unchecked"
+                          ]
+                        },
+                        {
+                          "actions": [
+                            "click",
+                            "focus"
+                          ],
+                          "bounds": [
+                            612.0,
+                            221.0,
+                            160.0,
+                            44.0
+                          ],
+                          "description": "Stop the current run and send this message",
+                          "key": "segment2",
+                          "name": "Interrupt",
+                          "position": 3,
+                          "role": "radio-button",
+                          "states": [
+                            "unchecked"
+                          ]
+                        }
+                      ],
+                      "key": "message-mode",
+                      "name": "Message mode",
+                      "role": "radio-group",
+                      "setSize": 3
+                    },
                     {
                       "actions": [
                         "click",
@@ -1108,111 +1200,37 @@
                       ],
                       "bounds": [
                         292.0,
-                        221.0,
-                        160.0,
+                        273.0,
+                        44.0,
+                        44.0
+                      ],
+                      "key": "attach",
+                      "name": "Add attachment",
+                      "role": "button"
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus"
+                      ],
+                      "bounds": [
+                        728.0,
+                        273.0,
+                        44.0,
                         44.0
                       ],
                       "description": "Guide the current run",
-                      "key": "segment0",
+                      "key": "send",
                       "name": "Steer",
-                      "position": 1,
-                      "role": "radio-button",
-                      "states": [
-                        "checked"
-                      ]
-                    },
-                    {
-                      "actions": [
-                        "click",
-                        "focus"
-                      ],
-                      "bounds": [
-                        452.0,
-                        221.0,
-                        160.0,
-                        44.0
-                      ],
-                      "description": "Queue a message after this run",
-                      "key": "segment1",
-                      "name": "Follow-up",
-                      "position": 2,
-                      "role": "radio-button",
-                      "states": [
-                        "unchecked"
-                      ]
-                    },
-                    {
-                      "actions": [
-                        "click",
-                        "focus"
-                      ],
-                      "bounds": [
-                        612.0,
-                        221.0,
-                        160.0,
-                        44.0
-                      ],
-                      "description": "Stop the current run and send this message",
-                      "key": "segment2",
-                      "name": "Interrupt",
-                      "position": 3,
-                      "role": "radio-button",
-                      "states": [
-                        "unchecked"
-                      ]
+                      "role": "button"
                     }
                   ],
-                  "key": "message-mode",
-                  "name": "Message mode",
-                  "role": "radio-group",
-                  "setSize": 3
-                },
-                {
-                  "actions": [
-                    "click",
-                    "focus"
-                  ],
-                  "bounds": [
-                    292.0,
-                    273.0,
-                    59.6,
-                    44.0
-                  ],
-                  "children": [
-                    {
-                      "bounds": [
-                        300.0,
-                        285.0,
-                        43.6,
-                        20.0
-                      ],
-                      "name": "Attach",
-                      "role": "label"
-                    }
-                  ],
-                  "key": "attach",
-                  "name": "Add attachment",
-                  "role": "button"
-                },
-                {
-                  "actions": [
-                    "click",
-                    "focus"
-                  ],
-                  "bounds": [
-                    704.5,
-                    273.0,
-                    67.6,
-                    44.0
-                  ],
-                  "description": "Guide the current run",
-                  "key": "send",
-                  "name": "Steer",
-                  "role": "button"
+                  "key": "composer",
+                  "name": "Composer",
+                  "role": "group"
                 }
               ],
-              "key": "composer",
-              "name": "Composer",
+              "key": "session-body",
               "role": "group"
             }
           ],
@@ -1232,7 +1250,7 @@
               "bounds": [
                 56.0,
                 347.0,
-                645.2,
+                623.2,
                 20.0
               ],
               "name": "~/Code/atlas",

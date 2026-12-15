@@ -78,38 +78,35 @@
               ]
             },
             {
-              "actions": [
-                "focus"
-              ],
               "bounds": [
-                16.0,
+                0.0,
                 52.0,
-                358.0,
-                610.0
+                390.0,
+                768.0
               ],
               "children": [
                 {
                   "actions": [
-                    "scroll-up",
-                    "scroll-down",
-                    "set-scroll-offset"
+                    "focus"
                   ],
                   "bounds": [
                     16.0,
                     52.0,
                     358.0,
-                    610.0
+                    654.0
                   ],
                   "children": [
                     {
                       "actions": [
-                        "scroll-into-view"
+                        "scroll-up",
+                        "scroll-down",
+                        "set-scroll-offset"
                       ],
                       "bounds": [
                         16.0,
-                        72.0,
+                        52.0,
                         358.0,
-                        48.0
+                        654.0
                       ],
                       "children": [
                         {
@@ -120,133 +117,7 @@
                             16.0,
                             72.0,
                             358.0,
-                            20.0
-                          ],
-                          "name": "You",
-                          "role": "label"
-                        },
-                        {
-                          "actions": [
-                            "scroll-into-view"
-                          ],
-                          "bounds": [
-                            16.0,
-                            96.0,
-                            358.0,
-                            24.0
-                          ],
-                          "name": "Why do reads slow down after the nightly import?",
-                          "role": "label"
-                        }
-                      ],
-                      "key": "entry-0",
-                      "role": "group"
-                    },
-                    {
-                      "actions": [
-                        "scroll-into-view"
-                      ],
-                      "bounds": [
-                        16.0,
-                        136.0,
-                        358.0,
-                        347.0
-                      ],
-                      "children": [
-                        {
-                          "actions": [
-                            "scroll-into-view"
-                          ],
-                          "bounds": [
-                            16.0,
-                            136.0,
-                            358.0,
-                            24.0
-                          ],
-                          "key": "b0",
-                          "level": 2,
-                          "name": "Cache invalidation",
-                          "role": "heading"
-                        },
-                        {
-                          "actions": [
-                            "scroll-into-view"
-                          ],
-                          "bounds": [
-                            16.0,
-                            170.0,
-                            358.0,
-                            96.0
-                          ],
-                          "key": "b1",
-                          "name": "The importer calls clear() after every batch. That drops all routes, including the ones that didn’t change. The dark band shows the resulting gap in cache hits.",
-                          "role": "label"
-                        },
-                        {
-                          "actions": [
-                            "scroll-into-view"
-                          ],
-                          "bounds": [
-                            16.0,
-                            278.0,
-                            358.0,
-                            89.0
-                          ],
-                          "children": [
-                            {
-                              "actions": [
-                                "scroll-into-view",
-                                "scroll-up",
-                                "scroll-down",
-                                "scroll-left",
-                                "scroll-right",
-                                "set-scroll-offset"
-                              ],
-                              "bounds": [
-                                17.0,
-                                279.0,
-                                356.0,
-                                87.0
-                              ],
-                              "children": [
-                                {
-                                  "actions": [
-                                    "scroll-into-view"
-                                  ],
-                                  "bounds": [
-                                    29.0,
-                                    291.0,
-                                    366.6,
-                                    63.0
-                                  ],
-                                  "name": "fn invalidate(cache: &mut Cache, route: &str) {\n    cache.remove(route);\n}",
-                                  "role": "label"
-                                }
-                              ],
-                              "key": "scroll",
-                              "role": "scroll-view",
-                              "scroll": [
-                                0.0,
-                                0.0,
-                                0.0
-                              ],
-                              "states": [
-                                "clips"
-                              ]
-                            }
-                          ],
-                          "key": "b2",
-                          "role": "code"
-                        },
-                        {
-                          "actions": [
-                            "scroll-into-view"
-                          ],
-                          "bounds": [
-                            16.0,
-                            391.0,
-                            358.0,
-                            24.0
+                            68.0
                           ],
                           "children": [
                             {
@@ -254,18 +125,17 @@
                                 "scroll-into-view"
                               ],
                               "bounds": [
-                                30.0,
-                                391.0,
-                                344.0,
-                                24.0
+                                52.0,
+                                82.0,
+                                310.0,
+                                48.0
                               ],
-                              "key": "b0",
-                              "name": "Keep unaffected routes warm.",
+                              "name": "Why do reads slow down after the nightly import?",
                               "role": "label"
                             }
                           ],
-                          "key": "b3",
-                          "role": "blockquote"
+                          "key": "entry-0",
+                          "role": "group"
                         },
                         {
                           "actions": [
@@ -273,9 +143,9 @@
                           ],
                           "bounds": [
                             16.0,
-                            431.0,
+                            156.0,
                             358.0,
-                            52.0
+                            347.0
                           ],
                           "children": [
                             {
@@ -284,29 +154,14 @@
                               ],
                               "bounds": [
                                 16.0,
-                                431.0,
+                                156.0,
                                 358.0,
                                 24.0
                               ],
-                              "children": [
-                                {
-                                  "actions": [
-                                    "scroll-into-view"
-                                  ],
-                                  "bounds": [
-                                    36.0,
-                                    431.0,
-                                    338.0,
-                                    24.0
-                                  ],
-                                  "key": "b0",
-                                  "name": "Collect changed keys during the import.",
-                                  "role": "label"
-                                }
-                              ],
-                              "key": "i0",
-                              "position": 1,
-                              "role": "list-item"
+                              "key": "b0",
+                              "level": 2,
+                              "name": "Cache invalidation",
+                              "role": "heading"
                             },
                             {
                               "actions": [
@@ -314,7 +169,77 @@
                               ],
                               "bounds": [
                                 16.0,
-                                459.0,
+                                190.0,
+                                358.0,
+                                96.0
+                              ],
+                              "key": "b1",
+                              "name": "The importer calls clear() after every batch. That drops all routes, including the ones that didn’t change. The dark band shows the resulting gap in cache hits.",
+                              "role": "label"
+                            },
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                16.0,
+                                298.0,
+                                358.0,
+                                89.0
+                              ],
+                              "children": [
+                                {
+                                  "actions": [
+                                    "scroll-into-view",
+                                    "scroll-up",
+                                    "scroll-down",
+                                    "scroll-left",
+                                    "scroll-right",
+                                    "set-scroll-offset"
+                                  ],
+                                  "bounds": [
+                                    17.0,
+                                    299.0,
+                                    356.0,
+                                    87.0
+                                  ],
+                                  "children": [
+                                    {
+                                      "actions": [
+                                        "scroll-into-view"
+                                      ],
+                                      "bounds": [
+                                        29.0,
+                                        311.0,
+                                        366.6,
+                                        63.0
+                                      ],
+                                      "name": "fn invalidate(cache: &mut Cache, route: &str) {\n    cache.remove(route);\n}",
+                                      "role": "label"
+                                    }
+                                  ],
+                                  "key": "scroll",
+                                  "role": "scroll-view",
+                                  "scroll": [
+                                    0.0,
+                                    0.0,
+                                    0.0
+                                  ],
+                                  "states": [
+                                    "clips"
+                                  ]
+                                }
+                              ],
+                              "key": "b2",
+                              "role": "code"
+                            },
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                16.0,
+                                411.0,
                                 358.0,
                                 24.0
                               ],
@@ -324,52 +249,98 @@
                                     "scroll-into-view"
                                   ],
                                   "bounds": [
-                                    36.0,
-                                    459.0,
-                                    338.0,
+                                    30.0,
+                                    411.0,
+                                    344.0,
                                     24.0
                                   ],
                                   "key": "b0",
-                                  "name": "Invalidate them after the transaction commits.",
+                                  "name": "Keep unaffected routes warm.",
                                   "role": "label"
                                 }
                               ],
-                              "key": "i1",
-                              "position": 2,
-                              "role": "list-item"
+                              "key": "b3",
+                              "role": "blockquote"
+                            },
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                16.0,
+                                451.0,
+                                358.0,
+                                52.0
+                              ],
+                              "children": [
+                                {
+                                  "actions": [
+                                    "scroll-into-view"
+                                  ],
+                                  "bounds": [
+                                    16.0,
+                                    451.0,
+                                    358.0,
+                                    24.0
+                                  ],
+                                  "children": [
+                                    {
+                                      "actions": [
+                                        "scroll-into-view"
+                                      ],
+                                      "bounds": [
+                                        36.0,
+                                        451.0,
+                                        338.0,
+                                        24.0
+                                      ],
+                                      "key": "b0",
+                                      "name": "Collect changed keys during the import.",
+                                      "role": "label"
+                                    }
+                                  ],
+                                  "key": "i0",
+                                  "position": 1,
+                                  "role": "list-item"
+                                },
+                                {
+                                  "actions": [
+                                    "scroll-into-view"
+                                  ],
+                                  "bounds": [
+                                    16.0,
+                                    479.0,
+                                    358.0,
+                                    24.0
+                                  ],
+                                  "children": [
+                                    {
+                                      "actions": [
+                                        "scroll-into-view"
+                                      ],
+                                      "bounds": [
+                                        36.0,
+                                        479.0,
+                                        338.0,
+                                        24.0
+                                      ],
+                                      "key": "b0",
+                                      "name": "Invalidate them after the transaction commits.",
+                                      "role": "label"
+                                    }
+                                  ],
+                                  "key": "i1",
+                                  "position": 2,
+                                  "role": "list-item"
+                                }
+                              ],
+                              "key": "b4",
+                              "role": "list",
+                              "setSize": 2
                             }
                           ],
-                          "key": "b4",
-                          "role": "list",
-                          "setSize": 2
-                        }
-                      ],
-                      "key": "entry-1",
-                      "role": "group"
-                    },
-                    {
-                      "actions": [
-                        "scroll-into-view"
-                      ],
-                      "bounds": [
-                        16.0,
-                        499.0,
-                        358.0,
-                        156.0
-                      ],
-                      "children": [
-                        {
-                          "actions": [
-                            "scroll-into-view"
-                          ],
-                          "bounds": [
-                            16.0,
-                            499.0,
-                            358.0,
-                            132.0
-                          ],
-                          "name": "image/png · 4 KB",
-                          "role": "image"
+                          "key": "entry-1",
+                          "role": "group"
                         },
                         {
                           "actions": [
@@ -377,127 +348,43 @@
                           ],
                           "bounds": [
                             16.0,
-                            635.0,
+                            519.0,
                             358.0,
-                            20.0
+                            156.0
                           ],
-                          "name": "image/png · 4 KB",
-                          "role": "label"
+                          "children": [
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                16.0,
+                                519.0,
+                                358.0,
+                                132.0
+                              ],
+                              "name": "image/png · 4 KB",
+                              "role": "image"
+                            },
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                16.0,
+                                655.0,
+                                358.0,
+                                20.0
+                              ],
+                              "name": "image/png · 4 KB",
+                              "role": "label"
+                            }
+                          ],
+                          "key": "entry-2",
+                          "role": "group"
                         }
                       ],
-                      "key": "entry-2",
-                      "role": "group"
-                    }
-                  ],
-                  "key": "messages-b",
-                  "role": "scroll-view",
-                  "scroll": [
-                    0.0,
-                    0.0,
-                    0.0
-                  ],
-                  "states": [
-                    "clips"
-                  ]
-                }
-              ],
-              "key": "transcript",
-              "name": "Transcript",
-              "role": "region"
-            },
-            {
-              "actions": [
-                "click",
-                "focus",
-                "expand"
-              ],
-              "bounds": [
-                16.0,
-                662.0,
-                103.6,
-                44.0
-              ],
-              "hasPopup": "dialog",
-              "key": "model-chip",
-              "name": "Chat model: deepseek-v4",
-              "role": "button",
-              "states": [
-                "collapsed"
-              ]
-            },
-            {
-              "actions": [
-                "click",
-                "focus",
-                "expand"
-              ],
-              "bounds": [
-                123.6,
-                662.0,
-                120.8,
-                44.0
-              ],
-              "hasPopup": "dialog",
-              "key": "effort-chip",
-              "name": "Reasoning: Low",
-              "role": "button",
-              "states": [
-                "collapsed"
-              ]
-            },
-            {
-              "bounds": [
-                16.0,
-                706.0,
-                358.0,
-                98.0
-              ],
-              "children": [
-                {
-                  "bounds": [
-                    16.0,
-                    706.0,
-                    358.0,
-                    46.0
-                  ],
-                  "children": [
-                    {
-                      "actions": [
-                        "scroll-up",
-                        "scroll-down",
-                        "set-scroll-offset"
-                      ],
-                      "bounds": [
-                        27.0,
-                        717.0,
-                        336.0,
-                        24.0
-                      ],
-                      "children": [
-                        {
-                          "actions": [
-                            "click",
-                            "focus",
-                            "set-value",
-                            "replace-selected-text",
-                            "set-text-selection",
-                            "scroll-into-view"
-                          ],
-                          "bounds": [
-                            27.0,
-                            717.0,
-                            336.0,
-                            24.0
-                          ],
-                          "description": "Shift+Tab cycles reasoning while idle.",
-                          "key": "input",
-                          "name": "Message",
-                          "placeholder": "Message",
-                          "role": "multiline-text-input",
-                          "value": ""
-                        }
-                      ],
-                      "key": "scroll",
+                      "key": "messages-b",
                       "role": "scroll-view",
                       "scroll": [
                         0.0,
@@ -509,54 +396,154 @@
                       ]
                     }
                   ],
-                  "key": "message",
-                  "role": "group"
+                  "key": "transcript",
+                  "name": "Transcript",
+                  "role": "region"
                 },
                 {
-                  "actions": [
-                    "click",
-                    "focus"
-                  ],
                   "bounds": [
-                    24.0,
-                    752.0,
-                    59.6,
-                    44.0
+                    16.0,
+                    706.0,
+                    358.0,
+                    98.0
                   ],
                   "children": [
                     {
                       "bounds": [
-                        32.0,
-                        764.0,
-                        43.6,
-                        20.0
+                        16.0,
+                        706.0,
+                        358.0,
+                        46.0
                       ],
-                      "name": "Attach",
-                      "role": "label"
+                      "children": [
+                        {
+                          "actions": [
+                            "scroll-up",
+                            "scroll-down",
+                            "set-scroll-offset"
+                          ],
+                          "bounds": [
+                            27.0,
+                            717.0,
+                            336.0,
+                            24.0
+                          ],
+                          "children": [
+                            {
+                              "actions": [
+                                "click",
+                                "focus",
+                                "set-value",
+                                "replace-selected-text",
+                                "set-text-selection",
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                27.0,
+                                717.0,
+                                336.0,
+                                24.0
+                              ],
+                              "description": "Shift+Tab cycles reasoning while idle.",
+                              "key": "input",
+                              "name": "Message",
+                              "placeholder": "Message",
+                              "role": "multiline-text-input",
+                              "value": ""
+                            }
+                          ],
+                          "key": "scroll",
+                          "role": "scroll-view",
+                          "scroll": [
+                            0.0,
+                            0.0,
+                            0.0
+                          ],
+                          "states": [
+                            "clips"
+                          ]
+                        }
+                      ],
+                      "key": "message",
+                      "role": "group"
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus"
+                      ],
+                      "bounds": [
+                        24.0,
+                        752.0,
+                        44.0,
+                        44.0
+                      ],
+                      "key": "attach",
+                      "name": "Add attachment",
+                      "role": "button"
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "expand"
+                      ],
+                      "bounds": [
+                        76.0,
+                        752.0,
+                        123.6,
+                        44.0
+                      ],
+                      "hasPopup": "dialog",
+                      "key": "model-chip",
+                      "name": "Chat model: deepseek-v4",
+                      "role": "button",
+                      "states": [
+                        "collapsed"
+                      ]
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "expand"
+                      ],
+                      "bounds": [
+                        203.6,
+                        752.0,
+                        63.5,
+                        44.0
+                      ],
+                      "hasPopup": "dialog",
+                      "key": "effort-chip",
+                      "name": "Reasoning: Low",
+                      "role": "button",
+                      "states": [
+                        "collapsed"
+                      ]
+                    },
+                    {
+                      "bounds": [
+                        322.0,
+                        752.0,
+                        44.0,
+                        44.0
+                      ],
+                      "description": "Send a new prompt",
+                      "key": "send",
+                      "name": "Send",
+                      "role": "button",
+                      "states": [
+                        "disabled"
+                      ]
                     }
                   ],
-                  "key": "attach",
-                  "name": "Add attachment",
-                  "role": "button"
-                },
-                {
-                  "bounds": [
-                    299.7,
-                    752.0,
-                    66.3,
-                    44.0
-                  ],
-                  "description": "Send a new prompt",
-                  "key": "send",
-                  "name": "Send",
-                  "role": "button",
-                  "states": [
-                    "disabled"
-                  ]
+                  "key": "composer",
+                  "name": "Composer",
+                  "role": "group"
                 }
               ],
-              "key": "composer",
-              "name": "Composer",
+              "key": "session-body",
               "role": "group"
             }
           ],
@@ -576,7 +563,7 @@
               "bounds": [
                 12.0,
                 822.0,
-                279.2,
+                257.2,
                 20.0
               ],
               "name": "~/Code/atlas",

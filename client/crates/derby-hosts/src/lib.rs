@@ -7,8 +7,8 @@ mod places;
 
 pub use host::{HostDescriptor, HostId, HostKind, local_endpoint, parse_local_endpoint};
 pub use local::{
-    LocalProbe, LocalProbeReason, default_local_endpoint, default_local_socket, local_installed,
-    probe_default_local, probe_local,
+    LocalProbe, LocalProbeReason, default_local_endpoint, default_local_socket, local_host_name,
+    local_installed, probe_default_local, probe_local,
 };
 pub use places::{Places, PlacesStore};
 

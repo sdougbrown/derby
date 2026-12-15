@@ -237,7 +237,7 @@
                           "position": 1,
                           "role": "radio-button",
                           "states": [
-                            "checked"
+                            "unchecked"
                           ]
                         },
                         {
@@ -277,7 +277,7 @@
                           "position": 3,
                           "role": "radio-button",
                           "states": [
-                            "unchecked"
+                            "checked"
                           ]
                         },
                         {

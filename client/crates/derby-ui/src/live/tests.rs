@@ -198,6 +198,79 @@ fn click(ui: &mut Ui, key: &str) {
     ui.frame(1.);
 }
 #[test]
+fn new_session_location_defaults_to_the_first_project_and_can_be_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.initialize();
+    p.reply(
+        "derby/projects.list",
+        json!({"items":[{"id":"atlas","name":"Atlas","source_path_display":"~/Code/atlas","created_at":"2026-12-13T17:00:00Z","updated_at":"2026-12-13T17:00:00Z"}],"page":{"page_size":50}}),
+    );
+    p.reply("session/list", json!({"sessions":[],"has_more":false}));
+    p.until(&mut ui, |m| m.project(Some("atlas")).is_some());
+    assert_eq!(ui.state.model.new_project.as_deref(), Some("atlas"));
+    click(&mut ui, "new-location");
+    assert!(ui.find("location-atlas").is_some());
+    click(&mut ui, "location-isolated");
+    assert_eq!(ui.state.model.new_project, None);
+    click(&mut ui, "new");
+    let create = p.take();
+    assert_eq!(create["method"], "session/create");
+    assert_eq!(create["params"], json!({"working_dir":"-"}));
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
+fn first_prompt_renames_an_untitled_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.initialize();
+    p.reply(
+        "derby/projects.list",
+        json!({"items":[{"id":"atlas","name":"Atlas","source_path_display":"~/Code/atlas","created_at":"2026-12-13T17:00:00Z","updated_at":"2026-12-13T17:00:00Z"}],"page":{"page_size":50}}),
+    );
+    p.reply("session/list", json!({"sessions":[{"session_id":"s","mode":"logged","created_at":"2026-12-13T17:00:00Z","open":true,"working_dir":"/tmp/atlas"}],"has_more":false}));
+    p.reply(
+        "derby/conversations.bindings",
+        json!({"bindings":[{"session_id":"s","project_id":"atlas"}]}),
+    );
+    p.until(&mut ui, |m| m.session("s").is_some());
+    assert_eq!(ui.state.model.session("s").unwrap().title, "Untitled");
+    click(&mut ui, "session-s");
+    p.reply(
+        "session/attach",
+        json!({"session_id":"s","opening":2,"replayed":0}),
+    );
+    p.reply("session/live_state",json!({"opening":2,"state":{"rev":1,"truncated":true,"admission":"open","session":{"id":"s"}}}));
+    p.reply("view/open",json!({"view":1,"rev":1,"theme":{},"state":{"session":{"id":"s"},"rev":1,"model":{"chat":"fixture"}}}));
+    p.reply("view/form",json!({"form":"session","values":{"models.chat":"fixture"},"fields":[{"name":"models.chat","kind":"select","label":"Model","options":["fixture"]}]}));
+    p.until(&mut ui, |m| {
+        m.settings().is_some_and(|f| !f.fields.is_empty())
+    });
+    click(&mut ui, "message");
+    ui.key(KeyEvent::from(Key::Text(
+        "Fix the cache leak in PR #42".into(),
+    )));
+    ui.frame(2.);
+    ui.key(KeyEvent::from(Key::Enter));
+    ui.frame(2.);
+    let a = p.take();
+    let b = p.take();
+    let methods = [a["method"].as_str(), b["method"].as_str()];
+    assert!(methods.contains(&Some("run/prompt")), "{methods:?}");
+    assert!(methods.contains(&Some("session/rename")), "{methods:?}");
+    let rename = if a["method"] == "session/rename" {
+        &a
+    } else {
+        &b
+    };
+    assert_eq!(rename["params"]["name"], "atlas-pr-42-fix-cache");
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
 fn phone_pages_visible_bindings_and_retries_a_locked_load_only_on_press() {
     let dir = tempfile::tempdir().unwrap();
     let (mut ui, p) = Peer::at_width(&dir, 390.);

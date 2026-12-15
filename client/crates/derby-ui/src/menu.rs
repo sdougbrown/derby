@@ -4,7 +4,7 @@ use crate::{
     sidebar::qualify,
 };
 use derby_hosts::HostId;
-use rune::{Align, Color, El, HasPopup, Side, Tx, col, el, row, text};
+use rune::{Align, Color, El, FileDialogOptions, HasPopup, Side, Tx, col, el, row, text};
 
 pub(crate) const TRIGGER: &str = "session-actions";
 const LABEL: &str = "Session actions";
@@ -27,7 +27,8 @@ pub fn project_trigger(s: &State, frame: Frame, host: Option<&HostId>, id: &str)
 
 fn dismiss(s: &mut State, frame: Frame, tx: &mut Tx) {
     if let Some(anchor) = s.menu_anchor.take()
-        && anchor.starts_with(&qualify(s.active_host(), PROJECT.into()))
+        && (anchor.starts_with(&qualify(s.active_host(), PROJECT.into()))
+            || anchor == "new-location")
     {
         s.drawer = frame.compact();
         tx.focus_when_shown(anchor, true);
@@ -170,8 +171,83 @@ fn item(frame: Frame, key: &str, label: &str, action: Action) -> El {
         })
 }
 
+fn folder_item(frame: Frame) -> El {
+    let k = frame.k;
+    row()
+        .key("location-add")
+        .role("menuitem")
+        .label("Add folder…")
+        .focusable(true)
+        .press_on_return()
+        .focus_ring(1.0, -1.0, k.c.bg_accent)
+        .center_y()
+        .h(frame.layout.target(32.0))
+        .w_full()
+        .px(10.0)
+        .radius(k.radius.md)
+        .fill(k.c.surface_float)
+        .hover(k.c.hover)
+        .press(k.c.pressed)
+        .press_offset(0.0, 1.0)
+        .child(text("Add folder…").font(k.ty.ui).color(k.c.text_base))
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            s.menu_anchor = None;
+            tx.open_folder(
+                FileDialogOptions::default(),
+                move |s: &mut State, result, _| match result {
+                    Ok(Some(path)) => match crate::model::folder_project(&path) {
+                        Some((project_id, name)) => s.model.dispatch(Action::RegisterProject {
+                            project_id,
+                            root_path: path.to_string_lossy().into_owned(),
+                            name,
+                        }),
+                        None => s.model.notice = Some("Choose a folder with a usable name.".into()),
+                    },
+                    Err(_) => s.model.notice = Some("Cannot open folder picker".into()),
+                    _ => {}
+                },
+            );
+        })
+}
+
 pub fn view(s: &State, frame: Frame) -> Option<El> {
     let anchor = s.menu_anchor.as_deref()?;
+    if anchor == "new-location" {
+        let current = s.model.new_project.as_deref();
+        let mut items = Vec::new();
+        for project in s.model.projects() {
+            let mut label = project.name.clone();
+            if current == Some(project.id.as_str()) {
+                label.push_str(" (current)");
+            }
+            let key = format!("location-{}", project.id);
+            items.push(item(
+                frame,
+                &key,
+                &label,
+                Action::SetNewProject(Some(project.id.clone())),
+            ));
+        }
+        items.push(item(
+            frame,
+            "location-isolated",
+            "Isolated workspace",
+            Action::SetNewProject(None),
+        ));
+        items.push(folder_item(frame));
+        let menu = card(frame, "new-location", "New session location", items);
+        return Some(if frame.compact() {
+            frame.scrim().justify_end().child(
+                col().padding(12.0).w_full().child(
+                    menu.w_full()
+                        .max_h((frame.height - 24.0).max(0.0))
+                        .scroll(Default::default()),
+                ),
+            )
+        } else {
+            menu.anchored("new-location", Side::Bottom, Align::Start, 4.0)
+        });
+    }
     let (anchor, card) = if let Some(id) =
         anchor.strip_prefix(&qualify(s.active_host(), PROJECT.into()))
     {

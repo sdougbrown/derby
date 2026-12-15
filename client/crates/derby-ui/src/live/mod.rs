@@ -95,6 +95,7 @@ pub(crate) struct Snapshot {
     pub selected: Option<String>,
     pub notice: Option<String>,
     pub blocked: Option<&'static str>,
+    pub new_project: Option<String>,
 }
 enum Input {
     Work(work::Request),
@@ -107,6 +108,7 @@ enum Input {
         serde_json::Value,
     ),
     Action(Action),
+    AutoTitle(String, String),
     #[cfg(not(target_arch = "wasm32"))]
     Stop,
 }
@@ -212,6 +214,9 @@ impl LiveHost {
     }
     pub(crate) fn compose(&self, id: String, req: crate::draft::Request, files: Vec<PickedFile>) {
         self.send(Input::Compose(id, req, files))
+    }
+    pub(crate) fn auto_title(&self, id: String, title: String) {
+        self.send(Input::AutoTitle(id, title))
     }
     pub(crate) fn answer(&self, a: crate::transcript::Answer, s: &Snapshot) {
         if let (Some(c), Some(id)) = (s.connection, s.transcript.request(&a.ask_id)) {
@@ -356,6 +361,10 @@ fn pump<L: Link, T: Transfer>(
                 }
                 Input::Action(a) if status == Status::Connected => sidebar.action(a, &mut journal),
                 Input::Action(_) => sidebar.notice = Some("Not connected".into()),
+                Input::AutoTitle(id, title) if status == Status::Connected => {
+                    sidebar.auto_title(id, title)
+                }
+                Input::AutoTitle(..) => {}
             }
         }
         if status == Status::Connected {
@@ -402,6 +411,7 @@ fn pump<L: Link, T: Transfer>(
                 .unwrap_or_default(),
             selected,
             blocked,
+            new_project: journal.saved().new_project.clone(),
             catalog: sidebar.catalog.clone(),
             transcript,
             editor,

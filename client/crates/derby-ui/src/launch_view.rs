@@ -50,7 +50,7 @@ pub(super) fn warning(f: Frame, message: &str) -> El {
 fn local(l: &Launch, f: Frame) -> El {
     let k = f.k;
     let mut body = col().gap(8.0).w_full().child(
-        text("This computer")
+        text(crate::local_host_name().unwrap_or_else(|| "This computer".into()))
             .font(k.text(PROJECT))
             .color(k.c.text_base),
     );

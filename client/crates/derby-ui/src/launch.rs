@@ -143,7 +143,27 @@ impl Launch {
 
     fn open(mut self, s: &mut State) {
         match self.load() {
-            Ok(places) => self.places = places,
+            Ok(mut places) => {
+                if let Some(name) = crate::local_host_name() {
+                    let legacy: Vec<_> = places
+                        .hosts()
+                        .iter()
+                        .filter(|h| {
+                            h.kind == HostKind::Local && h.name == "This computer" && name != h.name
+                        })
+                        .cloned()
+                        .collect();
+                    for mut host in legacy {
+                        host.name.clone_from(&name);
+                        if places.upsert(host).is_ok()
+                            && let Some(store) = &self.store
+                        {
+                            let _ = store.save(&places);
+                        }
+                    }
+                }
+                self.places = places;
+            }
             Err(message) => self.message = Some(message),
         }
         let active = self
@@ -215,7 +235,7 @@ impl Launch {
         }
         HostDescriptor::local(
             HostId::local(),
-            "This computer",
+            crate::local_host_name().unwrap_or_else(|| "This computer".into()),
             self.socket
                 .as_deref()
                 .ok_or("No local socket path available")?,

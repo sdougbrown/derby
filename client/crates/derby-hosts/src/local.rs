@@ -4,7 +4,7 @@ use std::path::PathBuf;
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
-pub use unix::{default_local_socket, local_installed, probe_local};
+pub use unix::{default_local_socket, local_host_name, local_installed, probe_local};
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LocalProbe {
@@ -66,6 +66,11 @@ pub fn default_local_socket() -> Result<PathBuf, HostError> {
 #[cfg(not(unix))]
 pub fn local_installed() -> bool {
     false
+}
+
+#[cfg(not(unix))]
+pub fn local_host_name() -> Option<String> {
+    None
 }
 
 #[cfg(not(unix))]

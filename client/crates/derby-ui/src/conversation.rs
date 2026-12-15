@@ -1,7 +1,7 @@
 use crate::{State, model::Action, transcript::*};
 use derby_theme::{CODE, Layout, TranscriptStyle};
 use rune::{Color, El, ScrollSpec, SurfaceFit, Tx, col, el, icon, row, text};
-use rune_kit_core::{Button, ButtonVariant, Kit, Markdown, Spinner};
+use rune_kit_core::{Kit, Markdown, Spinner};
 
 pub fn view(s: &State, frame: crate::Frame, session: &str, path: &str) -> El {
     let k = frame.k;
@@ -48,6 +48,7 @@ pub fn view(s: &State, frame: crate::Frame, session: &str, path: &str) -> El {
         .w_full()
         .scroll(ScrollSpec::stick_bottom())
         .scroll_anchor()
+        .selection_group(true)
         .on_scroll_offset(move |at| {
             last_position.set((at.max[1] - at.offset[1] > 1.0).then_some(at.offset[1]))
         })
@@ -98,15 +99,29 @@ pub fn view(s: &State, frame: crate::Frame, session: &str, path: &str) -> El {
             Some(a) if t.answer().is_none() => format!("Review permission · {}", a.tool),
             _ => "Jump to latest".into(),
         };
+        let side = frame.layout.target(36.0);
         pane = pane.child(
-            Button::new(label)
-                .variant(ButtonVariant::Ghost)
+            row()
+                .key("latest")
+                .role("button")
+                .label(&label)
+                .description("Jump to latest")
+                .focusable(true)
+                .press_on_return()
+                .focus_ring(2.0, 1.0, k.c.bg_accent)
+                .pin(None, None, Some(6.0), Some(6.0))
+                .size(side, side)
+                .center()
+                .radius(side / 2.0)
+                .fill(k.c.surface_float)
+                .border(1.0, k.c.border_base)
+                .hover(k.c.hover)
+                .press(k.c.pressed)
+                .shadow(2.0, 6.0, Color::BLACK.alpha(0.24))
+                .child(icon(&crate::icons::ARROW_DOWNWARD, 18.0).color(k.c.text_base))
                 .on_press(move |_: &mut State, tx: &mut Tx| {
                     tx.scroll_to_bottom_instant(scroll_key.clone())
-                })
-                .build(k)
-                .key("latest")
-                .press_on_return(),
+                }),
         );
     }
     pane
@@ -133,15 +148,26 @@ impl Card<'_> {
         let c = &k.c;
         let quiet = |line: String| text(line).font(k.ty.ui).color(c.text_muted).truncate();
         match entry {
-            Entry::User(message) => col()
+            Entry::User(message) => row()
                 .w_full()
-                .gap(4.0)
-                .child(text("You").font(k.ty.ui_medium).color(c.text_muted))
+                .gap(8.0)
+                .px(12.0)
+                .py(10.0)
+                .radius(k.radius.lg)
+                .fill(self.style.user)
+                .child(
+                    icon(&rune_kit_core::glyphs::CHEVRON_RIGHT, 16.0)
+                        .color(self.style.user_marker)
+                        .a11y_hidden(),
+                )
                 .child(
                     text(message)
                         .font(self.style.prose)
                         .color(c.text_base)
-                        .wrap_anywhere(),
+                        .wrap_anywhere()
+                        .selectable(true)
+                        .grow(1.0)
+                        .min_w(0.0),
                 ),
             Entry::Message { source, streaming } => {
                 let markdown = if *streaming {
@@ -282,7 +308,8 @@ impl Card<'_> {
                     text(&raw.0)
                         .font(k.ty.ui)
                         .color(c.text_base)
-                        .wrap_anywhere(),
+                        .wrap_anywhere()
+                        .selectable(true),
                 ),
             Entry::Unknown(kind) => quiet(format!("Session event · {kind}")),
         }
@@ -373,7 +400,8 @@ impl Card<'_> {
                     text(plain)
                         .font(k.text(CODE))
                         .color(k.c.text_base)
-                        .wrap_anywhere(),
+                        .wrap_anywhere()
+                        .selectable(true),
                 );
         }
         if large || d.more {

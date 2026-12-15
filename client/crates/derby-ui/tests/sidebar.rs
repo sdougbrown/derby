@@ -59,7 +59,7 @@ fn silks_previews_and_keeps_changes_after_escape_and_restart() {
     key(&mut rt, Key::Right);
     let chosen = Appearance {
         scheme: Scheme::Light,
-        accent: Accent::RaceGreen,
+        accent: Accent::Crimson,
         density: Density::Compact,
         font_size: FontSize::Large,
     };
@@ -264,5 +264,5 @@ fn work_tables_follow_silks() {
     assert!(rt.presented("task-t0").unwrap().0[3] < row_height);
     assert!(rt.presented("tab-automations").unwrap().0[2] > title_width);
     assert_eq!(rt.state.appearance().scheme, Scheme::Light);
-    assert_eq!(rt.state.appearance().accent, Accent::RaceGreen);
+    assert_eq!(rt.state.appearance().accent, Accent::Crimson);
 }

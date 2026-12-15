@@ -198,6 +198,8 @@ pub struct TranscriptStyle {
     pub markdown: MarkdownStyle,
     pub tool: Color,
     pub permission: Color,
+    pub user: Color,
+    pub user_marker: Color,
     pub gap: f32,
 }
 
@@ -227,14 +229,34 @@ impl TranscriptStyle {
             .code_block(c.layer_01, c.border_base)
             .code_block_radius(k.radius.lg)
             .syntax_highlight(true);
+        let user = if k.dark {
+            c.bg_base.mix(c.bg_accent, 0.12)
+        } else {
+            c.bg_base.mix(c.bg_accent, 0.08)
+        };
         Self {
             layout,
             prose,
             markdown,
             tool: c.layer_01,
             permission: c.surface_raised,
+            user,
+            user_marker: c.bg_accent,
             gap,
         }
+    }
+}
+
+/// A stable per-project colour from the current palette.
+pub fn project_color(k: &Kit, id: &str) -> Color {
+    let hash = id.bytes().fold(0usize, |hash, byte| {
+        hash.wrapping_mul(31).wrapping_add(usize::from(byte))
+    });
+    match hash % 4 {
+        0 => k.c.bg_accent,
+        1 => k.c.success.fg,
+        2 => k.c.warning.fg,
+        _ => k.c.danger.fg,
     }
 }
 
@@ -263,9 +285,9 @@ pub enum Scheme {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Accent {
-    #[default]
     Oxide,
     RaceGreen,
+    #[default]
     Cobalt,
     Crimson,
 }
@@ -277,7 +299,7 @@ impl Accent {
         let (day, night) = match self {
             Self::Oxide => (0xa84d28, 0xe28c5a),
             Self::RaceGreen => (0x146b51, 0x62bf99),
-            Self::Cobalt => (0x305ab4, 0x89acff),
+            Self::Cobalt => (0x005fb8, 0x5fafff),
             Self::Crimson => (0xab324d, 0xfa8192),
         };
         Color::srgb(if dark { night } else { day })
@@ -379,26 +401,26 @@ struct Ink {
     danger: u32,
 }
 const DARK: Ink = Ink {
-    main: 0x131517,
-    sidebar: 0x0f1113,
-    raised: 0x1a1d21,
-    text: 0xe8eaed,
-    muted: 0x9097a0,
-    enamel: 0x21252a,
-    success: 0x5db58a,
-    warning: 0xd9a657,
-    danger: 0xe07a72,
+    main: 0x121220,
+    sidebar: 0x0d0d18,
+    raised: 0x1c1c2e,
+    text: 0xe8e8f0,
+    muted: 0x9a9ab0,
+    enamel: 0x26263a,
+    success: 0x87d787,
+    warning: 0xffd75e,
+    danger: 0xff6b6b,
 };
 const LIGHT: Ink = Ink {
-    main: 0xf4f3ef,
-    sidebar: 0xecebe6,
-    raised: 0xfbfbf9,
-    text: 0x1b1e22,
-    muted: 0x5f6670,
+    main: 0xf5f5fa,
+    sidebar: 0xebebf4,
+    raised: 0xfcfcff,
+    text: 0x171724,
+    muted: 0x56566e,
     enamel: 0xffffff,
-    success: 0x2c7656,
-    warning: 0x8a5a10,
-    danger: 0xb3392e,
+    success: 0x1f7a4d,
+    warning: 0x8a5a00,
+    danger: 0xb3261e,
 };
 
 pub fn kit(dark: bool) -> &'static Kit {

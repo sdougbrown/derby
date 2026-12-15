@@ -4,9 +4,9 @@ use crate::{
 };
 use derby_hosts::{HostDescriptor, HostId};
 use derby_theme::{HEADING, Layout, TOUCH};
-use rune::{El, Key, KeyEvent, Tx, col, el, icon, row, text};
+use rune::{El, HasPopup, Key, KeyEvent, Tx, col, el, icon, row, text};
 use rune_kit_core::{
-    Spinner, TextInput,
+    Spinner, TextInput, glyphs,
     shell::{Sidebar, SidebarRow},
 };
 
@@ -151,7 +151,10 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
         Row::Heading { project_id, count } => {
             let name = model
                 .project(project_id.as_deref())
-                .map_or("Unbound", |p| &p.name);
+                .map_or("Isolated", |p| &p.name);
+            let folder_color = project_id
+                .as_deref()
+                .map_or(c.icon_muted, |id| derby_theme::project_color(k, id));
             let collapsed = model.collapsed(project_id);
             let chip = group.host.filter(|_| s.multi_host()).map(|host| {
                 let status = model
@@ -247,6 +250,7 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                             .center_y()
                             .gap(4.0)
                             .hover_fill(c.hover)
+                            .child(icon(&glyphs::FOLDER, 14.0).color(folder_color))
                             .child(
                                 text(name)
                                     .font(k.ty.ui_medium)
@@ -267,6 +271,7 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
             } else {
                 toggle
                     .w_full()
+                    .child(icon(&glyphs::FOLDER, 14.0).color(folder_color))
                     .child(
                         text(name)
                             .font(k.ty.ui_medium)
@@ -488,6 +493,119 @@ pub fn header(s: &State, frame: Frame) -> El {
         .child(crate::menu::trigger(s, frame))
 }
 
+fn activity_block(s: &State, frame: Frame) -> Option<El> {
+    let session = s.model.selected()?;
+    let activity = &s.model.transcript(&session.id)?.activity;
+    if activity.is_empty() {
+        return None;
+    }
+    let k = frame.k;
+    let c = &k.c;
+    let mut block = col()
+        .key("activity")
+        .role("group")
+        .label("Live activity")
+        .w_full()
+        .gap(2.0)
+        .child(
+            text("Activity")
+                .font(k.ty.ui_medium)
+                .color(c.text_muted)
+                .px(8.0)
+                .py(2.0),
+        );
+    let shown = 5usize;
+    for (index, item) in activity.iter().take(shown).enumerate() {
+        let color = if item.waiting {
+            c.warning.fg
+        } else {
+            match item.kind {
+                crate::transcript::ActivityKind::Job => c.warning.fg,
+                crate::transcript::ActivityKind::Feed => c.bg_accent,
+                crate::transcript::ActivityKind::Avenor => c.success.fg,
+            }
+        };
+        block = block.child(
+            row()
+                .key(format!("activity-{index}"))
+                .w_full()
+                .h(frame.layout.target(24.0))
+                .gap(8.0)
+                .px(8.0)
+                .center_y()
+                .child(el().size(6.0, 6.0).radius(3.0).fill(color).a11y_hidden())
+                .child(
+                    text(&item.label)
+                        .font(k.ty.ui)
+                        .color(c.text_base)
+                        .truncate()
+                        .shrink(),
+                )
+                .child(
+                    text(&item.detail)
+                        .font(k.ty.ui)
+                        .color(c.text_muted)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
+                ),
+        );
+    }
+    if activity.len() > shown {
+        block = block.child(
+            text(format!("+{} more", activity.len() - shown))
+                .font(k.ty.ui)
+                .color(c.text_muted)
+                .px(8.0),
+        );
+    }
+    Some(block)
+}
+
+fn location_control(s: &State, frame: Frame) -> El {
+    let k = frame.k;
+    let c = &k.c;
+    let height = frame.layout.target(s.appearance.density.row_height());
+    let project = s
+        .model
+        .new_project
+        .as_deref()
+        .and_then(|id| s.model.project(Some(id)));
+    let label = project.map_or("Isolated workspace", |p| p.name.as_str());
+    let tint = project.map_or(c.icon_muted, |p| derby_theme::project_color(k, &p.id));
+    row()
+        .key("new-location")
+        .role("button")
+        .label(format!("New session location: {label}"))
+        .description("Choose where new sessions start")
+        .has_popup(HasPopup::Menu)
+        .expanded(s.menu_anchor.as_deref() == Some("new-location"))
+        .focusable(true)
+        .press_on_return()
+        .h(height)
+        .w_full()
+        .gap(8.0)
+        .px(8.0)
+        .center_y()
+        .radius(k.radius.md)
+        .focus_ring(1.0, -1.0, c.bg_accent)
+        .hover_fill(c.hover)
+        .child(icon(&glyphs::FOLDER, 14.0).color(tint))
+        .child(
+            text(label)
+                .font(k.ty.ui)
+                .color(c.text_muted)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
+        )
+        .child(icon(k.glyph.chevron_down, 14.0).color(c.icon_muted))
+        .on_press(|s: &mut State, tx: &mut Tx| {
+            s.menu_anchor = Some("new-location".into());
+            tx.focus_when_shown("location-add", true);
+        })
+}
+
 pub fn view(s: &State, frame: Frame) -> El {
     let k = frame.k;
     let c = &k.c;
@@ -499,12 +617,20 @@ pub fn view(s: &State, frame: Frame) -> El {
         .gap(8.0)
         .center_y()
         .child(
-            text("local")
+            text(crate::local_host_name().unwrap_or_else(|| "local".into()))
                 .font(k.text(derby_theme::HEADING))
                 .color(c.text_base)
-                .grow(1.0),
+                .grow(1.0)
+                .truncate(),
         )
-        .child(el().size(6.0, 6.0).radius(3.0).fill(c.icon_muted))
+        .child(
+            el().size(6.0, 6.0)
+                .radius(3.0)
+                .fill(crate::connection_color(
+                    k,
+                    s.model.status.as_deref().unwrap_or("Offline"),
+                )),
+        )
         .child(
             text(s.model.status.as_deref().unwrap_or("Offline"))
                 .font(k.ty.ui)
@@ -591,6 +717,10 @@ pub fn view(s: &State, frame: Frame) -> El {
         );
     }
     sidebar = sidebar.header(new);
+    sidebar = sidebar.header(location_control(s, frame));
+    if let Some(activity) = activity_block(s, frame) {
+        sidebar = sidebar.header(activity);
+    }
     if !empty && len == 0 {
         sidebar = sidebar.header(text("No matches").font(k.ty.ui).color(c.text_muted));
     }

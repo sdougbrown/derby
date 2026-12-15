@@ -11,6 +11,22 @@ pub struct Transcript {
     answer: Option<Answer>,
     pub(crate) above_tail: bool,
     pub(crate) scroll_y: std::rc::Rc<std::cell::Cell<Option<f32>>>,
+    pub(crate) activity: Vec<Activity>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActivityKind {
+    Job,
+    Feed,
+    Avenor,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Activity {
+    pub kind: ActivityKind,
+    pub label: String,
+    pub detail: String,
+    pub waiting: bool,
 }
 
 pub enum Entry {

@@ -31,7 +31,7 @@ Choose where to run your sessions:
 - **Connect to a server** — Enter the Derby node’s hostname or a full address such as `wss://derby.example.ts.net/ws`. You only need the client on this computer.
 - **Saved places** — Reopen a host or use **Switch host** and **Manage places** in the app. The unified sidebar shows sessions from multiple hosts. Choose the host for a new session.
 
-Select a session in the sidebar or choose **New session** to send your first prompt.
+Use the location control under **New session** to start in a registered project, an isolated workspace, or a folder you pick (Derby registers it as a project). Select a session in the sidebar or choose **New session** to send your first prompt.
 
 ## Web quick start on Linux
 

@@ -209,9 +209,15 @@ pub(crate) fn menu(s: &State, f: Frame) -> Option<El> {
         card = card.child(el().h(1.0).w_full().fill(k.c.border_base));
         if l.places.local().is_none() {
             card = card.child(
-                action(f, "host-local", "This computer", false, chooser)
-                    .role("menuitem")
-                    .w_full(),
+                action(
+                    f,
+                    "host-local",
+                    &crate::local_host_name().unwrap_or_else(|| "This computer".into()),
+                    false,
+                    chooser,
+                )
+                .role("menuitem")
+                .w_full(),
             );
         }
         card = card

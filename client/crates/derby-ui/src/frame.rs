@@ -1,9 +1,9 @@
 use crate::{State, sidebar};
 use derby_theme::{Layout, SIDEBAR_MIN, TOUCH};
-use rune::{Cx, El, col, row, text};
+use rune::{Cx, El, col, el, row, text};
 use rune_kit_core::{
     Kit,
-    shell::{SplitView, Toolbar},
+    shell::{SidebarToggle, SplitView, Toolbar},
 };
 
 #[derive(Clone, Copy)]
@@ -13,6 +13,7 @@ pub struct Frame {
     pub height: f32,
     pub width: f32,
     pub touch: bool,
+    titlebar_inset: f32,
     insets: [f32; 4],
 }
 
@@ -29,6 +30,7 @@ impl Frame {
             height: height - insets[0] - insets[2],
             width: width - insets[1] - insets[3],
             touch: layout != Layout::Wide || cx.touch_controls(),
+            titlebar_inset: cx.titlebar_inset(),
             insets,
         }
     }
@@ -79,6 +81,8 @@ impl Frame {
                 .child(main.grow(1.0).min_w(0.0).shrink()),
             Layout::Wide => SplitView::new(main)
                 .toolbar(Toolbar::new().title("Derby"))
+                .titlebar_inset(self.titlebar_inset)
+                .sidebar_toggle(SidebarToggle::new().past_lights(12.0))
                 .flat_main(true)
                 .frame_inset(0.0)
                 .sidebar_padding(0.0, 0.0)
@@ -92,6 +96,7 @@ impl Frame {
             .work_project()
             .or_else(|| s.model.project(s.model.selected()?.project_id.as_deref()))
             .map_or("", |p| &p.path);
+        let connection = s.model.status.as_deref().unwrap_or("Offline · local");
         let status = row()
             .role("status")
             .label("Workspace")
@@ -99,6 +104,7 @@ impl Frame {
             .w_full()
             .px(12.0)
             .center_y()
+            .gap(8.0)
             .fill(k.c.bg_deep)
             .child(
                 text(path)
@@ -108,10 +114,12 @@ impl Frame {
                     .truncate(),
             )
             .child(
-                text(s.model.status.as_deref().unwrap_or("Offline · local"))
-                    .font(k.ty.ui)
-                    .color(k.c.text_muted),
-            );
+                el().size(6.0, 6.0)
+                    .radius(3.0)
+                    .fill(crate::connection_color(k, connection))
+                    .a11y_hidden(),
+            )
+            .child(text(connection).font(k.ty.ui).color(k.c.text_muted));
         let [top, right, bottom, left] = self.insets;
         rune_kit_core::root(
             col()

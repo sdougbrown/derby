@@ -77,7 +77,7 @@
                                     0.0,
                                     48.0,
                                     288.0,
-                                    136.0
+                                    172.0
                                   ],
                                   "children": [
                                     {
@@ -158,6 +158,27 @@
                                       "key": "new",
                                       "name": "New session",
                                       "role": "button"
+                                    },
+                                    {
+                                      "actions": [
+                                        "click",
+                                        "focus",
+                                        "expand"
+                                      ],
+                                      "bounds": [
+                                        8.0,
+                                        184.0,
+                                        272.0,
+                                        28.0
+                                      ],
+                                      "description": "Choose where new sessions start",
+                                      "hasPopup": "menu",
+                                      "key": "new-location",
+                                      "name": "New session location: Isolated workspace",
+                                      "role": "button",
+                                      "states": [
+                                        "collapsed"
+                                      ]
                                     }
                                   ],
                                   "key": "sidebar-header",
@@ -171,9 +192,9 @@
                                   ],
                                   "bounds": [
                                     0.0,
-                                    184.0,
+                                    220.0,
                                     288.0,
-                                    548.0
+                                    512.0
                                   ],
                                   "children": [
                                     {
@@ -182,7 +203,7 @@
                                       ],
                                       "bounds": [
                                         0.0,
-                                        184.0,
+                                        220.0,
                                         288.0,
                                         280.0
                                       ],
@@ -193,7 +214,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            184.0,
+                                            220.0,
                                             272.0,
                                             28.0
                                           ],
@@ -207,7 +228,7 @@
                                               ],
                                               "bounds": [
                                                 8.0,
-                                                184.0,
+                                                220.0,
                                                 28.0,
                                                 28.0
                                               ],
@@ -226,7 +247,7 @@
                                               ],
                                               "bounds": [
                                                 36.0,
-                                                184.0,
+                                                220.0,
                                                 212.0,
                                                 28.0
                                               ],
@@ -237,7 +258,7 @@
                                                   ],
                                                   "bounds": [
                                                     149.6,
-                                                    188.0,
+                                                    224.0,
                                                     8.6,
                                                     20.0
                                                   ],
@@ -250,7 +271,7 @@
                                                   ],
                                                   "bounds": [
                                                     162.2,
-                                                    192.0,
+                                                    228.0,
                                                     85.8,
                                                     12.0
                                                   ],
@@ -271,7 +292,7 @@
                                               ],
                                               "bounds": [
                                                 248.0,
-                                                184.0,
+                                                220.0,
                                                 32.0,
                                                 28.0
                                               ],
@@ -296,7 +317,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            212.0,
+                                            248.0,
                                             272.0,
                                             28.0
                                           ],
@@ -317,7 +338,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            240.0,
+                                            276.0,
                                             272.0,
                                             28.0
                                           ],
@@ -338,7 +359,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            268.0,
+                                            304.0,
                                             272.0,
                                             28.0
                                           ],
@@ -349,7 +370,7 @@
                                               ],
                                               "bounds": [
                                                 186.2,
-                                                276.0,
+                                                312.0,
                                                 85.8,
                                                 12.0
                                               ],
@@ -358,7 +379,7 @@
                                             }
                                           ],
                                           "key": "host-studio:unbound",
-                                          "name": "Unbound, 1",
+                                          "name": "Isolated, 1",
                                           "role": "button",
                                           "states": [
                                             "expanded"
@@ -373,7 +394,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            296.0,
+                                            332.0,
                                             272.0,
                                             28.0
                                           ],
@@ -391,7 +412,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            324.0,
+                                            360.0,
                                             272.0,
                                             28.0
                                           ],
@@ -405,7 +426,7 @@
                                               ],
                                               "bounds": [
                                                 8.0,
-                                                324.0,
+                                                360.0,
                                                 28.0,
                                                 28.0
                                               ],
@@ -424,7 +445,7 @@
                                               ],
                                               "bounds": [
                                                 36.0,
-                                                324.0,
+                                                360.0,
                                                 212.0,
                                                 28.0
                                               ],
@@ -435,7 +456,7 @@
                                                   ],
                                                   "bounds": [
                                                     187.2,
-                                                    328.0,
+                                                    364.0,
                                                     8.6,
                                                     20.0
                                                   ],
@@ -448,7 +469,7 @@
                                                   ],
                                                   "bounds": [
                                                     199.7,
-                                                    332.0,
+                                                    368.0,
                                                     48.3,
                                                     12.0
                                                   ],
@@ -469,7 +490,7 @@
                                               ],
                                               "bounds": [
                                                 248.0,
-                                                324.0,
+                                                360.0,
                                                 32.0,
                                                 28.0
                                               ],
@@ -494,7 +515,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            352.0,
+                                            388.0,
                                             272.0,
                                             28.0
                                           ],
@@ -515,7 +536,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            380.0,
+                                            416.0,
                                             272.0,
                                             28.0
                                           ],
@@ -536,7 +557,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            408.0,
+                                            444.0,
                                             272.0,
                                             28.0
                                           ],
@@ -547,7 +568,7 @@
                                               ],
                                               "bounds": [
                                                 223.7,
-                                                416.0,
+                                                452.0,
                                                 48.3,
                                                 12.0
                                               ],
@@ -556,7 +577,7 @@
                                             }
                                           ],
                                           "key": "host-oak:unbound",
-                                          "name": "Unbound, 1",
+                                          "name": "Isolated, 1",
                                           "role": "button",
                                           "states": [
                                             "expanded"
@@ -571,7 +592,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            436.0,
+                                            472.0,
                                             272.0,
                                             28.0
                                           ],
@@ -759,77 +780,86 @@
                               "children": [
                                 {
                                   "bounds": [
-                                    308.0,
-                                    64.0,
-                                    856.9,
-                                    20.0
+                                    288.0,
+                                    48.0,
+                                    992.0,
+                                    52.0
                                   ],
-                                  "name": "Review cache invalidation",
-                                  "role": "label"
+                                  "children": [
+                                    {
+                                      "bounds": [
+                                        308.0,
+                                        64.0,
+                                        837.9,
+                                        20.0
+                                      ],
+                                      "name": "Review cache invalidation",
+                                      "role": "label"
+                                    },
+                                    {
+                                      "bounds": [
+                                        1180.9,
+                                        64.0,
+                                        31.1,
+                                        20.0
+                                      ],
+                                      "name": "atlas",
+                                      "role": "label"
+                                    },
+                                    {
+                                      "actions": [
+                                        "click",
+                                        "focus",
+                                        "expand"
+                                      ],
+                                      "bounds": [
+                                        1228.0,
+                                        60.0,
+                                        32.0,
+                                        28.0
+                                      ],
+                                      "hasPopup": "menu",
+                                      "key": "session-actions",
+                                      "name": "Session actions",
+                                      "role": "button",
+                                      "states": [
+                                        "collapsed"
+                                      ]
+                                    }
+                                  ],
+                                  "key": "session-header",
+                                  "role": "group"
                                 },
                                 {
                                   "bounds": [
-                                    1172.9,
-                                    64.0,
-                                    47.1,
-                                    20.0
-                                  ],
-                                  "name": "atlas",
-                                  "role": "label"
-                                },
-                                {
-                                  "actions": [
-                                    "click",
-                                    "focus",
-                                    "expand"
-                                  ],
-                                  "bounds": [
-                                    1228.0,
-                                    60.0,
-                                    32.0,
-                                    28.0
-                                  ],
-                                  "hasPopup": "menu",
-                                  "key": "session-actions",
-                                  "name": "Session actions",
-                                  "role": "button",
-                                  "states": [
-                                    "collapsed"
-                                  ]
-                                },
-                                {
-                                  "actions": [
-                                    "focus"
-                                  ],
-                                  "bounds": [
-                                    416.0,
+                                    288.0,
                                     100.0,
-                                    736.0,
-                                    538.0
+                                    992.0,
+                                    676.0
                                   ],
                                   "children": [
                                     {
                                       "actions": [
-                                        "scroll-up",
-                                        "scroll-down",
-                                        "set-scroll-offset"
+                                        "focus"
                                       ],
                                       "bounds": [
                                         416.0,
                                         100.0,
                                         736.0,
-                                        538.0
+                                        570.0
                                       ],
                                       "children": [
                                         {
                                           "actions": [
-                                            "scroll-into-view"
+                                            "scroll-up",
+                                            "scroll-down",
+                                            "set-scroll-offset"
                                           ],
                                           "bounds": [
                                             416.0,
-                                            120.0,
+                                            100.0,
                                             736.0,
-                                            48.0
+                                            570.0
                                           ],
                                           "children": [
                                             {
@@ -840,138 +870,28 @@
                                                 416.0,
                                                 120.0,
                                                 736.0,
-                                                20.0
+                                                44.0
                                               ],
-                                              "name": "You",
-                                              "role": "label"
-                                            },
-                                            {
-                                              "actions": [
-                                                "scroll-into-view"
+                                              "children": [
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    452.0,
+                                                    130.0,
+                                                    688.0,
+                                                    24.0
+                                                  ],
+                                                  "name": "Does the cache survive a restart on Oak Hill?",
+                                                  "role": "label"
+                                                }
                                               ],
-                                              "bounds": [
-                                                416.0,
-                                                144.0,
-                                                736.0,
-                                                24.0
-                                              ],
-                                              "name": "Does the cache survive a restart on Oak Hill?",
-                                              "role": "label"
+                                              "key": "entry-0",
+                                              "role": "group"
                                             }
                                           ],
-                                          "key": "entry-0",
-                                          "role": "group"
-                                        }
-                                      ],
-                                      "key": "messages-b",
-                                      "role": "scroll-view",
-                                      "scroll": [
-                                        0.0,
-                                        0.0,
-                                        0.0
-                                      ],
-                                      "states": [
-                                        "clips"
-                                      ]
-                                    }
-                                  ],
-                                  "key": "transcript",
-                                  "name": "Transcript",
-                                  "role": "region"
-                                },
-                                {
-                                  "actions": [
-                                    "click",
-                                    "focus",
-                                    "expand"
-                                  ],
-                                  "bounds": [
-                                    416.0,
-                                    638.0,
-                                    103.6,
-                                    32.0
-                                  ],
-                                  "hasPopup": "dialog",
-                                  "key": "model-chip",
-                                  "name": "Chat model: deepseek-v4",
-                                  "role": "button",
-                                  "states": [
-                                    "collapsed"
-                                  ]
-                                },
-                                {
-                                  "actions": [
-                                    "click",
-                                    "focus",
-                                    "expand"
-                                  ],
-                                  "bounds": [
-                                    523.6,
-                                    638.0,
-                                    120.8,
-                                    32.0
-                                  ],
-                                  "hasPopup": "dialog",
-                                  "key": "effort-chip",
-                                  "name": "Reasoning: Low",
-                                  "role": "button",
-                                  "states": [
-                                    "collapsed"
-                                  ]
-                                },
-                                {
-                                  "bounds": [
-                                    416.0,
-                                    670.0,
-                                    736.0,
-                                    86.0
-                                  ],
-                                  "children": [
-                                    {
-                                      "bounds": [
-                                        416.0,
-                                        670.0,
-                                        736.0,
-                                        46.0
-                                      ],
-                                      "children": [
-                                        {
-                                          "actions": [
-                                            "scroll-up",
-                                            "scroll-down",
-                                            "set-scroll-offset"
-                                          ],
-                                          "bounds": [
-                                            427.0,
-                                            681.0,
-                                            714.0,
-                                            24.0
-                                          ],
-                                          "children": [
-                                            {
-                                              "actions": [
-                                                "click",
-                                                "focus",
-                                                "set-value",
-                                                "replace-selected-text",
-                                                "set-text-selection",
-                                                "scroll-into-view"
-                                              ],
-                                              "bounds": [
-                                                427.0,
-                                                681.0,
-                                                714.0,
-                                                24.0
-                                              ],
-                                              "description": "Shift+Tab cycles reasoning while idle.",
-                                              "key": "input",
-                                              "name": "Message",
-                                              "placeholder": "Message",
-                                              "role": "multiline-text-input",
-                                              "value": ""
-                                            }
-                                          ],
-                                          "key": "scroll",
+                                          "key": "messages-b",
                                           "role": "scroll-view",
                                           "scroll": [
                                             0.0,
@@ -983,54 +903,154 @@
                                           ]
                                         }
                                       ],
-                                      "key": "message",
-                                      "role": "group"
+                                      "key": "transcript",
+                                      "name": "Transcript",
+                                      "role": "region"
                                     },
                                     {
-                                      "actions": [
-                                        "click",
-                                        "focus"
-                                      ],
                                       "bounds": [
-                                        424.0,
-                                        716.0,
-                                        59.6,
-                                        32.0
+                                        416.0,
+                                        670.0,
+                                        736.0,
+                                        86.0
                                       ],
                                       "children": [
                                         {
                                           "bounds": [
-                                            432.0,
-                                            722.0,
-                                            43.6,
-                                            20.0
+                                            416.0,
+                                            670.0,
+                                            736.0,
+                                            46.0
                                           ],
-                                          "name": "Attach",
-                                          "role": "label"
+                                          "children": [
+                                            {
+                                              "actions": [
+                                                "scroll-up",
+                                                "scroll-down",
+                                                "set-scroll-offset"
+                                              ],
+                                              "bounds": [
+                                                427.0,
+                                                681.0,
+                                                714.0,
+                                                24.0
+                                              ],
+                                              "children": [
+                                                {
+                                                  "actions": [
+                                                    "click",
+                                                    "focus",
+                                                    "set-value",
+                                                    "replace-selected-text",
+                                                    "set-text-selection",
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    427.0,
+                                                    681.0,
+                                                    714.0,
+                                                    24.0
+                                                  ],
+                                                  "description": "Shift+Tab cycles reasoning while idle.",
+                                                  "key": "input",
+                                                  "name": "Message",
+                                                  "placeholder": "Message",
+                                                  "role": "multiline-text-input",
+                                                  "value": ""
+                                                }
+                                              ],
+                                              "key": "scroll",
+                                              "role": "scroll-view",
+                                              "scroll": [
+                                                0.0,
+                                                0.0,
+                                                0.0
+                                              ],
+                                              "states": [
+                                                "clips"
+                                              ]
+                                            }
+                                          ],
+                                          "key": "message",
+                                          "role": "group"
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus"
+                                          ],
+                                          "bounds": [
+                                            424.0,
+                                            716.0,
+                                            32.0,
+                                            32.0
+                                          ],
+                                          "key": "attach",
+                                          "name": "Add attachment",
+                                          "role": "button"
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "expand"
+                                          ],
+                                          "bounds": [
+                                            464.0,
+                                            716.0,
+                                            123.6,
+                                            32.0
+                                          ],
+                                          "hasPopup": "dialog",
+                                          "key": "model-chip",
+                                          "name": "Chat model: deepseek-v4",
+                                          "role": "button",
+                                          "states": [
+                                            "collapsed"
+                                          ]
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "expand"
+                                          ],
+                                          "bounds": [
+                                            591.6,
+                                            716.0,
+                                            63.5,
+                                            32.0
+                                          ],
+                                          "hasPopup": "dialog",
+                                          "key": "effort-chip",
+                                          "name": "Reasoning: Low",
+                                          "role": "button",
+                                          "states": [
+                                            "collapsed"
+                                          ]
+                                        },
+                                        {
+                                          "bounds": [
+                                            1112.0,
+                                            716.0,
+                                            32.0,
+                                            32.0
+                                          ],
+                                          "description": "Send a new prompt",
+                                          "key": "send",
+                                          "name": "Send",
+                                          "role": "button",
+                                          "states": [
+                                            "disabled"
+                                          ]
                                         }
                                       ],
-                                      "key": "attach",
-                                      "name": "Add attachment",
-                                      "role": "button"
-                                    },
-                                    {
-                                      "bounds": [
-                                        1077.7,
-                                        716.0,
-                                        66.3,
-                                        32.0
-                                      ],
-                                      "description": "Send a new prompt",
-                                      "key": "send",
-                                      "name": "Send",
-                                      "role": "button",
-                                      "states": [
-                                        "disabled"
-                                      ]
+                                      "key": "composer",
+                                      "name": "Composer",
+                                      "role": "group"
                                     }
                                   ],
-                                  "key": "composer",
-                                  "name": "Composer",
+                                  "key": "session-body",
                                   "role": "group"
                                 }
                               ],
@@ -1061,7 +1081,7 @@
                 "collapse"
               ],
               "bounds": [
-                12.0,
+                79.0,
                 12.0,
                 24.0,
                 24.0
@@ -1091,7 +1111,7 @@
               "bounds": [
                 12.0,
                 778.0,
-                1183.5,
+                1161.5,
                 20.0
               ],
               "name": "~/Code/atlas",

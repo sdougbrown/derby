@@ -67,7 +67,7 @@
                                     0.0,
                                     48.0,
                                     288.0,
-                                    136.0
+                                    172.0
                                   ],
                                   "children": [
                                     {
@@ -173,7 +173,7 @@
                 44.0
               ],
               "key": "host-local",
-              "name": "This computer",
+              "name": "workstation",
               "role": "menu-item"
             },
             {

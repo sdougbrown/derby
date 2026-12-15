@@ -51,6 +51,7 @@ fn fixture_goldens() {
                     .env("VK_ICD_FILENAMES", &icd)
                     .env_remove("WGPU_ADAPTER_NAME")
                     .env("WGPU_BACKEND", "vulkan")
+                    .env("DERBY_HOST_NAME", "workstation")
                     .args([
                         "--scene", scene, "--theme", theme, "--at", "0", "--settle", "--size",
                         size, "--scale", "1", flag,

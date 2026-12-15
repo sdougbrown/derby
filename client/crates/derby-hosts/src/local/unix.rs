@@ -53,6 +53,14 @@ fn socket_path(
     Ok(socket)
 }
 
+/// The machine's short hostname, safe to show as a local host label.
+pub fn local_host_name() -> Option<String> {
+    let uname = rustix::system::uname();
+    let raw = uname.nodename().to_str().ok()?.trim();
+    let name = raw.split('.').next().unwrap_or(raw).trim();
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
 /// Filesystem heuristic only: an owner-executable managed binary does not prove
 /// the service is registered, enabled or running.
 pub fn local_installed() -> bool {

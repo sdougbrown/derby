@@ -21,6 +21,8 @@ pub struct Session {
     pub title: String,
     pub project_id: Option<String>,
     pub can_fork: bool,
+    pub working_dir: String,
+    pub untitled: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +52,12 @@ pub enum Action {
     Send(String),
     Attachment(String, AttachmentAction),
     Recover(String, String, Recovery),
+    SetNewProject(Option<String>),
+    RegisterProject {
+        project_id: String,
+        root_path: String,
+        name: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +95,7 @@ pub struct Model {
     pub(crate) status: Option<String>,
     pub(crate) notice: Option<String>,
     pub(crate) blocked: Option<&'static str>,
+    pub(crate) new_project: Option<String>,
     projects: BTreeMap<String, Project>,
     sessions: BTreeMap<String, Session>,
     transcripts: BTreeMap<String, Transcript>,
@@ -155,6 +164,7 @@ impl Model {
             return false;
         };
         self.status = Some(next.status.label());
+        self.new_project = next.new_project.clone();
         self.notice = next.notice.clone();
         if matches!(
             next.status,
@@ -236,6 +246,7 @@ impl Model {
             status: None,
             notice: None,
             blocked: None,
+            new_project: None,
             projects: projects.into_iter().map(|p| (p.id.clone(), p)).collect(),
             sessions: BTreeMap::new(),
             transcripts: BTreeMap::new(),
@@ -437,6 +448,8 @@ impl Model {
                 title,
                 project_id,
                 can_fork: true,
+                working_dir: "-".into(),
+                untitled: false,
             },
         );
         self.select(id);
@@ -447,18 +460,27 @@ impl Model {
         if let Some(live) = &self.live {
             match &action {
                 Select(id) if self.sessions.contains_key(id) => live.host().action(action.clone()),
-                New | NewIn(_) => {
-                    let project = match action {
-                        NewIn(id) => Some(id),
-                        _ => self
-                            .work_id
-                            .clone()
-                            .or_else(|| self.selected().and_then(|s| s.project_id.clone())),
-                    };
-                    live.host()
-                        .action(NewIn(project.unwrap_or_else(|| "-".into())));
+                NewIn(id) => {
+                    live.host().action(NewIn(id.clone()));
                     self.filter.clear();
                     self.group();
+                    return;
+                }
+                New => {
+                    live.host().action(NewIn(
+                        self.new_project.clone().unwrap_or_else(|| "-".into()),
+                    ));
+                    self.filter.clear();
+                    self.group();
+                    return;
+                }
+                SetNewProject(project) => {
+                    self.new_project = project.clone();
+                    live.host().action(SetNewProject(project.clone()));
+                    return;
+                }
+                RegisterProject { .. } => {
+                    live.host().action(action.clone());
                     return;
                 }
                 Rename(id, title) if self.active(id, Mode::Rename) && !title.trim().is_empty() => {
@@ -510,10 +532,32 @@ impl Model {
                 }
                 return;
             }
-            Send(id) => return self.compose(id, Draft::send),
-            Attachment(id, action) => return self.compose(id, |d, _| d.attachment(action)),
+            Send(id) => {
+                let title = self.auto_title(&id);
+                let sent = self.compose(id.clone(), Draft::send);
+                if sent
+                    && let Some(title) = title
+                    && let Some(live) = &self.live
+                {
+                    live.host().auto_title(id, title);
+                }
+                return;
+            }
+            SetNewProject(project) => {
+                self.new_project = project;
+                return;
+            }
+            RegisterProject { .. } => {
+                self.notice = Some("Adding folders is only available on a live host.".into());
+                return;
+            }
+            Attachment(id, action) => {
+                self.compose(id, |d, _| d.attachment(action));
+                return;
+            }
             Recover(id, submission, choice) => {
-                return self.compose(id, |d, _| d.resolve(&submission, choice));
+                self.compose(id, |d, _| d.resolve(&submission, choice));
+                return;
             }
             Select(id) if self.sessions.contains_key(&id) => return self.select(id),
             Begin(id, mode) if self.active(&id, Mode::Browse) => {
@@ -579,18 +623,205 @@ impl Model {
         self.group();
     }
 
-    fn compose(&mut self, id: String, apply: impl FnOnce(&mut Draft, bool) -> Option<Request>) {
+    fn compose(
+        &mut self,
+        id: String,
+        apply: impl FnOnce(&mut Draft, bool) -> Option<Request>,
+    ) -> bool {
         if !self.active(&id, Mode::Browse) {
-            return;
+            return false;
         }
         let working = self.working();
         if let Some(request) = self.draft_mut(&id).and_then(|draft| apply(draft, working)) {
             if let Some(live) = &self.live {
-                return live.host().compose(id, request, vec![]);
+                live.host().compose(id, request, vec![]);
+            } else {
+                self.requests.push((id, request));
             }
-            self.requests.push((id, request));
+            return true;
+        }
+        false
+    }
+
+    fn auto_title(&self, id: &str) -> Option<String> {
+        let session = self.sessions.get(id)?;
+        if !session.untitled {
+            return None;
+        }
+        let prompt = self
+            .drafts
+            .get(id)
+            .map_or("", |draft| draft.edit.text.as_str());
+        Some(session_title(
+            session,
+            self.project(session.project_id.as_deref()),
+            prompt,
+        ))
+    }
+}
+
+fn slug_words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_ascii_alphanumeric())
+        .map(str::to_ascii_lowercase)
+        .filter(|part| !part.is_empty())
+        .collect()
+}
+
+fn token_slug(text: &str) -> String {
+    let mut out = String::new();
+    for part in slug_words(text) {
+        if !out.is_empty() {
+            out.push('-');
+        }
+        out.push_str(&part);
+    }
+    let trimmed = out.trim_matches('-');
+    trimmed
+        .chars()
+        .take(32)
+        .collect::<String>()
+        .trim_end_matches('-')
+        .to_owned()
+}
+
+fn digits_after(lower: &str, mut index: usize, allow_hash: bool) -> Option<String> {
+    let bytes = lower.as_bytes();
+    if allow_hash && index < bytes.len() && bytes[index] == b'#' {
+        index += 1;
+    } else if allow_hash {
+        while index < bytes.len() && bytes[index] == b' ' {
+            index += 1;
+        }
+        if index < bytes.len() && bytes[index] == b'#' {
+            index += 1;
         }
     }
+    let start = index;
+    while index < bytes.len() && bytes[index].is_ascii_digit() {
+        index += 1;
+    }
+    (index > start).then(|| lower[start..index].to_owned())
+}
+
+fn issue_or_pr(prompt: &str) -> Option<String> {
+    let lower = prompt.to_ascii_lowercase();
+    for (needle, prefix) in [
+        ("/issues/", "issue"),
+        ("/pull/", "pr"),
+        ("/merge_requests/", "pr"),
+    ] {
+        if let Some(at) = lower.find(needle)
+            && let Some(number) = digits_after(&lower, at + needle.len(), false)
+        {
+            return Some(format!("{prefix}-{number}"));
+        }
+    }
+    for (needle, prefix) in [
+        ("pull request", "pr"),
+        ("merge request", "pr"),
+        ("issue", "issue"),
+        ("pr", "pr"),
+    ] {
+        let mut from = 0;
+        while let Some(offset) = lower[from..].find(needle) {
+            let at = from + offset;
+            let before = lower[..at].chars().next_back();
+            let after = lower[at + needle.len()..].chars().next();
+            let word_start = before.is_none_or(|c| !c.is_ascii_alphanumeric());
+            let word_end = after.is_none_or(|c| !c.is_ascii_alphanumeric());
+            if word_start && word_end {
+                let rest = at + needle.len();
+                let bytes = lower.as_bytes();
+                let mut cursor = rest;
+                while cursor < bytes.len() && bytes[cursor] == b' ' {
+                    cursor += 1;
+                }
+                if cursor < bytes.len()
+                    && bytes[cursor] == b'#'
+                    && let Some(number) = digits_after(&lower, cursor, true)
+                {
+                    return Some(format!("{prefix}-{number}"));
+                }
+            }
+            from = at + needle.len();
+        }
+    }
+    let hash = lower.find('#')?;
+    digits_after(&lower, hash, true).map(|number| format!("issue-{number}"))
+}
+
+fn keyword(prompt: &str) -> Option<String> {
+    const STOP: &[&str] = &[
+        "the", "and", "for", "with", "from", "this", "that", "please", "can", "you", "why", "how",
+        "what", "does", "are", "was", "were", "will", "would", "could", "should", "have", "has",
+        "had", "our", "your", "into", "about", "after", "before", "there", "their", "then", "than",
+        "but", "not", "all", "any", "its", "it's", "let", "lets", "help", "need", "want", "use",
+        "using", "make", "sure", "look", "check", "review", "update",
+    ];
+    let mut words = Vec::new();
+    for word in slug_words(prompt) {
+        if word.len() < 3
+            || word.bytes().all(|byte| byte.is_ascii_digit())
+            || STOP.contains(&word.as_str())
+            || words.contains(&word)
+        {
+            continue;
+        }
+        words.push(word);
+        if words.len() == 2 {
+            break;
+        }
+    }
+    (!words.is_empty()).then(|| words.join("-"))
+}
+
+fn session_title(session: &Session, project: Option<&Project>, prompt: &str) -> String {
+    let base = project
+        .map(|p| p.name.clone())
+        .or_else(|| {
+            let name = session
+                .working_dir
+                .trim_end_matches('/')
+                .rsplit('/')
+                .next()
+                .unwrap_or_default();
+            (name != "-" && !name.is_empty() && !name.starts_with("session-"))
+                .then(|| name.to_owned())
+        })
+        .map(|name| token_slug(&name))
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "untitled".into());
+    let mut parts = vec![base];
+    if let Some(reference) = issue_or_pr(prompt) {
+        parts.push(reference);
+    }
+    if let Some(word) = keyword(prompt) {
+        parts.push(word);
+    }
+    let title = parts.join("-");
+    let mut title: String = title.chars().take(80).collect();
+    while title.ends_with('-') {
+        title.pop();
+    }
+    title
+}
+
+/// Turn a picked folder into a Derby project slug and display name.
+pub(crate) fn folder_project(path: &std::path::Path) -> Option<(String, String)> {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(str::trim)
+        .filter(|name| !name.is_empty())?
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(128)
+        .collect::<String>();
+    let slug = token_slug(&name);
+    if slug.is_empty() {
+        return None;
+    }
+    Some((slug, name))
 }
 
 #[cfg(test)]
@@ -603,7 +834,52 @@ mod tests {
             title: id.into(),
             project_id: None,
             can_fork: false,
+            working_dir: "-".into(),
+            untitled: false,
         }
+    }
+
+    #[test]
+    fn first_prompt_names_an_untitled_session_from_project_reference_and_keyword() {
+        let project = Project {
+            id: "derby".into(),
+            name: "Derby".into(),
+            path: "~/Code/derby".into(),
+            work: Default::default(),
+        };
+        let session = Session {
+            id: "s".into(),
+            title: "Untitled".into(),
+            project_id: Some("derby".into()),
+            can_fork: false,
+            working_dir: "/tmp/workspace".into(),
+            untitled: true,
+        };
+        assert_eq!(
+            session_title(&session, Some(&project), "Fix the flaky test in PR #42"),
+            "derby-pr-42-fix-flaky"
+        );
+        assert_eq!(
+            session_title(&session, Some(&project), "Why does the cache leak #17?"),
+            "derby-issue-17-cache-leak"
+        );
+        let isolated = Session {
+            project_id: None,
+            working_dir: "/tmp/.derby/workspaces/session-abc".into(),
+            ..session.clone()
+        };
+        assert_eq!(
+            session_title(&isolated, None, "Review cache invalidation"),
+            "untitled-cache-invalidation"
+        );
+        let folder = Session {
+            working_dir: "/Users/me/Code/notes".into(),
+            ..session
+        };
+        assert_eq!(
+            session_title(&folder, None, "Summarize this"),
+            "notes-summarize"
+        );
     }
 
     #[test]

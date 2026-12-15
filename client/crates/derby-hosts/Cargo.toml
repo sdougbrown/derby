@@ -14,4 +14,4 @@ url = "2.5"
 [target.'cfg(unix)'.dependencies]
 chrono.workspace = true
 httparse = "1.10"
-rustix = { version = "1.1", features = ["event", "fs", "net", "process"] }
+rustix = { version = "1.1", features = ["event", "fs", "net", "process", "system"] }

@@ -64,18 +64,30 @@
                               "children": [
                                 {
                                   "bounds": [
-                                    1228.0,
-                                    60.0,
-                                    32.0,
-                                    28.0
+                                    288.0,
+                                    48.0,
+                                    992.0,
+                                    52.0
                                   ],
-                                  "hasPopup": "menu",
-                                  "key": "session-actions",
-                                  "name": "Session actions",
-                                  "role": "button",
-                                  "states": [
-                                    "expanded"
-                                  ]
+                                  "children": [
+                                    {
+                                      "bounds": [
+                                        1228.0,
+                                        60.0,
+                                        32.0,
+                                        28.0
+                                      ],
+                                      "hasPopup": "menu",
+                                      "key": "session-actions",
+                                      "name": "Session actions",
+                                      "role": "button",
+                                      "states": [
+                                        "expanded"
+                                      ]
+                                    }
+                                  ],
+                                  "key": "session-header",
+                                  "role": "group"
                                 }
                               ],
                               "key": "main",

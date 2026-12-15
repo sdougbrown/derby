@@ -13,6 +13,10 @@ pub(super) struct Saved {
     pub hidden: std::collections::BTreeSet<String>,
     pub drafts: BTreeMap<String, String>,
     pub records: BTreeMap<String, Record>,
+    #[serde(default)]
+    pub new_project: Option<String>,
+    #[serde(default)]
+    pub new_location_chosen: bool,
 }
 #[derive(Serialize, Deserialize)]
 struct File {

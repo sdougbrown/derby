@@ -1,7 +1,8 @@
 //! Session form projection. Only observed values belong on the composer chips.
 mod picker;
-pub(crate) use picker::{chips, cycle, popover};
+pub(crate) use picker::{chips, cycle, notice, popover};
 use rune::TextEdit;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Field {
@@ -138,6 +139,8 @@ pub struct Settings {
     pub unavailable: Option<Unavailable>,
     pub error: Option<SettingsError>,
     pub requests: Vec<Request>,
+    reasoning_levels: BTreeMap<String, Vec<String>>,
+    reasoning_settable: BTreeMap<String, bool>,
     draft: Option<(Field, String)>,
     picker: Option<Picker>,
 }
@@ -152,6 +155,8 @@ impl Settings {
     pub(crate) fn observe(&mut self, f: crate::live::settings::Form) {
         self.fields = f.fields;
         self.effective = f.effective;
+        self.reasoning_levels = f.reasoning_levels;
+        self.reasoning_settable = f.reasoning_settable;
         if f.error.is_none()
             && f.unavailable.is_none()
             && (self.draft().as_ref() == Some(&self.effective)
@@ -170,6 +175,8 @@ impl Settings {
             unavailable: None,
             error: None,
             requests: vec![],
+            reasoning_levels: BTreeMap::new(),
+            reasoning_settable: BTreeMap::new(),
             draft: None,
             picker: None,
         }
@@ -179,10 +186,34 @@ impl Settings {
         self.fields.iter().find(|f| f.field() == Some(field))
     }
 
-    fn options(&self, field: Field) -> &[String] {
-        self.field(field)
-            .filter(|f| !f.masked && f.kind == "select")
-            .map_or(&[], |f| &f.options)
+    fn model(&self) -> Option<&str> {
+        if let Some((Field::ChatModel, value)) = &self.draft {
+            Some(value)
+        } else {
+            self.effective.chat_model.as_deref()
+        }
+    }
+
+    pub(crate) fn options(&self, field: Field) -> Vec<String> {
+        match field {
+            Field::Reasoning => {
+                if let Some(model) = self.model() {
+                    if self.reasoning_settable.get(model) == Some(&false) {
+                        return vec![];
+                    }
+                    if let Some(levels) = self.reasoning_levels.get(model) {
+                        return levels.clone();
+                    }
+                }
+                self.field(field)
+                    .filter(|f| !f.masked && f.kind == "select")
+                    .map_or_else(Vec::new, |f| f.options.clone())
+            }
+            Field::ChatModel => self
+                .field(field)
+                .filter(|f| !f.masked && f.kind == "select")
+                .map_or_else(Vec::new, |f| f.options.clone()),
+        }
     }
 
     fn reason(&self, field: Field) -> Option<&str> {
@@ -192,7 +223,22 @@ impl Settings {
         if let Some(SettingsError::Wire(message)) = &self.error {
             return Some(message);
         }
+        if field == Field::Reasoning
+            && let Some(model) = self.model()
+        {
+            if self.reasoning_settable.get(model) == Some(&false) {
+                return Some("This model controls its reasoning automatically.");
+            }
+            if self
+                .reasoning_levels
+                .get(model)
+                .is_some_and(|levels| levels.is_empty())
+            {
+                return Some("This model has no reasoning levels.");
+            }
+        }
         match self.field(field) {
+            Some(f) if f.reason().is_none() => None,
             Some(f) => f.reason(),
             None => Some("This setting isn’t available for this session."),
         }
@@ -203,7 +249,8 @@ impl Settings {
             return;
         }
         let active = if field == Field::Reasoning {
-            self.options(field)
+            let options = self.options(field);
+            options
                 .iter()
                 .position(|v| Some(v.as_str()) == self.effective.get(field))
                 .unwrap_or_default()
@@ -221,7 +268,18 @@ impl Settings {
         let (field, value) = self.draft.as_ref()?;
         let mut values = self.effective.clone();
         match field {
-            Field::ChatModel => values.chat_model = Some(value.clone()),
+            Field::ChatModel => {
+                values.chat_model = Some(value.clone());
+                if let Some(levels) = self.reasoning_levels.get(value)
+                    && values.reasoning.as_ref().is_some_and(|reasoning| {
+                        !levels
+                            .iter()
+                            .any(|level| level.eq_ignore_ascii_case(reasoning))
+                    })
+                {
+                    values.reasoning = None;
+                }
+            }
             Field::Reasoning => values.reasoning = Some(value.clone()),
         }
         Some(values)
@@ -291,5 +349,55 @@ impl Settings {
             self.unavailable = None;
             self.error = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reasoning_options_follow_the_current_model_and_default_is_none() {
+        let fields = vec![
+            FormField::select("models.chat", "Chat model", &["fast", "deep", "plain"]),
+            FormField::select(
+                "reasoning",
+                "Reasoning",
+                &["minimal", "low", "high", "maximal"],
+            ),
+        ];
+        let mut form = crate::live::settings::Form {
+            fields,
+            effective: Values {
+                chat_model: Some("fast".into()),
+                reasoning: None,
+            },
+            ..Default::default()
+        };
+        form.reasoning_levels
+            .insert("fast".into(), vec!["low".into(), "high".into()]);
+        form.reasoning_levels
+            .insert("deep".into(), vec!["minimal".into(), "maximal".into()]);
+        form.reasoning_settable.insert("plain".into(), false);
+        let mut settings = Settings::new(vec![], Values::default());
+        settings.observe(form);
+        assert_eq!(settings.options(Field::Reasoning), ["low", "high"]);
+        assert_eq!(settings.reason(Field::Reasoning), None);
+        settings.effective.reasoning = Some("high".into());
+        settings.choose("s".into(), Field::ChatModel, "deep");
+        let draft = settings.draft().unwrap();
+        assert_eq!(draft.chat_model.as_deref(), Some("deep"));
+        assert_eq!(draft.reasoning, None);
+        assert_eq!(settings.options(Field::Reasoning), ["minimal", "maximal"]);
+        let applied = settings.draft().unwrap();
+        settings.submitted(Ok(applied));
+        settings.choose("s".into(), Field::ChatModel, "plain");
+        assert!(settings.options(Field::Reasoning).is_empty());
+        settings.unavailable = None;
+        assert!(
+            settings
+                .reason(Field::Reasoning)
+                .is_some_and(|reason| reason.contains("controls its reasoning"))
+        );
     }
 }

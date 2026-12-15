@@ -27,7 +27,7 @@
                 0.0,
                 0.0,
                 328.0,
-                220.0
+                272.0
               ],
               "children": [
                 {
@@ -37,7 +37,7 @@
                     178.3,
                     20.0
                   ],
-                  "name": "local",
+                  "name": "workstation",
                   "role": "label"
                 },
                 {
@@ -136,6 +136,27 @@
                   "key": "new",
                   "name": "New session",
                   "role": "button"
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "expand"
+                  ],
+                  "bounds": [
+                    8.0,
+                    220.0,
+                    312.0,
+                    44.0
+                  ],
+                  "description": "Choose where new sessions start",
+                  "hasPopup": "menu",
+                  "key": "new-location",
+                  "name": "New session location: Isolated workspace",
+                  "role": "button",
+                  "states": [
+                    "collapsed"
+                  ]
                 }
               ],
               "key": "sidebar-header",
@@ -149,9 +170,9 @@
               ],
               "bounds": [
                 0.0,
-                220.0,
+                272.0,
                 328.0,
-                564.0
+                512.0
               ],
               "children": [
                 {
@@ -160,7 +181,7 @@
                   ],
                   "bounds": [
                     0.0,
-                    220.0,
+                    272.0,
                     328.0,
                     0.0
                   ],

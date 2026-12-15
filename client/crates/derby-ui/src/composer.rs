@@ -4,7 +4,7 @@ use crate::{
     model::{Action, Primary},
 };
 use derby_theme::ComposerStyle;
-use rune::{El, Key, Tx, col, el, row, text};
+use rune::{El, Key, Tx, col, el, icon, row, text};
 use rune_kit_core::{Kit, SegmentedControl, TextArea};
 
 #[cfg(target_arch = "wasm32")]
@@ -76,29 +76,81 @@ pub(super) fn control(
         .border(1.0, style.border)
         .child(text(label).font(k.ty.ui_medium).color(k.c.text_base))
         .on_press(move |s: &mut State, tx: &mut Tx| {
-            if let Action::Attachment(id, AttachmentAction::Add) = &action
-                && s.model.status.is_some()
-            {
-                let id = id.clone();
-                #[cfg(target_arch = "wasm32")]
-                return web::pick(tx, id);
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    let host = s.active_host().cloned();
-                    return tx.open_files(Default::default(), move |s: &mut State, result, _| {
-                        let Some(model) = s.host_model_mut(host.as_ref()) else {
-                            return;
-                        };
-                        match result {
-                            Ok(Some(files)) => model.attach(id, files),
-                            Err(_) => model.notice = Some("Cannot open file picker".into()),
-                            _ => {}
-                        }
-                    });
-                }
-            }
-            s.model.dispatch(action.clone())
+            s.model.dispatch(action.clone());
+            let _ = tx;
         })
+}
+
+struct IconButtonSpec<'a> {
+    key: &'a str,
+    label: &'a str,
+    description: Option<&'a str>,
+    glyph: &'static rune::Icon,
+    fill: Option<rune::Color>,
+    border: bool,
+    color: rune::Color,
+    enabled: bool,
+}
+
+fn icon_control(
+    k: &Kit,
+    style: &ComposerStyle,
+    spec: IconButtonSpec<'_>,
+    press: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    let mut button = row()
+        .key(spec.key)
+        .role("button")
+        .label(spec.label)
+        .focusable(spec.enabled)
+        .press_on_return()
+        .disabled(!spec.enabled)
+        .size(style.target, style.target)
+        .center()
+        .radius(k.radius.md)
+        .focus_ring(2.0, -1.0, k.c.bg_accent)
+        .child(icon(spec.glyph, 18.0).color(spec.color));
+    if let Some(description) = spec.description {
+        button = button.description(description);
+    }
+    if let Some(color) = spec.fill {
+        button = button.fill(color);
+    } else {
+        button = button.hover_fill(k.c.hover);
+    }
+    if spec.border {
+        button = button.border(1.0, style.border);
+    }
+    if spec.enabled {
+        button = button.on_press(press);
+    }
+    button
+}
+
+fn pick_attachment(s: &mut State, tx: &mut Tx, id: String) {
+    if s.model.status.is_none() {
+        s.model
+            .dispatch(Action::Attachment(id, AttachmentAction::Add));
+        return;
+    }
+    #[cfg(target_arch = "wasm32")]
+    return web::pick(tx, id);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let host = s.active_host().cloned();
+        let options = rune::FileDialogOptions::default()
+            .filter("Images", &["png", "jpg", "jpeg", "webp", "gif"]);
+        tx.open_files(options, move |s: &mut State, result, _| {
+            let Some(model) = s.host_model_mut(host.as_ref()) else {
+                return;
+            };
+            match result {
+                Ok(Some(files)) => model.attach(id, files),
+                Err(_) => model.notice = Some("Cannot open file picker".into()),
+                _ => {}
+            }
+        });
+    }
 }
 
 fn refusal(reason: &Refusal) -> String {
@@ -172,36 +224,31 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
     let primary = s.model.primary() == Some(Primary::Send);
     let label = mode.map_or("Send", MessageMode::label);
     let enabled = draft.sendable();
-    let mut button = row()
-        .key("send")
-        .role("button")
-        .label(label)
-        .description(mode.map_or("Send a new prompt", MessageMode::description))
-        .h(style.target)
-        .px(16.0)
-        .center()
-        .radius(k.radius.md)
-        .focusable(enabled)
-        .press_on_return()
-        .disabled(!enabled)
-        .child(text(label).font(k.ty.ui_medium).color(if primary {
-            derby_theme::on_yellow()
-        } else if enabled {
-            k.c.text_base
-        } else {
-            k.c.text_muted
-        }));
-    button = if primary {
-        button.fill(derby_theme::yellow())
+    let (send_fill, send_border, send_icon) = if primary && enabled {
+        (Some(derby_theme::yellow()), false, derby_theme::on_yellow())
+    } else if enabled {
+        (Some(k.c.bg_base), true, k.c.text_base)
     } else {
-        button.fill(k.c.bg_base)
+        (Some(k.c.bg_base), true, k.c.text_muted)
     };
-    if enabled {
-        button = button.on_press(move |s: &mut State| s.model.dispatch(send.clone()));
-    }
+    let button = icon_control(
+        k,
+        &style,
+        IconButtonSpec {
+            key: "send",
+            label,
+            description: Some(mode.map_or("Send a new prompt", MessageMode::description)),
+            glyph: &crate::icons::ARROW_UPWARD,
+            fill: send_fill,
+            border: send_border,
+            color: send_icon,
+            enabled,
+        },
+        move |s, _| s.model.dispatch(send.clone()),
+    );
     let mut composer = col().w_full();
-    if !frame.chips_in_header() {
-        composer = composer.child(crate::settings::chips(s, frame));
+    if let Some(notice) = crate::settings::notice(s, frame) {
+        composer = composer.child(notice);
     }
     if !draft.attachments.is_empty() {
         composer = composer.child(crate::tray::view(s, k, &style, id, draft));
@@ -306,15 +353,31 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
                 .busy(true),
         );
     } else if !id.is_empty() {
+        let attach_id = id.to_owned();
+        actions = actions.child(icon_control(
+            k,
+            &style,
+            IconButtonSpec {
+                key: "attach",
+                label: "Add attachment",
+                description: None,
+                glyph: &crate::icons::ATTACH_FILE,
+                fill: None,
+                border: false,
+                color: k.c.text_muted,
+                enabled: true,
+            },
+            move |s, tx| pick_attachment(s, tx, attach_id.clone()),
+        ));
+    }
+    if !id.is_empty() && !frame.chips_in_header() {
         actions = actions.child(
-            control(
-                k,
-                &style,
-                "attach",
-                "Attach",
-                Action::Attachment(id.into(), AttachmentAction::Add),
-            )
-            .label("Add attachment"),
+            row()
+                .shrink()
+                .min_w(0.0)
+                .gap(4.0)
+                .center_y()
+                .child(crate::settings::chips(s, frame)),
         );
     }
     if let Some(mode) = mode
