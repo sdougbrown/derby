@@ -1,11 +1,16 @@
 //! Read-only Git results belong to the project, not its selected session.
 mod diff;
+mod history;
 use super::{ReadError, Tab, panel::Panel};
 use crate::{State, model::Project};
 use derby_theme::GitStyle;
 pub use diff::*;
+pub use history::*;
 use rune::{El, Tx, col, row, text};
-use rune_kit_core::{Button, ButtonVariant};
+use rune_kit_core::{
+    Button, ButtonVariant,
+    headless::{TabItem, Tabs},
+};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug)]
@@ -31,11 +36,24 @@ pub struct Status {
 
 #[derive(Clone, Debug, Default)]
 pub struct Git {
+    pub section: Section,
     pub status: Option<Status>,
     pub status_error: Option<ReadError>,
     pub selected: Option<DiffRequest>,
     pub diffs: BTreeMap<DiffRequest, std::rc::Rc<Diff>>,
     pub diff_error: Option<ReadError>,
+    pub branches: Branches,
+    pub branches_error: Option<ReadError>,
+    pub log: super::Pages<LogEntry>,
+    pub expanded: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Section {
+    #[default]
+    Status,
+    Branches,
+    Log,
 }
 
 fn current(s: &mut State) -> Option<&mut Git> {
@@ -54,12 +72,67 @@ pub(super) fn view(panel: Panel, project: &Project) -> El {
         style: GitStyle::new(panel.frame.k, panel.style),
     };
     let git = &project.work.git;
-    let body = if let Some(request) = &git.selected {
-        view.diff(git, request)
-    } else {
-        view.list(&project.id, "status", view.status(git))
-    };
-    col().w_full().min_h(0.0).grow(1.0).shrink().child(body)
+    let k = panel.frame.k;
+    let sections = [
+        (Section::Status, "Status"),
+        (Section::Branches, "Branches"),
+        (Section::Log, "Log"),
+    ];
+    let (tabs, body) = Tabs::new("git")
+        .label("Git views")
+        .tablist(row().radius(k.radius.md).fill(k.c.layer_01).px(2.0).py(2.0))
+        .selected(git.section as usize)
+        .on_select_tx(move |s: &mut State, index, _, _| {
+            if let Some(git) = current(s) {
+                git.section = sections[index].0;
+            }
+        })
+        .tabs(sections.map(|(section, label)| {
+            let selected = git.section == section;
+            let key = format!("git-{}", label.to_lowercase());
+            let mut trigger = row()
+                .key(&key)
+                .center()
+                .w(84.0)
+                .h(panel.style.row_height)
+                .focus_ring(1.0, -1.0, k.c.bg_accent)
+                .radius(k.radius.md)
+                .hover_fill(k.c.hover)
+                .child(text(label).font(k.ty.ui_medium).color(if selected {
+                    k.c.bg_accent
+                } else {
+                    k.c.text_base
+                }));
+            if selected {
+                trigger = trigger.fill(k.c.bg_base);
+            }
+            let item = TabItem::new(key, label).trigger(trigger);
+            if !selected {
+                return item;
+            }
+            item.panel(match section {
+                Section::Status => match &git.selected {
+                    Some(request) => view.diff(git, request),
+                    None => view.list(&project.id, "status", view.status(git)),
+                },
+                Section::Branches => view.list(&project.id, "branches", view.branches(git)),
+                Section::Log => view.list(&project.id, "log", view.log(git)),
+            })
+        }))
+        .build_parts();
+    col()
+        .w_full()
+        .min_h(0.0)
+        .grow(1.0)
+        .shrink()
+        .child(
+            row()
+                .w_full()
+                .px(panel.frame.layout.gutter())
+                .pt(12.0)
+                .child(tabs),
+        )
+        .children(body)
 }
 
 impl View {
