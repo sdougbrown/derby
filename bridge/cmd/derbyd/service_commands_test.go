@@ -3,7 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
-	"errors"
+	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/sdougbrown/derby/bridge/internal/config"
+	"tailscale.com/feature/buildfeatures"
 )
 
 type fakeRunner struct {
@@ -22,6 +24,89 @@ func (f fakeRunner) Run(_ context.Context, path string, args ...string) ([]byte,
 		return nil, nil, nil
 	}
 	return f.run(path, args)
+}
+
+type healthTransport func(*http.Request) (*http.Response, error)
+
+func (f healthTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func stubHealth(t *testing.T, spec serviceSpec, status func() int) {
+	t.Helper()
+	const endpoint = "https://derby-test-1.example.ts.net"
+	if err := writeManagedFileAtomic(filepath.Join(spec.Config.Service.TSNetStateDir, serviceEndpointName), []byte(endpoint), 0600); err != nil {
+		t.Fatal(err)
+	}
+	old := nodeHealthClient.Transport
+	t.Cleanup(func() { nodeHealthClient.Transport = old })
+	nodeHealthClient.Transport = healthTransport(func(req *http.Request) (*http.Response, error) {
+		if req.Method != "GET" || req.URL.String() != endpoint+"/health" {
+			t.Fatalf("unexpected probe %s %s", req.Method, req.URL)
+		}
+		return &http.Response{StatusCode: status(), Body: http.NoBody}, nil
+	})
+}
+
+func TestV2ServiceDefinitions(t *testing.T) {
+	spec := newManagedServiceSpec(t)
+	for kind, restart := range map[string]string{"systemd": "Restart=on-failure", "launchd": "<key>KeepAlive</key>"} {
+		data, err := renderServiceDefinitionFor(spec, kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, value := range []string{restart, spec.ManagedBinary, "serve", "--tailnet-hostname", "derby-test", "--owner-login", "user@example.com", "--auth-key-file", spec.Config.Service.AuthKeyFile, "--tsnet-state-dir", spec.Config.Service.TSNetStateDir, "--poo-settings", spec.Config.Service.PooSettings} {
+			if !strings.Contains(string(data), value) {
+				t.Errorf("%s missing %s", kind, value)
+			}
+		}
+		for _, value := range []string{"tskey-", "tailscale serve", "47821"} {
+			if strings.Contains(string(data), value) {
+				t.Errorf("unexpected %s in %s", value, kind)
+			}
+		}
+	}
+}
+
+func TestVersionReportsStartupGuard(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := run(t.Context(), []string{"version"}, &stdout, &stderr, nil)
+	var features map[string]bool
+	if code != 0 || json.Unmarshal(stdout.Bytes(), &features) != nil {
+		t.Fatalf("version: %s %s", &stdout, &stderr)
+	}
+	if enabled, ok := features["has_peer_api_server"]; !ok || enabled != buildfeatures.HasPeerAPIServer {
+		t.Fatalf("version: %s", &stdout)
+	}
+}
+
+func TestServiceRefusesUnsafeNodePaths(t *testing.T) {
+	for _, test := range []string{"public-key-file", "symlink", "state-overlap", "v1-default"} {
+		t.Run(test, func(t *testing.T) {
+			spec := newManagedServiceSpec(t)
+			c := spec.Config.Service
+			switch test {
+			case "public-key-file":
+				if err := os.Chmod(c.AuthKeyFile, 0644); err != nil {
+					t.Fatal(err)
+				}
+			case "symlink":
+				if err := os.Symlink(t.TempDir(), c.TSNetStateDir); err != nil {
+					t.Fatal(err)
+				}
+			case "state-overlap":
+				c.TSNetStateDir = filepath.Join(spec.Config.Roots.StateRoot, "node")
+			case "v1-default":
+				defaults, err := config.Default(spec.Home)
+				if err != nil {
+					t.Fatal(err)
+				}
+				spec.Config.Roots.StateRoot = defaults.Roots.StateRoot
+			}
+			runner := fakeRunner{run: func(string, []string) ([]byte, []byte, error) { t.Fatal("contacted manager"); return nil, nil, nil }}
+			if _, err := installOrUpdateService(t.Context(), runner, spec, "/invalid", false); err == nil {
+				t.Fatal("accepted unsafe paths")
+			}
+		})
+	}
 }
 
 func TestBoundedCommandBufferCapsRetainedOutput(t *testing.T) {
@@ -103,53 +188,6 @@ func TestEnsurePrivateDirRejectsWritableIntermediateDirectory(t *testing.T) {
 	}
 	if _, err := os.Lstat(child); !os.IsNotExist(err) {
 		t.Fatalf("unsafe child was created: %v", err)
-	}
-}
-
-func TestEvaluateServeStatus(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name       string
-		raw        string
-		configured bool
-		safe       bool
-		detail     string
-	}{
-		{name: "exact legacy derby mapping", raw: `{"TCP":{"443":{"Target":"http://127.0.0.1:47821"}}}`, configured: true, safe: true, detail: "tailscale serve targets Derby loopback"},
-		{name: "exact current derby mapping", raw: `{"TCP":{"443":{"HTTPS":true}},"Web":{"laptop.example.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:47821"}}}}}`, configured: true, safe: true, detail: "tailscale serve targets Derby loopback"},
-		{name: "forward identity caps rejected", raw: `{"accept_app_caps":["identity"]}`, configured: false, safe: false, detail: "tailscale serve exposes forwarding or identity capabilities"},
-		{name: "nested forward identity rejected", raw: `{"TCP":{"443":{"Target":"http://127.0.0.1:47821","ForwardIdentity":true}}}`, configured: false, safe: false, detail: "tailscale serve exposes forwarding or identity capabilities"},
-		{name: "funnel rejected", raw: `{"TCP":{"443":{"HTTPS":true}},"Web":{"laptop.example.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:47821"}}}},"AllowFunnel":{"laptop.example.ts.net:443":true}}`, configured: false, safe: true, detail: "tailscale serve has unexpected funnel configuration"},
-		{name: "extra tcp mapping rejected", raw: `{"TCP":{"443":{"Target":"http://127.0.0.1:47821"},"8443":{"Target":"http://127.0.0.1:47821"}}}`, configured: false, safe: true, detail: "tailscale serve has unexpected TCP mappings"},
-		{name: "unknown current-shape top-level key rejected", raw: `{"TCP":{"443":{"HTTPS":true}},"Web":{"laptop.example.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:47821"}}}},"Cache":{}}`, configured: false, safe: true, detail: "tailscale serve has unexpected top-level mappings"},
-		{name: "wrong target rejected", raw: `{"TCP":{"443":{"Target":"http://127.0.0.1:49000"}}}`, configured: false, safe: true, detail: "tailscale serve targets an unexpected loopback endpoint"},
-	}
-	for _, tc := range tests {
-		tc := tc
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			status, err := evaluateServeStatus([]byte(tc.raw), "127.0.0.1:47821")
-			if err != nil {
-				t.Fatalf("evaluateServeStatus returned error: %v", err)
-			}
-			if status.Configured != tc.configured || status.ForwardIdentitySafe != tc.safe || status.Detail != tc.detail {
-				t.Fatalf("status=%+v", status)
-			}
-		})
-	}
-}
-
-func TestEvaluateServeStatusRejectsUnexpectedTailnetHostname(t *testing.T) {
-	t.Parallel()
-
-	raw := []byte(`{"TCP":{"443":{"HTTPS":true}},"Web":{"other.example.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:47821"}}}}}`)
-	status, err := evaluateServeStatus(raw, config.DefaultBindAddr, "laptop.example.ts.net")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if status.Configured || !strings.Contains(status.Detail, "hostname") {
-		t.Fatalf("status=%+v", status)
 	}
 }
 
@@ -269,77 +307,6 @@ func TestUninstallServiceRejectsDefinitionDriftBeforeManager(t *testing.T) {
 	}
 }
 
-func TestUninstallServiceStopsManagerBeforeClearingManagedServe(t *testing.T) {
-	spec := newManagedServiceSpec(t)
-	definition, err := renderServiceDefinition(spec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Dir(spec.DefinitionPath), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(spec.DefinitionPath, definition, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	previousResolveFixed := resolveFixedServiceCommand
-	resolveFixedServiceCommand = func(candidates []string) (string, error) { return candidates[0], nil }
-	defer func() { resolveFixedServiceCommand = previousResolveFixed }()
-
-	installed := true
-	managerRemoved := false
-	serveReset := false
-	_, err = uninstallService(context.Background(), fakeRunner{run: func(path string, args []string) ([]byte, []byte, error) {
-		if len(args) == 3 && args[0] == "serve" && args[1] == "status" && args[2] == "--json" {
-			if serveReset {
-				return []byte(`{}`), nil, nil
-			}
-			return []byte(`{"TCP":{"443":{"Target":"http://127.0.0.1:47821"}}}`), nil, nil
-		}
-		if len(args) == 2 && args[0] == "serve" && args[1] == "reset" {
-			if !managerRemoved {
-				t.Fatal("tailscale Serve was cleared before manager teardown")
-			}
-			serveReset = true
-			return nil, nil, nil
-		}
-		if len(args) >= 1 && args[0] == "show-user" {
-			return []byte("yes\n"), nil, nil
-		}
-		if len(args) >= 2 && args[0] == "--user" && args[1] == "show" {
-			if installed {
-				return []byte("LoadState=loaded\nUnitFileState=enabled\nActiveState=active\nFragmentPath=" + spec.DefinitionPath + "\n"), nil, nil
-			}
-			return []byte("LoadState=not-found\nUnitFileState=not-found\nActiveState=inactive\nFragmentPath=\n"), nil, nil
-		}
-		if len(args) >= 3 && args[0] == "--user" && args[1] == "disable" && args[2] == "--now" {
-			installed = false
-			managerRemoved = true
-			return nil, nil, nil
-		}
-		if len(args) >= 2 && args[0] == "print" && strings.Contains(args[1], serviceName()) {
-			if !installed {
-				return nil, []byte("Could not find service"), errors.New("missing")
-			}
-			return []byte("service = {\n\tpath = " + spec.DefinitionPath + "\n\ttype = LaunchAgent\n\tprogram = " + spec.ManagedBinary + "\n}\n"), nil, nil
-		}
-		if len(args) >= 2 && args[0] == "print" {
-			return []byte("gui/501 = {\n\ttype = login\n}\n"), nil, nil
-		}
-		if len(args) >= 1 && args[0] == "bootout" {
-			installed = false
-			managerRemoved = true
-			return nil, nil, nil
-		}
-		return nil, nil, nil
-	}}, spec)
-	if err != nil {
-		t.Fatalf("uninstallService returned error: %v", err)
-	}
-	if !managerRemoved || !serveReset {
-		t.Fatalf("managerRemoved=%t serveReset=%t runtime=%s", managerRemoved, serveReset, runtime.GOOS)
-	}
-}
-
 func TestUninstallServiceLeavesSymlinkedManagedPathUntouched(t *testing.T) {
 	t.Parallel()
 
@@ -371,120 +338,6 @@ func TestUninstallServiceLeavesSymlinkedManagedPathUntouched(t *testing.T) {
 	}
 	if info.Mode()&os.ModeSymlink == 0 {
 		t.Fatalf("managed binary mode=%v", info.Mode())
-	}
-}
-
-func TestResolveServiceSpecRejectsRelativeConfiguredExecutable(t *testing.T) {
-	cwd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := t.TempDir()
-	if err := os.Chdir(root); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = os.Chdir(cwd) }()
-
-	home := filepath.Join(root, "home")
-	if err := os.MkdirAll(home, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := config.Default(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.Network.TailnetHostname = "laptop.example.ts.net"
-	relativeAvenor := filepath.Join("bin", "avenor")
-	relativeOpenCode := filepath.Join("bin", "opencode")
-	writeExecutable(t, filepath.Join(root, relativeAvenor))
-	writeExecutable(t, filepath.Join(root, relativeOpenCode))
-
-	_, err = resolveServiceSpec(cfg, home, func(key string) (string, bool) {
-		switch key {
-		case "DERBY_AVENOR_BINARY":
-			return relativeAvenor, true
-		case "DERBY_OPENCODE_BINARY":
-			return relativeOpenCode, true
-		default:
-			return "", false
-		}
-	})
-	if err == nil || !strings.Contains(err.Error(), "path must be absolute") {
-		t.Fatalf("err=%v", err)
-	}
-}
-
-func TestResolveServiceSpecRejectsOpenCodeNameUnavailableToAvenor(t *testing.T) {
-	t.Parallel()
-
-	home := filepath.Join(t.TempDir(), "home")
-	if err := os.MkdirAll(home, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := config.Default(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.Network.TailnetHostname = "laptop.example.ts.net"
-	avenor := writeExecutable(t, filepath.Join(t.TempDir(), "avenor"))
-	opencode := writeExecutable(t, filepath.Join(t.TempDir(), "opencode-real"))
-	_, err = resolveServiceSpec(cfg, home, func(key string) (string, bool) {
-		switch key {
-		case "DERBY_AVENOR_BINARY":
-			return avenor, true
-		case "DERBY_OPENCODE_BINARY":
-			return opencode, true
-		default:
-			return "", false
-		}
-	})
-	if err == nil || !strings.Contains(err.Error(), "must name an opencode executable") {
-		t.Fatalf("err=%v", err)
-	}
-}
-
-func TestServiceRuntimeSearchPathMakesOpenCodeAvailableToAvenor(t *testing.T) {
-	t.Parallel()
-
-	spec := serviceSpec{AvenorBinary: "/opt/derby/avenor/avenor", OpenCodeBinary: "/opt/derby/opencode/opencode"}
-	path, err := serviceRuntimeSearchPath(spec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if path != "/opt/derby/opencode:/opt/derby/avenor:/usr/bin:/bin" {
-		t.Fatalf("path=%q", path)
-	}
-}
-
-func TestResolveServiceSpecRejectsSymlinkedConfiguredExecutable(t *testing.T) {
-	t.Parallel()
-
-	home := filepath.Join(t.TempDir(), "home")
-	if err := os.MkdirAll(home, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := config.Default(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.Network.TailnetHostname = "laptop.example.ts.net"
-	avenor := writeExecutable(t, filepath.Join(t.TempDir(), "avenor"))
-	link := filepath.Join(t.TempDir(), "opencode-link")
-	if err := os.Symlink(writeExecutable(t, filepath.Join(t.TempDir(), "opencode")), link); err != nil {
-		t.Fatal(err)
-	}
-	_, err = resolveServiceSpec(cfg, home, func(key string) (string, bool) {
-		switch key {
-		case "DERBY_AVENOR_BINARY":
-			return avenor, true
-		case "DERBY_OPENCODE_BINARY":
-			return link, true
-		default:
-			return "", false
-		}
-	})
-	if err == nil || !strings.Contains(err.Error(), "unsafe") {
-		t.Fatalf("err=%v", err)
 	}
 }
 
@@ -599,18 +452,7 @@ func TestRunServiceBaseSpecUsesXDGConfigHomeForDefinitionPathOnLinux(t *testing.
 	cfg.Network.TailnetHostname = "laptop.example.ts.net"
 	xdgConfigHome := filepath.Join(root, "xdg-config")
 	t.Setenv("XDG_CONFIG_HOME", xdgConfigHome)
-	cfgAvenor := writeExecutable(t, filepath.Join(root, "avenor"))
-	cfgOpenCode := writeExecutable(t, filepath.Join(root, "opencode"))
-	spec, err := resolveServiceSpec(cfg, home, func(key string) (string, bool) {
-		switch key {
-		case "DERBY_AVENOR_BINARY":
-			return cfgAvenor, true
-		case "DERBY_OPENCODE_BINARY":
-			return cfgOpenCode, true
-		default:
-			return "", false
-		}
-	})
+	spec, err := resolveServiceBaseSpec(cfg, home)
 	if err != nil {
 		t.Fatalf("resolveServiceSpec returned error: %v", err)
 	}
@@ -618,160 +460,6 @@ func TestRunServiceBaseSpecUsesXDGConfigHomeForDefinitionPathOnLinux(t *testing.
 	if spec.DefinitionPath != expected {
 		t.Fatalf("definition path = %q, want %q", spec.DefinitionPath, expected)
 	}
-}
-
-func TestRunServiceUninstallFailsClosedWithoutRuntimeExecutables(t *testing.T) {
-	t.Parallel()
-
-	root := t.TempDir()
-	home := filepath.Join(root, "home")
-	if err := os.MkdirAll(home, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := config.Default(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.Network.TailnetHostname = "laptop.example.ts.net"
-	avenor := writeExecutable(t, filepath.Join(root, "avenor"))
-	opencode := writeExecutable(t, filepath.Join(root, "opencode"))
-	spec, err := resolveServiceSpec(cfg, home, func(key string) (string, bool) {
-		switch key {
-		case "DERBY_AVENOR_BINARY":
-			return avenor, true
-		case "DERBY_OPENCODE_BINARY":
-			return opencode, true
-		default:
-			return "", false
-		}
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Dir(spec.DefinitionPath), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	definition, err := renderServiceDefinition(spec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(spec.DefinitionPath, definition, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	missingAvenor := filepath.Join(root, "missing-avenor")
-	missingOpenCode := filepath.Join(root, "missing-opencode")
-	calls := 0
-	var stdout, stderr bytes.Buffer
-	code := runServiceWithRunner(context.Background(), cfg, home, []string{"uninstall"}, &stdout, &stderr, func(key string) (string, bool) {
-		switch key {
-		case "DERBY_AVENOR_BINARY":
-			return missingAvenor, true
-		case "DERBY_OPENCODE_BINARY":
-			return missingOpenCode, true
-		default:
-			return "", false
-		}
-	}, fakeRunner{run: func(path string, args []string) ([]byte, []byte, error) {
-		calls++
-		return nil, nil, nil
-	}})
-	if code == 0 {
-		t.Fatalf("expected uninstall failure stdout=%s stderr=%s", stdout.String(), stderr.String())
-	}
-	if calls != 0 {
-		t.Fatalf("manager calls=%d", calls)
-	}
-	data, readErr := os.ReadFile(spec.DefinitionPath)
-	if readErr != nil || string(data) != string(definition) {
-		t.Fatalf("definition readErr=%v data=%q", readErr, string(data))
-	}
-}
-
-func TestServeTransactionRollsBackUnsafePostcondition(t *testing.T) {
-	previous := resolveFixedServiceCommand
-	resolveFixedServiceCommand = func(candidates []string) (string, error) { return candidates[0], nil }
-	defer func() { resolveFixedServiceCommand = previous }()
-
-	statusCalls := 0
-	resetCalled := false
-	runner := fakeRunner{run: func(path string, args []string) ([]byte, []byte, error) {
-		if len(args) == 3 && args[0] == "serve" && args[1] == "status" && args[2] == "--json" {
-			statusCalls++
-			switch statusCalls {
-			case 1:
-				return []byte(`{}`), nil, nil
-			case 2:
-				return []byte(`{"TCP":{"443":{"Target":"http://127.0.0.1:47821","ForwardIdentity":true}}}`), nil, nil
-			default:
-				return []byte(`{}`), nil, nil
-			}
-		}
-		if len(args) == 4 && args[0] == "serve" && args[1] == "--bg" && args[2] == "--yes" && args[3] == "127.0.0.1:47821" {
-			return nil, nil, nil
-		}
-		if len(args) == 2 && args[0] == "serve" && args[1] == "reset" {
-			resetCalled = true
-			return nil, nil, nil
-		}
-		return nil, nil, nil
-	}}
-	txn, err := beginServeTransaction(context.Background(), runner, serviceSpec{BindAddr: config.DefaultBindAddr})
-	if err != nil {
-		t.Fatalf("beginServeTransaction returned error: %v", err)
-	}
-	_, err = txn.ensureConfigured(context.Background(), runner)
-	if err == nil || !strings.Contains(err.Error(), "postcondition failed") {
-		t.Fatalf("err=%v", err)
-	}
-	if !resetCalled {
-		t.Fatal("expected tailscale serve reset")
-	}
-}
-
-func TestClearManagedServeRemovesExactDerbyMapping(t *testing.T) {
-	t.Parallel()
-
-	statusCalls := 0
-	resetCalled := false
-	err := clearManagedServe(context.Background(), fakeRunner{run: func(path string, args []string) ([]byte, []byte, error) {
-		if len(args) == 3 && args[0] == "serve" && args[1] == "status" && args[2] == "--json" {
-			statusCalls++
-			if statusCalls == 1 {
-				return []byte(`{"TCP":{"443":{"Target":"http://127.0.0.1:47821"}}}`), nil, nil
-			}
-			return []byte(`{}`), nil, nil
-		}
-		if len(args) == 2 && args[0] == "serve" && args[1] == "reset" {
-			resetCalled = true
-			return nil, nil, nil
-		}
-		return nil, nil, nil
-	}}, "/usr/local/bin/tailscale", config.DefaultBindAddr)
-	if err != nil {
-		t.Fatalf("clearManagedServe returned error: %v", err)
-	}
-	if !resetCalled {
-		t.Fatal("expected tailscale serve reset")
-	}
-}
-
-func TestRejectUnexpectedServeStateFailsClosed(t *testing.T) {
-	t.Parallel()
-
-	err := rejectUnexpectedServeState(context.Background(), fakeRunner{run: func(path string, args []string) ([]byte, []byte, error) {
-		return []byte(`{"TCP":{"443":{"Target":"http://127.0.0.1:49000"}}}`), nil, nil
-	}}, "/usr/local/bin/tailscale", config.DefaultBindAddr)
-	if err == nil || !strings.Contains(err.Error(), "drift") {
-		t.Fatalf("err=%v", err)
-	}
-}
-
-func min(left, right int) int {
-	if left < right {
-		return left
-	}
-	return right
 }
 
 func writeExecutable(t *testing.T, path string) string {
@@ -797,21 +485,15 @@ func newManagedServiceSpec(t *testing.T) serviceSpec {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.Network.TailnetHostname = "laptop.example.ts.net"
-	avenor := writeExecutable(t, filepath.Join(root, "avenor"))
-	opencode := writeExecutable(t, filepath.Join(root, "opencode"))
-	spec, err := resolveServiceSpec(cfg, home, func(key string) (string, bool) {
-		switch key {
-		case "DERBY_AVENOR_BINARY":
-			return avenor, true
-		case "DERBY_OPENCODE_BINARY":
-			return opencode, true
-		default:
-			return "", false
-		}
-	})
+	cfg.Roots.StateRoot = filepath.Join(home, "state-v2")
+	cfg.Service = &config.ServiceConfig{TailnetHostname: "derby-test", OwnerLogin: "user@example.com", AuthKeyFile: filepath.Join(home, "key"), TSNetStateDir: filepath.Join(home, "node"), PooSettings: filepath.Join(home, "settings.json")}
+	if err := os.WriteFile(cfg.Service.AuthKeyFile, []byte("tskey-auth-fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	spec, err := resolveServiceBaseSpec(cfg, home)
 	if err != nil {
 		t.Fatal(err)
 	}
+	spec.DefinitionPath = serviceDefinitionPathForConfigHome(home)
 	return spec
 }

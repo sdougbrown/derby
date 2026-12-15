@@ -162,6 +162,8 @@ func RenderSystemdUserUnit(cfg SystemdUnitConfig) (string, error) {
 		cfg.WantedBy = "default.target"
 	}
 
+	// WorkingDirectory takes a literal path, not a shell-quoted argument.
+	cfg.WorkingDirectory = strings.ReplaceAll(cfg.WorkingDirectory, "%", "%%")
 	rendered, err := renderTemplate(systemdUnitTemplate, struct {
 		SystemdUnitConfig
 		Environment []envPair
@@ -236,7 +238,7 @@ func xmlEscape(value string) string {
 func renderSystemdExecStart(args []string) string {
 	quoted := make([]string, 0, len(args))
 	for _, arg := range args {
-		quoted = append(quoted, systemdQuote(arg))
+		quoted = append(quoted, systemdQuote(strings.ReplaceAll(arg, "$", "$$")))
 	}
 	return strings.Join(quoted, " ")
 }
@@ -285,7 +287,7 @@ Description={{ quote .Description }}
 
 [Service]
 Type=simple
-WorkingDirectory={{ quote .WorkingDirectory }}
+WorkingDirectory={{ .WorkingDirectory }}
 ExecStart={{ .ExecStart }}
 {{- range .Environment }}
 Environment={{ quote (printf "%s=%s" .Key .Value) }}

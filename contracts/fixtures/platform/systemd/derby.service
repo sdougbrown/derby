@@ -3,7 +3,7 @@ Description="Derby bridge"
 
 [Service]
 Type=simple
-WorkingDirectory="/tmp/derby-fixture/home"
+WorkingDirectory=/tmp/derby-fixture/home
 ExecStart="/tmp/derby-fixture/install/derbyd" "--home" "/tmp/derby-fixture/home" "--config" "/tmp/derby-fixture/install/config.json" "serve"
 Environment="DERBY_AVENOR_BINARY=/usr/local/bin/avenor"
 Environment="DERBY_OPENCODE_BINARY=/usr/local/bin/opencode"

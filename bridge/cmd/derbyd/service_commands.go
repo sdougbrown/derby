@@ -10,7 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/netip"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,13 +24,14 @@ import (
 )
 
 const (
-	serviceOperationSchema  = "derby.service-operation.v1"
-	serviceInstallRootName  = "service"
+	serviceOperationSchema  = "derby.service-operation.v2"
+	serviceInstallRootName  = "service-v2"
 	serviceStagingRoot      = "/tmp"
 	managedBinaryName       = "derbyd"
 	managedConfigName       = "config.json"
-	managedStdoutName       = "derby.stdout.log"
-	managedStderrName       = "derby.stderr.log"
+	serviceEndpointName     = "derby.endpoint"
+	managedStdoutName       = "derby-v2.stdout.log"
+	managedStderrName       = "derby-v2.stderr.log"
 	maxServiceLogBytes      = 256 << 10
 	maxServiceMetadataBytes = 4 << 20
 	maxServiceBinaryBytes   = 256 << 20
@@ -40,22 +41,17 @@ const (
 var resolveFixedServiceCommand = resolveAbsoluteCommand
 
 type serviceSpec struct {
-	Name            string
-	Config          config.Config
-	Home            string
-	WorkingDir      string
-	TailnetHostname string
-	BindAddr        string
-	InstallRoot     string
-	ManagedBinary   string
-	ManagedConfig   string
-	RollbackBinary  string
-	RollbackConfig  string
-	StdoutPath      string
-	StderrPath      string
-	DefinitionPath  string
-	AvenorBinary    string
-	OpenCodeBinary  string
+	Name           string
+	Config         config.Config
+	Home           string
+	InstallRoot    string
+	ManagedBinary  string
+	ManagedConfig  string
+	RollbackBinary string
+	RollbackConfig string
+	StdoutPath     string
+	StderrPath     string
+	DefinitionPath string
 }
 
 type serviceOperationResult struct {
@@ -63,8 +59,6 @@ type serviceOperationResult struct {
 	Operation     string              `json:"operation"`
 	Service       string              `json:"service"`
 	Paths         servicePathsResult  `json:"paths"`
-	Tailscale     serveStatus         `json:"tailscale"`
-	Activation    activationBlocker   `json:"activation"`
 	Checks        *serviceCheckResult `json:"checks,omitempty"`
 }
 
@@ -79,43 +73,18 @@ type servicePathsResult struct {
 	StderrPath     string `json:"stderr_path"`
 }
 
-type activationBlocker struct {
-	Blocked bool   `json:"blocked"`
-	Reason  string `json:"reason,omitempty"`
-}
-
 type serviceCheckResult struct {
-	DefinitionMatches bool          `json:"definition_matches"`
-	Listener          listenerCheck `json:"listener"`
-	Manager           managerCheck  `json:"manager"`
-	Unverified        []string      `json:"unverified"`
+	DefinitionMatches bool         `json:"definition_matches"`
+	Manager           managerCheck `json:"manager"`
+	Endpoint          string       `json:"endpoint,omitempty"`
+	Healthy           bool         `json:"healthy"`
+	Detail            string       `json:"detail,omitempty"`
+	HTTPStatus        int          `json:"http_status,omitempty"`
 }
-
 type managerCheck struct {
 	Scope   string `json:"scope"`
 	Healthy bool   `json:"healthy"`
 	Detail  string `json:"detail"`
-}
-
-type listenerCheck struct {
-	Healthy   bool     `json:"healthy"`
-	Addresses []string `json:"addresses,omitempty"`
-	Detail    string   `json:"detail"`
-}
-
-type serveStatus struct {
-	Configured          bool   `json:"configured"`
-	Target              string `json:"target"`
-	ForwardIdentitySafe bool   `json:"forward_identity_safe"`
-	Detail              string `json:"detail"`
-}
-
-type serveTransaction struct {
-	path                string
-	expectedTarget      string
-	expectedHostname    string
-	previous            serveStatus
-	configuredFromEmpty bool
 }
 
 type ownershipPolicy uint8
@@ -182,25 +151,29 @@ func (execCommandRunner) Run(ctx context.Context, path string, args ...string) (
 	return stdout.Bytes(), stderr.Bytes(), err
 }
 
-func runService(ctx context.Context, cfg config.Config, home string, args []string, stdout, stderr io.Writer, lookupEnv func(string) (string, bool)) int {
-	return runServiceWithRunner(ctx, cfg, home, args, stdout, stderr, lookupEnv, execCommandRunner{})
-}
-
-func runServiceWithRunner(ctx context.Context, cfg config.Config, home string, args []string, stdout, stderr io.Writer, lookupEnv func(string) (string, bool), runner commandRunner) int {
-	if len(args) == 0 {
-		printServiceUsage(stderr)
-		return 2
-	}
-	if lookupEnv == nil {
-		lookupEnv = os.LookupEnv
-	}
-	baseSpec, err := resolveServiceBaseSpec(cfg, home)
+func runService(ctx context.Context, cfg config.Config, home string, args []string, stdout, stderr io.Writer, runner commandRunner) int {
+	spec, err := resolveServiceBaseSpec(cfg, home)
 	if err != nil {
 		fmt.Fprintf(stderr, "resolve service spec: %v\n", err)
 		return 1
 	}
-	resolveRuntimeSpec := func() (serviceSpec, error) {
-		return resolveServiceRuntimeSpec(baseSpec, lookupEnv)
+	return runServiceCommand(ctx, spec, args, stdout, stderr, runner)
+}
+
+func runServiceCommand(ctx context.Context, spec serviceSpec, args []string, stdout, stderr io.Writer, runner commandRunner) int {
+	if len(args) == 0 {
+		printServiceUsage(stderr)
+		return 2
+	}
+	if (args[0] == "check" || args[0] == "restart" || args[0] == "uninstall") && len(args) != 1 {
+		fmt.Fprintf(stderr, "usage: derbyd service %s\n", args[0])
+		return 2
+	}
+	if args[0] == "check" || args[0] == "restart" {
+		if err := validateServicePaths(spec); err != nil {
+			fmt.Fprintf(stderr, "%s service: %v\n", args[0], err)
+			return 1
+		}
 	}
 	switch args[0] {
 	case "install", "update":
@@ -214,10 +187,8 @@ func runServiceWithRunner(ctx context.Context, cfg config.Config, home string, a
 			fmt.Fprintf(stderr, "usage: derbyd service %s --binary /absolute/path/to/derbyd\n", args[0])
 			return 2
 		}
-		spec, err := resolveRuntimeSpec()
-		if err != nil {
-			fmt.Fprintf(stderr, "resolve service spec: %v\n", err)
-			return 1
+		if args[0] == "install" && serviceDefinitionKind() == "systemd" {
+			fmt.Fprintln(stderr, `For startup at boot and after logout: loginctl enable-linger "$USER"`)
 		}
 		result, err := installOrUpdateService(ctx, runner, spec, *binaryPath, args[0] == "update")
 		if err != nil {
@@ -226,15 +197,6 @@ func runServiceWithRunner(ctx context.Context, cfg config.Config, home string, a
 		}
 		return writeJSON(stdout, result)
 	case "restart":
-		if len(args) != 1 {
-			fmt.Fprintln(stderr, "usage: derbyd service restart")
-			return 2
-		}
-		spec, err := resolveRuntimeSpec()
-		if err != nil {
-			fmt.Fprintf(stderr, "resolve service spec: %v\n", err)
-			return 1
-		}
 		result, err := restartService(ctx, runner, spec)
 		if err != nil {
 			fmt.Fprintf(stderr, "restart service: %v\n", err)
@@ -252,7 +214,7 @@ func runServiceWithRunner(ctx context.Context, cfg config.Config, home string, a
 			fmt.Fprintln(stderr, "usage: derbyd service logs [--lines N]")
 			return 2
 		}
-		data, err := readServiceLogs(ctx, runner, baseSpec, *lines)
+		data, err := readServiceLogs(ctx, runner, spec, *lines)
 		if err != nil {
 			fmt.Fprintf(stderr, "service logs: %v\n", err)
 			return 1
@@ -263,11 +225,6 @@ func runServiceWithRunner(ctx context.Context, cfg config.Config, home string, a
 		}
 		return 0
 	case "uninstall":
-		spec, err := resolveRuntimeSpec()
-		if err != nil {
-			fmt.Fprintf(stderr, "resolve service spec: %v\n", err)
-			return 1
-		}
 		result, err := uninstallService(ctx, runner, spec)
 		if err != nil {
 			fmt.Fprintf(stderr, "uninstall service: %v\n", err)
@@ -275,9 +232,8 @@ func runServiceWithRunner(ctx context.Context, cfg config.Config, home string, a
 		}
 		return writeJSON(stdout, result)
 	case "check":
-		spec, err := resolveRuntimeSpec()
-		if err != nil {
-			fmt.Fprintf(stderr, "resolve service spec: %v\n", err)
+		if err := validateManagedInstallState(spec); err != nil {
+			fmt.Fprintf(stderr, "check service: %v\n", err)
 			return 1
 		}
 		result, err := checkService(ctx, runner, spec)
@@ -288,7 +244,7 @@ func runServiceWithRunner(ctx context.Context, cfg config.Config, home string, a
 		if code := writeJSON(stdout, result); code != 0 {
 			return code
 		}
-		if !serviceCheckHealthy(result) {
+		if !result.Checks.Healthy {
 			return 1
 		}
 		return 0
@@ -296,14 +252,6 @@ func runServiceWithRunner(ctx context.Context, cfg config.Config, home string, a
 		printServiceUsage(stderr)
 		return 2
 	}
-}
-
-func resolveServiceSpec(cfg config.Config, home string, lookupEnv func(string) (string, bool)) (serviceSpec, error) {
-	spec, err := resolveServiceBaseSpec(cfg, home)
-	if err != nil {
-		return serviceSpec{}, err
-	}
-	return resolveServiceRuntimeSpec(spec, lookupEnv)
 }
 
 func resolveServiceBaseSpec(cfg config.Config, home string) (serviceSpec, error) {
@@ -314,74 +262,20 @@ func resolveServiceBaseSpec(cfg config.Config, home string) (serviceSpec, error)
 	if cleanHome == "." || cleanHome == "" || !filepath.IsAbs(cleanHome) {
 		return serviceSpec{}, fmt.Errorf("home must be an absolute path")
 	}
-	if cfg.Network.BindAddr != config.DefaultBindAddr {
-		return serviceSpec{}, fmt.Errorf("service packaging requires bind_addr %q", config.DefaultBindAddr)
-	}
-	if strings.TrimSpace(cfg.Network.TailnetHostname) == "" {
-		return serviceSpec{}, fmt.Errorf("service packaging requires network.tailnet_hostname")
-	}
 	installRoot := filepath.Join(cfg.Roots.ConfigRoot, serviceInstallRootName)
 	return serviceSpec{
-		Name:            serviceName(),
-		Config:          cfg,
-		Home:            cleanHome,
-		WorkingDir:      cleanHome,
-		TailnetHostname: cfg.Network.TailnetHostname,
-		BindAddr:        cfg.Network.BindAddr,
-		InstallRoot:     installRoot,
-		ManagedBinary:   filepath.Join(installRoot, managedBinaryName),
-		ManagedConfig:   filepath.Join(installRoot, managedConfigName),
-		RollbackBinary:  filepath.Join(installRoot, managedBinaryName+".rollback"),
-		RollbackConfig:  filepath.Join(installRoot, managedConfigName+".rollback"),
-		StdoutPath:      filepath.Join(cfg.Roots.LogRoot, managedStdoutName),
-		StderrPath:      filepath.Join(cfg.Roots.LogRoot, managedStderrName),
-		DefinitionPath:  serviceDefinitionPathForConfigHome(serviceDefinitionConfigHome(cleanHome)),
+		Name:           serviceName(),
+		Config:         cfg,
+		Home:           cleanHome,
+		InstallRoot:    installRoot,
+		ManagedBinary:  filepath.Join(installRoot, managedBinaryName),
+		ManagedConfig:  filepath.Join(installRoot, managedConfigName),
+		RollbackBinary: filepath.Join(installRoot, managedBinaryName+".rollback"),
+		RollbackConfig: filepath.Join(installRoot, managedConfigName+".rollback"),
+		StdoutPath:     filepath.Join(cfg.Roots.LogRoot, managedStdoutName),
+		StderrPath:     filepath.Join(cfg.Roots.LogRoot, managedStderrName),
+		DefinitionPath: serviceDefinitionPathForConfigHome(serviceDefinitionConfigHome(cleanHome)),
 	}, nil
-}
-
-func resolveServiceRuntimeSpec(spec serviceSpec, lookupEnv func(string) (string, bool)) (serviceSpec, error) {
-	avenorBinary, err := resolveServiceExecutable(lookupEnv, "DERBY_AVENOR_BINARY", "avenor")
-	if err != nil {
-		return serviceSpec{}, err
-	}
-	opencodeBinary, err := resolveServiceExecutable(lookupEnv, "DERBY_OPENCODE_BINARY", "opencode")
-	if err != nil {
-		return serviceSpec{}, err
-	}
-	if filepath.Base(opencodeBinary) != "opencode" {
-		return serviceSpec{}, fmt.Errorf("DERBY_OPENCODE_BINARY must name an opencode executable so Avenor can resolve it from the managed PATH")
-	}
-	spec.AvenorBinary = avenorBinary
-	spec.OpenCodeBinary = opencodeBinary
-	return spec, nil
-}
-
-func resolveServiceExecutable(lookupEnv func(string) (string, bool), environmentKey, name string) (string, error) {
-	candidate := strings.TrimSpace(envOr(lookupEnv, environmentKey))
-	configured := candidate != ""
-	if !configured {
-		candidate = name
-	}
-	path, err := exec.LookPath(candidate)
-	if err != nil {
-		if configured {
-			return "", err
-		}
-		return "", fmt.Errorf("required executable %q was not found", name)
-	}
-	path, err = cleanAbsolutePath(path)
-	if err != nil {
-		return "", err
-	}
-	file, info, err := openVerifiedRegularFile(path, ownerCurrentUserOrRoot)
-	if err != nil {
-		return "", err
-	}
-	defer file.Close()
-	if !secureExecutableMode(info.Mode()) {
-		return "", fmt.Errorf("required executable %q has unsafe mode %04o", path, info.Mode().Perm())
-	}
-	return path, nil
 }
 
 func installOrUpdateService(ctx context.Context, runner commandRunner, spec serviceSpec, binaryPath string, requireExisting bool) (serviceOperationResult, error) {
@@ -422,8 +316,10 @@ func installOrUpdateService(ctx context.Context, runner commandRunner, spec serv
 	if err := ensureSharedManagedDir(filepath.Dir(spec.DefinitionPath)); err != nil {
 		return serviceOperationResult{}, err
 	}
-	if err := ensurePrivateDir(filepath.Dir(spec.StdoutPath)); err != nil {
-		return serviceOperationResult{}, err
+	if serviceDefinitionKind() == "launchd" {
+		if err := ensurePrivateDir(filepath.Dir(spec.StdoutPath)); err != nil {
+			return serviceOperationResult{}, err
+		}
 	}
 	previous, err := captureManagedFileStates(
 		managedFileState{Path: spec.ManagedBinary, Mode: 0o700},
@@ -450,6 +346,18 @@ func installOrUpdateService(ctx context.Context, runner commandRunner, spec serv
 		return serviceOperationResult{}, err
 	}
 	defer removeIfExists(stagedBinary)
+	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	version, _, err := runner.Run(probeCtx, stagedBinary, "version")
+	cancel()
+	var features struct {
+		PeerAPI *bool `json:"has_peer_api_server"`
+	}
+	if err != nil || json.Unmarshal(version, &features) != nil || features.PeerAPI == nil {
+		return serviceOperationResult{}, errors.New("derbyd version did not report PeerAPI support")
+	}
+	if *features.PeerAPI {
+		return serviceOperationResult{}, errPeerAPI
+	}
 	stagedConfig, err := stageBytes(serviceStagingRoot, "derby-service-config-", configBytes, 0o600)
 	if err != nil {
 		return serviceOperationResult{}, err
@@ -460,54 +368,20 @@ func installOrUpdateService(ctx context.Context, runner commandRunner, spec serv
 		return serviceOperationResult{}, err
 	}
 	defer removeIfExists(stagedDefinition)
-
-	serveTxn, err := beginServeTransaction(ctx, runner, spec)
-	if err != nil {
-		return serviceOperationResult{}, err
-	}
-	stoppedExisting := false
-	restoreStoppedExisting := func(cause error) (serviceOperationResult, error) {
-		if !stoppedExisting {
-			return serviceOperationResult{}, cause
-		}
-		restoreErr := activateManagedService(ctx, runner, spec)
-		if restoreErr == nil {
-			restoreErr = waitForLocalService(ctx, runner, spec, true)
-		}
-		return serviceOperationResult{}, errors.Join(cause, restoreErr)
-	}
 	if requireExisting {
-		stoppedExisting, err = stopManagedService(ctx, runner, spec)
+		stopped, err := stopManagedService(ctx, runner, spec)
 		if err != nil {
-			return restoreStoppedExisting(err)
+			if stopped {
+				return serviceOperationResult{}, rollbackService(ctx, runner, spec, nil, true, err)
+			}
+			return serviceOperationResult{}, err
 		}
-		if !stoppedExisting {
+		if !stopped {
 			return serviceOperationResult{}, fmt.Errorf("managed service disappeared before update")
-		}
-		if err := waitForLocalService(ctx, runner, spec, false); err != nil {
-			return restoreStoppedExisting(err)
 		}
 	}
 	rollbackPublished := func(cause error) (serviceOperationResult, error) {
-		var managerRollbackErr error
-		if installed {
-			_, managerRollbackErr = stopManagedService(ctx, runner, spec)
-		} else {
-			managerRollbackErr = uninstallManagedService(ctx, runner, spec)
-		}
-		restoreErr := restoreManagedFileStates(previous)
-		var reloadErr error
-		if !installed && restoreErr == nil {
-			reloadErr = reloadServiceManagerAfterRemoval(ctx, runner, spec)
-		}
-		var reactivateErr error
-		if installed && restoreErr == nil {
-			reactivateErr = activateManagedService(ctx, runner, spec)
-			if reactivateErr == nil {
-				reactivateErr = waitForLocalService(ctx, runner, spec, true)
-			}
-		}
-		return serviceOperationResult{}, errors.Join(cause, managerRollbackErr, restoreErr, reloadErr, reactivateErr, serveTxn.rollbackToEmpty(ctx, runner))
+		return serviceOperationResult{}, rollbackService(ctx, runner, spec, previous, installed, cause)
 	}
 	if err := publishStagedFile(stagedBinary, spec.ManagedBinary, spec.RollbackBinary, 0o700); err != nil {
 		return rollbackPublished(err)
@@ -518,26 +392,107 @@ func installOrUpdateService(ctx context.Context, runner commandRunner, spec serv
 	if err := publishStagedFileWithParentPolicy(stagedDefinition, spec.DefinitionPath, "", 0o600, true); err != nil {
 		return rollbackPublished(err)
 	}
-	if err := activateManagedService(ctx, runner, spec); err != nil {
-		return rollbackPublished(err)
-	}
-	if err := waitForLocalService(ctx, runner, spec, true); err != nil {
-		return rollbackPublished(err)
-	}
-	serve, err := serveTxn.ensureConfigured(ctx, runner)
+	check, err := activateAndCheck(ctx, runner, spec)
 	if err != nil {
 		return rollbackPublished(err)
 	}
-	check, err := checkService(ctx, runner, spec)
-	if err != nil {
-		return rollbackPublished(err)
-	}
-	if !serviceCheckHealthy(check) {
-		return rollbackPublished(fmt.Errorf("service postcondition failed"))
-	}
-	check.Tailscale = serve
 	check.Operation = map[bool]string{true: "update", false: "install"}[requireExisting]
 	return check, nil
+}
+
+func rollbackService(ctx context.Context, runner commandRunner, spec serviceSpec, previous []managedFileState, installed bool, cause error) error {
+	// A cancelled update must not prevent recovery of the previous bundle.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Minute)
+	defer cancel()
+	var err error
+	if installed {
+		_, err = stopManagedService(ctx, runner, spec)
+	} else {
+		err = uninstallManagedService(ctx, runner, spec)
+	}
+	if err == nil {
+		err = restoreManagedFileStates(previous)
+	}
+	if err == nil {
+		if installed {
+			_, err = activateAndCheck(ctx, runner, spec)
+		} else {
+			err = reloadServiceManagerAfterRemoval(ctx, runner, spec)
+		}
+	}
+	if err == nil {
+		return fmt.Errorf("%w; rollback completed", cause)
+	}
+	stopCtx, stopCancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer stopCancel()
+	_, stopErr := stopManagedService(stopCtx, runner, spec)
+	if stopErr != nil {
+		return fmt.Errorf("%w; ROLLBACK FAILED: %w; STOP FAILED: %w", cause, err, stopErr)
+	}
+	return fmt.Errorf("%w; ROLLBACK FAILED: %w; service stopped", cause, err)
+}
+
+func activateAndCheck(ctx context.Context, runner commandRunner, spec serviceSpec) (serviceOperationResult, error) {
+	if err := activateManagedService(ctx, runner, spec); err != nil {
+		return serviceOperationResult{}, err
+	}
+	return waitForService(ctx, runner, spec)
+}
+
+func waitForService(ctx context.Context, runner commandRunner, spec serviceSpec) (serviceOperationResult, error) {
+	// Enrollment and first certificate issuance have separate 2m and 5m bounds.
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Minute)
+	defer cancel()
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		result, err := checkService(ctx, runner, spec)
+		if err != nil || result.Checks.Healthy {
+			return result, err
+		}
+		if !result.Checks.Manager.Healthy || !result.Checks.DefinitionMatches || result.Checks.HTTPStatus != 0 {
+			return result, fmt.Errorf("service startup failed: %s", result.Checks.Detail)
+		}
+		select {
+		case <-ctx.Done():
+			return result, fmt.Errorf("waiting for node health: %w: %s", ctx.Err(), result.Checks.Detail)
+		case <-ticker.C:
+		}
+	}
+}
+
+var nodeHealthClient = &http.Client{
+	Timeout:       5 * time.Second,
+	Transport:     &http.Transport{DisableKeepAlives: true},
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+func probeNode(ctx context.Context, spec serviceSpec, checks *serviceCheckResult) error {
+	data, err := readExpectedManagedFile(filepath.Join(spec.Config.Service.TSNetStateDir, serviceEndpointName), 0o600)
+	if err != nil {
+		return err
+	}
+	endpoint := string(data)
+	host, ok := strings.CutPrefix(endpoint, "https://")
+	labels := strings.Split(host, ".")
+	if !ok || len(labels) != 4 || !hostnameLabel.MatchString(labels[0]) || !hostnameLabel.MatchString(labels[1]) || !strings.HasSuffix(host, ".ts.net") {
+		return errors.New("invalid assigned tsnet endpoint")
+	}
+	checks.Endpoint = endpoint
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/health", nil)
+	if err != nil {
+		return err
+	}
+	resp, err := nodeHealthClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	checks.HTTPStatus = resp.StatusCode
+	if resp.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("GET %s/health: HTTP %d", endpoint, resp.StatusCode)
+	}
+	return nil
 }
 
 func checkService(ctx context.Context, runner commandRunner, spec serviceSpec) (serviceOperationResult, error) {
@@ -553,56 +508,20 @@ func checkService(ctx context.Context, runner commandRunner, spec serviceSpec) (
 	if err != nil {
 		return serviceOperationResult{}, err
 	}
-	listener, err := inspectListener(ctx, runner, spec)
-	if err != nil {
-		return serviceOperationResult{}, err
-	}
-	serve, err := inspectServe(ctx, runner, spec)
-	if err != nil {
-		return serviceOperationResult{}, err
-	}
-	return serviceOperationResult{
-		SchemaVersion: serviceOperationSchema,
-		Operation:     "check",
-		Service:       spec.Name,
-		Paths:         resultPaths(spec),
-		Tailscale:     serve,
-		Activation:    activationBlocker{},
-		Checks: &serviceCheckResult{
-			DefinitionMatches: definitionMatches,
-			Listener:          listener,
-			Manager:           manager,
-			Unverified: []string{
-				"Negative LAN reachability and unauthenticated tailnet probes are not claimed by this command; capture them separately on disposable hosts.",
-				"Logout and reboot lifecycle proof is not claimed unless separately captured on a disposable host.",
-			},
-		},
-	}, nil
-}
-
-func serviceRuntimeSearchPath(spec serviceSpec) (string, error) {
-	directories := []string{filepath.Dir(spec.OpenCodeBinary), filepath.Dir(spec.AvenorBinary), "/usr/bin", "/bin"}
-	seen := make(map[string]struct{}, len(directories))
-	result := make([]string, 0, len(directories))
-	for _, directory := range directories {
-		clean, err := cleanAbsolutePath(directory)
+	checks := &serviceCheckResult{DefinitionMatches: definitionMatches, Manager: manager}
+	if !definitionMatches {
+		checks.Detail = "service definition drift"
+	} else if !manager.Healthy {
+		checks.Detail = manager.Detail
+	} else {
+		err = probeNode(ctx, spec, checks)
 		if err != nil {
-			return "", err
+			checks.Detail = err.Error()
+		} else {
+			checks.Healthy = true
 		}
-		if strings.Contains(clean, ":") {
-			return "", fmt.Errorf("service runtime executable directory cannot contain a PATH separator: %s", clean)
-		}
-		if _, ok := seen[clean]; ok {
-			continue
-		}
-		seen[clean] = struct{}{}
-		result = append(result, clean)
 	}
-	return strings.Join(result, ":"), nil
-}
-
-func serviceCheckHealthy(result serviceOperationResult) bool {
-	return result.Checks != nil && result.Checks.DefinitionMatches && result.Checks.Manager.Healthy && result.Checks.Listener.Healthy && result.Tailscale.Configured && result.Tailscale.ForwardIdentitySafe
+	return serviceOperationResult{SchemaVersion: serviceOperationSchema, Operation: "check", Service: spec.Name, Paths: resultPaths(spec), Checks: checks}, nil
 }
 
 func restartService(ctx context.Context, runner commandRunner, spec serviceSpec) (serviceOperationResult, error) {
@@ -619,90 +538,20 @@ func restartService(ctx context.Context, runner commandRunner, spec serviceSpec)
 	if err := serviceManagerPreflight(ctx, runner, spec); err != nil {
 		return serviceOperationResult{}, err
 	}
-	serve, err := inspectServe(ctx, runner, spec)
-	if err != nil {
-		return serviceOperationResult{}, err
-	}
-	if !serve.Configured || !serve.ForwardIdentitySafe {
-		return serviceOperationResult{}, fmt.Errorf("tailscale serve drift detected: %s", serve.Detail)
-	}
 	if err := restartManagedService(ctx, runner, spec); err != nil {
 		return serviceOperationResult{}, err
 	}
-	if err := waitForLocalService(ctx, runner, spec, true); err != nil {
-		return serviceOperationResult{}, err
-	}
-	result, err := checkService(ctx, runner, spec)
-	if err != nil {
-		return serviceOperationResult{}, err
-	}
-	if !serviceCheckHealthy(result) {
-		return serviceOperationResult{}, fmt.Errorf("service restart postcondition failed")
-	}
+	result, err := waitForService(ctx, runner, spec)
 	result.Operation = "restart"
-	return result, nil
-}
-
-func waitForLocalService(ctx context.Context, runner commandRunner, spec serviceSpec, healthy bool) error {
-	waitCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
-	var lastManager managerCheck
-	var lastListener listenerCheck
-	for {
-		manager, err := inspectManagerState(waitCtx, runner, spec)
-		if err != nil {
-			return err
-		}
-		listener, err := inspectListener(waitCtx, runner, spec)
-		if err != nil {
-			return err
-		}
-		lastManager, lastListener = manager, listener
-		if healthy && manager.Healthy && listener.Healthy {
-			return nil
-		}
-		if !healthy && !manager.Healthy && !listener.Healthy && len(listener.Addresses) == 0 {
-			return nil
-		}
-		select {
-		case <-waitCtx.Done():
-			return fmt.Errorf("service transition timed out: manager=%s listener=%s", lastManager.Detail, lastListener.Detail)
-		case <-ticker.C:
-		}
-	}
+	return result, err
 }
 
 func uninstallService(ctx context.Context, runner commandRunner, spec serviceSpec) (serviceOperationResult, error) {
 	if err := validateManagedUninstallState(spec); err != nil {
 		return serviceOperationResult{}, err
 	}
-	servePath, err := resolveFixedServiceCommand(tailscaleCommandCandidates())
-	if err != nil {
-		return serviceOperationResult{}, err
-	}
-	if err := rejectUnexpectedServeState(ctx, runner, servePath, spec.BindAddr, spec.TailnetHostname); err != nil {
-		return serviceOperationResult{}, err
-	}
-	wasInstalled, err := managedServiceInstalled(ctx, runner, spec)
-	if err != nil {
-		return serviceOperationResult{}, err
-	}
-	reactivate := func() error {
-		if !wasInstalled {
-			return nil
-		}
-		if err := activateManagedService(ctx, runner, spec); err != nil {
-			return err
-		}
-		return waitForLocalService(ctx, runner, spec, true)
-	}
 	if err := uninstallManagedService(ctx, runner, spec); err != nil {
-		return serviceOperationResult{}, errors.Join(err, reactivate())
-	}
-	if err := clearManagedServe(ctx, runner, servePath, spec.BindAddr, spec.TailnetHostname); err != nil {
-		return serviceOperationResult{}, errors.Join(err, reactivate())
+		return serviceOperationResult{}, err
 	}
 	for _, state := range []managedFileState{
 		{Path: spec.DefinitionPath, Mode: 0o600},
@@ -726,30 +575,36 @@ func uninstallService(ctx context.Context, runner commandRunner, spec serviceSpe
 		Operation:     "uninstall",
 		Service:       spec.Name,
 		Paths:         resultPaths(spec),
-		Activation:    activationBlocker{},
 	}, nil
 }
 
 func renderServiceDefinition(spec serviceSpec) ([]byte, error) {
-	if strings.TrimSpace(spec.AvenorBinary) == "" || strings.TrimSpace(spec.OpenCodeBinary) == "" {
-		return nil, fmt.Errorf("service runtime executables are required")
+	return renderServiceDefinitionFor(spec, serviceDefinitionKind())
+}
+
+func renderServiceDefinitionFor(spec serviceSpec, kind string) ([]byte, error) {
+	c := spec.Config.Service
+	if c == nil {
+		return nil, errors.New("service configuration is required")
 	}
-	runtimePath, err := serviceRuntimeSearchPath(spec)
-	if err != nil {
-		return nil, err
+	args := []string{
+		"--home", spec.Home, "--config", spec.ManagedConfig, "serve",
+		"--tailnet-hostname", c.TailnetHostname,
+		"--owner-login", c.OwnerLogin,
+		"--auth-key-file", c.AuthKeyFile,
+		"--tsnet-state-dir", c.TSNetStateDir,
 	}
-	env := map[string]string{
-		"DERBY_AVENOR_BINARY":   spec.AvenorBinary,
-		"DERBY_OPENCODE_BINARY": spec.OpenCodeBinary,
-		"PATH":                  runtimePath,
+	if c.PooSettings != "" {
+		args = append(args, "--poo-settings", c.PooSettings)
 	}
-	switch serviceDefinitionKind() {
+	env := map[string]string{"HOME": spec.Home}
+	switch kind {
 	case "launchd":
 		rendered, err := platform.RenderLaunchAgent(platform.LaunchAgentConfig{
 			Label:            spec.Name,
 			Program:          spec.ManagedBinary,
-			Arguments:        []string{"--home", spec.Home, "--config", spec.ManagedConfig, "serve"},
-			WorkingDirectory: spec.WorkingDir,
+			Arguments:        args,
+			WorkingDirectory: spec.Home,
 			Environment:      env,
 			StdoutPath:       spec.StdoutPath,
 			StderrPath:       spec.StderrPath,
@@ -761,13 +616,13 @@ func renderServiceDefinition(spec serviceSpec) ([]byte, error) {
 	case "systemd":
 		rendered, err := platform.RenderSystemdUserUnit(platform.SystemdUnitConfig{
 			Description:      "Derby bridge",
-			ExecStartArgs:    []string{spec.ManagedBinary, "--home", spec.Home, "--config", spec.ManagedConfig, "serve"},
-			WorkingDirectory: spec.WorkingDir,
+			ExecStartArgs:    append([]string{spec.ManagedBinary}, args...),
+			WorkingDirectory: spec.Home,
 			Environment:      env,
 			Restart:          "on-failure",
 			RestartSec:       "5s",
 			KillMode:         "mixed",
-			TimeoutStopSec:   "20s",
+			TimeoutStopSec:   "90s",
 			WantedBy:         "default.target",
 		})
 		if err != nil {
@@ -775,11 +630,41 @@ func renderServiceDefinition(spec serviceSpec) ([]byte, error) {
 		}
 		return []byte(rendered), nil
 	default:
-		return nil, fmt.Errorf("unsupported service definition kind %q", serviceDefinitionKind())
+		return nil, fmt.Errorf("unsupported service definition kind %q", kind)
 	}
 }
 
 func validateServicePaths(spec serviceSpec) error {
+	c := spec.Config.Service
+	if c == nil {
+		return errors.New("service configuration is required")
+	}
+	if c.PooSettings != "" && !filepath.IsAbs(c.PooSettings) {
+		return errors.New("service.poo_settings must be an absolute path")
+	}
+	legacy, err := platform.ResolveDefaultRoots(spec.Home)
+	if err != nil {
+		return err
+	}
+	if containsPath(legacy.State, spec.Config.Roots.StateRoot) || containsPath(legacy.State, c.TSNetStateDir) {
+		return errors.New("use a separate v2 state root and node directory outside the default v1 state root")
+	}
+	if err := validateManagedDirTarget(c.TSNetStateDir); err != nil {
+		return err
+	}
+	if !filepath.IsAbs(c.AuthKeyFile) || validateManagedParentComponents(filepath.Dir(c.AuthKeyFile)) != nil {
+		return errAuthKeyFile
+	}
+	if info, err := os.Lstat(c.AuthKeyFile); err != nil || info.Mode() != 0o600 || !platform.OwnedByCurrentUser(info) {
+		return errAuthKeyFile
+	}
+	node := tailnetConfig{hostname: c.TailnetHostname, login: c.OwnerLogin, keyFile: c.AuthKeyFile, dir: c.TSNetStateDir}
+	if _, err := node.validate(spec.Config.Roots); err != nil {
+		return err
+	}
+	if info, err := os.Lstat(c.TSNetStateDir); !os.IsNotExist(err) && (err != nil || info.Mode() != os.ModeDir|0o700) {
+		return errNodeDir
+	}
 	for label, path := range map[string]string{
 		"home":            spec.Home,
 		"install root":    spec.InstallRoot,
@@ -802,9 +687,6 @@ func validateServicePaths(spec serviceSpec) error {
 		if err := validateManagedDirTarget(root); err != nil {
 			return err
 		}
-	}
-	if _, err := netip.ParseAddrPort(spec.BindAddr); err != nil {
-		return err
 	}
 	return nil
 }
@@ -1426,281 +1308,6 @@ func resultPaths(spec serviceSpec) servicePathsResult {
 		StdoutPath:     spec.StdoutPath,
 		StderrPath:     spec.StderrPath,
 	}
-}
-
-func inspectServe(ctx context.Context, runner commandRunner, spec serviceSpec) (serveStatus, error) {
-	path, err := resolveFixedServiceCommand(tailscaleCommandCandidates())
-	if err != nil {
-		return serveStatus{}, err
-	}
-	return inspectServeWithCommand(ctx, runner, path, spec.BindAddr, spec.TailnetHostname)
-}
-
-func inspectServeWithCommand(ctx context.Context, runner commandRunner, path, expectedTarget string, expectedHostname ...string) (serveStatus, error) {
-	stdout, stderr, err := runner.Run(ctx, path, "serve", "status", "--json")
-	if err != nil {
-		return serveStatus{}, fmt.Errorf("tailscale serve status: %s%s", strings.TrimSpace(string(stderr)), strings.TrimSpace(string(stdout)))
-	}
-	return evaluateServeStatus(stdout, expectedTarget, expectedHostname...)
-}
-
-func beginServeTransaction(ctx context.Context, runner commandRunner, spec serviceSpec) (serveTransaction, error) {
-	path, err := resolveFixedServiceCommand(tailscaleCommandCandidates())
-	if err != nil {
-		return serveTransaction{}, err
-	}
-	previous, err := inspectServeWithCommand(ctx, runner, path, spec.BindAddr, spec.TailnetHostname)
-	if err != nil {
-		return serveTransaction{}, err
-	}
-	return serveTransaction{path: path, expectedTarget: spec.BindAddr, expectedHostname: spec.TailnetHostname, previous: previous}, nil
-}
-
-func (txn *serveTransaction) ensureConfigured(ctx context.Context, runner commandRunner) (serveStatus, error) {
-	if txn.previous.Configured && txn.previous.ForwardIdentitySafe {
-		return txn.previous, nil
-	}
-	if txn.previous.Detail != "empty serve config" {
-		return serveStatus{}, fmt.Errorf("tailscale serve drift detected: %s", txn.previous.Detail)
-	}
-	if _, stderr, err := runner.Run(ctx, txn.path, "serve", "--bg", "--yes", txn.expectedTarget); err != nil {
-		return serveStatus{}, fmt.Errorf("configure tailscale serve: %s", strings.TrimSpace(string(stderr)))
-	}
-	txn.configuredFromEmpty = true
-	status, err := inspectServeWithCommand(ctx, runner, txn.path, txn.expectedTarget, txn.expectedHostname)
-	if err != nil {
-		return serveStatus{}, errors.Join(err, txn.rollbackToEmpty(ctx, runner))
-	}
-	if !status.Configured || !status.ForwardIdentitySafe {
-		return serveStatus{}, errors.Join(fmt.Errorf("tailscale serve postcondition failed: %s", status.Detail), txn.rollbackToEmpty(ctx, runner))
-	}
-	return status, nil
-}
-
-func (txn *serveTransaction) rollbackToEmpty(ctx context.Context, runner commandRunner) error {
-	if !txn.configuredFromEmpty {
-		return nil
-	}
-	if err := resetServeAndVerifyEmpty(ctx, runner, txn.path, txn.expectedTarget); err != nil {
-		return err
-	}
-	txn.configuredFromEmpty = false
-	return nil
-}
-
-func rejectUnexpectedServeState(ctx context.Context, runner commandRunner, path, expectedTarget string, expectedHostname ...string) error {
-	status, err := inspectServeWithCommand(ctx, runner, path, expectedTarget, expectedHostname...)
-	if err != nil {
-		return err
-	}
-	if status.Detail == "empty serve config" {
-		return nil
-	}
-	if status.Configured && status.ForwardIdentitySafe {
-		return nil
-	}
-	return fmt.Errorf("tailscale serve drift detected: %s", status.Detail)
-}
-
-func clearManagedServe(ctx context.Context, runner commandRunner, path, expectedTarget string, expectedHostname ...string) error {
-	status, err := inspectServeWithCommand(ctx, runner, path, expectedTarget, expectedHostname...)
-	if err != nil {
-		return err
-	}
-	if status.Detail == "empty serve config" {
-		return nil
-	}
-	if !status.Configured || !status.ForwardIdentitySafe {
-		return fmt.Errorf("tailscale serve drift detected: %s", status.Detail)
-	}
-	return resetServeAndVerifyEmpty(ctx, runner, path, expectedTarget)
-}
-
-func resetServeAndVerifyEmpty(ctx context.Context, runner commandRunner, path, expectedTarget string) error {
-	if _, stderr, err := runner.Run(ctx, path, "serve", "reset"); err != nil {
-		return fmt.Errorf("tailscale serve reset: %s", strings.TrimSpace(string(stderr)))
-	}
-	status, err := inspectServeWithCommand(ctx, runner, path, expectedTarget)
-	if err != nil {
-		return err
-	}
-	if status.Configured || !status.ForwardIdentitySafe || status.Detail != "empty serve config" {
-		return fmt.Errorf("tailscale serve reset did not restore empty state: %s", status.Detail)
-	}
-	return nil
-}
-
-func evaluateServeStatus(raw []byte, expectedTarget string, expectedHostname ...string) (serveStatus, error) {
-	trimmed := strings.TrimSpace(string(raw))
-	if trimmed == "" {
-		return serveStatus{}, fmt.Errorf("tailscale serve status was empty")
-	}
-	status := serveStatus{Target: expectedTarget, ForwardIdentitySafe: true, Detail: "tailscale serve config does not target Derby"}
-	var root map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &root); err != nil {
-		return serveStatus{}, err
-	}
-	if len(root) == 0 {
-		status.Detail = "empty serve config"
-		return status, nil
-	}
-	if hasForbiddenServeKeysRecursive(raw) {
-		status.ForwardIdentitySafe = false
-		status.Detail = "tailscale serve exposes forwarding or identity capabilities"
-		return status, nil
-	}
-	tcpRaw, ok := root["TCP"]
-	if !ok {
-		status.Detail = "tailscale serve has unexpected top-level mappings"
-		return status, nil
-	}
-	var tcp map[string]json.RawMessage
-	if err := json.Unmarshal(tcpRaw, &tcp); err != nil {
-		return serveStatus{}, err
-	}
-	if len(tcp) != 1 {
-		status.Detail = "tailscale serve has unexpected TCP mappings"
-		return status, nil
-	}
-	portRaw, ok := tcp["443"]
-	if !ok {
-		status.Detail = "tailscale serve is not pinned to TCP/443"
-		return status, nil
-	}
-	var port map[string]json.RawMessage
-	if err := json.Unmarshal(portRaw, &port); err != nil {
-		return serveStatus{}, err
-	}
-	if targetRaw, legacy := port["Target"]; legacy {
-		if len(root) != 1 || len(port) != 1 {
-			status.Detail = "tailscale serve has unexpected Derby mapping keys"
-			return status, nil
-		}
-		return evaluateServeTarget(status, targetRaw, expectedTarget)
-	}
-	var https bool
-	if len(port) != 1 || json.Unmarshal(port["HTTPS"], &https) != nil || !https {
-		status.Detail = "tailscale serve has unexpected TCP/443 configuration"
-		return status, nil
-	}
-	webRaw, ok := root["Web"]
-	if !ok || (len(root) != 2 && len(root) != 3) {
-		status.Detail = "tailscale serve has unexpected top-level mappings"
-		return status, nil
-	}
-	var web map[string]json.RawMessage
-	if err := json.Unmarshal(webRaw, &web); err != nil || len(web) != 1 {
-		status.Detail = "tailscale serve has unexpected HTTPS hosts"
-		return status, nil
-	}
-	var host string
-	var hostRaw json.RawMessage
-	for host, hostRaw = range web {
-	}
-	if !strings.HasSuffix(host, ":443") {
-		status.Detail = "tailscale serve HTTPS host is not pinned to port 443"
-		return status, nil
-	}
-	if len(expectedHostname) > 0 && strings.TrimSpace(expectedHostname[0]) != "" {
-		expectedHost := strings.TrimSuffix(strings.TrimSpace(expectedHostname[0]), ".") + ":443"
-		if host != expectedHost {
-			status.Detail = "tailscale serve HTTPS host does not match the configured tailnet hostname"
-			return status, nil
-		}
-	}
-	funnelRaw, funnelPresent := root["AllowFunnel"]
-	if len(root) == 3 && !funnelPresent {
-		status.Detail = "tailscale serve has unexpected top-level mappings"
-		return status, nil
-	}
-	if funnelPresent {
-		var funnel map[string]bool
-		if err := json.Unmarshal(funnelRaw, &funnel); err != nil || len(funnel) != 1 || funnel[host] {
-			status.Detail = "tailscale serve has unexpected funnel configuration"
-			return status, nil
-		}
-		if _, ok := funnel[host]; !ok {
-			status.Detail = "tailscale serve funnel host does not match HTTPS host"
-			return status, nil
-		}
-	}
-	var hostConfig map[string]json.RawMessage
-	if err := json.Unmarshal(hostRaw, &hostConfig); err != nil || len(hostConfig) != 1 {
-		status.Detail = "tailscale serve has unexpected HTTPS host configuration"
-		return status, nil
-	}
-	var handlers map[string]json.RawMessage
-	if err := json.Unmarshal(hostConfig["Handlers"], &handlers); err != nil || len(handlers) != 1 {
-		status.Detail = "tailscale serve has unexpected HTTP handlers"
-		return status, nil
-	}
-	handlerRaw, ok := handlers["/"]
-	if !ok {
-		status.Detail = "tailscale serve does not proxy the root path"
-		return status, nil
-	}
-	var handler map[string]json.RawMessage
-	if err := json.Unmarshal(handlerRaw, &handler); err != nil || len(handler) != 1 {
-		status.Detail = "tailscale serve has unexpected root handler"
-		return status, nil
-	}
-	proxyRaw, ok := handler["Proxy"]
-	if !ok {
-		status.Detail = "tailscale serve root handler is not a proxy"
-		return status, nil
-	}
-	return evaluateServeTarget(status, proxyRaw, expectedTarget)
-}
-
-func evaluateServeTarget(status serveStatus, raw json.RawMessage, expectedTarget string) (serveStatus, error) {
-	var target string
-	if err := json.Unmarshal(raw, &target); err != nil {
-		return serveStatus{}, err
-	}
-	if target != "http://"+expectedTarget {
-		status.Detail = "tailscale serve targets an unexpected loopback endpoint"
-		return status, nil
-	}
-	status.Configured = true
-	status.Detail = "tailscale serve targets Derby loopback"
-	return status, nil
-}
-
-func hasForbiddenServeKeysRecursive(raw []byte) bool {
-	var value any
-	if json.Unmarshal(raw, &value) != nil {
-		return true
-	}
-	var visit func(any) bool
-	visit = func(current any) bool {
-		switch typed := current.(type) {
-		case map[string]any:
-			for key, child := range typed {
-				switch normalizeServeKey(key) {
-				case "acceptappcaps", "forwardidentity", "forwardidentityheader", "proxyprotocol":
-					return true
-				}
-				if visit(child) {
-					return true
-				}
-			}
-		case []any:
-			for _, child := range typed {
-				if visit(child) {
-					return true
-				}
-			}
-		}
-		return false
-	}
-	return visit(value)
-}
-
-func normalizeServeKey(key string) string {
-	normalized := strings.ToLower(strings.TrimSpace(key))
-	normalized = strings.ReplaceAll(normalized, "_", "")
-	normalized = strings.ReplaceAll(normalized, "-", "")
-	return normalized
 }
 
 func resolveAbsoluteCommand(candidates []string) (string, error) {

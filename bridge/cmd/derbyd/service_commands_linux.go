@@ -14,11 +14,10 @@ import (
 const (
 	systemctlPath  = "/usr/bin/systemctl"
 	loginctlPath   = "/usr/bin/loginctl"
-	ssPath         = "/usr/bin/ss"
 	journalctlPath = "/usr/bin/journalctl"
 )
 
-func serviceName() string { return "derby.service" }
+func serviceName() string { return "derby-v2.service" }
 
 func serviceDefinitionKind() string { return "systemd" }
 
@@ -50,9 +49,6 @@ func serviceManagerPreflight(ctx context.Context, runner commandRunner, _ servic
 }
 
 func managedServiceInstalled(ctx context.Context, runner commandRunner, spec serviceSpec) (bool, error) {
-	if err := serviceManagerPreflight(ctx, runner, spec); err != nil {
-		return false, err
-	}
 	values, err := systemdShow(ctx, runner, spec.Name)
 	if err != nil {
 		return false, err
@@ -135,9 +131,6 @@ func uninstallManagedService(ctx context.Context, runner commandRunner, spec ser
 }
 
 func reloadServiceManagerAfterRemoval(ctx context.Context, runner commandRunner, spec serviceSpec) error {
-	if err := serviceManagerPreflight(ctx, runner, spec); err != nil {
-		return err
-	}
 	if _, stderr, err := runFixedCommand(ctx, runner, []string{systemctlPath}, "--user", "daemon-reload"); err != nil {
 		return fmt.Errorf("systemctl daemon-reload: %s", strings.TrimSpace(string(stderr)))
 	}
@@ -180,57 +173,6 @@ func systemdShow(ctx context.Context, runner commandRunner, name string) (map[st
 	return values, nil
 }
 
-func inspectListener(ctx context.Context, runner commandRunner, spec serviceSpec) (listenerCheck, error) {
-	stdout, stderr, err := runFixedCommand(ctx, runner, []string{ssPath}, "-H", "-ltnp")
-	if err != nil {
-		return listenerCheck{}, fmt.Errorf("ss listener check: %s", strings.TrimSpace(string(stderr)))
-	}
-	return parseLinuxSS(string(stdout), spec.BindAddr), nil
-}
-
-func parseLinuxSS(output, expected string) listenerCheck {
-	matches := []string{}
-	processes := []string{}
-	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
-		if !strings.Contains(line, ":47821") {
-			continue
-		}
-		fields := strings.Fields(line)
-		if len(fields) < 4 {
-			return listenerCheck{Healthy: false, Detail: "listener output is malformed"}
-		}
-		matches = append(matches, fields[3])
-		processes = append(processes, linuxListenerProcesses(line)...)
-	}
-	onlyDerby := len(processes) > 0
-	for _, process := range processes {
-		if process != managedBinaryName {
-			onlyDerby = false
-		}
-	}
-	if len(matches) != 1 || matches[0] != expected || !onlyDerby {
-		return listenerCheck{Addresses: matches, Healthy: false, Detail: "listener is not the exact Derby loopback socket (processes=" + strings.Join(processes, ",") + ")"}
-	}
-	return listenerCheck{Addresses: []string{expected}, Healthy: true, Detail: "Derby listens only on the expected loopback socket"}
-}
-
-func linuxListenerProcesses(line string) []string {
-	processes := []string{}
-	for {
-		start := strings.Index(line, `("`)
-		if start < 0 {
-			return processes
-		}
-		line = line[start+2:]
-		end := strings.IndexByte(line, '"')
-		if end < 0 {
-			return processes
-		}
-		processes = append(processes, line[:end])
-		line = line[end+1:]
-	}
-}
-
 func readServiceLogs(ctx context.Context, runner commandRunner, spec serviceSpec, lines int) ([]byte, error) {
 	if lines < 1 || lines > 10000 {
 		return nil, fmt.Errorf("lines must be between 1 and 10000")
@@ -240,8 +182,4 @@ func readServiceLogs(ctx context.Context, runner commandRunner, spec serviceSpec
 		return nil, fmt.Errorf("journalctl: %s", strings.TrimSpace(string(stderr)))
 	}
 	return capServiceLogOutput(stdout), nil
-}
-
-func tailscaleCommandCandidates() []string {
-	return []string{"/usr/bin/tailscale", "/usr/local/bin/tailscale"}
 }

@@ -53,6 +53,18 @@
         }
       }
     },
+    "service": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tailnet_hostname", "owner_login", "auth_key_file", "tsnet_state_dir"],
+      "properties": {
+        "tailnet_hostname": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"},
+        "owner_login": {"type": "string", "minLength": 1},
+        "auth_key_file": {"$ref": "#/$defs/absolutePath"},
+        "tsnet_state_dir": {"$ref": "#/$defs/absolutePath"},
+        "poo_settings": {"$ref": "#/$defs/absolutePath"}
+      }
+    },
     "sessions": {
       "type": "object",
       "additionalProperties": false,

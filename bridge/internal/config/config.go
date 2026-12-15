@@ -27,6 +27,7 @@ type Config struct {
 	Network       NetworkConfig    `json:"network,omitempty"`
 	Roots         RootsConfig      `json:"roots,omitempty"`
 	Sessions      SessionsConfig   `json:"sessions,omitempty"`
+	Service       *ServiceConfig   `json:"service,omitempty"`
 	Limits        LimitsConfig     `json:"limits"`
 	Pagination    PaginationConfig `json:"pagination"`
 	Validation    ValidationConfig `json:"validation"`
@@ -48,6 +49,14 @@ type RootsConfig struct {
 
 type SessionsConfig struct {
 	Profile string `json:"profile,omitempty"`
+}
+
+type ServiceConfig struct {
+	TailnetHostname string `json:"tailnet_hostname"`
+	OwnerLogin      string `json:"owner_login"`
+	AuthKeyFile     string `json:"auth_key_file"`
+	TSNetStateDir   string `json:"tsnet_state_dir"`
+	PooSettings     string `json:"poo_settings,omitempty"`
 }
 
 type LimitsConfig struct {
@@ -139,6 +148,7 @@ type fileConfig struct {
 	Network       *fileNetworkConfig `json:"network,omitempty"`
 	Roots         *fileRootsConfig   `json:"roots,omitempty"`
 	Sessions      *SessionsConfig    `json:"sessions,omitempty"`
+	Service       *ServiceConfig     `json:"service,omitempty"`
 	Limits        *LimitsConfig      `json:"limits"`
 	Pagination    *PaginationConfig  `json:"pagination"`
 	Validation    *ValidationConfig  `json:"validation"`
@@ -472,6 +482,9 @@ func mergeFileConfig(base Config, overlay fileConfig) Config {
 	}
 	if overlay.Sessions != nil {
 		base.Sessions = *overlay.Sessions
+	}
+	if overlay.Service != nil {
+		base.Service = overlay.Service
 	}
 	base.Limits = *overlay.Limits
 	base.Pagination = *overlay.Pagination

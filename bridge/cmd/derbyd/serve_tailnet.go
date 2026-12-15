@@ -84,6 +84,7 @@ func (a TailnetOwner) refusal(ctx context.Context, r *http.Request) refusal {
 type tailnetConfig struct {
 	hostname, login, keyFile, dir string
 	ephemeral, logoutOnClose      bool
+	publishEndpoint               bool
 }
 
 type tailnetError string
@@ -107,19 +108,19 @@ const (
 
 var hostnameLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
-func (c tailnetConfig) prepare(roots config.RootsConfig, logs io.Writer) (func(context.Context) (ingress, error), error) {
+func (c tailnetConfig) validate(roots config.RootsConfig) (string, error) {
 	if c.login == "" || strings.IndexFunc(c.login, spaceOrControl) >= 0 {
-		return nil, errOwnerLogin
+		return "", errOwnerLogin
 	}
 	if !hostnameLabel.MatchString(c.hostname) {
-		return nil, errNodeHostname
+		return "", errNodeHostname
 	}
 	if !filepath.IsAbs(c.dir) {
-		return nil, errNodeDir
+		return "", errNodeDir
 	}
 	dir, err := resolvePath(c.dir)
 	if err != nil {
-		return nil, errNodeDir
+		return "", errNodeDir
 	}
 	for _, root := range []string{roots.StateRoot, roots.BackupRoot} {
 		if root == "" {
@@ -127,8 +128,16 @@ func (c tailnetConfig) prepare(roots config.RootsConfig, logs io.Writer) (func(c
 		}
 		resolved, err := resolvePath(root)
 		if err != nil || containsPath(resolved, dir) || containsPath(dir, resolved) {
-			return nil, errNodeDir
+			return "", errNodeDir
 		}
+	}
+	return dir, nil
+}
+
+func (c tailnetConfig) prepare(roots config.RootsConfig, logs io.Writer) (func(context.Context) (ingress, error), error) {
+	dir, err := c.validate(roots)
+	if err != nil {
+		return nil, err
 	}
 	key, err := readAuthKey(c.keyFile)
 	if err != nil {
@@ -165,7 +174,19 @@ func (c tailnetConfig) prepare(roots config.RootsConfig, logs io.Writer) (func(c
 			return ingress{}, errors.Join(err, lock.Close())
 		}
 		closeNode := entry.closeNode
-		entry.closeNode = func() error { return errors.Join(closeNode(), lock.Close()) }
+		endpoint := filepath.Join(dir, serviceEndpointName)
+		if c.publishEndpoint {
+			if err := writeManagedFileAtomic(endpoint, []byte(entry.url), 0o600); err != nil {
+				return ingress{}, errors.Join(err, entry.Close(), closeNode(), lock.Close())
+			}
+		}
+		entry.closeNode = func() error {
+			var removeErr error
+			if c.publishEndpoint {
+				removeErr = removeManagedFileIfPresent(endpoint, 0o600)
+			}
+			return errors.Join(removeErr, closeNode(), lock.Close())
+		}
 		return entry, nil
 	}, nil
 }

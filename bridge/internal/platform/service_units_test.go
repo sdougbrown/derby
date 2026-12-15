@@ -155,7 +155,7 @@ func TestRenderSystemdUserUnitEscapesSpecifiersAndSpaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, expected := range []string{`Description="Derby 100%% bridge"`, `WorkingDirectory="/tmp/Derby 100%%"`, `ExecStart="/tmp/Derby 100%%/derbyd" "serve"`, `Environment="DERBY_AVENOR_BINARY=/tmp/Avenor 100%%/avenor"`} {
+	for _, expected := range []string{`Description="Derby 100%% bridge"`, `WorkingDirectory=/tmp/Derby 100%%`, `ExecStart="/tmp/Derby 100%%/derbyd" "serve"`, `Environment="DERBY_AVENOR_BINARY=/tmp/Avenor 100%%/avenor"`} {
 		if !strings.Contains(rendered, expected) {
 			t.Fatalf("rendered unit missing %q:\n%s", expected, rendered)
 		}

@@ -15,6 +15,7 @@ import (
 	"github.com/sdougbrown/derby/bridge/internal/api"
 	"github.com/sdougbrown/derby/bridge/internal/config"
 	"github.com/sdougbrown/derby/bridge/internal/store"
+	"tailscale.com/feature/buildfeatures"
 )
 
 func main() {
@@ -41,6 +42,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, lookupEnv
 		printUsage(stderr)
 		return 2
 	}
+	if len(remaining) == 1 && remaining[0] == "version" {
+		return writeJSON(stdout, map[string]bool{"has_peer_api_server": buildfeatures.HasPeerAPIServer})
+	}
 	cfg, err := config.Load(*configPath, *home, lookupEnv)
 	if err != nil {
 		fmt.Fprintf(stderr, "load config: %v\n", err)
@@ -58,9 +62,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, lookupEnv
 	case "tasks":
 		return runTasks(cfg, *version, remaining[1:], stdout, stderr)
 	case "service":
-		return runService(ctx, cfg, *home, remaining[1:], stdout, stderr, lookupEnv)
+		return runService(ctx, cfg, *home, remaining[1:], stdout, stderr, execCommandRunner{})
 	case "token":
-		return runToken(ctx, cfg, *version, *home, remaining[1:], stdout, stderr, lookupEnv)
+		return runToken(ctx, cfg, *version, *home, remaining[1:], stdout, stderr, execCommandRunner{})
 	case "repair-permissions":
 		return runRepairPermissions(cfg, remaining[1:], stdout, stderr)
 	case "backup":
@@ -77,7 +81,7 @@ func runServe(ctx context.Context, cfg config.Config, version string, args []str
 	fs := flag.NewFlagSet("derbyd serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	settings := fs.String("poo-settings", "", "override poo settings discovery")
-	node := tailnetConfig{}
+	node := tailnetConfig{publishEndpoint: cfg.Service != nil}
 	fs.StringVar(&node.hostname, "tailnet-hostname", "", "single-label hostname for this tsnet node")
 	fs.StringVar(&node.login, "owner-login", "", "exact tailnet login allowed to use this instance")
 	fs.StringVar(&node.keyFile, "auth-key-file", "", "absolute path to a private Tailscale auth-key file")
@@ -267,7 +271,7 @@ func writeJSON(w io.Writer, value any) int {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: derbyd [--home DIR] [--config FILE] [--version VERSION] <serve|presets|projects|ledger|tasks|service|token|repair-permissions|backup|restore> ...")
+	fmt.Fprintln(w, "usage: derbyd [--home DIR] [--config FILE] [--version VERSION] <version|serve|presets|projects|ledger|tasks|service|token|repair-permissions|backup|restore> ...")
 }
 
 func printPresetUsage(w io.Writer) {
@@ -277,16 +281,6 @@ func printPresetUsage(w io.Writer) {
 func defaultHome(lookupEnv func(string) (string, bool)) string {
 	if home, ok := lookupEnv("HOME"); ok {
 		return home
-	}
-	return ""
-}
-
-func envOr(lookupEnv func(string) (string, bool), key string) string {
-	if lookupEnv == nil {
-		return ""
-	}
-	if value, ok := lookupEnv(key); ok {
-		return value
 	}
 	return ""
 }

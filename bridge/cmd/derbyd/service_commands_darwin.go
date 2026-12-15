@@ -13,10 +13,9 @@ import (
 
 const (
 	launchctlPath = "/bin/launchctl"
-	lsofPath      = "/usr/sbin/lsof"
 )
 
-func serviceName() string { return "com.sdougbrown.derby.bridge" }
+func serviceName() string { return "com.sdougbrown.derby.v2" }
 
 func serviceDefinitionKind() string { return "launchd" }
 
@@ -130,47 +129,6 @@ func inspectManagerState(ctx context.Context, runner commandRunner, spec service
 	return managerCheck{Scope: target, Healthy: true, Detail: "launch agent is bootstrapped"}, nil
 }
 
-func inspectListener(ctx context.Context, runner commandRunner, spec serviceSpec) (listenerCheck, error) {
-	port := strings.TrimPrefix(spec.BindAddr, "127.0.0.1:")
-	stdout, stderr, err := runFixedCommand(ctx, runner, []string{lsofPath}, "-nP", "-a", "-iTCP:"+port, "-sTCP:LISTEN", "-FpcnT")
-	if err != nil {
-		if len(stdout) == 0 && strings.TrimSpace(string(stderr)) == "" {
-			return listenerCheck{Healthy: false, Detail: "no listener found"}, nil
-		}
-		return listenerCheck{}, fmt.Errorf("lsof listener check: %s", strings.TrimSpace(string(stderr)))
-	}
-	return parseDarwinLsof(string(stdout), spec.BindAddr), nil
-}
-
-func parseDarwinLsof(output, expected string) listenerCheck {
-	trimmed := strings.TrimSpace(output)
-	if trimmed == "" {
-		return listenerCheck{Healthy: false, Detail: "no listener found"}
-	}
-	process := ""
-	addresses := []string{}
-	listening := false
-	for _, line := range strings.Split(trimmed, "\n") {
-		if len(line) < 2 {
-			continue
-		}
-		switch line[0] {
-		case 'c':
-			process = line[1:]
-		case 'n':
-			addresses = append(addresses, line[1:])
-		case 'T':
-			if line[1:] == "ST=LISTEN" {
-				listening = true
-			}
-		}
-	}
-	if process != managedBinaryName || !listening || len(addresses) != 1 || addresses[0] != expected {
-		return listenerCheck{Addresses: addresses, Healthy: false, Detail: "listener is not the exact Derby loopback socket (process=" + process + ")"}
-	}
-	return listenerCheck{Addresses: []string{expected}, Healthy: true, Detail: "Derby listens only on the expected loopback socket"}
-}
-
 func readServiceLogs(_ context.Context, _ commandRunner, spec serviceSpec, lines int) ([]byte, error) {
 	if lines < 1 || lines > 10000 {
 		return nil, fmt.Errorf("lines must be between 1 and 10000")
@@ -202,10 +160,6 @@ func readServiceLogs(_ context.Context, _ commandRunner, spec serviceSpec, lines
 		}
 	}
 	return capServiceLogOutput([]byte(output.String())), nil
-}
-
-func tailscaleCommandCandidates() []string {
-	return []string{"/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale"}
 }
 
 func launchdDomain() string { return "gui/" + strconv.Itoa(os.Getuid()) }

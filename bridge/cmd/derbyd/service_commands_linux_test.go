@@ -10,8 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/sdougbrown/derby/bridge/internal/config"
 )
 
 func TestRunServiceInstallFailureDisablesSystemdUnit(t *testing.T) {
@@ -19,33 +17,8 @@ func TestRunServiceInstallFailureDisablesSystemdUnit(t *testing.T) {
 	resolveFixedServiceCommand = func(candidates []string) (string, error) { return candidates[0], nil }
 	defer func() { resolveFixedServiceCommand = previous }()
 
-	home := filepath.Join(t.TempDir(), "home")
-	if err := os.MkdirAll(home, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
-	cfg, err := config.Default(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.Network.TailnetHostname = "host-b.example.ts.net"
+	spec := newManagedServiceSpec(t)
 	binary := writeExecutable(t, filepath.Join(t.TempDir(), "derbyd"))
-	avenor := writeExecutable(t, filepath.Join(t.TempDir(), "avenor"))
-	opencode := writeExecutable(t, filepath.Join(t.TempDir(), "opencode"))
-	lookup := func(key string) (string, bool) {
-		switch key {
-		case "DERBY_AVENOR_BINARY":
-			return avenor, true
-		case "DERBY_OPENCODE_BINARY":
-			return opencode, true
-		default:
-			return "", false
-		}
-	}
-	spec, err := resolveServiceSpec(cfg, home, lookup)
-	if err != nil {
-		t.Fatal(err)
-	}
 	loaded, enabled, active := false, false, false
 	disableCalled := false
 	runner := fakeRunner{run: func(path string, args []string) ([]byte, []byte, error) {
@@ -59,7 +32,7 @@ func TestRunServiceInstallFailureDisablesSystemdUnit(t *testing.T) {
 				return nil, nil, nil
 			}
 			if len(args) >= 3 && args[1] == "enable" && args[2] == "--now" {
-				loaded, enabled, active = true, true, true
+				loaded, enabled, active = true, true, false
 				return nil, nil, nil
 			}
 			if len(args) >= 3 && args[1] == "disable" && args[2] == "--now" {
@@ -74,22 +47,14 @@ func TestRunServiceInstallFailureDisablesSystemdUnit(t *testing.T) {
 				return []byte("LoadState=loaded\nUnitFileState=" + map[bool]string{true: "enabled", false: "disabled"}[enabled] + "\nActiveState=" + map[bool]string{true: "active", false: "inactive"}[active] + "\nFragmentPath=" + spec.DefinitionPath + "\n"), nil, nil
 			}
 		}
-		if path == ssPath {
-			if active {
-				return []byte("LISTEN 0 4096 127.0.0.1:47821 *:* users:((\"derbyd\",pid=1,fd=3))\n"), nil, nil
-			}
-			return nil, nil, nil
+		if args[0] == "version" {
+			return []byte(`{"has_peer_api_server":false}`), nil, nil
 		}
-		if len(args) == 3 && args[0] == "serve" && args[1] == "status" {
-			return []byte(`{}`), nil, nil
-		}
-		if len(args) == 4 && args[0] == "serve" && args[1] == "--bg" {
-			return nil, []byte("denied"), errors.New("denied")
-		}
+		t.Fatalf("unexpected command: %s %v", path, args)
 		return nil, nil, nil
 	}}
 	var stdout, stderr bytes.Buffer
-	code := runServiceWithRunner(context.Background(), cfg, home, []string{"install", "--binary", binary}, &stdout, &stderr, lookup, runner)
+	code := runServiceCommand(context.Background(), spec, []string{"install", "--binary", binary}, &stdout, &stderr, runner)
 	if code == 0 || !disableCalled || loaded || enabled || active {
 		t.Fatalf("code=%d disabled=%t loaded=%t enabled=%t active=%t stdout=%s stderr=%s", code, disableCalled, loaded, enabled, active, stdout.String(), stderr.String())
 	}
@@ -97,6 +62,125 @@ func TestRunServiceInstallFailureDisablesSystemdUnit(t *testing.T) {
 		if _, err := os.Lstat(path); !os.IsNotExist(err) {
 			t.Fatalf("managed path remains after failed install: %s err=%v", path, err)
 		}
+	}
+}
+
+func TestV2ServiceLifecycle(t *testing.T) {
+	for _, scenario := range []string{"peer-api", "rollback", "failed-rollback", "side-by-side"} {
+		t.Run(scenario, func(t *testing.T) {
+			spec := newManagedServiceSpec(t)
+			binary := writeExecutable(t, filepath.Join(spec.Home, "release"))
+			legacy := writeExecutable(t, filepath.Join(spec.Config.Roots.ConfigRoot, "service", "derbyd"))
+			legacyUnit := writeExecutable(t, filepath.Join(filepath.Dir(spec.DefinitionPath), "derby.service"))
+			starts := 0
+			active := false
+			peerAPI := scenario == "peer-api"
+			runner := fakeRunner{run: func(path string, args []string) ([]byte, []byte, error) {
+				switch path {
+				case loginctlPath:
+					return []byte("yes"), nil, nil
+				case systemctlPath:
+					if args[0] != "--user" || (args[1] != "daemon-reload" && !strings.Contains(strings.Join(args, " "), "derby-v2.service")) {
+						t.Fatalf("wrong unit: %v", args)
+					}
+					switch args[1] {
+					case "show":
+						if _, err := os.Stat(spec.DefinitionPath); os.IsNotExist(err) {
+							return []byte("LoadState=not-found\n"), nil, nil
+						}
+						state := "inactive"
+						if active {
+							state = "active"
+						}
+						enabled := "enabled"
+						if !active {
+							enabled = "disabled"
+						}
+						return []byte("LoadState=loaded\nUnitFileState=" + enabled + "\nActiveState=" + state + "\nFragmentPath=" + spec.DefinitionPath + "\n"), nil, nil
+					case "enable", "restart":
+						active = true
+						starts++
+					case "stop", "disable":
+						active = false
+					case "daemon-reload":
+					default:
+						t.Fatalf("unexpected systemctl %v", args)
+					}
+					return nil, nil, nil
+				default:
+					if len(args) != 1 || args[0] != "version" || path == binary {
+						t.Fatalf("unexpected command %s %v", path, args)
+					}
+					if peerAPI {
+						return []byte(`{"has_peer_api_server":true}`), nil, nil
+					}
+					return []byte(`{"has_peer_api_server":false}`), nil, nil
+				}
+			}}
+			stubHealth(t, spec, func() int {
+				if starts >= 2 && (scenario == "failed-rollback" || (scenario == "rollback" && starts == 2)) {
+					return 403
+				}
+				return 204
+			})
+			call := func(want int, args ...string) string {
+				t.Helper()
+				var stdout, stderr bytes.Buffer
+				if code := runServiceCommand(t.Context(), spec, args, &stdout, &stderr, runner); code != want {
+					t.Fatalf("%v code=%d %s %s", args, code, &stdout, &stderr)
+				}
+				return stderr.String()
+			}
+			if peerAPI {
+				if msg := call(1, "install", "--binary", binary); !strings.Contains(msg, "ts_omit_peerapiserver") || starts != 0 {
+					t.Fatal(msg)
+				}
+				peerAPI = false
+			}
+			if msg := call(0, "install", "--binary", binary); !strings.Contains(msg, "loginctl enable-linger") {
+				t.Fatal(msg)
+			}
+			read := func(path string) string {
+				t.Helper()
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(data)
+			}
+			oldBinary, oldConfig := read(spec.ManagedBinary), read(spec.ManagedConfig)
+			if err := os.WriteFile(binary, []byte("replacement"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			spec.Config.Sessions.Profile = "interactive"
+			switch scenario {
+			case "peer-api":
+				peerAPI = true
+				if msg := call(1, "update", "--binary", binary); !strings.Contains(msg, "ts_omit_peerapiserver") || !active || starts != 1 {
+					t.Fatal(msg)
+				}
+			case "rollback", "failed-rollback":
+				msg := call(1, "update", "--binary", binary)
+				failed := scenario == "failed-rollback"
+				if starts != 3 || active == failed || !strings.Contains(msg, "HTTP 403") || strings.Contains(msg, "ROLLBACK FAILED") != failed {
+					t.Fatalf("starts=%d active=%t error=%s", starts, active, msg)
+				}
+				if read(spec.ManagedBinary) != oldBinary || read(spec.ManagedConfig) != oldConfig {
+					t.Fatal("bundle not restored")
+				}
+			case "side-by-side":
+				call(0, "update", "--binary", binary)
+				if read(spec.RollbackBinary) != oldBinary || read(spec.RollbackConfig) != oldConfig || read(spec.ManagedBinary) != "replacement" || !strings.Contains(read(spec.ManagedConfig), "interactive") {
+					t.Fatal("update did not preserve both releases")
+				}
+				call(0, "restart")
+				call(0, "check")
+			}
+			call(0, "uninstall")
+			if active || read(legacy) != oldBinary || read(legacyUnit) != oldBinary {
+				t.Fatal("uninstall left v2 running or changed v1")
+			}
+		})
 	}
 }
 
@@ -117,7 +201,7 @@ func TestActivateManagedServiceUsesSystemdUserEnableNow(t *testing.T) {
 		t.Fatal(err)
 	}
 	joined := strings.Join(calls, "\n")
-	if !strings.Contains(joined, "systemctl --user daemon-reload") || !strings.Contains(joined, "systemctl --user enable --now derby.service") {
+	if !strings.Contains(joined, "systemctl --user daemon-reload") || !strings.Contains(joined, "systemctl --user enable --now derby-v2.service") {
 		t.Fatalf("calls:\n%s", joined)
 	}
 }
@@ -129,7 +213,7 @@ func TestStopAndUninstallManagedServiceVerifySystemdState(t *testing.T) {
 
 	active := true
 	enabled := true
-	spec := serviceSpec{Name: serviceName(), DefinitionPath: "/tmp/derby.service"}
+	spec := serviceSpec{Name: serviceName(), DefinitionPath: "/tmp/derby-v2.service"}
 	runner := fakeRunner{run: func(path string, args []string) ([]byte, []byte, error) {
 		if path == loginctlPath {
 			return []byte("yes\n"), nil, nil
@@ -144,7 +228,7 @@ func TestStopAndUninstallManagedServiceVerifySystemdState(t *testing.T) {
 			return nil, nil, nil
 		}
 		if len(args) >= 2 && args[1] == "show" {
-			return []byte("LoadState=loaded\nUnitFileState=" + map[bool]string{true: "enabled", false: "disabled"}[enabled] + "\nActiveState=" + map[bool]string{true: "active", false: "inactive"}[active] + "\nFragmentPath=/tmp/derby.service\n"), nil, nil
+			return []byte("LoadState=loaded\nUnitFileState=" + map[bool]string{true: "enabled", false: "disabled"}[enabled] + "\nActiveState=" + map[bool]string{true: "active", false: "inactive"}[active] + "\nFragmentPath=/tmp/derby-v2.service\n"), nil, nil
 		}
 		return nil, nil, nil
 	}}
@@ -168,10 +252,10 @@ func TestInspectManagerStateRequiresLoadedEnabledActiveUnit(t *testing.T) {
 			return []byte("yes\n"), nil, nil
 		}
 		if len(args) >= 3 && args[1] == "show" {
-			return []byte("LoadState=loaded\nUnitFileState=enabled\nActiveState=inactive\nFragmentPath=/tmp/derby.service\n"), nil, nil
+			return []byte("LoadState=loaded\nUnitFileState=enabled\nActiveState=inactive\nFragmentPath=/tmp/derby-v2.service\n"), nil, nil
 		}
 		return nil, nil, nil
-	}}, serviceSpec{Name: serviceName(), DefinitionPath: "/tmp/derby.service"})
+	}}, serviceSpec{Name: serviceName(), DefinitionPath: "/tmp/derby-v2.service"})
 	if err != nil {
 		t.Fatalf("inspectManagerState returned error: %v", err)
 	}
@@ -180,33 +264,6 @@ func TestInspectManagerStateRequiresLoadedEnabledActiveUnit(t *testing.T) {
 	}
 	if !strings.Contains(check.Detail, "ActiveState=inactive") || !strings.Contains(check.Detail, "UnitFileState=enabled") {
 		t.Fatalf("detail=%q", check.Detail)
-	}
-}
-
-func TestParseLinuxSSRejectsNonLoopback(t *testing.T) {
-	t.Parallel()
-
-	check := parseLinuxSS("LISTEN 0 4096 0.0.0.0:47821 *:* users:((\"derbyd\",pid=1,fd=3))\n", "127.0.0.1:47821")
-	if check.Healthy {
-		t.Fatalf("expected non-loopback listener rejection: %+v", check)
-	}
-}
-
-func TestParseLinuxSSRejectsNonDerbyListener(t *testing.T) {
-	t.Parallel()
-
-	check := parseLinuxSS("LISTEN 0 4096 127.0.0.1:47821 *:* users:((\"python\",pid=1,fd=3))\n", "127.0.0.1:47821")
-	if check.Healthy {
-		t.Fatalf("expected non-Derby listener rejection: %+v", check)
-	}
-}
-
-func TestParseLinuxSSRejectsMixedListenerProcesses(t *testing.T) {
-	t.Parallel()
-
-	check := parseLinuxSS("LISTEN 0 4096 127.0.0.1:47821 *:* users:((\"derbyd\",pid=1,fd=3),(\"python\",pid=2,fd=4))\n", "127.0.0.1:47821")
-	if check.Healthy || !strings.Contains(check.Detail, "python") {
-		t.Fatalf("expected mixed-process listener rejection: %+v", check)
 	}
 }
 
