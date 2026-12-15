@@ -212,7 +212,7 @@ fn service(
         .arg("--config")
         .arg(config)
         .arg("service");
-    if task == Task::Install {
+    if task == Task::Install || (task == Task::Start && installed) {
         if installed {
             cmd.args(["update", "--binary"]).arg(bin);
         } else {
@@ -475,6 +475,45 @@ mod tests {
         let repaired: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
         assert_eq!(repaired["roots"], local_roots(home));
         assert_eq!(repaired["service"]["local_socket"], json!(socket));
+    }
+
+    #[test]
+    fn starting_an_installed_service_updates_its_binary() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let config = home.join("config/local-service.json");
+        fs::create_dir_all(config.parent().unwrap()).unwrap();
+        let socket = home.join("runtime/derbyd.sock");
+        let existing = json!({"service": {"local_socket": socket}, "roots": local_roots(home)});
+        fs::write(&config, serde_json::to_vec(&existing).unwrap()).unwrap();
+        let managed = home.join(".derby-v2/config/service-v2/derbyd");
+        fs::create_dir_all(managed.parent().unwrap()).unwrap();
+        fs::write(&managed, "").unwrap();
+        let bin = home.join("local/derbyd");
+        let mut calls = vec![];
+        service(Task::Start, home, &config, &socket, &bin, |cmd, _| {
+            calls.push(
+                cmd.get_args()
+                    .map(|s| s.to_str().unwrap().to_owned())
+                    .collect::<Vec<_>>(),
+            );
+            Ok(br#"{"has_peer_api_server":false}"#.to_vec())
+        })
+        .unwrap();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(
+            calls[1],
+            [
+                "--home",
+                home.to_str().unwrap(),
+                "--config",
+                config.to_str().unwrap(),
+                "service",
+                "update",
+                "--binary",
+                bin.to_str().unwrap(),
+            ]
+        );
     }
 
     #[test]
