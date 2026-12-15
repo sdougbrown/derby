@@ -13,6 +13,12 @@ Configure poo on the computer that will run the agent. Derby uses poo’s provid
 ```sh
 git clone git@github.com:sdougbrown/derby.git
 cd derby
+scripts/run-desktop.sh
+```
+
+`run-desktop.sh` builds the native `derbyd` into `~/.derby-v2/derbyd` on first run and launches the desktop app with it. If you prefer to run the steps yourself:
+
+```sh
 export GOTOOLCHAIN=auto
 mkdir -p -m 700 "$HOME/.derby-v2"
 go build -tags ts_omit_peerapiserver -o "$HOME/.derby-v2/derbyd" ./bridge/cmd/derbyd
