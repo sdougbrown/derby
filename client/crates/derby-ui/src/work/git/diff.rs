@@ -120,7 +120,7 @@ fn file_headers_and_literal_markers_in_truncated_hunks() {
 }
 
 impl View {
-    pub(super) fn diff(&self, git: &Git, request: &DiffRequest) -> El {
+    pub(super) fn diff(&self, git: &Git, request: &DiffRequest, fetch: &crate::work::Fetch) -> El {
         let gutter = self.panel.frame.layout.gutter();
         let scope = match request.scope {
             Scope::Staged => "Staged",
@@ -153,6 +153,9 @@ impl View {
                             .truncate(),
                     ),
             );
+        if let Some(progress) = self.panel.progress(fetch) {
+            return body.child(progress.px(gutter));
+        }
         let mut info = row()
             .w_full()
             .px(gutter)

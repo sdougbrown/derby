@@ -1,6 +1,7 @@
 //! A receiver is a request generation. Leaving a view drops its receiver;
 //! no completion can be picked up by the next visit, even to the same path.
 use super::{Core, Input, LiveHost, mpsc};
+mod git;
 mod projects;
 mod source;
 use crate::{
@@ -82,6 +83,7 @@ enum View {
     Tasks,
     Automations,
     Source(source::View),
+    Git(git::View),
 }
 
 impl View {
@@ -92,7 +94,7 @@ impl View {
             Tab::Tasks => Self::Tasks,
             Tab::Automations => Self::Automations,
             Tab::Source => Self::Source(source::View::current(&work.source)?),
-            _ => return None,
+            Tab::Git => Self::Git(git::View::current(&work.git)),
         })
     }
 }
@@ -145,6 +147,8 @@ impl Controller {
         };
         self.pending = None;
         let result = match &view {
+            View::Git(route) => reply
+                .and_then(|r| git::apply(&mut project.work.git, route, r, self.token.is_some())),
             View::Source(route) => {
                 source::apply(&mut project.work.source, route, reply, self.token.is_some())
             }

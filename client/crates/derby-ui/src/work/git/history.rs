@@ -84,7 +84,7 @@ impl View {
         }))
     }
 
-    pub(super) fn log(&self, git: &Git) -> El {
+    pub(super) fn log(&self, git: &Git, fetch: &crate::work::Fetch) -> El {
         let pages = &git.log;
         let body = col()
             .w_full()
@@ -95,6 +95,12 @@ impl View {
         }
         if pages.items.is_empty() && token.is_none() {
             return body.child(self.panel.meta("No commits yet"));
+        }
+        if !matches!(fetch, crate::work::Fetch::Fixture) {
+            return match token {
+                Some(t) => body.child(self.panel.request("load-more", "Load more", Some(t))),
+                None => body,
+            };
         }
         body.child(
             row().pt(12.0).child(

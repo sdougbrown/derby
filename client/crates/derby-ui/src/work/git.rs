@@ -110,13 +110,19 @@ pub(super) fn view(panel: Panel, project: &Project) -> El {
             if !selected {
                 return item;
             }
+            let progress = panel.progress(&project.work.fetch);
+            if let Some(progress) = progress
+                && (section != Section::Status || git.selected.is_none())
+            {
+                return item.panel(view.list(&project.id, "progress", progress));
+            }
             item.panel(match section {
                 Section::Status => match &git.selected {
-                    Some(request) => view.diff(git, request),
+                    Some(request) => view.diff(git, request, &project.work.fetch),
                     None => view.list(&project.id, "status", view.status(git)),
                 },
                 Section::Branches => view.list(&project.id, "branches", view.branches(git)),
-                Section::Log => view.list(&project.id, "log", view.log(git)),
+                Section::Log => view.list(&project.id, "log", view.log(git, &project.work.fetch)),
             })
         }))
         .build_parts();
