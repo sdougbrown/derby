@@ -83,6 +83,11 @@ impl Row {
 }
 
 pub struct Model {
+    #[cfg(not(target_arch = "wasm32"))]
+    live: Option<Live>,
+    pub(crate) status: Option<String>,
+    pub(crate) notice: Option<String>,
+    pub(crate) blocked: Option<&'static str>,
     projects: BTreeMap<String, Project>,
     sessions: BTreeMap<String, Session>,
     transcripts: BTreeMap<String, Transcript>,
@@ -98,10 +103,74 @@ pub struct Model {
     pub(crate) rows: Vec<Row>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+struct Live {
+    manager: crate::live::HostManager,
+    id: crate::live::HostId,
+    current: crate::live::Snapshot,
+}
+#[cfg(not(target_arch = "wasm32"))]
+impl Live {
+    fn host(&self) -> &crate::live::LiveHost {
+        self.manager.host(&self.id).unwrap()
+    }
+}
+
 impl Model {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn live(manager: crate::live::HostManager, id: crate::live::HostId) -> Self {
+        assert!(manager.host(&id).is_some());
+        let mut model = Self::load(vec![], vec![], BTreeSet::new());
+        model.live = Some(Live {
+            manager,
+            id,
+            current: Default::default(),
+        });
+        model.status = Some("Connecting".into());
+        model
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn poll(&mut self) -> bool {
+        let Some(live) = &mut self.live else {
+            return false;
+        };
+        let Some(next) = live.host().take() else {
+            return false;
+        };
+        self.status = Some(next.status.label());
+        self.notice = next.notice.clone();
+        self.blocked = next.blocked;
+        let changed = !std::sync::Arc::ptr_eq(&live.current.catalog, &next.catalog);
+        let selection_changed = live.current.selected != next.selected;
+        if changed {
+            self.sessions = next.catalog.sessions.clone();
+            self.projects = next.catalog.projects.clone();
+        }
+        let selected = next.selected.clone();
+        live.current = next;
+        if selection_changed && self.selected != selected {
+            self.selected = None;
+            self.mode = Mode::Browse;
+            if let Some(id) = selected
+                && let Some(row) = self.sessions.get(&id)
+            {
+                self.collapsed.remove(&row.project_id);
+                self.select(id);
+            }
+        }
+        if changed {
+            self.group()
+        }
+        true
+    }
     /// Restore the tombstones before accepting any page, including the first.
     pub fn load(projects: Vec<Project>, sessions: Vec<Session>, hidden: BTreeSet<String>) -> Self {
         let mut model = Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            live: None,
+            status: None,
+            notice: None,
+            blocked: None,
             projects: projects.into_iter().map(|p| (p.id.clone(), p)).collect(),
             sessions: BTreeMap::new(),
             transcripts: BTreeMap::new(),
@@ -196,9 +265,11 @@ impl Model {
     fn select(&mut self, id: String) {
         self.work_id = None;
         self.drafts.entry(id.clone()).or_default();
-        self.settings
-            .entry(id.clone())
-            .or_insert_with(crate::fixtures::settings);
+        if self.status.is_none() {
+            self.settings
+                .entry(id.clone())
+                .or_insert_with(crate::fixtures::settings);
+        }
         self.selected = Some(id);
         self.mode = Mode::Browse;
     }
@@ -282,6 +353,42 @@ impl Model {
 
     pub fn dispatch(&mut self, action: Action) {
         use Action::*;
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(live) = &self.live {
+            match &action {
+                Select(id) if self.sessions.contains_key(id) => live.host().action(action.clone()),
+                New | NewIn(_) => {
+                    let project = match action {
+                        NewIn(id) => Some(id),
+                        _ => self.selected().and_then(|s| s.project_id.clone()),
+                    };
+                    live.host()
+                        .action(NewIn(project.unwrap_or_else(|| "-".into())));
+                    self.filter.clear();
+                    self.group();
+                    return;
+                }
+                Rename(id, title) if self.active(id, Mode::Rename) && !title.trim().is_empty() => {
+                    live.host().action(action);
+                    self.mode = Mode::Browse;
+                    return;
+                }
+                ConfirmDelete(id) if self.active(id, Mode::Delete) => {
+                    live.host().action(action);
+                    self.mode = Mode::Browse;
+                    return;
+                }
+                Fork(id) if self.active(id, Mode::Browse) => return live.host().action(action),
+                OpenWork(_)
+                | Begin(_, Mode::Bind)
+                | Bind(..)
+                | Answer(_)
+                | Send(_)
+                | Attachment(..)
+                | Recover(..) => return,
+                _ => {}
+            }
+        }
         match action {
             OpenWork(id) if self.projects.contains_key(&id) => {
                 self.mode = Mode::Browse;

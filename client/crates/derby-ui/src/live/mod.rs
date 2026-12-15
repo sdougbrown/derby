@@ -1,5 +1,7 @@
 //! Each host has one owner. Rune only sees complete, replaceable projections.
 mod journal;
+mod sidebar;
+use crate::model::Action;
 use derby_link::{Driver, Link, NativeLink, Refusal, State, Timing, Transfer};
 use derby_state::Store;
 use journal::Journal;
@@ -76,8 +78,13 @@ impl Status {
 #[derive(Default)]
 pub(crate) struct Snapshot {
     pub status: Status,
+    pub catalog: Arc<sidebar::Catalog>,
+    pub selected: Option<String>,
+    pub notice: Option<String>,
+    pub blocked: Option<&'static str>,
 }
 enum Input {
+    Action(Action),
     Stop,
 }
 
@@ -87,9 +94,8 @@ struct Mailbox(Arc<Mutex<Option<Snapshot>>>);
 impl Mailbox {
     fn publish(&self, snapshot: Snapshot, notify: &impl Fn()) {
         let old = self.0.lock().unwrap().replace(snapshot);
-        if old.is_none() {
-            notify()
-        }
+        drop(old);
+        notify()
     }
 }
 struct Port {
@@ -121,6 +127,7 @@ impl LiveHost {
                 port.out.publish(
                     Snapshot {
                         status: Status::Offline(reason),
+                        ..Default::default()
                     },
                     &notify,
                 )
@@ -153,6 +160,9 @@ impl LiveHost {
     }
     pub(crate) fn take(&self) -> Option<Snapshot> {
         self.out.0.try_lock().ok()?.take()
+    }
+    pub(crate) fn action(&self, a: Action) {
+        self.send(Input::Action(a))
     }
 }
 impl Drop for LiveHost {
@@ -201,14 +211,24 @@ fn run<L: Link, T: Transfer>(
     );
     driver.set_waker(port.signal.clone());
     let mut status = Status::Connecting;
+    let mut sidebar = sidebar::Sidebar::default();
     loop {
         driver.pump();
+        let previous = status;
         status = status.observe(driver.state());
+        if previous != status && status == Status::Connected {
+            sidebar.connect()
+        }
         let mut stop = false;
         for input in port.rx.try_iter() {
             match input {
                 Input::Stop => stop = true,
+                Input::Action(a) if status == Status::Connected => sidebar.action(a, &mut journal),
+                Input::Action(_) => sidebar.notice = Some("Not connected".into()),
             }
+        }
+        if status == Status::Connected {
+            sidebar.drive(&mut driver, &mut journal)
         }
         journal
             .flush(&mut driver)
@@ -216,7 +236,27 @@ fn run<L: Link, T: Transfer>(
         if stop {
             return Ok(());
         }
-        port.out.publish(Snapshot { status }, notify);
+        let selected = journal.saved().selected.clone();
+        let session = selected.as_ref().and_then(|id| driver.store().session(id));
+        let blocked = session.and_then(|s| {
+            if s.locked() {
+                Some("Session locked")
+            } else if !s.subscribed() {
+                Some("Session not attached")
+            } else {
+                None
+            }
+        });
+        port.out.publish(
+            Snapshot {
+                status,
+                selected,
+                blocked,
+                catalog: sidebar.catalog.clone(),
+                notice: sidebar.notice.clone(),
+            },
+            notify,
+        );
         match driver.next_deadline() {
             Some(due) => {
                 let _ = port.wake.recv_timeout(due.saturating_sub(start.elapsed()));

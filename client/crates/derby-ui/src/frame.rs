@@ -107,7 +107,11 @@ impl Frame {
                     .grow(1.0)
                     .truncate(),
             )
-            .child(text("Offline · local").font(k.ty.ui).color(k.c.text_muted));
+            .child(
+                text(s.model.status.as_deref().unwrap_or("Offline · local"))
+                    .font(k.ty.ui)
+                    .color(k.c.text_muted),
+            );
         let [top, right, bottom, left] = self.insets;
         rune_kit_core::root(
             col()

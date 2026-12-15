@@ -1,0 +1,212 @@
+use super::*;
+use crate::model::{Action, Project, Session};
+use derby_link::{SubmitError, Ticket};
+use derby_wire::{CallResult, Method, poo};
+use serde_json::{Value, json};
+
+#[derive(Default)]
+pub(crate) struct Catalog {
+    pub sessions: BTreeMap<String, Session>,
+    pub projects: BTreeMap<String, Project>,
+}
+#[derive(Default)]
+pub(super) struct Sidebar {
+    pub catalog: Arc<Catalog>,
+    pub notice: Option<String>,
+    building: Catalog,
+    page: Vec<poo::SessionRow>,
+    next: Option<String>,
+    pending: Option<(Method, Value)>,
+    ticket: Option<(Ticket, Method, Value)>,
+    select: Option<(String, bool)>,
+    created: Option<String>,
+}
+impl Sidebar {
+    fn refresh(&mut self) {
+        self.building = Catalog::default();
+        self.pending = Some((Method::ProjectsList, json!({})));
+    }
+    pub fn connect(&mut self) {
+        self.ticket = None;
+        self.refresh();
+    }
+    pub fn action(&mut self, a: Action, j: &mut Journal) {
+        use Action::*;
+        self.notice = None;
+        if let Select(id) = a {
+            self.created = None;
+            self.select = Some((id.clone(), true));
+            j.edit().selected = Some(id);
+            return;
+        }
+        if self.pending.is_some() || self.ticket.is_some() {
+            self.notice = Some("Still updating sessions. Try again.".into());
+            return;
+        }
+        self.pending = Some(match a {
+            NewIn(slug) => (Method::SessionCreate, json!({"working_dir":slug})),
+            Fork(id) if self.catalog.sessions.get(&id).is_some_and(|s| s.can_fork) => {
+                (Method::SessionFork, json!({"session_id":id}))
+            }
+            ConfirmDelete(id) => (Method::ConversationsDelete, json!({"session_id":id})),
+            Rename(id, name) => (
+                Method::SessionRename,
+                json!({"session_id":id,"name":name.trim()}),
+            ),
+            _ => return,
+        });
+    }
+    pub fn drive<L: Link>(&mut self, d: &mut Core<L>, j: &mut Journal) {
+        if let Some((ticket, method, params)) = self.ticket.take() {
+            match ticket.result.try_recv() {
+                Ok(Ok(reply)) => self.receive(reply, params, j, d.store()),
+                Err(mpsc::TryRecvError::Empty) => self.ticket = Some((ticket, method, params)),
+                _ => {
+                    self.notice = Some(format!("{} failed. Check sessions.", method.name()));
+                    if matches!(
+                        method,
+                        Method::SessionCreate
+                            | Method::SessionFork
+                            | Method::SessionRename
+                            | Method::ConversationsDelete
+                    ) {
+                        self.refresh()
+                    }
+                }
+            }
+        }
+        if let Some((method, params)) = self.pending.take() {
+            match d.request(method, params.clone()) {
+                Ok(ticket) => self.ticket = Some((ticket, method, params)),
+                Err(SubmitError::Busy) => self.pending = Some((method, params)),
+                Err(_) => self.notice = Some("Cannot update sessions".into()),
+            }
+        }
+        if let Some((id, explicit)) = self.select.take() {
+            let result = d.dispatch(|s, _| {
+                let mut cmds = s.select_session(Some(&id));
+                if !s
+                    .session(&id)
+                    .is_some_and(|s| s.subscribed() || (!explicit && s.locked()))
+                {
+                    cmds.extend(if explicit {
+                        s.load(&id).or_else(|| s.attach(&id))
+                    } else {
+                        None
+                    });
+                }
+                ((), cmds)
+            });
+            if result.is_err() {
+                self.select = Some((id, explicit))
+            }
+        }
+    }
+    fn receive(&mut self, r: CallResult, params: Value, j: &mut Journal, store: &Store) {
+        use Method::*;
+        self.pending = match r {
+            CallResult::ProjectsList(result) => {
+                for p in result.items {
+                    let id = p.id.to_string();
+                    self.building.projects.insert(
+                        id.clone(),
+                        Project {
+                            id,
+                            name: p.name.to_string(),
+                            path: p.source_path_display.to_string(),
+                            work: Default::default(),
+                        },
+                    );
+                }
+                Some(match result.page.next_page_token {
+                    Some(t) => (ProjectsList, json!({"page_token":t})),
+                    None => (SessionList, json!({"limit":500})),
+                })
+            }
+            CallResult::SessionList(list) => {
+                self.page = list.sessions.unwrap_or_default();
+                self.next = list
+                    .has_more
+                    .then(|| self.page.last().map(|r| r.session_id.clone()))
+                    .flatten();
+                if self.page.is_empty() {
+                    return self.finish(j);
+                }
+                Some((
+                    ConversationsBindings,
+                    json!({"session_ids":self.page.iter().map(|r|&r.session_id).collect::<Vec<_>>()}),
+                ))
+            }
+            CallResult::ConversationsBindings(b) => {
+                let visible: BTreeMap<_, _> = b
+                    .bindings
+                    .into_iter()
+                    .map(|b| {
+                        (
+                            b.session_id.to_string(),
+                            b.project_id.map(|p| p.to_string()),
+                        )
+                    })
+                    .collect();
+                for row in self.page.drain(..) {
+                    let id = row.session_id;
+                    let Some(project_id) = visible.get(&id) else {
+                        continue;
+                    };
+                    if j.saved().hidden.contains(&id) {
+                        continue;
+                    }
+                    let can_fork = row.mode == "logged"
+                        && store.capabilities().is_some_and(|c| c.fork == Some(true));
+                    self.building.sessions.insert(
+                        id.clone(),
+                        Session {
+                            title: row
+                                .name
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or_else(|| id.clone()),
+                            id,
+                            project_id: project_id.clone(),
+                            can_fork,
+                        },
+                    );
+                }
+                let Some(before) = self.next.take() else {
+                    return self.finish(j);
+                };
+                Some((SessionList, json!({"before":before,"limit":500})))
+            }
+            CallResult::SessionCreate(info) | CallResult::SessionFork(info) => {
+                self.created = Some(info.session_id);
+                return self.refresh();
+            }
+            CallResult::ConversationsDelete(_) => {
+                if let Some(id) = params["session_id"].as_str() {
+                    j.edit().hidden.insert(id.into());
+                    if j.saved().selected.as_deref() == Some(id) {
+                        j.edit().selected = None;
+                    }
+                }
+                return self.refresh();
+            }
+            CallResult::SessionRename(_) => return self.refresh(),
+            _ => None,
+        };
+    }
+    fn finish(&mut self, j: &mut Journal) {
+        self.catalog = Arc::new(std::mem::take(&mut self.building));
+        j.edit().bindings = self
+            .catalog
+            .sessions
+            .iter()
+            .map(|(id, s)| (id.clone(), s.project_id.clone()))
+            .collect();
+        let created = self.created.take();
+        let selected = created
+            .clone()
+            .or_else(|| j.saved().selected.clone())
+            .filter(|id| self.catalog.sessions.contains_key(id));
+        self.select = selected.clone().map(|id| (id, created.is_some()));
+        j.edit().selected = selected;
+    }
+}

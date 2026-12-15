@@ -367,7 +367,11 @@ pub fn view(s: &State, frame: Frame) -> El {
                 .grow(1.0),
         )
         .child(el().size(6.0, 6.0).radius(3.0).fill(c.icon_muted))
-        .child(text("Offline").font(k.ty.ui).color(c.text_muted));
+        .child(
+            text(s.model.status.as_deref().unwrap_or("Offline"))
+                .font(k.ty.ui)
+                .color(c.text_muted),
+        );
     if frame.compact() {
         node = node.child(
             row()

@@ -498,6 +498,10 @@ fn pull_pending(
 }
 
 impl Store {
+    pub fn capabilities(&self) -> Option<&poo::Capabilities> {
+        self.capabilities.as_ref()
+    }
+
     pub fn session(&self, id: &str) -> Option<&Session> {
         self.sessions.get(id)
     }

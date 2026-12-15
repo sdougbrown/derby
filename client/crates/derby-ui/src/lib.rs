@@ -226,6 +226,10 @@ fn main_pane(s: &State, frame: Frame) -> El {
     } else {
         main
     };
+    let mut main = main;
+    if let Some(message) = &s.model.notice {
+        main = main.child(text(message).font(k.ty.ui).color(k.c.text_muted).wrap());
+    }
     let Some(session) = s.model.selected() else {
         let hint = text(if s.model.is_empty() {
             "No session open"
@@ -279,6 +283,19 @@ fn main_pane(s: &State, frame: Frame) -> El {
             .child(menu::trigger(s, frame));
         main.child(header)
     };
+    if let Some(reason) = s.model.blocked {
+        main = main.child(
+            row()
+                .center_y()
+                .child(text(reason).font(k.ty.ui).color(k.c.text_muted))
+                .child(button(
+                    frame,
+                    "retry-load",
+                    "Retry",
+                    Action::Select(session.id.clone()),
+                )),
+        );
+    }
     let transcript = conversation::view(
         s,
         frame,
@@ -321,7 +338,14 @@ pub fn app() -> App<State> {
         fonts: FONTS,
         families: FAMILIES,
         scenes: SCENES,
-        poll: Some(work::source::poll),
+        poll: Some(|s, now, tx| {
+            let work = work::source::poll(s, now, tx);
+            #[cfg(not(target_arch = "wasm32"))]
+            if s.model.poll() {
+                return true;
+            }
+            work
+        }),
         ..AppSpec::new("Derby", (1280.0, 800.0), State::default, view)
     })
 }

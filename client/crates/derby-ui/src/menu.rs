@@ -176,7 +176,8 @@ pub fn view(s: &State, frame: Frame) -> Option<El> {
                 anchor,
                 "Project actions",
                 [
-                    item(frame, "open-work", "Open work", Action::OpenWork(id.into())),
+                    item(frame, "open-work", "Open work", Action::OpenWork(id.into()))
+                        .disabled(s.model.status.is_some()),
                     item(frame, "toggle-project", label, Action::Toggle(project)),
                     item(
                         frame,
@@ -202,7 +203,18 @@ pub fn view(s: &State, frame: Frame) -> Option<El> {
                     "Rename",
                     Action::Begin(id.clone(), Mode::Rename),
                 ),
-                item(frame, "bind", "Bind", Action::Begin(id.clone(), Mode::Bind)),
+                if s.model.status.is_some() {
+                    item(
+                        frame,
+                        "bind",
+                        "Bind at creation only",
+                        Action::Begin(id.clone(), Mode::Bind),
+                    )
+                    .description("Projects are chosen when a session is created.")
+                    .disabled(true)
+                } else {
+                    item(frame, "bind", "Bind", Action::Begin(id.clone(), Mode::Bind))
+                },
                 item(frame, "fork", "Fork", Action::Fork(id.clone())).disabled(!session.can_fork),
                 item(
                     frame,
