@@ -30,14 +30,37 @@ import (
 	"tailscale.com/client/tailscale/apitype"
 )
 
-// Refuse the reload's upgrade after admitting one real owner connection.
-type browserUpgrade struct {
-	owner OwnerCheck
-	used  atomic.Bool
-}
-
-func (u *browserUpgrade) IsOwner(ctx context.Context, r *http.Request) bool {
-	return u.owner.IsOwner(ctx, r) && !u.used.Swap(true)
+func browserSettings(t *testing.T, seed bool) string {
+	t.Helper()
+	write := func(name string) conformance.ScriptedAnswer {
+		return conformance.ScriptedAnswer{ToolCalls: []conformance.ToolCall{{
+			Name: "write", Arguments: map[string]any{"path": name, "content": "fixture"},
+		}}}
+	}
+	answers := []conformance.ScriptedAnswer{
+		{Text: "fixture answer"},
+		write("first.txt"), conformance.ScriptedAnswer{Text: "first turn complete"},
+		write("second.txt"), conformance.ScriptedAnswer{Text: "second turn complete"},
+		{Text: "received image"},
+	}
+	if seed {
+		answers = append([]conformance.ScriptedAnswer{{Text: "seed answer"}}, answers...)
+	}
+	model := conformance.NewFakeEndpoint(answers...)
+	t.Cleanup(model.Close)
+	path := filepath.Join(t.TempDir(), "poo.json")
+	mustReadFixture(t, model.WriteSettings(path, "fixture", 32768, map[string]any{
+		"profile": "fixture",
+		"profiles": map[string]any{"fixture": map[string]any{
+			"base": "code", "permission": map[string]string{"unmatched": "ask"},
+		}},
+		"session": map[string]string{"dir": filepath.Join(filepath.Dir(path), "poo")},
+		"models": map[string]any{"fixture": map[string]any{
+			"endpoint": "fake", "model_id": "fixture", "api": "chat_completions", "tools_mode": "native",
+			"ops": []string{"chat"}, "context_limit": 32768, "inputs": []string{"text", "image"},
+		}},
+	}))
+	return path
 }
 
 func TestWebBrowser(t *testing.T) {
@@ -46,18 +69,7 @@ func TestWebBrowser(t *testing.T) {
 	}
 	ctx, stop := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer stop()
-	model := conformance.NewFakeEndpoint(conformance.ScriptedAnswer{Text: "fixture answer"}, conformance.ScriptedAnswer{Text: "received image"})
-	defer model.Close()
-	path := filepath.Join(t.TempDir(), "poo.json")
-	mustReadFixture(t, model.WriteSettings(path, "fixture", 32768, map[string]any{
-		"profile": "base",
-		"session": map[string]string{"dir": filepath.Join(filepath.Dir(path), "poo")},
-		"models": map[string]any{"fixture": map[string]any{
-			"endpoint": "fake", "model_id": "fixture", "api": "chat_completions", "tools_mode": "native",
-			"ops": []string{"chat"}, "context_limit": 32768, "inputs": []string{"text", "image"},
-		}},
-	}))
-	settings, err := pooconfig.Load(path)
+	settings, err := pooconfig.Load(browserSettings(t, true))
 	mustReadFixture(t, err)
 	project := t.TempDir()
 	cfg := readFixtureConfig(t, project)
@@ -74,7 +86,7 @@ func TestWebBrowser(t *testing.T) {
 	factory.requests = new(admissions)
 	session, info, err := factory.Create(ctx, protocol.CreateParams{WorkingDir: "demo"}, wire.FactoryEnv{})
 	mustReadFixture(t, err)
-	run, err := session.Prompt(ctx, "browser question")
+	run, err := session.Prompt(ctx, "seed question")
 	mustReadFixture(t, err)
 	_, err = session.WaitRun(ctx, run)
 	mustReadFixture(t, err)
@@ -95,38 +107,26 @@ func TestWebBrowser(t *testing.T) {
 		return peer("other@example.net"), nil
 	})}
 	entry := ingress{Listener: ln, owner: owner, url: origin, web: packagedWeb(), closeNode: func() error { return nil }}
+	// Simulate the peer changing between loading the bundle and upgrading.
+	var refuseUpgrade atomic.Bool
+	wsOwner := owner
+	wsOwner.peers = whoIsFunc(func(ctx context.Context, addr string) (*apitype.WhoIsResponse, error) {
+		if refuseUpgrade.Load() {
+			return peer("other@example.net"), nil
+		}
+		return owner.peers.WhoIs(ctx, addr)
+	})
 	done := make(chan error, 1)
 	go func() {
-		opts := serveOptions{checkOwner: func(owner OwnerCheck) OwnerCheck { return &browserUpgrade{owner: owner} }}
+		opts := serveOptions{checkOwner: func(OwnerCheck) OwnerCheck { return wsOwner }}
 		done <- serveHTTP(ctx, opts, io.Discard, entry, factory, catalog, "test", func() error { return nil }, func() error { return nil })
 	}()
 	defer func() { stop(); mustReadFixture(t, <-done) }()
 
 	client := cert.Client()
-	for _, who := range []bool{false, true} {
-		admitted.Store(who)
-		source := origin
-		if who {
-			source = "https://other.example.net"
-		}
-		for _, path := range []string{"/", "/app_bg.wasm", "/ws", "/api/v1/uploads"} {
-			r, err := http.NewRequestWithContext(ctx, "GET", origin+path, nil)
-			mustReadFixture(t, err)
-			r.Header.Set("Origin", source)
-			if path == "/ws" {
-				r.Header.Set("Connection", "Upgrade")
-				r.Header.Set("Upgrade", "websocket")
-				r.Header.Set("Sec-WebSocket-Version", "13")
-				r.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
-			}
-			resp, err := client.Do(r)
-			mustReadFixture(t, err)
-			resp.Body.Close()
-			if resp.StatusCode != 403 {
-				t.Fatalf("%s from %s: %s", path, source, resp.Status)
-			}
-		}
-	}
+	checkBrowserRefusals(t, ctx, client, origin, origin)
+	admitted.Store(true)
+	checkBrowserRefusals(t, ctx, client, origin, "https://other.example.net", "null")
 	// Verify every generated file over the actual mux, not just the variant
 	// and fonts selected by this browser.
 	assets := os.DirFS("../../../client/target/derby-web")
@@ -156,8 +156,42 @@ func TestWebBrowser(t *testing.T) {
 		}
 		return nil
 	}))
-	shot := filepath.Join("../../../.cache", "derby-web.png")
-	cmd := exec.CommandContext(ctx, "node", "../../../scripts/derby-web-smoke.cjs", origin, shot)
+	runBrowser(t, ctx, origin, "fixture")
+	refuseUpgrade.Store(true)
+	runBrowser(t, ctx, origin, "refused")
+}
+
+func checkBrowserRefusals(t *testing.T, ctx context.Context, client *http.Client, origin string, sources ...string) {
+	t.Helper()
+	for _, source := range sources {
+		for _, route := range []struct{ method, path string }{
+			{"GET", "/"}, {"GET", "/app_bg.wasm"}, {"GET", "/ws"}, {"GET", "/health"},
+			{"POST", "/api/v1/uploads"}, {"PUT", "/api/v1/uploads/test"}, {"GET", "/api/v1/media/test"},
+		} {
+			r, err := http.NewRequestWithContext(ctx, route.method, origin+route.path, nil)
+			mustReadFixture(t, err)
+			r.Header.Set("Origin", source)
+			r.Header.Set("Cookie", "owner=true")
+			if route.path == "/ws" {
+				r.Header.Set("Connection", "Upgrade")
+				r.Header.Set("Upgrade", "websocket")
+				r.Header.Set("Sec-WebSocket-Version", "13")
+				r.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+			}
+			resp, err := client.Do(r)
+			mustReadFixture(t, err)
+			resp.Body.Close()
+			if resp.StatusCode != 403 || resp.Header.Get("Access-Control-Allow-Origin") != "" {
+				t.Fatalf("%s %s from %s: %s, unexpected status or CORS grant", r.Method, route.path, source, resp.Status)
+			}
+		}
+	}
+}
+
+func runBrowser(t *testing.T, ctx context.Context, origin, mode string) {
+	t.Helper()
+	shot := filepath.Join("../../../.cache", "derby-web-"+mode+".png")
+	cmd := exec.CommandContext(ctx, "node", "../../../scripts/derby-web-smoke.cjs", origin, shot, mode)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	mustReadFixture(t, cmd.Run())
 	f, err := os.Open(shot)

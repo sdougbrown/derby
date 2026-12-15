@@ -6,7 +6,7 @@ const image = { name: 'photo.png', mimeType: 'image/png', buffer: png };
 
 async function choose(page, files) {
     const chooser = page.waitForEvent('filechooser');
-    await page.getByRole('button', { name: 'Add attachment', exact: true }).tap({ force: true });
+    await tap(button(page, 'Add attachment'));
     const dialog = await chooser;
     if (files) await dialog.setFiles(files);
     else await dialog.element().dispatchEvent('cancel');
@@ -41,7 +41,8 @@ async function gesture(page, kind) {
     }, { kind, box, bytes: [...png] });
 }
 
-async function uploads(page, origin, prompts, errors) {
+async function uploads(page, origin, frames, errors) {
+    const start = frames.length;
     const writes = [], checks = [];
     page.on('request', request => {
         if (request.url().includes('/api/v1/')) {
@@ -49,11 +50,10 @@ async function uploads(page, origin, prompts, errors) {
         }
     });
     const ready = page.getByRole('group', { name: /photo.png, .*Ready/ });
-    const editor = page.getByRole('group', { name: 'Composer' }).getByRole('textbox', { name: 'Message' });
-    await editor.tap({ force: true });
-    await page.keyboard.insertText('describe my photo');
+    await draft(page, 'describe my photo');
     await choose(page, image);
-    await ready.first().waitFor();
+    await ready.first().getByRole('status', { name: 'Ready' }).waitFor();
+    await button(page, 'Remove photo.png').waitFor();
     await choose(page, null);
     await ready.first().waitFor();
     for (const [files, reason] of [
@@ -75,6 +75,7 @@ async function uploads(page, origin, prompts, errors) {
     assert.equal(put.url(), `${post.url()}/${id}`);
     await page.getByRole('button', { name: 'Send', exact: true }).tap({ force: true });
     await page.getByText('received image').first().waitFor();
+    const prompts = frames.slice(start).filter(f => f.method === 'run/prompt').map(f => f.params);
     assert.equal(prompts.length, 1);
     assert.equal(prompts[0].text, 'describe my photo');
     assert.deepEqual(prompts[0].attachments, [{ blob_id: id }]);
@@ -119,57 +120,172 @@ async function uploads(page, origin, prompts, errors) {
     assert.deepEqual(errors, []);
 }
 
-async function smoke(origin, shot) {
+// Touch the real canvas at the bounds of Rune's click-through accessibility mirror.
+const button = (page, name) => page.getByRole('button', { name, exact: true });
+const tap = control => control.tap({ force: true });
+const editor = page => page.getByRole('group', { name: 'Composer' }).getByRole('textbox', { name: 'Message' });
+const transcript = page => page.getByRole('region', { name: 'Transcript' });
+const connected = page => page.getByText('Connected', { exact: true }).first().waitFor();
+
+async function draft(page, text) {
+    await tap(editor(page));
+    await page.waitForFunction(() => document.activeElement.matches('textarea, input'));
+    await page.keyboard.insertText(text);
+    await page.getByRole('button', { name: 'Send', exact: true, disabled: false }).waitFor();
+}
+
+async function openSession(browser, origin, mode, errors, sessionID) {
+    const page = await browser.newPage({
+        ignoreHTTPSErrors: true, isMobile: true, hasTouch: true,
+        viewport: { width: 390, height: 844 },
+    });
+    const frames = [], asks = [], sockets = [];
+    page.on('pageerror', e => errors.push(e.message));
+    page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
+    page.on('websocket', ws => {
+        sockets.push(ws);
+        if (ws.url() !== origin.replace('https:', 'wss:') + '/ws') errors.push(ws.url());
+        ws.on('framesent', frame => frames.push(JSON.parse(frame.payload)));
+        ws.on('framereceived', frame => {
+            const message = JSON.parse(frame.payload);
+            if (message.method === 'permission/ask') asks.push(message);
+        });
+    });
+    // Retain real browser TLS, upgrades and framing. For the second cut,
+    // hide all incoming messages after Send, including its acknowledgement.
+    await page.addInitScript(() => {
+        window.WebSocket = class extends WebSocket {
+            constructor(...args) {
+                super(...args);
+                window.socket = this;
+                this.addEventListener('message', event => {
+                    if (this.lost) event.stopImmediatePropagation();
+                });
+            }
+        };
+    });
+    const wasm = page.waitForResponse(origin + '/app-webgl_bg.wasm');
+    const response = await page.goto(origin + '/?renderer=webgl');
+    assert.equal(response.status(), 200);
+    assert.equal(await page.title(), 'Derby');
+    assert.equal((await wasm).status(), 200);
+    assert.equal((await wasm).headers()['content-type'], 'application/wasm');
+    await page.locator('canvas[data-rune-canvas]').first().waitFor();
+    if (mode === 'refused') {
+        await page.getByText(/Refused · Cannot verify WebSocket upgrade/).first().waitFor();
+        assert.equal(sockets.length, 1);
+        assert.equal(frames.length, 0);
+        assert.deepEqual(errors.filter(e => !e.includes('WebSocket connection to')), []);
+        return { page };
+    }
+    await connected(page);
+    await tap(button(page, 'Open sessions'));
+    await button(page, 'Appearance').waitFor();
+    await button(page, 'New session').waitFor();
+    if (!sessionID) {
+        if (mode === 'fixture') {
+            await tap(page.getByRole('listitem').first());
+            await transcript(page).getByText('seed answer').first().waitFor();
+            await transcript(page).getByText('seed question').first().waitFor();
+            assert.equal(await transcript(page).getByText('You', { exact: true }).count(), 1);
+            await tap(button(page, 'Open sessions'));
+        }
+        await tap(button(page, 'New session'));
+        await transcript(page).getByText('Type a message to start').first().waitFor();
+        await draft(page, 'browser question');
+        await tap(button(page, 'Send'));
+    } else {
+        await tap(page.getByRole('listitem', { name: new RegExp(sessionID) }));
+    }
+    await transcript(page).getByText('fixture answer').first().waitFor();
+    await editor(page).waitFor();
+    await button(page, 'Add attachment').waitFor();
+    const methods = frames.map(f => f.method);
+    assert(methods.includes('poo/initialize') && methods.includes('session/list'));
+    assert(methods.includes(sessionID ? 'session/attach' : 'session/create'));
+    return { page, frames, asks, sockets };
+}
+
+async function reconnect(client) {
+    const { page, frames, sockets } = client;
+    const before = frames.length;
+    await page.evaluate(() => window.socket.close());
+    await page.getByText('Reconnecting', { exact: true }).first().waitFor();
+    await connected(page);
+    const calls = frames.slice(before);
+    assert.equal(calls.filter(f => f.method === 'poo/initialize').length, 1);
+    assert(calls.some(f => f.method === 'session/attach' && f.params.after_seq > 0));
+    assert.equal(sockets.filter(s => !s.isClosed()).length, 1);
+}
+
+async function decide(actor, observer, decision, answer) {
+    const control = button(actor.page, decision);
+    await control.waitFor();
+    await button(observer.page, decision).waitFor();
+    const ask = actor.asks.at(-1);
+    assert(ask.params.ask_id);
+    assert.equal(ask.params.ask_id, observer.asks.at(-1).params.ask_id);
+    await tap(control);
+    const outcome = decision === 'Allow' ? 'Allowed' : 'Denied';
+    for (const { page } of [actor, observer]) {
+        await transcript(page).getByText(answer).first().waitFor();
+        await transcript(page).getByText('Permission · ' + outcome).waitFor();
+        for (const name of ['Allow', 'Deny']) assert.equal(await button(page, name).count(), 0);
+    }
+    assert.equal(actor.frames.filter(f => f.id === ask.id && f.result).length, 1);
+}
+
+async function permissions(primary, witness) {
+    const { page } = primary;
+    const before = primary.frames.length;
+    await draft(page, 'preserved draft');
+    await draft(witness.page, 'first write');
+    await tap(button(witness.page, 'Send'));
+    await button(page, 'Deny').waitFor();
+    await reconnect(primary);
+    await decide(witness, primary, 'Deny', 'first turn complete');
+
+    await page.evaluate(() => { window.socket.lost = true; });
+    await tap(button(page, 'Send'));
+    await button(witness.page, 'Allow').waitFor();
+    await reconnect(primary);
+    await decide(primary, witness, 'Allow', 'second turn complete');
+    for (const client of [primary, witness]) {
+        assert.equal(client.frames.filter(f => f.result).length, 1);
+        for (const text of ['fixture answer', 'first turn complete', 'second turn complete']) {
+            assert.equal(await transcript(client.page).getByText(text, { exact: true }).count(), 1);
+        }
+    }
+    assert.deepEqual(primary.frames.slice(before).filter(f => f.method === 'run/prompt').map(f => f.params.text), ['preserved draft']);
+    console.log('Two reattachments, one uncertain send, two permission decisions');
+}
+
+async function smoke(origin, shot, mode) {
     const browser = await chromium.launch({
         channel: 'chromium',
         args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
     });
+    const errors = [];
     try {
-        const page = await browser.newPage({
-            ignoreHTTPSErrors: true, isMobile: true, hasTouch: true,
-            viewport: { width: 390, height: 844 },
-        });
-        const errors = [], methods = [], prompts = [];
-        page.on('pageerror', e => errors.push(e.message));
-        page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
-        page.on('websocket', ws => {
-            if (ws.url() !== origin.replace('https:', 'wss:') + '/ws') errors.push(ws.url());
-            ws.on('framesent', frame => {
-                const { method, params } = JSON.parse(frame.payload);
-                methods.push(method);
-                if (method === 'run/prompt') prompts.push(params);
-            });
-        });
-        await page.goto(origin + '/?renderer=webgl');
-        assert.equal(await page.title(), 'Derby');
-        try {
-            await page.locator('canvas[data-rune-canvas]').first().waitFor();
-            // Rune's accessibility mirror is click-through. Tap the canvas at
-            // the controls' bounds without enabling the automation overlay.
-            await page.getByRole('button', { name: 'Open sessions' }).tap({ force: true });
-            await page.getByRole('listitem').first().tap({ force: true });
-            const transcript = page.getByRole('region', { name: 'Transcript' });
-            await transcript.getByText('fixture answer').first().waitFor();
-            await transcript.getByText('browser question').first().waitFor();
-            assert.equal(await transcript.getByText('You', { exact: true }).count(), 1);
-            await page.getByText('Connected', { exact: true }).first().waitFor();
-            assert(methods.includes('poo/initialize') && methods.includes('session/list'));
-            assert(methods.includes('session/load') || methods.includes('session/attach'));
-        } finally {
-            await page.screenshot({ path: shot });
-            console.log({ errors, methods });
-            assert.deepEqual(errors, []);
+        const primary = await openSession(browser, origin, mode, errors);
+        const { page, frames } = primary;
+        await page.screenshot({ path: shot });
+        if (mode === 'refused') return;
+        const sessionID = frames.find(f => f.method === 'run/prompt').params.session_id;
+        assert(sessionID);
+        const witness = await openSession(browser, origin, mode, errors, sessionID);
+        await permissions(primary, witness);
+        await witness.page.close();
+        assert.deepEqual(errors, []);
+        await tap(button(page, 'Open sessions'));
+        await tap(button(page, 'New session'));
+        await transcript(page).getByText('Type a message to start').first().waitFor();
+        await uploads(page, origin, frames, errors);
+    } catch (err) {
+        for (const context of browser.contexts()) {
+            for (const page of context.pages()) console.log(errors, await page.locator('body').ariaSnapshot());
         }
-        try {
-            await uploads(page, origin, prompts, errors);
-        } catch (err) {
-            console.log(errors, await page.locator('body').ariaSnapshot());
-            throw err;
-        }
-        errors.length = 0;
-        await page.reload();
-        await page.getByText(/Cannot verify WebSocket upgrade/).first().waitFor();
-        assert.deepEqual(errors.filter(e => !e.includes('WebSocket connection to')), []);
+        throw err;
     } finally {
         await browser.close();
     }
