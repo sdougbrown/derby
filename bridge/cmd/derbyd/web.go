@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"maps"
 	"net/http"
+	"path"
 	"strings"
 	"time"
 
@@ -94,6 +95,11 @@ func webApp(root fs.FS) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 		w.Header().Set("X-Frame-Options", "DENY")
+		// Font extensions are not in Go's built-in MIME table.
+		switch ext := path.Ext(name); ext {
+		case ".ttf", ".woff", ".woff2", ".otf":
+			w.Header().Set("Content-Type", "font/"+ext[1:])
+		}
 		http.ServeContent(w, r, name, time.Time{}, f.(io.ReadSeeker))
 	})
 }

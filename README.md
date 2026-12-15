@@ -19,7 +19,9 @@ All global flags precede the command. `--config` accepts a strict JSON config ma
 
 Run one Derby instance per user with a new private state root. Choose [local mode](#run-derby-on-this-computer-local-mode) or a remote tailnet node. Both use the same user service, so uninstall with the original config before switching modes.
 
-From the repository root, build a release and start with the complete config template. Use a fresh directory. The build tag removes the extra PeerAPI listener. Install and update probe the staged binary and refuse it unless `has_peer_api_server` is false.
+From the repository root, build a release and start with the complete config template. Use a fresh directory. The release script builds the browser app before embedding it in `derbyd`. It also removes the extra PeerAPI listener. Install and update probe the staged binary and refuse it unless `has_peer_api_server` is false.
+
+Use stable Rust, Python 3.11+ and the wasm-bindgen CLI matching `client/Cargo.lock`. The script uses Cargo's pinned Rune checkout. For a native-only installation without wasm tools, substitute `go build -tags ts_omit_peerapiserver -o "$base/derbyd" ./bridge/cmd/derbyd`. Plain Go builds and tests need no generated files. Without the bundle the HTTPS root returns `503 web_not_packaged`; `/health`, `/ws` and transfers still work.
 
 ```sh
 umask 077
@@ -28,7 +30,9 @@ mkdir -m 700 "$base"
 cfg="$base/derby.json"
 cp contracts/fixtures/config/valid/defaults.json "$cfg"
 export GOTOOLCHAIN=auto
-go build -tags ts_omit_peerapiserver -o "$base/derbyd" ./bridge/cmd/derbyd
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version '=0.2.130' --locked
+scripts/build-derbyd.sh "$base/derbyd"
 "$base/derbyd" version
 ```
 
@@ -107,7 +111,7 @@ Use the HTTPS URL in `checks.endpoint`, not a URL guessed from the requested lab
 Build a candidate separately so you can still use the known-good CLI:
 
 ```sh
-go build -tags ts_omit_peerapiserver -o "$base/candidate" ./bridge/cmd/derbyd
+scripts/build-derbyd.sh "$base/candidate"
 derby update --binary "$base/candidate"
 derby check
 ```
@@ -117,6 +121,22 @@ Update preserves the previous binary and config as `derbyd.rollback` and `config
 Run `derby uninstall` to remove the definition and managed bundle. It keeps your data, original config, key and private node identity. Keep the node directory (`0700`) outside the state and backup roots and out of portable backups. Back up the state root and poo session directory separately. Do not use v1 backup or restore on v2 data.
 
 This CLI manages only `derby-v2.service` on Linux or `com.sdougbrown.derby.v2` on macOS and the `service-v2/` bundle under the config root. Use the v1 binary for an existing v1 installation. V2 neither migrates v1 data nor changes Tailscale Serve.
+
+#### Use Derby in a browser
+
+Open the exact HTTPS URL in `checks.endpoint` on an owner device. The browser connects to `/ws` on that origin; there is no host chooser, token or separate file server. Local Unix mode does not serve a page. Drafts, submission records and appearance are in memory for this tab only. Reloading loses them. Check the transcript before resending after a reload. Browser image uploads are not yet available.
+
+`scripts/build-derby-web.sh` builds just the assets in `client/target/derby-web`. Rune's loader chooses WebGPU or WebGL2 before downloading the app. `scripts/build-derbyd.sh OUTPUT` stages the full tree and a SHA-256 manifest in the ignored `bridge/cmd/derbyd/web/` directory, then builds with `derby_web,ts_omit_peerapiserver`. The server verifies the embedded files as a unit, never reads a web root from disk, and revalidates cached assets through the owner gate.
+
+For the opt-in mobile smoke, first run the release script, then use Node 24 and Playwright Chromium (build 1255). The command below installs only the Playwright library; if Chromium isn't cached, explicitly install it with `.cache/browser/node_modules/.bin/playwright-core install chromium`. Without `DERBY_BROWSER=1` the tagged test reports `SKIP` under `-v`.
+
+```sh
+npm install --prefix .cache/browser playwright-core@1.65.2
+GOTOOLCHAIN=auto NODE_PATH="$PWD/.cache/browser/node_modules" DERBY_BROWSER=1 \
+  go test -count=1 -v -tags derby_web,ts_omit_peerapiserver ./bridge/cmd/derbyd -run '^TestWebBrowser$'
+```
+
+The test uses a test-only loopback TLS listener, a fixture owner lookup and a scripted poo session. Chromium runs headless with `--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader` and `?renderer=webgl` to exercise the fallback. It saves a 390×844 touch viewport to `.cache/derby-web.png`. No production listener or real tailnet is used.
 
 ### Sessions and development
 
