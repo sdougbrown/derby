@@ -79,7 +79,7 @@
                                       ],
                                       "hasPopup": "menu",
                                       "key": "host-trigger",
-                                      "name": "Switch host: Oak Hill · Connected",
+                                      "name": "Switch host: Oak Hill",
                                       "role": "button",
                                       "states": [
                                         "expanded"

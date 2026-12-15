@@ -115,9 +115,9 @@
                           ],
                           "bounds": [
                             16.0,
-                            29.0,
+                            41.0,
                             358.0,
-                            68.0
+                            56.0
                           ],
                           "children": [
                             {
@@ -125,9 +125,9 @@
                                 "scroll-into-view"
                               ],
                               "bounds": [
-                                52.0,
-                                39.0,
-                                310.0,
+                                40.0,
+                                45.0,
+                                334.0,
                                 48.0
                               ],
                               "name": "Why do reads slow down after the nightly import?",
@@ -405,8 +405,8 @@
                       "role": "scroll-view",
                       "scroll": [
                         0.0,
-                        43.0,
-                        43.0
+                        31.0,
+                        31.0
                       ],
                       "states": [
                         "clips"

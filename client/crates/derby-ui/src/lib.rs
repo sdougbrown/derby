@@ -57,6 +57,7 @@ pub struct State {
     pane: PaneState,
     filter: TextEdit,
     filter_open: bool,
+    pub(crate) show_reasoning: bool,
     rename: TextEdit,
     menu_anchor: Option<String>,
     silks: SheetState,
@@ -85,6 +86,7 @@ impl State {
             pane: PaneState::new(288.0).range(derby_theme::SIDEBAR_MIN, 380.0),
             filter: TextEdit::default(),
             filter_open: false,
+            show_reasoning: true,
             rename: TextEdit::default(),
             menu_anchor: None,
             silks: silks::state(),
@@ -144,6 +146,9 @@ impl State {
                 let id = id.clone();
                 self.model.dispatch(Action::SetNewProject(Some(id.clone())));
                 self.model.dispatch(Action::OpenWork(id));
+            }
+            Action::ToggleReasoning => {
+                self.show_reasoning = !self.show_reasoning;
             }
             _ => self.model.dispatch(action),
         }

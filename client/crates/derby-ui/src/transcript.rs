@@ -35,6 +35,11 @@ pub enum Entry {
         source: AppendableSource,
         streaming: bool,
     },
+    Reasoning {
+        source: AppendableSource,
+        streaming: bool,
+        disclosure: Disclosure,
+    },
     Attachment(AttachmentMetadata),
     Tool(ToolCall),
     Retired {
@@ -142,12 +147,26 @@ pub enum Resolution {
     Expired,
 }
 
+static NEXT_SOURCE: AtomicU64 = AtomicU64::new(1);
+
 impl Entry {
+    fn source(delta: &str) -> AppendableSource {
+        AppendableSource::with_text(NEXT_SOURCE.fetch_add(1, Ordering::Relaxed), delta)
+    }
     pub(crate) fn message(delta: &str, streaming: bool) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
         Self::Message {
-            source: AppendableSource::with_text(NEXT.fetch_add(1, Ordering::Relaxed), delta),
+            source: Self::source(delta),
             streaming,
+        }
+    }
+    pub(crate) fn reasoning(delta: &str, streaming: bool) -> Self {
+        Self::Reasoning {
+            source: Self::source(delta),
+            streaming,
+            disclosure: Disclosure {
+                expanded: true,
+                more: false,
+            },
         }
     }
 }
@@ -176,8 +195,11 @@ impl Transcript {
     }
 
     pub fn finish(&mut self) {
-        if let Some(Entry::Message { streaming, .. }) = self.entries.last_mut() {
-            *streaming = false;
+        match self.entries.last_mut() {
+            Some(Entry::Message { streaming, .. }) | Some(Entry::Reasoning { streaming, .. }) => {
+                *streaming = false
+            }
+            _ => {}
         }
     }
 
@@ -185,6 +207,9 @@ impl Transcript {
         matches!(
             self.entries.last(),
             Some(Entry::Message {
+                streaming: true,
+                ..
+            }) | Some(Entry::Reasoning {
                 streaming: true,
                 ..
             })
@@ -255,6 +280,7 @@ impl Transcript {
             return self.asks.front_mut().map(|ask| &mut ask.disclosure);
         }
         match self.entries.get_mut(index)? {
+            Entry::Reasoning { disclosure, .. } => Some(disclosure),
             Entry::Tool(call) => Some(&mut call.disclosure),
             Entry::Compaction(n) | Entry::Handoff(n) => Some(&mut n.disclosure),
             _ => None,

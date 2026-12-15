@@ -921,9 +921,9 @@
                           ],
                           "bounds": [
                             284.0,
-                            1.0,
+                            13.0,
                             496.0,
-                            44.0
+                            32.0
                           ],
                           "children": [
                             {
@@ -931,9 +931,9 @@
                                 "scroll-into-view"
                               ],
                               "bounds": [
-                                320.0,
-                                11.0,
-                                448.0,
+                                308.0,
+                                17.0,
+                                472.0,
                                 24.0
                               ],
                               "name": "What happens to the cache after an import?",
@@ -1022,8 +1022,8 @@
                       "role": "scroll-view",
                       "scroll": [
                         0.0,
-                        71.0,
-                        71.0
+                        59.0,
+                        59.0
                       ],
                       "states": [
                         "clips"

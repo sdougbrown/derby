@@ -267,3 +267,26 @@ fn copy_response_copies_the_last_reply_below_its_attachments() {
     let streaming = scene("transcript-streaming");
     assert!(streaming.find("copy-response").is_none());
 }
+
+#[test]
+fn reasoning_is_separate_collapsible_and_hideable_from_session_options() {
+    let mut rt = scene("transcript-streaming");
+    let thought = "The route cache has two indexes";
+    assert!(contains(&rt, thought));
+    assert!(contains(&rt, "Reasoning"));
+    click(&mut rt, "reasoning-1");
+    assert!(!contains(&rt, thought));
+    assert!(contains(&rt, "The cache has two indexes"));
+    click(&mut rt, "reasoning-1");
+    assert!(contains(&rt, thought));
+
+    click(&mut rt, "session-actions");
+    assert!(contains(&rt, "Hide reasoning"));
+    click(&mut rt, "toggle-reasoning");
+    assert!(!contains(&rt, thought));
+    assert!(contains(&rt, "The cache has two indexes"));
+    click(&mut rt, "session-actions");
+    assert!(contains(&rt, "Show reasoning"));
+    click(&mut rt, "toggle-reasoning");
+    assert!(contains(&rt, thought));
+}

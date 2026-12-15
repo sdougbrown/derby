@@ -926,7 +926,7 @@
                                                 416.0,
                                                 120.0,
                                                 736.0,
-                                                44.0
+                                                32.0
                                               ],
                                               "children": [
                                                 {
@@ -934,9 +934,9 @@
                                                     "scroll-into-view"
                                                   ],
                                                   "bounds": [
-                                                    452.0,
-                                                    130.0,
-                                                    688.0,
+                                                    440.0,
+                                                    124.0,
+                                                    712.0,
                                                     24.0
                                                   ],
                                                   "name": "Which cache entries can we keep after a route changes?",
@@ -952,7 +952,56 @@
                                               ],
                                               "bounds": [
                                                 416.0,
-                                                180.0,
+                                                168.0,
+                                                736.0,
+                                                46.0
+                                              ],
+                                              "children": [
+                                                {
+                                                  "actions": [
+                                                    "click",
+                                                    "focus",
+                                                    "collapse",
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    416.0,
+                                                    168.0,
+                                                    736.0,
+                                                    16.0
+                                                  ],
+                                                  "key": "reasoning-1",
+                                                  "name": "Reasoning",
+                                                  "role": "button",
+                                                  "states": [
+                                                    "expanded"
+                                                  ]
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    416.0,
+                                                    190.0,
+                                                    736.0,
+                                                    24.0
+                                                  ],
+                                                  "key": "b0",
+                                                  "name": "The route cache has two indexes; let me check which one depends on the path.",
+                                                  "role": "label"
+                                                }
+                                              ],
+                                              "key": "entry-1",
+                                              "role": "group"
+                                            },
+                                            {
+                                              "actions": [
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                416.0,
+                                                230.0,
                                                 736.0,
                                                 112.0
                                               ],
@@ -963,7 +1012,7 @@
                                                   ],
                                                   "bounds": [
                                                     416.0,
-                                                    180.0,
+                                                    230.0,
                                                     736.0,
                                                     48.0
                                                   ],
@@ -977,7 +1026,7 @@
                                                   ],
                                                   "bounds": [
                                                     416.0,
-                                                    240.0,
+                                                    290.0,
                                                     736.0,
                                                     24.0
                                                   ],
@@ -991,7 +1040,7 @@
                                                   ],
                                                   "bounds": [
                                                     416.0,
-                                                    272.0,
+                                                    322.0,
                                                     736.0,
                                                     20.0
                                                   ],
@@ -1002,7 +1051,7 @@
                                                       ],
                                                       "bounds": [
                                                         416.0,
-                                                        275.0,
+                                                        325.0,
                                                         14.0,
                                                         14.0
                                                       ],
@@ -1015,7 +1064,7 @@
                                                       ],
                                                       "bounds": [
                                                         438.0,
-                                                        272.0,
+                                                        322.0,
                                                         54.9,
                                                         20.0
                                                       ],
@@ -1031,7 +1080,7 @@
                                                   ]
                                                 }
                                               ],
-                                              "key": "entry-1",
+                                              "key": "entry-2",
                                               "role": "group"
                                             }
                                           ],

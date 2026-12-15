@@ -196,9 +196,9 @@ pub struct TranscriptStyle {
     pub layout: Layout,
     pub prose: TextStyle,
     pub markdown: MarkdownStyle,
+    pub reasoning: MarkdownStyle,
     pub tool: Color,
     pub permission: Color,
-    pub user: Color,
     pub user_marker: Color,
     pub gap: f32,
 }
@@ -229,18 +229,23 @@ impl TranscriptStyle {
             .code_block(c.layer_01, c.border_base)
             .code_block_radius(k.radius.lg)
             .syntax_highlight(true);
-        let user = if k.dark {
-            c.bg_base.mix(c.bg_accent, 0.12)
-        } else {
-            c.bg_base.mix(c.bg_accent, 0.08)
-        };
+        let reasoning = markdown
+            .clone()
+            .text(c.text_muted)
+            .muted(c.text_muted)
+            .heading_color(c.text_muted)
+            .strong_color(c.text_muted)
+            .inline_code_text(c.text_muted)
+            .code_block_text(c.text_muted)
+            .plain_code_text(c.text_muted)
+            .paragraph_margin(0.0, 4.0 + gap / 2.0);
         Self {
             layout,
             prose,
             markdown,
+            reasoning,
             tool: c.layer_01,
             permission: c.surface_raised,
-            user,
             user_marker: c.bg_accent,
             gap,
         }

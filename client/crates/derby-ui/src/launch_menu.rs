@@ -18,13 +18,12 @@ pub(crate) fn choose_host(s: &mut State, tx: &mut Tx) -> bool {
 pub(crate) fn trigger(s: &State, f: Frame) -> Option<El> {
     let l = s.launch.as_ref()?;
     let host = l.places.get(l.current.as_ref()?)?;
-    let status = s.model.status.as_deref().unwrap_or("Offline");
     let k = f.k;
     Some(
         row()
             .key(TRIGGER)
             .role("button")
-            .label(format!("Switch host: {} · {status}", host.name))
+            .label(format!("Switch host: {}", host.name))
             .has_popup(HasPopup::Menu)
             .expanded(l.page == Page::Menu)
             .focusable(true)
@@ -41,17 +40,12 @@ pub(crate) fn trigger(s: &State, f: Frame) -> Option<El> {
             .px(8.0)
             .center_y()
             .child(
-                col()
-                    .min_w(0.0)
-                    .shrink()
+                text(&host.name)
+                    .font(k.text(HEADING))
+                    .color(k.c.text_base)
+                    .truncate()
                     .grow(1.0)
-                    .child(
-                        text(&host.name)
-                            .font(k.text(HEADING))
-                            .color(k.c.text_base)
-                            .truncate(),
-                    )
-                    .child(text(status).font(k.ty.ui).color(k.c.text_muted).truncate()),
+                    .min_w(0.0),
             )
             .child(icon(k.glyph.chevron_down, 16.0).color(k.c.text_muted))
             .on_press(|s: &mut State, tx: &mut Tx| {

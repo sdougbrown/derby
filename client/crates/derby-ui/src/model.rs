@@ -53,6 +53,7 @@ pub enum Action {
     Attachment(String, AttachmentAction),
     Recover(String, String, Recovery),
     SetNewProject(Option<String>),
+    ToggleReasoning,
     RegisterProject {
         project_id: String,
         root_path: String,

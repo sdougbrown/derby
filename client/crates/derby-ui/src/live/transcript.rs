@@ -68,6 +68,22 @@ impl Projection {
                     o.append(&n.as_str()[o.len()..]);
                     std::mem::swap(n, o);
                 }
+                (
+                    Entry::Reasoning {
+                        source: n,
+                        disclosure: dn,
+                        ..
+                    },
+                    Entry::Reasoning {
+                        source: o,
+                        disclosure: do_,
+                        ..
+                    },
+                ) if n.as_str().starts_with(o.as_str()) => {
+                    o.append(&n.as_str()[o.len()..]);
+                    std::mem::swap(n, o);
+                    std::mem::swap(dn, do_);
+                }
                 (Entry::Tool(n), Entry::Tool(o))
                     if n.run_id == o.run_id && n.handle == o.handle =>
                 {
@@ -114,7 +130,7 @@ impl Projection {
             Entry::Compaction(n)
         })
     }
-    fn row(&mut self, row: &[Row], message: &mut Option<String>) {
+    fn row(&mut self, row: &[Row], message: &mut Option<(String, bool)>) {
         let mut call = ToolCall::default();
         // Delivered inputs already own their live attachment metadata. Show
         // the reconciled text first, without repeating history's attachments.
@@ -132,13 +148,33 @@ impl Projection {
             match facet {
                 Row::Event(event) => match event.as_ref() {
                     Event::MessageDelta(e) => {
-                        if message.as_ref() == Some(&e.message_id)
-                            && let Some(Entry::Message { source, .. }) = self.entries.last_mut()
-                        {
-                            source.append(&e.text)
+                        let reasoning = e.kind != "text";
+                        let same = message
+                            .as_ref()
+                            .is_some_and(|(id, kind)| id == &e.message_id && *kind == reasoning);
+                        if same {
+                            match (reasoning, self.entries.last_mut()) {
+                                (true, Some(Entry::Reasoning { source, .. })) => {
+                                    source.append(&e.text)
+                                }
+                                (false, Some(Entry::Message { source, .. })) => {
+                                    source.append(&e.text)
+                                }
+                                _ => {
+                                    self.entries.push(if reasoning {
+                                        Entry::reasoning(&e.text, true)
+                                    } else {
+                                        Entry::message(&e.text, true)
+                                    });
+                                }
+                            }
                         } else {
-                            *message = Some(e.message_id.clone());
-                            self.entries.push(Entry::message(&e.text, true));
+                            *message = Some((e.message_id.clone(), reasoning));
+                            self.entries.push(if reasoning {
+                                Entry::reasoning(&e.text, true)
+                            } else {
+                                Entry::message(&e.text, true)
+                            });
                         }
                     }
                     Event::RunStarted(_) => self.active = true,
@@ -266,12 +302,16 @@ pub(super) fn project(s: &Session) -> Projection {
         }
     }
     for entry in &mut p.entries {
-        if let Entry::Message { streaming, .. } = entry {
-            *streaming = false
+        match entry {
+            Entry::Message { streaming, .. } | Entry::Reasoning { streaming, .. } => {
+                *streaming = false
+            }
+            _ => {}
         }
     }
     if p.active
-        && let Some(Entry::Message { streaming, .. }) = p.entries.last_mut()
+        && let Some(Entry::Message { streaming, .. } | Entry::Reasoning { streaming, .. }) =
+            p.entries.last_mut()
     {
         *streaming = true
     }

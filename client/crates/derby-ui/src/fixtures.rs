@@ -381,6 +381,10 @@ pub const SCENES: &[Scene] = &[
     }),
     ("transcript-streaming", |s| {
         let t = transcript(s, "Which cache entries can we keep after a route changes?");
+        t.entries.push(Entry::reasoning(
+            "The route cache has two indexes; let me check which one depends on the path.",
+            false,
+        ));
         t.append("The cache has two indexes. **Route IDs** are stable across edits, but the reverse index depends on the path.\n\n");
         t.append("I’m checking where `update_route` invalidates the old path and whether");
     }),

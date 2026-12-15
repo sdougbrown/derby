@@ -90,6 +90,9 @@ pub fn view(s: &State, frame: crate::Frame, session: &str, path: &str) -> El {
         if related.is_some_and(|(index, _)| i == index) {
             continue;
         }
+        if matches!(entry, Entry::Reasoning { .. }) && !s.show_reasoning {
+            continue;
+        }
         let card = Card {
             k,
             style: &style,
@@ -194,11 +197,8 @@ impl Card<'_> {
             Entry::User(message) => row()
                 .w_full()
                 .gap(8.0)
-                .px(12.0)
-                .py(10.0)
+                .py(4.0)
                 .center_y()
-                .radius(k.radius.lg)
-                .fill(self.style.user)
                 .child(
                     icon(&rune_kit_core::glyphs::CHEVRON_RIGHT, 16.0)
                         .color(self.style.user_marker)
@@ -207,7 +207,7 @@ impl Card<'_> {
                 .child(
                     text(message)
                         .font(self.style.prose)
-                        .color(c.text_base)
+                        .color(self.style.user_marker)
                         .wrap_anywhere()
                         .selectable(true)
                         .grow(1.0)
@@ -234,6 +234,61 @@ impl Card<'_> {
                         message.child(status(k, "Working", c.text_muted, true).key("streaming"));
                 }
                 message
+            }
+            Entry::Reasoning {
+                source,
+                streaming,
+                disclosure,
+            } => {
+                let markdown = if *streaming {
+                    Markdown::for_stream(source.stream_key())
+                } else {
+                    Markdown::borrowed()
+                };
+                let header = row()
+                    .key(format!("reasoning-{}", self.index))
+                    .role("button")
+                    .label("Reasoning")
+                    .expanded(disclosure.expanded)
+                    .w_full()
+                    .gap(6.0)
+                    .py(2.0)
+                    .center_y()
+                    .radius(k.radius.md)
+                    .hover_fill(k.c.hover)
+                    .child(
+                        icon(
+                            if disclosure.expanded {
+                                k.glyph.chevron_down
+                            } else {
+                                k.glyph.caret_right
+                            },
+                            12.0,
+                        )
+                        .color(k.c.icon_muted),
+                    )
+                    .child(
+                        text("Reasoning")
+                            .font(k.ty.small_medium)
+                            .color(c.text_muted),
+                    );
+                let mut body = col().w_full().gap(6.0).child(self.toggle(header, false));
+                if disclosure.expanded {
+                    body = body.child(
+                        markdown
+                            .style(self.style.reasoning.clone())
+                            .scroll_wide(self.style.layout != Layout::Wide)
+                            .wrap_anywhere(true)
+                            .tasks_read_only()
+                            .selectable(true)
+                            .streaming_motion(false)
+                            .build_str(k, source.as_str()),
+                    );
+                }
+                if *streaming {
+                    body = body.child(status(k, "Working", c.text_muted, true).key("streaming"));
+                }
+                body
             }
             Entry::Attachment(meta) => match meta {
                 AttachmentMetadata::Pending => {

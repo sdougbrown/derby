@@ -164,6 +164,9 @@ fn item(frame: Frame, key: &str, label: &str, action: Action) -> El {
             if matches!(action, Action::Toggle(_)) {
                 s.model.dispatch(action.clone());
                 dismiss(s, frame, tx);
+            } else if matches!(action, Action::ToggleReasoning) {
+                s.perform(frame, action.clone(), tx);
+                dismiss(s, frame, tx);
             } else {
                 s.menu_anchor = None;
                 s.perform(frame, action.clone(), tx);
@@ -303,6 +306,16 @@ pub fn view(s: &State, frame: Frame) -> Option<El> {
                     item(frame, "bind", "Bind", Action::Begin(id.clone(), Mode::Bind))
                 },
                 item(frame, "fork", "Fork", Action::Fork(id.clone())).disabled(!session.can_fork),
+                item(
+                    frame,
+                    "toggle-reasoning",
+                    if s.show_reasoning {
+                        "Hide reasoning"
+                    } else {
+                        "Show reasoning"
+                    },
+                    Action::ToggleReasoning,
+                ),
                 item(
                     frame,
                     "delete",

@@ -383,6 +383,33 @@ fn live_permission_decisions_are_neutral_and_final() {
     p.thread.join().unwrap();
 }
 #[test]
+fn live_thinking_and_text_deltas_remain_separate() {
+    use crate::transcript::Entry;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.open(&mut ui);
+    for (seq, kind, text) in [
+        (1, "thinking", "weighing "),
+        (2, "thinking", "it"),
+        (3, "text", "Hello "),
+        (4, "text", "world"),
+    ] {
+        p.put(json!({"jsonrpc":"2.0","method":"event","params":{"type":"message.delta","session_id":"s","run_id":"r","seq":seq,"message_id":"m","kind":kind,"attempt":1,"text":text}}));
+    }
+    p.until(&mut ui, |m| {
+        let t = m.transcript("s").unwrap();
+        t.entries.len() == 2
+            && matches!(
+                t.entries.as_slice(),
+                [Entry::Reasoning { source: reasoning, .. }, Entry::Message { source: reply, .. }]
+                    if reasoning.as_str() == "weighing it" && reply.as_str() == "Hello world"
+            )
+    });
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
 fn live_prompt_is_visible_once_to_sender_and_observer() {
     use crate::transcript::Entry;
     let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];

@@ -94,7 +94,7 @@
                                       ],
                                       "hasPopup": "menu",
                                       "key": "host-trigger",
-                                      "name": "Switch host: Oak Hill · Connected",
+                                      "name": "Switch host: Oak Hill",
                                       "role": "button",
                                       "states": [
                                         "collapsed"
@@ -858,7 +858,7 @@
                                                 416.0,
                                                 120.0,
                                                 736.0,
-                                                44.0
+                                                32.0
                                               ],
                                               "children": [
                                                 {
@@ -866,9 +866,9 @@
                                                     "scroll-into-view"
                                                   ],
                                                   "bounds": [
-                                                    452.0,
-                                                    130.0,
-                                                    688.0,
+                                                    440.0,
+                                                    124.0,
+                                                    712.0,
                                                     24.0
                                                   ],
                                                   "name": "Does the cache survive a restart on Oak Hill?",
