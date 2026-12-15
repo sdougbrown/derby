@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "profile": "base",
+  "endpoints": {"offline": {"endpoint": "https://example.invalid/v1"}},
+  "models": {
+    "fixture": {
+      "endpoint": "offline", "model_id": "fixture", "api": "chat_completions",
+      "tools_mode": "native", "ops": ["chat"], "context_limit": 32768
+    }
+  },
+  "roles": {"chat": "fixture"}
+}

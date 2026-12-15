@@ -114,9 +114,10 @@ type serveOptions struct {
 
 type ingress struct {
 	net.Listener
-	owner     OwnerCheck
-	url       string
-	closeNode func() error
+	owner       OwnerCheck
+	connContext func(context.Context, net.Conn) context.Context
+	url         string
+	closeNode   func() error
 }
 
 var serveFixtureFlags = func(*flag.FlagSet, config.Config) func(context.Context, *serveOptions, *tailnetConfig) (context.Context, func(), error) {
@@ -270,7 +271,7 @@ func serveHTTP(ctx context.Context, opts serveOptions, stdout io.Writer, entry i
 		api.WriteError(w, r, &api.APIError{Status: http.StatusForbidden, Code: "unauthenticated", Message: "forbidden"})
 	}))
 	var connections admissions
-	httpServer := &http.Server{ReadHeaderTimeout: 5 * time.Second, DisableGeneralOptionsHandler: true, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	httpServer := &http.Server{ConnContext: entry.connContext, ReadHeaderTimeout: 5 * time.Second, DisableGeneralOptionsHandler: true, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		done, ok := connections.begin()
 		if !ok {
 			http.Error(w, "draining", http.StatusServiceUnavailable)

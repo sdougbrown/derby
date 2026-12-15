@@ -1,0 +1,259 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+	"github.com/sdougbrown/poo/wire/protocol"
+)
+
+func localPath(t *testing.T) string {
+	t.Helper()
+	// Keep the full name below Darwin's sockaddr_un limit.
+	dir, err := os.MkdirTemp("", "derby-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	base, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(base, "s")
+}
+
+func TestLocalBeforeStores(t *testing.T) {
+	home := t.TempDir()
+	state := filepath.Join(home, "state")
+	lookup := func(k string) (string, bool) { return state, k == "DERBY_STATE_ROOT" }
+	path := localPath(t)
+	link := path + "-link"
+	if err := os.Symlink(filepath.Dir(path), link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("do not replace"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		path, extra, want string
+	}{
+		{"", "", "local_socket_path_invalid"},
+		{"relative", "", "local_socket_path_invalid"},
+		{path + "-missing/s", "", "local_socket_parent_invalid"},
+		{link + "/other", "", "local_socket_parent_invalid"},
+		{link, "", "local_socket_unsafe"},
+		{path, "", "local_socket_unsafe"},
+		{path, "--owner-login=", "local_socket_conflict"},
+		{path, "--tailnet-hostname=node", "local_socket_conflict"},
+		{path, "--auth-key-file=/key", "local_socket_conflict"},
+		{path, "--tsnet-state-dir=/state", "local_socket_conflict"},
+	} {
+		args := []string{"--home", home, "serve", "--local-socket", tc.path}
+		if tc.extra != "" {
+			args = append(args, tc.extra)
+		}
+		var logs bytes.Buffer
+		if code := run(t.Context(), args, io.Discard, &logs, lookup); code == 0 || !strings.Contains(logs.String(), tc.want) {
+			t.Fatalf("%v: exit %d: %s", args, code, &logs)
+		}
+	}
+	if _, err := os.Stat(state); !os.IsNotExist(err) {
+		t.Fatalf("state touched: %v", err)
+	}
+	if err := os.Chmod(filepath.Dir(path), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openLocal(path, io.Discard); err != errLocalDir {
+		t.Fatalf("unsafe parent: %v", err)
+	}
+}
+
+func TestLocalSocketLifecycle(t *testing.T) {
+	path := localPath(t)
+	stale, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale.SetUnlinkOnClose(false)
+	if err := stale.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o660); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openLocal(path, io.Discard); err != errLocalUnsafe {
+		t.Fatalf("unsafe socket: %v", err)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	entry, err := openLocal(path, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer entry.Close()
+	if addr := entry.Addr(); addr.Network() != "unix" || addr.String() != path {
+		t.Fatalf("unexpected listener: %v", addr)
+	}
+	if info, err := os.Lstat(path); err != nil || info.Mode() != os.ModeSocket|0o600 || !owned(info) {
+		t.Fatalf("socket not private: %v %v", info, err)
+	}
+	if _, err := openLocal(path, io.Discard); err != errLocalActive {
+		t.Fatalf("live socket: %v", err)
+	}
+	if err := os.Rename(path, path+"-old"); err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer replacement.Close()
+	if err := entry.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path); err != nil {
+		t.Fatalf("removed replacement: %v", err)
+	}
+}
+
+func TestLocalPeerCredentials(t *testing.T) {
+	var logs bytes.Buffer
+	entry, err := openLocal(localPath(t), &logs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer entry.Close()
+	client, err := net.Dial("unix", entry.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	conn, err := entry.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	ctx := entry.connContext(t.Context(), conn)
+	r := httptest.NewRequest("GET", "http://localhost/health", nil)
+	r.Header.Set("X-Test-Owner", "owner")
+	r.Header.Set("X-Forwarded-For", "127.0.0.1")
+	check := entry.owner.(localOwner)
+	if !check.IsOwner(ctx, r) || check.IsOwner(t.Context(), r) {
+		t.Fatal("expected only the real Unix peer to be admitted")
+	}
+	for _, tc := range []struct {
+		uid    uint32
+		err    error
+		reason string
+	}{
+		{uint32(os.Geteuid()) + 1, nil, "wrong_uid"},
+		{uint32(os.Geteuid()), errors.New("private details"), "peer_credentials_failed"},
+	} {
+		logs.Reset()
+		check.peerUID = func(int) (uint32, error) { return tc.uid, tc.err }
+		if check.IsOwner(ctx, r) || !strings.Contains(logs.String(), "reason="+tc.reason) || strings.Contains(logs.String(), "private details") {
+			t.Fatalf("expected %s refusal: %s", tc.reason, &logs)
+		}
+	}
+}
+
+func TestServeLocal(t *testing.T) {
+	path, home := localPath(t), t.TempDir()
+	t.Setenv("HOME", home)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	r, w := io.Pipe()
+	defer r.Close()
+	stop := context.AfterFunc(ctx, func() { _ = r.CloseWithError(ctx.Err()) })
+	defer stop()
+	var logs bytes.Buffer
+	done := make(chan int, 1)
+	go func() {
+		done <- run(ctx, []string{"--home", home, "serve", "--local-socket", path, "--poo-settings", "testdata/local.json"}, w, &logs, func(string) (string, bool) { return "", false })
+		_ = w.Close()
+	}()
+	defer func() {
+		cancel()
+		select {
+		case code := <-done:
+			if code != 0 {
+				t.Errorf("exit %d: %s", code, &logs)
+			}
+		case <-time.After(10 * time.Second):
+			t.Error("shutdown hung")
+		}
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Errorf("socket left behind: %v", err)
+		}
+	}()
+	if line, err := bufio.NewReader(r).ReadString('\n'); err != nil || line != "listening on unix:"+path+"\n" {
+		t.Fatalf("startup: %q %v", line, err)
+	}
+	client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, "unix", path)
+	}}}
+	defer client.CloseIdleConnections()
+	for _, tc := range []struct {
+		path, host string
+		origins    []string
+		status     int
+	}{
+		{"/health", "localhost", nil, 204},
+		{"/health", "localhost:80", nil, 403},
+		{"/health", "localhost", []string{""}, 403},
+		{"/ws", "localhost", []string{"http://localhost"}, 403},
+		{"/api/v1/uploads", "other", nil, 403},
+		{"/api/v1/media/x", "localhost", []string{"null"}, 403},
+		{"/api/v1/artifacts/x", "localhost", []string{"a", "b"}, 403},
+		{"/missing", "other", nil, 403},
+	} {
+		req, err := http.NewRequestWithContext(ctx, "GET", "http://localhost"+tc.path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = tc.host
+		for _, v := range tc.origins {
+			req.Header.Add("Origin", v)
+		}
+		res, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		if err != nil || res.StatusCode != tc.status || bytes.Contains(body, []byte("wrong_")) {
+			t.Errorf("%+v: %d %s %v", tc, res.StatusCode, body, err)
+		}
+	}
+	ws, _, err := websocket.Dial(ctx, "ws://localhost/ws", &websocket.DialOptions{HTTPClient: client})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.CloseNow()
+	for _, frame := range []string{
+		`{"jsonrpc":"2.0","id":1,"method":"poo/initialize","params":{"client":{"name":"derby-test","version":"1"},"protocol_versions":[1]}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"derby/projects.list","params":{}}`,
+	} {
+		if err := ws.Write(ctx, websocket.MessageText, []byte(frame)); err != nil {
+			t.Fatal(err)
+		}
+		var reply protocol.Response
+		if err := wsjson.Read(ctx, ws, &reply); err != nil || reply.Error != nil || reply.Result == nil {
+			t.Fatalf("%s: %+v, %v", frame, reply, err)
+		}
+	}
+}

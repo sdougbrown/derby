@@ -81,6 +81,7 @@ func runServe(ctx context.Context, cfg config.Config, version string, args []str
 	fs := flag.NewFlagSet("derbyd serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	settings := fs.String("poo-settings", "", "override poo settings discovery")
+	local := fs.String("local-socket", "", "absolute path to an owner-only Unix socket instead of tsnet")
 	node := tailnetConfig{publishEndpoint: cfg.Service != nil}
 	fs.StringVar(&node.hostname, "tailnet-hostname", "", "single-label hostname for this tsnet node")
 	fs.StringVar(&node.login, "owner-login", "", "exact tailnet login allowed to use this instance")
@@ -91,6 +92,29 @@ func runServe(ctx context.Context, cfg config.Config, version string, args []str
 		return 2
 	}
 	opts := serveOptions{settingsPath: *settings, idleTimeout: 30 * time.Second}
+	var localMode, otherIngress bool
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "local-socket":
+			localMode = true
+		case "poo-settings":
+		default:
+			otherIngress = true
+		}
+	})
+	if localMode {
+		if otherIngress || fs.NArg() != 0 {
+			fmt.Fprintln(stderr, "serve: local_socket_conflict: --local-socket allows only --poo-settings")
+			return 2
+		}
+		entry, err := openLocal(*local, stderr)
+		if err != nil {
+			fmt.Fprintf(stderr, "serve: %v\n", err)
+			return 1
+		}
+		defer entry.Close() // also covers failure before serveV2 takes the listener
+		opts.listen = func(context.Context) (ingress, error) { return entry, nil }
+	}
 	ctx, cleanup, err := setupFixture(ctx, &opts, &node)
 	if err != nil {
 		fmt.Fprintf(stderr, "serve fixture: %v\n", err)
