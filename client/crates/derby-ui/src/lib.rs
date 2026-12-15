@@ -5,14 +5,17 @@ mod horse;
 mod menu;
 pub mod model;
 mod sidebar;
-use derby_theme::{FAMILIES, FONTS, HEADING, kit};
+mod silks;
+mod store;
+use derby_theme::{Appearance, FAMILIES, FONTS, HEADING};
 pub use fixtures::SCENES;
 use model::{Action, Mode, Model};
 use rune::{App, AppSpec, Cx, El, TextEdit, Tx, col, row, text};
 use rune_kit_core::{
-    Button, ButtonVariant, Dialog, Kit,
+    Button, ButtonVariant, Dialog, Kit, SheetState,
     shell::{PaneState, SplitView, Toolbar},
 };
+pub use store::AppearanceStore;
 
 pub struct State {
     pub model: Model,
@@ -20,7 +23,10 @@ pub struct State {
     filter: TextEdit,
     rename: TextEdit,
     menu_anchor: Option<String>,
-    dark: Option<bool>,
+    silks: SheetState,
+    appearance: Appearance,
+    store: Option<AppearanceStore>,
+    save_failed: bool,
 }
 
 impl Default for State {
@@ -31,12 +37,27 @@ impl Default for State {
             filter: TextEdit::default(),
             rename: TextEdit::default(),
             menu_anchor: None,
-            dark: None,
+            silks: SheetState::default(),
+            appearance: Appearance::default(),
+            store: None,
+            save_failed: false,
         }
     }
 }
 
 impl State {
+    pub fn with_store(store: AppearanceStore) -> Self {
+        Self {
+            appearance: store.load(),
+            store: Some(store),
+            ..Self::default()
+        }
+    }
+
+    pub fn appearance(&self) -> Appearance {
+        self.appearance
+    }
+
     fn begin(&mut self, id: &str, mode: Mode) {
         let hidden_row = self.model.selected_row().is_none();
         self.model.dispatch(Action::Begin(id.into(), mode));
@@ -68,7 +89,7 @@ impl State {
             tx.scroll_to_instant(
                 "sidebar-scroll",
                 0.0,
-                i.saturating_sub(4) as f32 * sidebar::HEIGHT,
+                i.saturating_sub(4) as f32 * self.appearance.density.row_height(),
             );
         }
         match self.model.mode() {
@@ -178,7 +199,7 @@ fn main_pane(s: &State, k: &Kit) -> El {
         .center_y()
         .child(
             text(&session.title)
-                .font(HEADING)
+                .font(k.text(HEADING))
                 .color(k.c.text_base)
                 .truncate()
                 .grow(1.0),
@@ -208,7 +229,11 @@ fn main_pane(s: &State, k: &Kit) -> El {
                 .color(k.c.text_muted)
                 .truncate(),
         )
-        .child(text("No messages yet").font(k.ty.ui).color(k.c.text_muted));
+        .child(
+            text("No messages yet")
+                .font(k.ty.body)
+                .color(k.c.text_muted),
+        );
     let composer = row()
         .key("composer")
         .role("group")
@@ -233,10 +258,11 @@ fn main_pane(s: &State, k: &Kit) -> El {
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let k = kit(s.dark.unwrap_or_else(|| cx.system_dark()));
+    let k = s.appearance.kit(cx.system_dark());
     let mut layer = vec![];
     layer.extend(menu::session(s, k));
     overlay(s, k, &mut layer);
+    silks::sheet(s, k, cx, &mut layer);
     let split = SplitView::new(main_pane(s, k))
         .toolbar(Toolbar::new().title("Derby"))
         .flat_main(true)

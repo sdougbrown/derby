@@ -804,6 +804,7 @@ dependencies = [
  "derby-theme",
  "rune",
  "rune-kit-core",
+ "serde",
  "serde_json",
  "tempfile",
 ]

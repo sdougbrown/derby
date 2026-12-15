@@ -8,7 +8,6 @@ publish = false
 derby-theme = { path = "../derby-theme" }
 rune.workspace = true
 rune-kit-core.workspace = true
-
-[dev-dependencies]
+serde.workspace = true
 serde_json.workspace = true
 tempfile = "3"

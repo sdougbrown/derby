@@ -8,8 +8,6 @@ use rune_kit_core::{
     shell::{Sidebar, SidebarRow},
 };
 
-pub(super) const HEIGHT: f32 = 28.0;
-
 impl State {
     pub(super) fn focus_selection(&self, tx: &mut Tx) {
         let Some(session) = self.model.selected() else {
@@ -40,7 +38,11 @@ impl State {
         };
         if let Some((i, id)) = target {
             if matches!(ev.key, Key::Home | Key::End) {
-                tx.scroll_to_instant("sidebar-scroll", 0.0, i as f32 * HEIGHT);
+                tx.scroll_to_instant(
+                    "sidebar-scroll",
+                    0.0,
+                    i as f32 * self.appearance.density.row_height(),
+                );
             }
             self.perform(Action::Select(id.clone()), tx);
         }
@@ -51,6 +53,7 @@ impl State {
 fn item(s: &State, k: &Kit, i: usize) -> El {
     let c = &k.c;
     let item = &s.model.rows[i];
+    let height = s.appearance.density.row_height();
     match item {
         Row::Heading { project_id, count } => {
             let name = s
@@ -67,7 +70,7 @@ fn item(s: &State, k: &Kit, i: usize) -> El {
                 .press_on_return()
                 .center_y()
                 .w_full()
-                .h(HEIGHT)
+                .h(height)
                 .gap(8.0)
                 .px(8.0)
                 .radius(k.radius.md)
@@ -98,7 +101,7 @@ fn item(s: &State, k: &Kit, i: usize) -> El {
             let selected = s.model.selected().is_some_and(|v| v.id == *id);
             let target = id.clone();
             let mut r = SidebarRow::new(&session.title)
-                .height(HEIGHT)
+                .height(height)
                 .selected(selected)
                 .depth(1)
                 .on_select(move |s: &mut State, _| {
@@ -138,7 +141,11 @@ fn item(s: &State, k: &Kit, i: usize) -> El {
                 });
             }
             if selected {
-                built = built.child(el().absolute(4.0, 6.0).size(2.0, 16.0).fill(c.bg_accent));
+                built = built.child(
+                    el().absolute(4.0, (height - 16.0) / 2.0)
+                        .size(2.0, 16.0)
+                        .fill(c.bg_accent),
+                );
             }
             built
         }
@@ -148,15 +155,16 @@ fn item(s: &State, k: &Kit, i: usize) -> El {
 
 pub fn view(s: &State, k: &'static Kit) -> El {
     let c = &k.c;
+    let height = s.appearance.density.row_height();
     let node = row()
         .w_full()
-        .h(28.0)
+        .h(height)
         .px(8.0)
         .gap(8.0)
         .center_y()
         .child(
             text("local")
-                .font(derby_theme::HEADING)
+                .font(k.text(derby_theme::HEADING))
                 .color(c.text_base)
                 .grow(1.0),
         )
@@ -180,7 +188,7 @@ pub fn view(s: &State, k: &'static Kit) -> El {
         .focusable(true)
         .press_on_return()
         .center()
-        .h(HEIGHT)
+        .h(height)
         .w_full()
         .fill(derby_theme::yellow())
         .radius(k.radius.md)
@@ -190,33 +198,13 @@ pub fn view(s: &State, k: &'static Kit) -> El {
                 .font(k.ty.ui_medium),
         )
         .on_press(|s: &mut State, tx: &mut Tx| s.perform(Action::New, tx));
-    let theme = row()
-        .key("appearance")
-        .role("button")
-        .label("Toggle appearance")
-        .focusable(true)
-        .press_on_return()
-        .px(8.0)
-        .h(HEIGHT)
-        .center_y()
-        .hover_fill(c.hover)
-        .child(
-            text(if k.dark {
-                "Use light theme"
-            } else {
-                "Use dark theme"
-            })
-            .font(k.ty.ui)
-            .color(c.text_muted),
-        )
-        .on_press(move |s: &mut State| s.dark = Some(!k.dark));
     let mut sidebar = Sidebar::new()
         .label("Sessions")
         .header_padding(12.0, 8.0)
-        .header_gap(8.0)
+        .header_gap(s.appearance.density.gap())
         .header(node)
         .header(filter)
-        .footer(theme);
+        .footer(crate::silks::trigger(k));
     if s.model.is_empty() {
         sidebar = sidebar.header(
             col()
@@ -230,7 +218,7 @@ pub fn view(s: &State, k: &'static Kit) -> El {
         sidebar = sidebar.header(text("No matches").font(k.ty.ui).color(c.text_muted));
     }
     sidebar
-        .row_height(HEIGHT)
+        .row_height(height)
         .virtual_rows(
             s.model.rows.len(),
             |s: &State, i| s.model.rows[i].key().into(),
