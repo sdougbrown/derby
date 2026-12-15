@@ -52,7 +52,7 @@ func TestLocalBeforeStores(t *testing.T) {
 	}{
 		{"", "", "local_socket_path_invalid"},
 		{"relative", "", "local_socket_path_invalid"},
-		{path + "-missing/s", "", "local_socket_parent_invalid"},
+		{path + "-missing/child/s", "", "local_socket_parent_invalid"},
 		{link + "/other", "", "local_socket_parent_invalid"},
 		{link, "", "local_socket_unsafe"},
 		{path, "", "local_socket_unsafe"},
@@ -78,6 +78,44 @@ func TestLocalBeforeStores(t *testing.T) {
 	}
 	if _, err := openLocal(path, io.Discard); err != errLocalDir {
 		t.Fatalf("unsafe parent: %v", err)
+	}
+}
+
+func TestLocalRuntimeDirectory(t *testing.T) {
+	base := filepath.Dir(localPath(t))
+	dir := filepath.Join(base, "derby")
+	path := filepath.Join(dir, "s")
+	for _, mode := range []os.FileMode{0755, 0750, 0777} {
+		if err := os.Chmod(base, mode); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := openLocal(path, io.Discard); err != errLocalDir {
+			t.Fatalf("created beneath %o: %v", mode, err)
+		}
+		if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+			t.Fatal("created runtime directory")
+		}
+	}
+	if err := os.Chmod(base, 0700); err != nil {
+		t.Fatal(err)
+	}
+	entry, err := openLocal(path, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := entry.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Lstat(dir); err != nil || info.Mode() != os.ModeDir|0700 || !owned(info) {
+		t.Fatalf("directory %v: %v", info, err)
+	}
+	if err := os.Chmod(base, 0777); err != nil {
+		t.Fatal(err)
+	}
+	for _, socket := range []string{path, filepath.Join(dir, "child", "s")} {
+		if _, err := openLocal(socket, io.Discard); err != errLocalDir {
+			t.Fatalf("accepted writable ancestor: %v", err)
+		}
 	}
 }
 
@@ -127,6 +165,40 @@ func TestLocalSocketLifecycle(t *testing.T) {
 	}
 	if _, err := os.Lstat(path); err != nil {
 		t.Fatalf("removed replacement: %v", err)
+	}
+}
+
+func TestLocalRuntimeCleanup(t *testing.T) {
+	path := localPath(t)
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	ln.SetUnlinkOnClose(false)
+	if err := os.Chmod(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := cleanupLocalRuntime(path); err != errLocalActive {
+		t.Fatalf("live: %v", err)
+	}
+	if err := ln.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0660); err != nil {
+		t.Fatal(err)
+	}
+	if err := cleanupLocalRuntime(path); err != errLocalUnsafe {
+		t.Fatalf("unsafe: %v", err)
+	}
+	if err := os.Chmod(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := cleanupLocalRuntime(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Dir(path)); !os.IsNotExist(err) {
+		t.Fatalf("runtime left behind: %v", err)
 	}
 }
 

@@ -66,6 +66,75 @@ func TestV2ServiceDefinitions(t *testing.T) {
 	}
 }
 
+func localServiceSpec(t *testing.T) serviceSpec {
+	t.Helper()
+	spec := newManagedServiceSpec(t)
+	spec.Config.Service = &config.ServiceConfig{LocalSocket: localPath(t), PooSettings: spec.Config.Service.PooSettings}
+	return spec
+}
+
+func TestLocalServiceDefinitions(t *testing.T) {
+	spec := localServiceSpec(t)
+	for _, kind := range []string{"launchd", "systemd"} {
+		data, err := renderServiceDefinitionFor(spec, kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, arg := range []string{"--home", spec.Home, "--config", spec.ManagedConfig, "serve", "--local-socket", spec.Config.Service.LocalSocket, "--poo-settings", spec.Config.Service.PooSettings} {
+			if !strings.Contains(string(data), arg) {
+				t.Fatalf("missing %s in %s", arg, data)
+			}
+		}
+		for _, arg := range []string{"tailnet", "owner-login", "auth-key", "tsnet", "tskey", filepath.Join(spec.Home, "key")} {
+			if strings.Contains(string(data), arg) {
+				t.Fatalf("found %s in %s", arg, data)
+			}
+		}
+	}
+}
+
+func TestLocalServiceRefusesBeforeManager(t *testing.T) {
+	for _, scenario := range []string{"mixed", "unsafe-runtime", "socket-link", "mode", "managed-link", "drift"} {
+		t.Run(scenario, func(t *testing.T) {
+			spec := localServiceSpec(t)
+			if err := ensurePrivateDir(spec.InstallRoot); err != nil {
+				t.Fatal(err)
+			}
+			c := spec.Config.Service
+			var err error
+			commands := []string{"install", "update", "restart", "check"}
+			switch scenario {
+			case "mixed":
+				c.OwnerLogin = "wrong"
+			case "unsafe-runtime":
+				err = os.Chmod(filepath.Dir(c.LocalSocket), 0755)
+			case "socket-link":
+				err = os.Symlink(spec.Home, c.LocalSocket)
+			case "mode":
+				err = os.WriteFile(spec.ManagedConfig, nil, 0700)
+			case "managed-link":
+				err = os.Symlink(spec.Home, spec.ManagedBinary)
+			case "drift":
+				commands = []string{"restart", "uninstall"}
+				err = writeManagedFileAtomicWithParentPolicy(spec.DefinitionPath, []byte("changed"), 0600, true)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			runner := fakeRunner{run: func(string, []string) ([]byte, []byte, error) { t.Fatal("contacted manager"); return nil, nil, nil }}
+			for _, cmd := range commands {
+				args := []string{cmd}
+				if cmd == "install" || cmd == "update" {
+					args = append(args, "--binary", "/release")
+				}
+				if code := runServiceCommand(t.Context(), spec, args, &bytes.Buffer{}, &bytes.Buffer{}, runner); code != 1 {
+					t.Errorf("%s exit %d", cmd, code)
+				}
+			}
+		})
+	}
+}
+
 func TestVersionReportsStartupGuard(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := run(t.Context(), []string{"version"}, &stdout, &stderr, nil)

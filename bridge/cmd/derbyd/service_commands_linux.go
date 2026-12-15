@@ -37,7 +37,10 @@ func serviceDefinitionPathForConfigHome(configHome string) string {
 	return filepath.Join(configHome, "systemd", "user", serviceName())
 }
 
-func serviceManagerPreflight(ctx context.Context, runner commandRunner, _ serviceSpec) error {
+func serviceManagerPreflight(ctx context.Context, runner commandRunner, spec serviceSpec) error {
+	if spec.localSocket() != "" {
+		return nil
+	}
 	stdout, stderr, err := runFixedCommand(ctx, runner, []string{loginctlPath}, "show-user", strconv.Itoa(os.Getuid()), "-p", "Linger", "--value")
 	if err != nil {
 		return fmt.Errorf("loginctl linger check: %s", strings.TrimSpace(string(stderr)))

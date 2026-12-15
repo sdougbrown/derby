@@ -13,8 +13,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
-	"unicode"
 
+	"github.com/sdougbrown/derby/bridge/internal/config"
 	"golang.org/x/sys/unix"
 )
 
@@ -24,7 +24,7 @@ func (e localError) Error() string { return string(e) }
 
 const (
 	errLocalPath   localError = "local_socket_path_invalid: use an absolute socket path without links or dot components"
-	errLocalDir    localError = "local_socket_parent_invalid: need an existing private (0700) directory owned by this user"
+	errLocalDir    localError = "local_socket_parent_invalid: need a private (0700) directory owned by this user"
 	errLocalUnsafe localError = "local_socket_unsafe: expected a private socket owned by this user"
 	errLocalActive localError = "local_socket_active: a listener is already running"
 	errLocalProbe  localError = "local_socket_probe_failed: could not verify a stale socket"
@@ -42,39 +42,102 @@ func owned(info os.FileInfo) bool {
 	return info.Sys().(*syscall.Stat_t).Uid == uint32(os.Geteuid())
 }
 
-func openLocal(path string, logs io.Writer) (_ ingress, err error) {
-	if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" || strings.IndexFunc(path, unicode.IsControl) >= 0 || strings.ContainsAny(path, "?#") {
-		return ingress{}, errLocalPath
+// Only the last directory may be missing, and then its parent must itself
+// be private. Check ancestors from the top so none can redirect the bind.
+func inspectLocalDir(path string) (exists bool, err error) {
+	if !config.ValidLocalSocketPath(path) {
+		return false, errLocalPath
 	}
-	dir, name := filepath.Dir(path), filepath.Base(path)
-	resolved, err := filepath.EvalSymlinks(dir)
-	if err != nil || resolved != dir {
-		return ingress{}, errLocalDir
+	dir := filepath.Dir(path)
+	current := "/"
+	private := false
+	for _, part := range strings.Split(strings.TrimPrefix(dir, "/"), "/") {
+		current = filepath.Join(current, part)
+		info, err := os.Lstat(current)
+		if os.IsNotExist(err) && current == dir && private {
+			return false, nil
+		}
+		if err != nil || !secureManagedDirectoryComponent(info) {
+			return false, errLocalDir
+		}
+		private = info.Mode() == os.ModeDir|0700 && owned(info)
 	}
+	if !private {
+		return false, errLocalDir
+	}
+	return true, nil
+}
+
+type localRuntime struct {
+	*os.Root
+	lock *os.File
+}
+
+func (r localRuntime) Close() error { return errors.Join(r.lock.Close(), r.Root.Close()) }
+
+func lockLocalRuntime(dir string) (localRuntime, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
+		return localRuntime{}, errLocalDir
+	}
+	info, err := root.Stat(".")
+	if err != nil || info.Mode() != os.ModeDir|0o700 || !owned(info) {
+		root.Close()
+		return localRuntime{}, errLocalDir
+	}
+	// One listener owns the directory from stale probe through cleanup.
+	lock, err := root.Open(".")
+	if err != nil {
+		root.Close()
+		return localRuntime{}, errLocalDir
+	}
+	if unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
+		lock.Close()
+		root.Close()
+		return localRuntime{}, errLocalActive
+	}
+	return localRuntime{root, lock}, nil
+}
+
+func cleanupLocalRuntime(path string) error {
+	exists, err := inspectLocalDir(path)
+	if err != nil || !exists {
+		return err
+	}
+	dir := filepath.Dir(path)
+	root, err := lockLocalRuntime(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := clearStale(root.Root, path, filepath.Base(path)); err != nil {
+		return err
+	}
+	if err := unix.Rmdir(dir); err != nil && !errors.Is(err, unix.ENOTEMPTY) {
+		return err
+	}
+	return nil
+}
+
+func openLocal(path string, logs io.Writer) (_ ingress, err error) {
+	exists, err := inspectLocalDir(path)
+	if err != nil {
+		return ingress{}, err
+	}
+	dir, name := filepath.Dir(path), filepath.Base(path)
+	if !exists && os.Mkdir(dir, 0700) != nil {
 		return ingress{}, errLocalDir
+	}
+	root, err := lockLocalRuntime(dir)
+	if err != nil {
+		return ingress{}, err
 	}
 	defer func() {
 		if err != nil {
 			_ = root.Close()
 		}
 	}()
-	info, err := root.Stat(".")
-	if err != nil || info.Mode() != os.ModeDir|0o700 || !owned(info) {
-		return ingress{}, errLocalDir
-	}
-	// Serialize probe through listen: a second startup must not mistake a
-	// freshly bound socket for a stale one during chmod.
-	lock, err := root.Open(".")
-	if err != nil {
-		return ingress{}, errLocalDir
-	}
-	defer lock.Close()
-	if unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
-		return ingress{}, errLocalProbe
-	}
-	if err := clearStale(root, path, name); err != nil {
+	if err := clearStale(root.Root, path, name); err != nil {
 		return ingress{}, err
 	}
 	// net.ListenUnix listens before chmod and unlinks by name on close.
@@ -125,12 +188,16 @@ func openLocal(path string, logs io.Writer) (_ ingress, err error) {
 	}, nil
 }
 
+func privateSocket(info os.FileInfo) bool {
+	return info.Mode().Type() == os.ModeSocket && owned(info) && info.Mode().Perm()&0077 == 0
+}
+
 func clearStale(root *os.Root, path, name string) error {
 	info, err := root.Lstat(name)
 	if os.IsNotExist(err) {
 		return nil
 	}
-	if err != nil || info.Mode().Type() != os.ModeSocket || !owned(info) || info.Mode().Perm()&0o077 != 0 {
+	if err != nil || !privateSocket(info) {
 		return errLocalUnsafe
 	}
 	conn, err := net.DialTimeout("unix", path, time.Second)

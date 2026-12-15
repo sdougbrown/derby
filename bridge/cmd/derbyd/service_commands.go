@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -52,6 +53,13 @@ type serviceSpec struct {
 	StdoutPath     string
 	StderrPath     string
 	DefinitionPath string
+}
+
+func (spec serviceSpec) localSocket() string {
+	if spec.Config.Service == nil {
+		return ""
+	}
+	return spec.Config.Service.LocalSocket
 }
 
 type serviceOperationResult struct {
@@ -187,13 +195,16 @@ func runServiceCommand(ctx context.Context, spec serviceSpec, args []string, std
 			fmt.Fprintf(stderr, "usage: derbyd service %s --binary /absolute/path/to/derbyd\n", args[0])
 			return 2
 		}
-		if args[0] == "install" && serviceDefinitionKind() == "systemd" {
+		if args[0] == "install" && spec.localSocket() == "" && serviceDefinitionKind() == "systemd" {
 			fmt.Fprintln(stderr, `For startup at boot and after logout: loginctl enable-linger "$USER"`)
 		}
 		result, err := installOrUpdateService(ctx, runner, spec, *binaryPath, args[0] == "update")
 		if err != nil {
 			fmt.Fprintf(stderr, "%s service: %v\n", args[0], err)
 			return 1
+		}
+		if args[0] == "install" && spec.localSocket() != "" {
+			fmt.Fprintf(stderr, "Derby is running on this computer at %s\n", result.Checks.Endpoint)
 		}
 		return writeJSON(stdout, result)
 	case "restart":
@@ -468,6 +479,16 @@ var nodeHealthClient = &http.Client{
 }
 
 func probeNode(ctx context.Context, spec serviceSpec, checks *serviceCheckResult) error {
+	if path := spec.localSocket(); path != "" {
+		if err := validateLocalEndpoint(path); err != nil {
+			return err
+		}
+		client := *nodeHealthClient
+		client.Transport = &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return new(net.Dialer).DialContext(ctx, "unix", path)
+		}}
+		return probeHealth(ctx, &client, "http://localhost", checks)
+	}
 	data, err := readExpectedManagedFile(filepath.Join(spec.Config.Service.TSNetStateDir, serviceEndpointName), 0o600)
 	if err != nil {
 		return err
@@ -479,11 +500,15 @@ func probeNode(ctx context.Context, spec serviceSpec, checks *serviceCheckResult
 		return errors.New("invalid assigned tsnet endpoint")
 	}
 	checks.Endpoint = endpoint
+	return probeHealth(ctx, nodeHealthClient, endpoint, checks)
+}
+
+func probeHealth(ctx context.Context, client *http.Client, endpoint string, checks *serviceCheckResult) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/health", nil)
 	if err != nil {
 		return err
 	}
-	resp, err := nodeHealthClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
@@ -509,6 +534,9 @@ func checkService(ctx context.Context, runner commandRunner, spec serviceSpec) (
 		return serviceOperationResult{}, err
 	}
 	checks := &serviceCheckResult{DefinitionMatches: definitionMatches, Manager: manager}
+	if path := spec.localSocket(); path != "" {
+		checks.Endpoint = "unix:" + path
+	}
 	if !definitionMatches {
 		checks.Detail = "service definition drift"
 	} else if !manager.Healthy {
@@ -553,6 +581,11 @@ func uninstallService(ctx context.Context, runner commandRunner, spec serviceSpe
 	if err := uninstallManagedService(ctx, runner, spec); err != nil {
 		return serviceOperationResult{}, err
 	}
+	if path := spec.localSocket(); path != "" {
+		if err := cleanupLocalRuntime(path); err != nil {
+			return serviceOperationResult{}, err
+		}
+	}
 	for _, state := range []managedFileState{
 		{Path: spec.DefinitionPath, Mode: 0o600},
 		{Path: spec.ManagedBinary, Mode: 0o700},
@@ -587,12 +620,14 @@ func renderServiceDefinitionFor(spec serviceSpec, kind string) ([]byte, error) {
 	if c == nil {
 		return nil, errors.New("service configuration is required")
 	}
-	args := []string{
-		"--home", spec.Home, "--config", spec.ManagedConfig, "serve",
-		"--tailnet-hostname", c.TailnetHostname,
-		"--owner-login", c.OwnerLogin,
-		"--auth-key-file", c.AuthKeyFile,
-		"--tsnet-state-dir", c.TSNetStateDir,
+	args := []string{"--home", spec.Home, "--config", spec.ManagedConfig, "serve"}
+	if c.LocalSocket != "" {
+		args = append(args, "--local-socket", c.LocalSocket)
+	} else {
+		args = append(args, "--tailnet-hostname", c.TailnetHostname,
+			"--owner-login", c.OwnerLogin,
+			"--auth-key-file", c.AuthKeyFile,
+			"--tsnet-state-dir", c.TSNetStateDir)
 	}
 	if c.PooSettings != "" {
 		args = append(args, "--poo-settings", c.PooSettings)
@@ -639,31 +674,22 @@ func validateServicePaths(spec serviceSpec) error {
 	if c == nil {
 		return errors.New("service configuration is required")
 	}
-	if c.PooSettings != "" && !filepath.IsAbs(c.PooSettings) {
-		return errors.New("service.poo_settings must be an absolute path")
+	if err := c.Validate(); err != nil {
+		return err
 	}
 	legacy, err := platform.ResolveDefaultRoots(spec.Home)
 	if err != nil {
 		return err
 	}
-	if containsPath(legacy.State, spec.Config.Roots.StateRoot) || containsPath(legacy.State, c.TSNetStateDir) {
+	if containsPath(legacy.State, spec.Config.Roots.StateRoot) || (c.LocalSocket == "" && containsPath(legacy.State, c.TSNetStateDir)) {
 		return errors.New("use a separate v2 state root and node directory outside the default v1 state root")
 	}
-	if err := validateManagedDirTarget(c.TSNetStateDir); err != nil {
+	if c.LocalSocket != "" {
+		if err := validateLocalEndpoint(c.LocalSocket); err != nil {
+			return err
+		}
+	} else if err := validateNodePaths(c, spec.Config.Roots); err != nil {
 		return err
-	}
-	if !filepath.IsAbs(c.AuthKeyFile) || validateManagedParentComponents(filepath.Dir(c.AuthKeyFile)) != nil {
-		return errAuthKeyFile
-	}
-	if info, err := os.Lstat(c.AuthKeyFile); err != nil || info.Mode() != 0o600 || !platform.OwnedByCurrentUser(info) {
-		return errAuthKeyFile
-	}
-	node := tailnetConfig{hostname: c.TailnetHostname, login: c.OwnerLogin, keyFile: c.AuthKeyFile, dir: c.TSNetStateDir}
-	if _, err := node.validate(spec.Config.Roots); err != nil {
-		return err
-	}
-	if info, err := os.Lstat(c.TSNetStateDir); !os.IsNotExist(err) && (err != nil || info.Mode() != os.ModeDir|0o700) {
-		return errNodeDir
 	}
 	for label, path := range map[string]string{
 		"home":            spec.Home,
@@ -687,6 +713,37 @@ func validateServicePaths(spec serviceSpec) error {
 		if err := validateManagedDirTarget(root); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func validateLocalEndpoint(path string) error {
+	exists, err := inspectLocalDir(path)
+	if err != nil || !exists {
+		return err
+	}
+	if info, err := os.Lstat(path); !os.IsNotExist(err) && (err != nil || !privateSocket(info)) {
+		return errLocalUnsafe
+	}
+	return nil
+}
+
+func validateNodePaths(c *config.ServiceConfig, roots config.RootsConfig) error {
+	if err := validateManagedDirTarget(c.TSNetStateDir); err != nil {
+		return err
+	}
+	if !filepath.IsAbs(c.AuthKeyFile) || validateManagedParentComponents(filepath.Dir(c.AuthKeyFile)) != nil {
+		return errAuthKeyFile
+	}
+	if info, err := os.Lstat(c.AuthKeyFile); err != nil || info.Mode() != 0o600 || !platform.OwnedByCurrentUser(info) {
+		return errAuthKeyFile
+	}
+	node := tailnetConfig{hostname: c.TailnetHostname, login: c.OwnerLogin, keyFile: c.AuthKeyFile, dir: c.TSNetStateDir}
+	if _, err := node.validate(roots); err != nil {
+		return err
+	}
+	if info, err := os.Lstat(c.TSNetStateDir); !os.IsNotExist(err) && (err != nil || info.Mode() != os.ModeDir|0o700) {
+		return errNodeDir
 	}
 	return nil
 }

@@ -5,10 +5,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -66,9 +70,29 @@ func TestRunServiceInstallFailureDisablesSystemdUnit(t *testing.T) {
 }
 
 func TestV2ServiceLifecycle(t *testing.T) {
+	testServiceLifecycle(t, newManagedServiceSpec)
+}
+
+func TestLocalServiceLifecycle(t *testing.T) {
+	testServiceLifecycle(t, localServiceSpec)
+}
+
+func testServiceLifecycle(t *testing.T, makeSpec func(*testing.T) serviceSpec) {
 	for _, scenario := range []string{"peer-api", "rollback", "failed-rollback", "side-by-side", "unhealthy-check"} {
 		t.Run(scenario, func(t *testing.T) {
-			spec := newManagedServiceSpec(t)
+			spec := makeSpec(t)
+			local := spec.localSocket() != ""
+			var server *http.Server
+			var unhealthy atomic.Bool
+			status := func(start int) int {
+				if unhealthy.Load() {
+					return 503
+				}
+				if start >= 2 && (scenario == "failed-rollback" || (scenario == "rollback" && start == 2)) {
+					return 403
+				}
+				return 204
+			}
 			binary := writeExecutable(t, filepath.Join(spec.Home, "release"))
 			legacy := writeExecutable(t, filepath.Join(spec.Config.Roots.ConfigRoot, "service", "derbyd"))
 			legacyUnit := writeExecutable(t, filepath.Join(filepath.Dir(spec.DefinitionPath), "derby.service"))
@@ -78,6 +102,9 @@ func TestV2ServiceLifecycle(t *testing.T) {
 			runner := fakeRunner{run: func(path string, args []string) ([]byte, []byte, error) {
 				switch path {
 				case loginctlPath:
+					if local {
+						t.Fatal("checked linger for local service")
+					}
 					return []byte("yes"), nil, nil
 				case systemctlPath:
 					if args[0] != "--user" || (args[1] != "daemon-reload" && !strings.Contains(strings.Join(args, " "), "derby-v2.service")) {
@@ -98,9 +125,33 @@ func TestV2ServiceLifecycle(t *testing.T) {
 						}
 						return []byte("LoadState=loaded\nUnitFileState=" + enabled + "\nActiveState=" + state + "\nFragmentPath=" + spec.DefinitionPath + "\n"), nil, nil
 					case "enable", "restart":
+						if active && args[1] == "enable" {
+							t.Fatal("updated or rolled back without stopping")
+						}
 						active = true
 						starts++
+						if local {
+							if server != nil {
+								_ = server.Close()
+							}
+							entry, err := openLocal(spec.localSocket(), io.Discard)
+							if err != nil {
+								t.Fatal(err)
+							}
+							start := starts
+							server = &http.Server{ConnContext: entry.connContext, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+								if r.Method != "GET" || r.URL.Path != "/health" || !entry.owner.IsOwner(r.Context(), r) {
+									t.Errorf("invalid health request: %v", r)
+								}
+								w.WriteHeader(status(start))
+							})}
+							t.Cleanup(func() { _ = server.Close() })
+							go server.Serve(entry.Listener)
+						}
 					case "stop", "disable":
+						if server != nil {
+							_ = server.Close()
+						}
 						active = false
 					case "daemon-reload":
 					default:
@@ -117,21 +168,24 @@ func TestV2ServiceLifecycle(t *testing.T) {
 					return []byte(`{"has_peer_api_server":false}`), nil, nil
 				}
 			}}
-			unhealthy := false
-			stubHealth(t, spec, func() int {
-				if unhealthy {
-					return 503
-				}
-				if starts >= 2 && (scenario == "failed-rollback" || (scenario == "rollback" && starts == 2)) {
-					return 403
-				}
-				return 204
-			})
+			if !local {
+				stubHealth(t, spec, func() int { return status(starts) })
+			}
 			call := func(want int, args ...string) string {
 				t.Helper()
 				var stdout, stderr bytes.Buffer
 				if code := runServiceCommand(t.Context(), spec, args, &stdout, &stderr, runner); code != want {
 					t.Fatalf("%v code=%d %s %s", args, code, &stdout, &stderr)
+				}
+				if local && want == 0 && args[0] != "uninstall" {
+					var result serviceOperationResult
+					if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+						t.Fatal(err)
+					}
+					c := result.Checks
+					if c == nil || !c.DefinitionMatches || !c.Manager.Healthy || !c.Healthy || c.HTTPStatus != 204 || c.Endpoint != "unix:"+spec.localSocket() {
+						t.Fatal(stdout.String())
+					}
 				}
 				return stderr.String()
 			}
@@ -141,7 +195,7 @@ func TestV2ServiceLifecycle(t *testing.T) {
 				}
 				peerAPI = false
 			}
-			if msg := call(0, "install", "--binary", binary); !strings.Contains(msg, "loginctl enable-linger") {
+			if msg := call(0, "install", "--binary", binary); strings.Contains(msg, "loginctl enable-linger") == local || (local && !strings.Contains(msg, "unix:"+spec.localSocket())) {
 				t.Fatal(msg)
 			}
 			read := func(path string) string {
@@ -181,7 +235,7 @@ func TestV2ServiceLifecycle(t *testing.T) {
 				call(0, "check")
 			case "unhealthy-check":
 				call(0, "check")
-				unhealthy = true
+				unhealthy.Store(true)
 				var stdout, stderr bytes.Buffer
 				if code := runServiceCommand(t.Context(), spec, []string{"check"}, &stdout, &stderr, runner); code != 1 {
 					t.Fatalf("unhealthy check exited %d", code)
@@ -189,7 +243,7 @@ func TestV2ServiceLifecycle(t *testing.T) {
 				if msg := stdout.String() + stderr.String(); !strings.Contains(msg, "503") {
 					t.Fatalf("unhealthy check did not name the status: %s", msg)
 				}
-				unhealthy = false
+				unhealthy.Store(false)
 			}
 			call(0, "uninstall")
 			if active || read(legacy) != oldBinary || read(legacyUnit) != oldBinary {
