@@ -1,4 +1,5 @@
-use derby_ui::{State, app, model::Mode};
+use derby_theme::{Accent, Appearance, Density, FontSize, Scheme};
+use derby_ui::{AppearanceStore, State, app, model::Mode};
 use rune::{Env, Key, KeyEvent, Runtime};
 use serde_json::Value;
 
@@ -29,6 +30,49 @@ fn focused(node: &Value) -> Option<&str> {
 }
 fn focus(rt: &Runtime<State>, key: &str) {
     assert_eq!(focused(&rt.accessibility_json()), Some(key));
+}
+
+#[test]
+fn silks_previews_and_keeps_changes_after_escape_and_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = || AppearanceStore::new(dir.path().join("appearance.json"));
+    let mut rt = app()
+        .with_state(State::with_store(store()))
+        .headless_runtime((1280.0, 800.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let before = rt.state.appearance().kit(true);
+    let row_y = rt.find("session-b").unwrap().1;
+    click(&mut rt, "appearance");
+    focus(&rt, "segment0");
+    key(&mut rt, Key::End);
+    let light = rt.state.appearance().kit(true);
+    assert!(!light.dark);
+    key(&mut rt, Key::Tab);
+    key(&mut rt, Key::Right);
+    assert_ne!(
+        rt.state.appearance().kit(true).c.bg_accent,
+        light.c.bg_accent
+    );
+    key(&mut rt, Key::Tab);
+    key(&mut rt, Key::Right);
+    key(&mut rt, Key::Tab);
+    key(&mut rt, Key::Right);
+    let chosen = Appearance {
+        scheme: Scheme::Light,
+        accent: Accent::RaceGreen,
+        density: Density::Compact,
+        font_size: FontSize::Large,
+    };
+    assert_eq!(rt.state.appearance(), chosen);
+    assert!(chosen.kit(true).ty.body.size > before.ty.body.size);
+    key(&mut rt, Key::Escape);
+    focus(&rt, "appearance");
+    assert!(rt.find("session-b").unwrap().1 < row_y);
+    assert_eq!(State::with_store(store()).appearance(), chosen);
+    click(&mut rt, "appearance");
+    click(&mut rt, "done");
+    focus(&rt, "appearance");
+    assert_eq!(rt.state.appearance(), chosen);
 }
 
 #[test]

@@ -84,7 +84,7 @@
                                       "bounds": [
                                         16.0,
                                         64.0,
-                                        193.4,
+                                        190.3,
                                         20.0
                                       ],
                                       "name": "local",
@@ -92,9 +92,9 @@
                                     },
                                     {
                                       "bounds": [
-                                        231.4,
+                                        228.3,
                                         64.0,
-                                        40.6,
+                                        43.8,
                                         20.0
                                       ],
                                       "name": "Offline",
@@ -211,6 +211,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -231,6 +232,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -251,6 +253,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -291,6 +294,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -311,6 +315,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -351,6 +356,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -391,6 +397,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -411,6 +418,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -464,20 +472,9 @@
                                         272.0,
                                         28.0
                                       ],
-                                      "children": [
-                                        {
-                                          "bounds": [
-                                            16.0,
-                                            744.0,
-                                            97.4,
-                                            20.0
-                                          ],
-                                          "name": "Use dark theme",
-                                          "role": "label"
-                                        }
-                                      ],
+                                      "hasPopup": "dialog",
                                       "key": "appearance",
-                                      "name": "Toggle appearance",
+                                      "name": "Appearance",
                                       "role": "button"
                                     }
                                   ],
@@ -550,9 +547,9 @@
                           "children": [
                             {
                               "bounds": [
-                                765.3,
+                                763.8,
                                 14.0,
-                                37.5,
+                                40.4,
                                 20.0
                               ],
                               "key": "title",
@@ -614,9 +611,9 @@
                               "children": [
                                 {
                                   "bounds": [
-                                    734.2,
+                                    730.3,
                                     402.0,
-                                    99.8,
+                                    107.4,
                                     20.0
                                   ],
                                   "name": "Select a session",
@@ -680,7 +677,7 @@
               "bounds": [
                 12.0,
                 778.0,
-                1175.4,
+                1169.2,
                 20.0
               ],
               "name": "",
@@ -688,9 +685,9 @@
             },
             {
               "bounds": [
-                1187.4,
+                1181.2,
                 778.0,
-                80.6,
+                86.8,
                 20.0
               ],
               "name": "Offline · local",

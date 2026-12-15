@@ -84,7 +84,7 @@
                                       "bounds": [
                                         16.0,
                                         64.0,
-                                        193.4,
+                                        190.3,
                                         20.0
                                       ],
                                       "name": "local",
@@ -92,9 +92,9 @@
                                     },
                                     {
                                       "bounds": [
-                                        231.4,
+                                        228.3,
                                         64.0,
-                                        40.6,
+                                        43.8,
                                         20.0
                                       ],
                                       "name": "Offline",
@@ -211,6 +211,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -231,6 +232,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -251,6 +253,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -271,6 +274,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -291,6 +295,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -311,6 +316,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -331,6 +337,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -351,6 +358,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -371,6 +379,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -391,6 +400,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -411,6 +421,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -431,6 +442,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -451,6 +463,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -471,6 +484,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -491,6 +505,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -511,6 +526,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -531,6 +547,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -551,6 +568,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -571,6 +589,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -591,6 +610,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -611,6 +631,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -631,6 +652,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -651,6 +673,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -671,6 +694,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -691,6 +715,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -711,6 +736,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -731,6 +757,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -751,6 +778,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -771,6 +799,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -791,6 +820,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -811,6 +841,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -831,6 +862,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -851,6 +883,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -871,6 +904,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -891,6 +925,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -911,6 +946,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -931,6 +967,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -951,6 +988,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -971,6 +1009,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -991,6 +1030,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -1011,6 +1051,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -1031,6 +1072,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -1051,6 +1093,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -1071,6 +1114,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -1091,6 +1135,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -1111,6 +1156,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -1131,6 +1177,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -1151,6 +1198,7 @@
                                           "actions": [
                                             "click",
                                             "focus",
+                                            "context-menu",
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
@@ -1204,20 +1252,9 @@
                                         272.0,
                                         28.0
                                       ],
-                                      "children": [
-                                        {
-                                          "bounds": [
-                                            16.0,
-                                            744.0,
-                                            96.1,
-                                            20.0
-                                          ],
-                                          "name": "Use light theme",
-                                          "role": "label"
-                                        }
-                                      ],
+                                      "hasPopup": "dialog",
                                       "key": "appearance",
-                                      "name": "Toggle appearance",
+                                      "name": "Appearance",
                                       "role": "button"
                                     }
                                   ],
@@ -1290,9 +1327,9 @@
                           "children": [
                             {
                               "bounds": [
-                                765.3,
+                                763.8,
                                 14.0,
-                                37.5,
+                                40.4,
                                 20.0
                               ],
                               "key": "title",
@@ -1356,7 +1393,7 @@
                                   "bounds": [
                                     308.0,
                                     64.0,
-                                    625.8,
+                                    856.9,
                                     20.0
                                   ],
                                   "name": "Review cache invalidation",
@@ -1364,9 +1401,9 @@
                                 },
                                 {
                                   "bounds": [
-                                    941.8,
+                                    1172.9,
                                     64.0,
-                                    44.9,
+                                    47.1,
                                     20.0
                                   ],
                                   "name": "atlas",
@@ -1375,62 +1412,22 @@
                                 {
                                   "actions": [
                                     "click",
-                                    "focus"
+                                    "focus",
+                                    "expand"
                                   ],
                                   "bounds": [
-                                    994.6,
+                                    1228.0,
                                     60.0,
-                                    74.3,
+                                    32.0,
                                     28.0
                                   ],
-                                  "key": "start-rename",
-                                  "name": "Rename",
-                                  "role": "button"
-                                },
-                                {
-                                  "actions": [
-                                    "click",
-                                    "focus"
-                                  ],
-                                  "bounds": [
-                                    1076.9,
-                                    60.0,
-                                    51.7,
-                                    28.0
-                                  ],
-                                  "key": "bind",
-                                  "name": "Bind",
-                                  "role": "button"
-                                },
-                                {
-                                  "actions": [
-                                    "click",
-                                    "focus"
-                                  ],
-                                  "bounds": [
-                                    1136.6,
-                                    60.0,
-                                    51.6,
-                                    28.0
-                                  ],
-                                  "key": "fork",
-                                  "name": "Fork",
-                                  "role": "button"
-                                },
-                                {
-                                  "actions": [
-                                    "click",
-                                    "focus"
-                                  ],
-                                  "bounds": [
-                                    1196.1,
-                                    60.0,
-                                    63.9,
-                                    28.0
-                                  ],
-                                  "key": "delete",
-                                  "name": "Delete",
-                                  "role": "button"
+                                  "hasPopup": "menu",
+                                  "key": "session-actions",
+                                  "name": "Session actions",
+                                  "role": "button",
+                                  "states": [
+                                    "collapsed"
+                                  ]
                                 },
                                 {
                                   "bounds": [
@@ -1443,7 +1440,7 @@
                                     {
                                       "bounds": [
                                         739.0,
-                                        372.0,
+                                        370.0,
                                         90.0,
                                         20.0
                                       ],
@@ -1452,10 +1449,10 @@
                                     },
                                     {
                                       "bounds": [
-                                        730.9,
-                                        400.0,
-                                        106.2,
-                                        20.0
+                                        726.8,
+                                        398.0,
+                                        114.4,
+                                        24.0
                                       ],
                                       "name": "No messages yet",
                                       "role": "label"
@@ -1477,7 +1474,7 @@
                                       "bounds": [
                                         416.0,
                                         704.0,
-                                        55.9,
+                                        60.2,
                                         40.0
                                       ],
                                       "name": "Message",
@@ -1546,7 +1543,7 @@
               "bounds": [
                 12.0,
                 778.0,
-                1175.4,
+                1169.2,
                 20.0
               ],
               "name": "~/Code/atlas",
@@ -1554,9 +1551,9 @@
             },
             {
               "bounds": [
-                1187.4,
+                1181.2,
                 778.0,
-                80.6,
+                86.8,
                 20.0
               ],
               "name": "Offline · local",

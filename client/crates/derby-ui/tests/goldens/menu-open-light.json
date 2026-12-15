@@ -1,0 +1,200 @@
+{
+  "bounds": [
+    0.0,
+    0.0,
+    1280.0,
+    800.0
+  ],
+  "children": [
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1280.0,
+        800.0
+      ],
+      "children": [
+        {
+          "bounds": [
+            0.0,
+            0.0,
+            1280.0,
+            776.0
+          ],
+          "children": [
+            {
+              "bounds": [
+                0.0,
+                0.0,
+                1280.0,
+                776.0
+              ],
+              "children": [
+                {
+                  "bounds": [
+                    288.0,
+                    0.0,
+                    992.0,
+                    776.0
+                  ],
+                  "children": [
+                    {
+                      "bounds": [
+                        288.0,
+                        48.0,
+                        992.0,
+                        728.0
+                      ],
+                      "children": [
+                        {
+                          "bounds": [
+                            288.0,
+                            48.0,
+                            992.0,
+                            728.0
+                          ],
+                          "children": [
+                            {
+                              "bounds": [
+                                288.0,
+                                48.0,
+                                992.0,
+                                728.0
+                              ],
+                              "children": [
+                                {
+                                  "bounds": [
+                                    1228.0,
+                                    60.0,
+                                    32.0,
+                                    28.0
+                                  ],
+                                  "hasPopup": "menu",
+                                  "key": "session-actions",
+                                  "name": "Session actions",
+                                  "role": "button",
+                                  "states": [
+                                    "expanded"
+                                  ]
+                                }
+                              ],
+                              "key": "main",
+                              "name": "Session",
+                              "role": "group"
+                            }
+                          ],
+                          "key": "main-pane",
+                          "role": "main"
+                        }
+                      ],
+                      "key": "main-row",
+                      "role": "group"
+                    }
+                  ],
+                  "key": "main-column",
+                  "role": "group"
+                }
+              ],
+              "key": "split",
+              "role": "group"
+            }
+          ],
+          "key": "shell",
+          "role": "group"
+        },
+        {
+          "bounds": [
+            1056.0,
+            92.0,
+            204.0,
+            182.0
+          ],
+          "children": [
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                1062.0,
+                134.0,
+                192.0,
+                32.0
+              ],
+              "key": "start-rename",
+              "name": "Rename",
+              "role": "menu-item",
+              "states": [
+                "focused"
+              ]
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                1062.0,
+                168.0,
+                192.0,
+                32.0
+              ],
+              "key": "bind",
+              "name": "Bind",
+              "role": "menu-item"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                1062.0,
+                202.0,
+                192.0,
+                32.0
+              ],
+              "key": "fork",
+              "name": "Fork",
+              "role": "menu-item"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                1062.0,
+                236.0,
+                192.0,
+                32.0
+              ],
+              "key": "delete",
+              "name": "Delete",
+              "role": "menu-item"
+            }
+          ],
+          "key": "actions-menu",
+          "name": "Session actions",
+          "role": "menu"
+        }
+      ],
+      "key": "kit-root",
+      "role": "group"
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1.0,
+        1.0
+      ],
+      "role": "status",
+      "states": [
+        "live-polite"
+      ]
+    }
+  ],
+  "name": "Derby",
+  "role": "window"
+}

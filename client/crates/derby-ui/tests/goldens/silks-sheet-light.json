@@ -1,0 +1,471 @@
+{
+  "bounds": [
+    0.0,
+    0.0,
+    1280.0,
+    800.0
+  ],
+  "children": [
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1280.0,
+        800.0
+      ],
+      "children": [
+        {
+          "bounds": [
+            0.0,
+            0.0,
+            1280.0,
+            800.0
+          ],
+          "children": [
+            {
+              "bounds": [
+                368.0,
+                136.0,
+                544.0,
+                528.0
+              ],
+              "children": [
+                {
+                  "bounds": [
+                    368.0,
+                    136.0,
+                    544.0,
+                    76.0
+                  ],
+                  "children": [
+                    {
+                      "bounds": [
+                        384.0,
+                        152.0,
+                        512.0,
+                        20.0
+                      ],
+                      "name": "Silks",
+                      "role": "label"
+                    },
+                    {
+                      "bounds": [
+                        384.0,
+                        176.0,
+                        512.0,
+                        20.0
+                      ],
+                      "name": "Appearance",
+                      "role": "label"
+                    }
+                  ],
+                  "key": "header",
+                  "role": "group"
+                },
+                {
+                  "bounds": [
+                    368.0,
+                    212.0,
+                    544.0,
+                    392.0
+                  ],
+                  "children": [
+                    {
+                      "bounds": [
+                        562.0,
+                        212.0,
+                        156.0,
+                        104.0
+                      ],
+                      "name": "Derby",
+                      "role": "image"
+                    },
+                    {
+                      "bounds": [
+                        384.0,
+                        332.0,
+                        512.0,
+                        20.0
+                      ],
+                      "name": "Color scheme",
+                      "role": "label"
+                    },
+                    {
+                      "bounds": [
+                        384.0,
+                        356.0,
+                        512.0,
+                        28.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "click",
+                            "focus"
+                          ],
+                          "bounds": [
+                            384.0,
+                            356.0,
+                            170.7,
+                            28.0
+                          ],
+                          "key": "segment0",
+                          "name": "System",
+                          "position": 1,
+                          "role": "radio-button",
+                          "states": [
+                            "focused",
+                            "checked"
+                          ]
+                        },
+                        {
+                          "actions": [
+                            "click",
+                            "focus"
+                          ],
+                          "bounds": [
+                            554.7,
+                            356.0,
+                            170.7,
+                            28.0
+                          ],
+                          "key": "segment1",
+                          "name": "Dark",
+                          "position": 2,
+                          "role": "radio-button",
+                          "states": [
+                            "unchecked"
+                          ]
+                        },
+                        {
+                          "actions": [
+                            "click",
+                            "focus"
+                          ],
+                          "bounds": [
+                            725.3,
+                            356.0,
+                            170.7,
+                            28.0
+                          ],
+                          "key": "segment2",
+                          "name": "Light",
+                          "position": 3,
+                          "role": "radio-button",
+                          "states": [
+                            "unchecked"
+                          ]
+                        }
+                      ],
+                      "key": "Color scheme",
+                      "name": "Color scheme",
+                      "role": "radio-group",
+                      "setSize": 3
+                    },
+                    {
+                      "bounds": [
+                        384.0,
+                        400.0,
+                        512.0,
+                        20.0
+                      ],
+                      "name": "Accent",
+                      "role": "label"
+                    },
+                    {
+                      "bounds": [
+                        384.0,
+                        424.0,
+                        512.0,
+                        28.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "click",
+                            "focus"
+                          ],
+                          "bounds": [
+                            384.0,
+                            424.0,
+                            128.0,
+                            28.0
+                          ],
+                          "key": "segment0",
+                          "name": "Oxide",
+                          "position": 1,
+                          "role": "radio-button",
+                          "states": [
+                            "checked"
+                          ]
+                        },
+                        {
+                          "actions": [
+                            "click",
+                            "focus"
+                          ],
+                          "bounds": [
+                            512.0,
+                            424.0,
+                            128.0,
+                            28.0
+                          ],
+                          "key": "segment1",
+                          "name": "Race green",
+                          "position": 2,
+                          "role": "radio-button",
+                          "states": [
+                            "unchecked"
+                          ]
+                        },
+                        {
+                          "actions": [
+                            "click",
+                            "focus"
+                          ],
+                          "bounds": [
+                            640.0,
+                            424.0,
+                            128.0,
+                            28.0
+                          ],
+                          "key": "segment2",
+                          "name": "Cobalt",
+                          "position": 3,
+                          "role": "radio-button",
+                          "states": [
+                            "unchecked"
+                          ]
+                        },
+                        {
+                          "actions": [
+                            "click",
+                            "focus"
+                          ],
+                          "bounds": [
+                            768.0,
+                            424.0,
+                            128.0,
+                            28.0
+                          ],
+                          "key": "segment3",
+                          "name": "Crimson",
+                          "position": 4,
+                          "role": "radio-button",
+                          "states": [
+                            "unchecked"
+                          ]
+                        }
+                      ],
+                      "key": "Accent",
+                      "name": "Accent",
+                      "role": "radio-group",
+                      "setSize": 4
+                    },
+                    {
+                      "bounds": [
+                        384.0,
+                        468.0,
+                        512.0,
+                        20.0
+                      ],
+                      "name": "Density",
+                      "role": "label"
+                    },
+                    {
+                      "bounds": [
+                        384.0,
+                        492.0,
+                        512.0,
+                        28.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "click",
+                            "focus"
+                          ],
+                          "bounds": [
+                            384.0,
+                            492.0,
+                            256.0,
+                            28.0
+                          ],
+                          "key": "segment0",
+                          "name": "Comfortable",
+                          "position": 1,
+                          "role": "radio-button",
+                          "states": [
+                            "checked"
+                          ]
+                        },
+                        {
+                          "actions": [
+                            "click",
+                            "focus"
+                          ],
+                          "bounds": [
+                            640.0,
+                            492.0,
+                            256.0,
+                            28.0
+                          ],
+                          "key": "segment1",
+                          "name": "Compact",
+                          "position": 2,
+                          "role": "radio-button",
+                          "states": [
+                            "unchecked"
+                          ]
+                        }
+                      ],
+                      "key": "Density",
+                      "name": "Density",
+                      "role": "radio-group",
+                      "setSize": 2
+                    },
+                    {
+                      "bounds": [
+                        384.0,
+                        536.0,
+                        512.0,
+                        20.0
+                      ],
+                      "name": "Font size",
+                      "role": "label"
+                    },
+                    {
+                      "bounds": [
+                        384.0,
+                        560.0,
+                        512.0,
+                        28.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "click",
+                            "focus"
+                          ],
+                          "bounds": [
+                            384.0,
+                            560.0,
+                            170.7,
+                            28.0
+                          ],
+                          "key": "segment0",
+                          "name": "Small",
+                          "position": 1,
+                          "role": "radio-button",
+                          "states": [
+                            "unchecked"
+                          ]
+                        },
+                        {
+                          "actions": [
+                            "click",
+                            "focus"
+                          ],
+                          "bounds": [
+                            554.7,
+                            560.0,
+                            170.7,
+                            28.0
+                          ],
+                          "key": "segment1",
+                          "name": "Default",
+                          "position": 2,
+                          "role": "radio-button",
+                          "states": [
+                            "checked"
+                          ]
+                        },
+                        {
+                          "actions": [
+                            "click",
+                            "focus"
+                          ],
+                          "bounds": [
+                            725.3,
+                            560.0,
+                            170.7,
+                            28.0
+                          ],
+                          "key": "segment2",
+                          "name": "Large",
+                          "position": 3,
+                          "role": "radio-button",
+                          "states": [
+                            "unchecked"
+                          ]
+                        }
+                      ],
+                      "key": "Font size",
+                      "name": "Font size",
+                      "role": "radio-group",
+                      "setSize": 3
+                    }
+                  ],
+                  "key": "body",
+                  "role": "group"
+                },
+                {
+                  "bounds": [
+                    368.0,
+                    604.0,
+                    544.0,
+                    60.0
+                  ],
+                  "children": [
+                    {
+                      "actions": [
+                        "click",
+                        "focus"
+                      ],
+                      "bounds": [
+                        836.8,
+                        620.0,
+                        59.2,
+                        28.0
+                      ],
+                      "key": "done",
+                      "name": "Done",
+                      "role": "button"
+                    }
+                  ],
+                  "key": "footer",
+                  "role": "group"
+                }
+              ],
+              "description": "Appearance",
+              "key": "silks-dialog",
+              "name": "Silks",
+              "role": "dialog",
+              "states": [
+                "modal"
+              ]
+            }
+          ],
+          "key": "silks-layer",
+          "role": "group"
+        }
+      ],
+      "key": "kit-root",
+      "role": "group"
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1.0,
+        1.0
+      ],
+      "role": "status",
+      "states": [
+        "live-polite"
+      ]
+    }
+  ],
+  "name": "Derby",
+  "role": "window"
+}

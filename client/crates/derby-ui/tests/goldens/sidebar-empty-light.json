@@ -84,7 +84,7 @@
                                       "bounds": [
                                         16.0,
                                         64.0,
-                                        193.4,
+                                        190.3,
                                         20.0
                                       ],
                                       "name": "local",
@@ -92,9 +92,9 @@
                                     },
                                     {
                                       "bounds": [
-                                        231.4,
+                                        228.3,
                                         64.0,
-                                        40.6,
+                                        43.8,
                                         20.0
                                       ],
                                       "name": "Offline",
@@ -146,9 +146,9 @@
                                     },
                                     {
                                       "bounds": [
-                                        95.3,
+                                        91.5,
                                         144.0,
-                                        97.4,
+                                        104.9,
                                         20.0
                                       ],
                                       "name": "No sessions yet",
@@ -232,20 +232,9 @@
                                         272.0,
                                         28.0
                                       ],
-                                      "children": [
-                                        {
-                                          "bounds": [
-                                            16.0,
-                                            744.0,
-                                            97.4,
-                                            20.0
-                                          ],
-                                          "name": "Use dark theme",
-                                          "role": "label"
-                                        }
-                                      ],
+                                      "hasPopup": "dialog",
                                       "key": "appearance",
-                                      "name": "Toggle appearance",
+                                      "name": "Appearance",
                                       "role": "button"
                                     }
                                   ],
@@ -318,9 +307,9 @@
                           "children": [
                             {
                               "bounds": [
-                                765.3,
+                                763.8,
                                 14.0,
-                                37.5,
+                                40.4,
                                 20.0
                               ],
                               "key": "title",
@@ -382,9 +371,9 @@
                               "children": [
                                 {
                                   "bounds": [
-                                    732.7,
+                                    728.7,
                                     402.0,
-                                    102.7,
+                                    110.6,
                                     20.0
                                   ],
                                   "name": "No session open",
@@ -448,7 +437,7 @@
               "bounds": [
                 12.0,
                 778.0,
-                1175.4,
+                1169.2,
                 20.0
               ],
               "name": "",
@@ -456,9 +445,9 @@
             },
             {
               "bounds": [
-                1187.4,
+                1181.2,
                 778.0,
-                80.6,
+                86.8,
                 20.0
               ],
               "name": "Offline · local",

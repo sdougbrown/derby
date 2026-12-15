@@ -39,6 +39,21 @@ pub const SCENES: &[Scene] = &[
     }),
     ("sidebar-projects", |_| {}),
     ("sidebar-selected", selected),
+    ("menu-open", |s| {
+        selected(s);
+        s.menu_anchor = Some("session-actions".into());
+    }),
+    ("silks-sheet", |s| {
+        selected(s);
+        drop(s.silks.open());
+    }),
+    ("silks-cobalt", |s| {
+        selected(s);
+        s.appearance.accent = derby_theme::Accent::Cobalt;
+        s.appearance.density = derby_theme::Density::Compact;
+        s.appearance.font_size = derby_theme::FontSize::Large;
+        drop(s.silks.open());
+    }),
     ("sidebar-renaming", |s| {
         selected(s);
         s.begin("b", Mode::Rename);

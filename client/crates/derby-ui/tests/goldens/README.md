@@ -1,4 +1,6 @@
-# Sidebar goldens
+# Derby UI goldens
+
+`menu-open` captures the session race card. Compare `silks-sheet` (defaults) with `silks-cobalt` (Cobalt, Compact, Large) to check the saddlecloth, selection, spacing and text scale. Scene runs use no desktop appearance store.
 
 From the repository root on Linux x86-64:
 
