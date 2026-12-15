@@ -280,6 +280,84 @@ fn steer_uses_published_image_and_refusal_preserves_editor() {
     p.thread.join().unwrap();
 }
 #[test]
+fn live_permission_decisions_are_neutral_and_final() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.open(&mut ui);
+    for (seq, clicked, decision, label) in [
+        (1, "allow", "allow", "Allowed"),
+        (2, "deny", "deny", "Denied"),
+        (3, "allow", "deny", "Denied"),
+    ] {
+        p.put(json!({"jsonrpc":"2.0","method":"permission/ask","id":seq,"params":{"session_id":"s","run_id":"r","ask_id":seq.to_string(),"class":"external","tool":"tool","reason":"test","summary":"example"}}));
+        p.until(&mut ui, |m| m.transcript("s").unwrap().ask().is_some());
+        click(&mut ui, clicked);
+        assert_eq!(p.take()["result"]["decision"], clicked);
+        if clicked != decision {
+            p.put(json!({"jsonrpc":"2.0","method":"permission/resolved","params":{"session_id":"s","ask_id":seq.to_string(),"decision":decision,"answered_by":"wire"}}));
+        }
+        p.put(json!({"jsonrpc":"2.0","method":"event","params":{"type":"permission.answered","session_id":"s","run_id":"r","seq":seq,"ask_id":seq.to_string(),"decision":decision,"answered_by":"wire","reason":"policy","provenance":"wire"}}));
+        p.until(&mut ui, |m| m.transcript("s").unwrap().entries.len() == seq);
+        let tree = ui.accessibility_json().to_string();
+        assert!(!tree.contains("another client"));
+        assert_eq!(
+            tree.matches(&format!("Permission · {label}\"")).count(),
+            if seq == 3 { 2 } else { 1 }
+        );
+        assert!(ui.find("allow").is_none() && ui.find("deny").is_none());
+    }
+    drop(ui);
+    p.thread.join().unwrap();
+}
+#[test]
+fn live_prompt_is_visible_once_to_sender_and_observer() {
+    use crate::transcript::Entry;
+    let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+    let mut peers = dirs.each_ref().map(Peer::start);
+    for (ui, p) in &mut peers {
+        p.open(ui);
+    }
+    let (ui, p) = &mut peers[0];
+    click(ui, "message");
+    ui.key(KeyEvent::from(Key::Text("live prompt".into())));
+    ui.frame(2.);
+    click(ui, "send");
+    let sent = p.reply("run/prompt", json!({"run_id":"r"}));
+    assert_eq!(sent["text"], "live prompt");
+    for (ui, p) in &mut peers {
+        p.put(json!({"jsonrpc":"2.0","method":"event","params":{"type":"run.started","session_id":"s","run_id":"r","seq":1,"trigger":"prompt","prompt_hash":"hash","submission_id":sent["submission_id"]}}));
+        p.put(json!({"jsonrpc":"2.0","method":"event","params":{"type":"message.delta","session_id":"s","run_id":"r","seq":2,"message_id":"m","kind":"text","attempt":1,"text":"answer"}}));
+        p.until(ui, |m| {
+            matches!(
+                m.transcript("s").unwrap().entries.last(),
+                Some(Entry::Message { .. })
+            )
+        });
+        assert!(
+            !ui.state
+                .model
+                .transcript("s")
+                .unwrap()
+                .entries
+                .iter()
+                .any(|e| matches!(e, Entry::User(_)))
+        );
+        p.reply("session/history",json!({"has_more":false,"items":[{"seq":101,"type":"message","role":"user","run_id":"r","text":"live prompt"},{"seq":102,"type":"message","role":"assistant","run_id":"r","text":"answer"}]}));
+        p.until(ui, |m| matches!(m.transcript("s").unwrap().entries.as_slice(), [Entry::User(text), Entry::Message{source,..}] if text == "live prompt" && source.as_str() == "answer"));
+        assert_eq!(
+            ui.accessibility_json()
+                .to_string()
+                .matches("live prompt")
+                .count(),
+            1
+        );
+    }
+    for (ui, p) in peers {
+        drop(ui);
+        p.thread.join().unwrap();
+    }
+}
+#[test]
 fn rune_live_permissions_stream_and_settings() {
     let dir = tempfile::tempdir().unwrap();
     let (mut ui, p) = Peer::start(&dir);

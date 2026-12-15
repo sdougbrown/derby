@@ -234,6 +234,7 @@ async function openSession(browser, origin, mode, errors, sessionID) {
         await tap(page.getByRole('listitem', { name: new RegExp(sessionID) }));
     }
     await transcript(page).getByText('fixture answer').first().waitFor();
+    await transcript(page).getByText('browser question', { exact: true }).waitFor();
     await editor(page).waitFor();
     await button(page, 'Add attachment').waitFor();
     const methods = frames.map(f => f.method);
@@ -265,7 +266,8 @@ async function decide(actor, observer, decision, answer) {
     const outcome = decision === 'Allow' ? 'Allowed' : 'Denied';
     for (const { page } of [actor, observer]) {
         await transcript(page).getByText(answer).first().waitFor();
-        await transcript(page).getByText('Permission · ' + outcome).waitFor();
+        await transcript(page).getByText('Permission · ' + outcome, { exact: true }).waitFor();
+        assert.equal(await transcript(page).getByText(/on another client/).count(), 0);
         for (const name of ['Allow', 'Deny']) assert.equal(await button(page, name).count(), 0);
     }
     assert.equal(actor.frames.filter(f => f.id === ask.id && f.result).length, 1);
@@ -278,13 +280,20 @@ async function permissions(primary, witness) {
     await draft(witness.page, 'first write');
     await tap(button(witness.page, 'Send'));
     await button(page, 'Deny').waitFor();
+    for (const client of [primary, witness]) {
+        await transcript(client.page).getByText('first write', { exact: true }).waitFor();
+    }
     await reconnect(primary);
+    await transcript(page).getByText('first write', { exact: true }).waitFor();
     await decide(witness, primary, 'Deny', 'first turn complete');
 
     await page.evaluate(() => { window.socket.lost = true; });
     await tap(button(page, 'Send'));
     await button(witness.page, 'Allow').waitFor();
     await reconnect(primary);
+    for (const client of [primary, witness]) {
+        await transcript(client.page).getByText('preserved draft', { exact: true }).waitFor();
+    }
     await decide(primary, witness, 'Allow', 'second turn complete');
     for (const client of [primary, witness]) {
         assert.equal(client.frames.filter(f => f.result).length, 1);
