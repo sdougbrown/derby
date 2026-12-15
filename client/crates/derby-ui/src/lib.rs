@@ -340,6 +340,10 @@ fn main_pane(s: &State, frame: Frame) -> El {
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     let frame = Frame::new(s, cx);
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(screen) = launch::screen(s, frame) {
+        return screen;
+    }
     let mut layer = vec![];
     layer.extend(frame.drawer(s));
     layer.extend(menu::view(s, frame));

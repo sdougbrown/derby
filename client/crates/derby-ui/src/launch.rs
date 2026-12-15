@@ -1,6 +1,8 @@
 //! Native launch flow. The previous connection remains usable until the next place is saved.
 #[path = "launch_service.rs"]
 mod service;
+#[path = "launch_view.rs"]
+mod view;
 use crate::{
     AppearanceStore, Model, State,
     live::{HostManager, state_root},
@@ -17,6 +19,7 @@ use std::{
     sync::{Arc, mpsc},
     thread,
 };
+pub(crate) use view::screen;
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
 type Worker = Arc<dyn Fn(Task, Option<PathBuf>) -> Local + Send + Sync>;
