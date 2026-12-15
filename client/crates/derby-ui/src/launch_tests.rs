@@ -1,6 +1,6 @@
 use super::*;
 use derby_hosts::LocalProbe;
-use rune::{Env, Runtime};
+use rune::{Env, Key, KeyEvent, Runtime};
 use std::{fs, path::Path, time::Duration};
 
 fn store(root: &Path) -> PlacesStore {
@@ -272,4 +272,377 @@ fn conflicting_places_edit_preserves_the_live_host() {
     assert_eq!(s.active_host(), Some(&initial.id));
     assert!(s.model.status.is_some());
     assert_eq!(store(tmp.path()).load().unwrap(), Places::new());
+}
+
+fn key(rt: &mut Runtime<State>, key: Key) {
+    rt.key(KeyEvent::from(key));
+    rt.frame(0.1);
+}
+
+fn pair(choice: bool) -> State {
+    let mut s = State::default();
+    hosts_scene(&mut s, choice);
+    launch(&mut s).page = Page::Sessions;
+    s
+}
+
+#[test]
+fn identical_rows_route_selection_rename_bind_fork_and_delete_to_one_host() {
+    let mut s = pair(false);
+    let studio = HostId::new("studio").unwrap();
+    s.host_model_mut(Some(&studio)).unwrap().status = None;
+    let mut rt = ui(s);
+    for host in ["studio", "oak"] {
+        for row in [
+            "group-atlas",
+            "work-atlas",
+            "session-b",
+            "unbound",
+            "session-g",
+        ] {
+            assert!(
+                rt.find(&format!("host-{host}:{row}")).is_some(),
+                "{host} {row}"
+            );
+        }
+    }
+    for (host, text) in [
+        ("studio", "cache on Studio"),
+        ("oak", "restart on Oak Hill"),
+        ("studio", "cache on Studio"),
+    ] {
+        let row = format!("host-{host}:session-b");
+        click(&mut rt, &row);
+        assert_eq!(rt.presented_focus_key(), Some(row.as_str()));
+        assert!(rt.accessibility_json().to_string().contains(text));
+    }
+    key(&mut rt, Key::Function(2));
+    key(&mut rt, Key::Text("Studio only".into()));
+    key(&mut rt, Key::Enter);
+    assert_eq!(rt.state.model.selected().unwrap().title, "Studio only");
+    for item in [
+        "host-oak:session-b",
+        "host-studio:actions-g",
+        "bind",
+        "bind-atlas",
+    ] {
+        click(&mut rt, item);
+    }
+    assert_eq!(
+        rt.state.model.selected().unwrap().project_id.as_deref(),
+        Some("atlas")
+    );
+    click(&mut rt, "host-studio:actions-b");
+    click(&mut rt, "fork");
+    let fork = rt.state.model.selected().unwrap().id.clone();
+    assert_eq!(
+        rt.state.model.selected().unwrap().title,
+        "Studio only (fork)"
+    );
+    for item in ["host-studio:actions-b", "delete", "confirm-delete"] {
+        click(&mut rt, item);
+    }
+    assert!(rt.state.model.session("b").is_none());
+    click(&mut rt, "host-oak:session-b");
+    assert_eq!(
+        rt.state.model.selected().unwrap().title,
+        "Review cache invalidation"
+    );
+    assert!(rt.state.model.session("g").unwrap().project_id.is_none());
+    assert!(rt.state.model.session(&fork).is_none());
+}
+
+#[test]
+fn shared_filter_independent_collapse_and_navigation_across_hosts() {
+    let mut rt = ui(pair(false));
+    click(&mut rt, "host-studio:project-atlas");
+    assert_eq!(rt.state.active_host().unwrap().as_str(), "oak");
+    assert!(rt.find("host-studio:session-b").is_none());
+    assert!(rt.find("host-oak:session-b").is_some());
+    click(&mut rt, "host-studio:project-atlas");
+    click(&mut rt, "filter");
+    key(&mut rt, Key::Text("cache".into()));
+    for host in ["studio", "oak"] {
+        assert!(rt.find(&format!("host-{host}:session-a")).is_none());
+        assert!(rt.find(&format!("host-{host}:session-b")).is_some());
+    }
+    click(&mut rt, "host-studio:session-b");
+    key(&mut rt, Key::Down);
+    assert_eq!(rt.presented_focus_key(), Some("host-oak:session-b"));
+    key(&mut rt, Key::Up);
+    assert_eq!(rt.presented_focus_key(), Some("host-studio:session-b"));
+    key(&mut rt, Key::Left);
+    assert_eq!(rt.presented_focus_key(), Some("host-studio:work-atlas"));
+    key(&mut rt, Key::Enter);
+    assert_eq!(rt.state.model.work_project().unwrap().id, "atlas");
+    click(&mut rt, "back-sessions");
+    assert!(rt.find("host-oak:session-a").is_some());
+    assert!(rt.find("host-studio:session-a").is_some());
+}
+
+#[test]
+fn new_session_prompts_only_without_a_session_or_work_context() {
+    for host in ["studio", "oak"] {
+        let mut rt = ui(pair(true));
+        click(&mut rt, "new");
+        assert_eq!(rt.presented_focus_key(), Some("new-on-studio"));
+        key(&mut rt, Key::Escape);
+        assert_eq!(rt.presented_focus_key(), Some("new"));
+        key(&mut rt, Key::Enter);
+        if host == "oak" {
+            key(&mut rt, Key::Down);
+        }
+        key(&mut rt, Key::Enter);
+        assert_eq!(rt.state.active_host().unwrap().as_str(), host);
+        assert_eq!(rt.state.model.selected().unwrap().title, "New session");
+        let other = rt
+            .state
+            .hosts()
+            .find(|(h, _)| h.id.as_str() != host)
+            .unwrap()
+            .1;
+        assert!(
+            other
+                .session(&rt.state.model.selected().unwrap().id)
+                .is_none()
+        );
+    }
+    let mut rt = ui(pair(false));
+    for (host, action) in [
+        ("oak", "new"),
+        ("studio", "host-studio:work-atlas"),
+        ("oak", "host-oak:project-actions-atlas"),
+    ] {
+        click(&mut rt, action);
+        if action != "new" {
+            click(
+                &mut rt,
+                if host == "studio" {
+                    "new"
+                } else {
+                    "new-in-project"
+                },
+            );
+        }
+        assert_eq!(rt.state.active_host().unwrap().as_str(), host);
+        let session = rt.state.model.selected().unwrap();
+        assert_eq!(session.title, "New session");
+        assert_eq!(session.project_id.as_deref(), Some("atlas"));
+    }
+    let mut rt = ui(State::default());
+    click(&mut rt, "new");
+    assert_eq!(rt.state.model.selected().unwrap().title, "New session");
+}
+
+#[test]
+fn switching_preserves_dirty_source_settings_and_uncertain_drafts() {
+    use crate::{
+        Action,
+        draft::{Resolution, Status},
+    };
+    let mut s = pair(false);
+    let oak = HostId::new("oak").unwrap();
+    let studio = HostId::new("studio").unwrap();
+    for id in [&oak, &studio] {
+        let model = s.host_model_mut(Some(id)).unwrap();
+        model.settings_mut("b").unwrap().effective.chat_model = Some(id.to_string());
+        let d = model.draft_mut("b").unwrap();
+        d.edit.text = id.to_string();
+        d.update(Status::Uncertain {
+            submission_id: id.to_string(),
+            resolution: Resolution::Unknown,
+        });
+    }
+    for id in [&studio, &oak, &studio, &oak] {
+        assert!(s.activate_host(Some(id)));
+        let draft = s.model.draft().unwrap();
+        assert_eq!(draft.edit.text, id.as_str());
+        assert!(
+            matches!(draft.status(), Status::Uncertain { submission_id, .. } if submission_id == id.as_str())
+        );
+        assert_eq!(
+            s.model.settings().unwrap().effective.chat_model.as_deref(),
+            Some(id.as_str())
+        );
+        assert!(s.model.requests.is_empty());
+    }
+    let mut editor = State::default();
+    crate::SCENES
+        .iter()
+        .find(|(n, _)| *n == "work-editor")
+        .unwrap()
+        .1(&mut editor);
+    s.model = editor.model;
+    let text = s
+        .model
+        .work_project()
+        .unwrap()
+        .work
+        .source
+        .editor
+        .as_ref()
+        .unwrap()
+        .draft
+        .text
+        .clone();
+    let mut rt = ui(s);
+    click(&mut rt, "host-studio:session-b");
+    rt.state.model.dispatch(Action::Recover(
+        "b".into(),
+        "studio".into(),
+        crate::draft::Recovery::Discard,
+    ));
+    assert!(rt.state.model.draft().unwrap().confirming);
+    click(&mut rt, "host-trigger");
+    click(&mut rt, "switch-oak");
+    let source = &rt.state.model.work_project().unwrap().work.source;
+    assert_eq!(source.editor.as_ref().unwrap().draft.text, text);
+    assert!(source.editor.as_ref().unwrap().dirty());
+    assert!(rt.state.model.requests.is_empty());
+}
+
+#[test]
+fn offline_rows_are_local_and_cannot_steal_composer_requests() {
+    use crate::{
+        Action,
+        draft::{AttachmentAction, Request},
+    };
+    let mut s = pair(false);
+    let studio = HostId::new("studio").unwrap();
+    let oak = HostId::new("oak").unwrap();
+    s.model.draft_mut("b").unwrap().edit.text = "only on oak".into();
+    s.model
+        .dispatch(Action::Attachment("b".into(), AttachmentAction::Add));
+    s.model.dispatch(Action::Send("b".into()));
+    let mut rt = ui(s);
+    for status in ["Offline", "Reconnecting", "Refused · Owner access required"] {
+        rt.state.host_model_mut(Some(&studio)).unwrap().status = Some(status.into());
+        click(&mut rt, "host-trigger");
+        let tree = rt.accessibility_json().to_string();
+        assert!(tree.contains(&format!("Studio · Work · {status}")));
+        assert!(tree.contains("Oak Hill · Connected · Active"));
+        key(&mut rt, Key::Escape);
+    }
+    click(&mut rt, "host-studio:session-b");
+    assert!(rt.state.model.requests.is_empty());
+    assert!(rt.state.model.draft().unwrap().edit.text.is_empty());
+    assert!(rt.state.activate_host(Some(&oak)));
+    assert!(
+        matches!(&rt.state.model.requests[..], [(_, Request::Attachment(AttachmentAction::Add)), (_, Request::Send { text, .. })] if text == "only on oak")
+    );
+}
+
+#[test]
+fn save_conflicts_neither_switch_nor_remove_any_running_model() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut s = pair(false);
+    let l = launch(&mut s);
+    l.store = Some(store(tmp.path()));
+    let snapshot = l.places.clone();
+    let studio = HostId::new("studio").unwrap();
+    let oak = HostId::new("oak").unwrap();
+    assert!(!s.activate_host(Some(&studio)));
+    for id in [&oak, &studio] {
+        assert!(
+            remove(&mut s, id)
+                .unwrap_err()
+                .contains("Saved places changed")
+        );
+        assert_eq!(s.active_host(), Some(&oak));
+        assert_eq!(s.hosts().count(), 2);
+        assert_eq!(launch(&mut s).places, snapshot);
+        assert_eq!(s.model.selected().unwrap().id, "b");
+    }
+    store(tmp.path()).save(&snapshot).unwrap();
+    remove(&mut s, &studio).unwrap();
+    assert_eq!(s.active_host(), Some(&oak));
+    assert!(!s.multi_host());
+    remove(&mut s, &oak).unwrap();
+    assert!(s.active_host().is_none());
+    assert_eq!(s.hosts().count(), 0);
+    assert_eq!(store(tmp.path()).load().unwrap(), Places::new());
+}
+
+fn drain_until(s: &mut State, wake: &mpsc::Receiver<()>, ready: impl Fn(&State) -> bool) {
+    let end = std::time::Instant::now() + Duration::from_secs(30);
+    while !ready(s) {
+        wake.recv_timeout(end.saturating_duration_since(std::time::Instant::now()))
+            .expect("missing host wake");
+        poll(s);
+    }
+}
+
+#[test]
+fn background_local_probe_never_dials_a_stopped_host_or_overrides_a_switch() {
+    for running in [true, false] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut places = Places::new();
+        let remote = server("127.0.0.1:0", &places);
+        let local_host = HostDescriptor::local(
+            HostId::local(),
+            "This computer",
+            &tmp.path().join("derbyd.sock"),
+        )
+        .unwrap();
+        places.upsert(local_host.clone()).unwrap();
+        places.upsert(remote.clone()).unwrap();
+        places.set_active(Some(&remote.id)).unwrap();
+        store(tmp.path()).save(&places).unwrap();
+        let (mut s, wake) = start(tmp.path(), move |_| local(true, running));
+        let other = server("127.0.0.1:1", &places);
+        switch_host(&mut s, other.clone());
+        drain_until(&mut s, &wake, |s| {
+            s.launch.as_ref().unwrap().probes.is_empty()
+        });
+        assert_eq!(s.active_host(), Some(&other.id));
+        assert_eq!(launch(&mut s).connected(&local_host.id), running);
+        assert!(launch(&mut s).connected(&remote.id));
+        if running {
+            switch_host(&mut s, local_host.clone());
+            assert_eq!(s.active_host(), Some(&local_host.id));
+            assert!(launch(&mut s).pending.is_none());
+        }
+        remove(&mut s, &local_host.id).unwrap();
+        assert_eq!(s.hosts().count(), 2);
+        assert!(launch(&mut s).connected(&remote.id));
+        assert!(launch(&mut s).connected(&other.id));
+    }
+}
+
+#[test]
+fn poll_drains_inactive_mailboxes_and_switching_never_reopens_the_journal() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut places = Places::new();
+    let good = server("127.0.0.1:0", &places);
+    let bad = server("127.0.0.1:1", &places);
+    for host in [&good, &bad] {
+        places.upsert(host.clone()).unwrap();
+    }
+    places.set_active(Some(&good.id)).unwrap();
+    store(tmp.path()).save(&places).unwrap();
+    let dir = |h: &HostDescriptor| {
+        tmp.path()
+            .join(format!("{:x}", Sha256::digest(h.id.as_str())))
+    };
+    fs::write(dir(&bad), b"not a directory").unwrap();
+    let (mut s, wake) = start(tmp.path(), |_| local(false, false));
+    drain_until(&mut s, &wake, |s| {
+        s.hosts()
+            .all(|(_, m)| m.status.as_deref() != Some("Connecting"))
+    });
+    assert_eq!(s.model.status.as_deref(), Some("Reconnecting"));
+    for _ in 0..3 {
+        switch_host(&mut s, bad.clone());
+        assert_eq!(
+            s.model.status.as_deref(),
+            Some("Offline · Cannot open host state")
+        );
+        let lock = fs::File::options()
+            .write(true)
+            .open(dir(&good).join("lock"))
+            .unwrap();
+        assert!(lock.try_lock().is_err());
+        switch_host(&mut s, good.clone());
+        assert_eq!(s.model.status.as_deref(), Some("Reconnecting"));
+    }
 }
