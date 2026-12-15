@@ -1,5 +1,5 @@
 use crate::{State, sidebar};
-use derby_theme::{Layout, SIDEBAR_MIN};
+use derby_theme::{Layout, SIDEBAR_MIN, TOUCH};
 use rune::{Cx, El, col, row, text};
 use rune_kit_core::{
     Kit,
@@ -11,6 +11,7 @@ pub struct Frame {
     pub k: &'static Kit,
     pub layout: Layout,
     pub height: f32,
+    pub width: f32,
     pub touch: bool,
     insets: [f32; 4],
 }
@@ -25,9 +26,42 @@ impl Frame {
             k: s.appearance.kit_for(cx.system_dark(), layout),
             layout,
             height: height - insets[0] - insets[2],
+            width: width - insets[1] - insets[3],
             touch: layout != Layout::Wide || cx.touch_controls(),
             insets,
         }
+    }
+
+    pub fn compact(self) -> bool {
+        self.layout == Layout::Compact
+    }
+
+    pub fn scrim(self) -> El {
+        let [top, right, bottom, left] = self.insets;
+        col()
+            .absolute(0.0, 0.0)
+            .w_full()
+            .h_full()
+            .fill(self.k.c.scrim)
+            .pt(top)
+            .pr(right)
+            .pb(bottom)
+            .pl(left)
+    }
+
+    pub fn drawer(self, s: &State) -> Option<El> {
+        if !self.compact() || !s.drawer {
+            return None;
+        }
+        let panel = sidebar::view(s, self)
+            .key("drawer")
+            .role("dialog")
+            .label("Sessions")
+            .modal(true, |s: &mut State| s.drawer = false)
+            .focus_return("open-sessions")
+            .w((self.width - TOUCH).min(328.0))
+            .h_full();
+        Some(self.scrim().child(panel))
     }
 
     pub fn build(self, s: &State, main: El, layer: Vec<El>) -> El {
@@ -79,7 +113,7 @@ impl Frame {
                 .pr(right)
                 .pb(bottom)
                 .pl(left)
-                .child(split.grow(1.0).min_h(0.0))
+                .child(split.grow(1.0).min_h(0.0).shrink())
                 .child(status),
             layer,
         )

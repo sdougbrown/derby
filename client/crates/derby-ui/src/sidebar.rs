@@ -1,7 +1,8 @@
 use crate::{
-    State,
+    Frame, State,
     model::{Action, Mode, Row},
 };
+use derby_theme::{HEADING, Layout, TOUCH};
 use rune::{El, Key, KeyEvent, Tx, col, el, icon, row, text};
 use rune_kit_core::{
     Spinner, TextInput,
@@ -19,7 +20,7 @@ impl State {
         tx.scroll_into_view(key);
     }
 
-    fn navigate(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    fn navigate(&mut self, frame: Frame, ev: &KeyEvent, tx: &mut Tx) -> bool {
         let rows = &self.model.rows;
         let current = self.model.selected_row();
         let mut items = rows.iter().enumerate().filter_map(|(i, r)| {
@@ -41,10 +42,10 @@ impl State {
                 tx.scroll_to_instant(
                     "sidebar-scroll",
                     0.0,
-                    i as f32 * self.appearance.density.row_height(),
+                    i as f32 * frame.layout.target(self.appearance.density.row_height()),
                 );
             }
-            self.perform(Action::Select(id.clone()), tx);
+            self.perform(frame, Action::Select(id.clone()), tx);
         }
         true
     }
@@ -106,15 +107,25 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                 .selected(selected)
                 .depth(1)
                 .on_select(move |s: &mut State, _| {
+                    s.drawer = false;
                     s.model.dispatch(Action::Select(target.clone()))
                 });
             let target = id.clone();
-            let editing = selected && s.model.mode() == Mode::Rename;
+            let editing = !frame.compact() && selected && s.model.mode() == Mode::Rename;
+            let mut marker = None;
             if let Some(t) = s.model.transcript(id) {
                 if t.ask().is_some() {
-                    r = r.trailing(text("Waiting").font(k.ty.ui).color(c.warning.fg));
+                    marker = Some(if frame.layout == Layout::Medium {
+                        el().size(8.0, 8.0)
+                            .radius(4.0)
+                            .fill(c.warning.fg)
+                            .role("status")
+                            .label("Waiting")
+                    } else {
+                        text("Waiting").font(k.ty.ui).color(c.warning.fg)
+                    });
                 } else if t.streaming() {
-                    r = r.trailing(
+                    marker = Some(
                         Spinner::new()
                             .size(14.0)
                             .color(c.text_muted)
@@ -123,14 +134,28 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                     );
                 }
             }
+            if frame.layout != Layout::Wide && !editing {
+                r = r.trailing(
+                    row()
+                        .center_y()
+                        .children(marker)
+                        .child(crate::menu::row_trigger(s, frame, id)),
+                );
+            } else if let Some(marker) = marker {
+                r = r.trailing(marker);
+            }
             if editing {
                 r = r.renaming(
                     &s.rename,
                     |s: &mut State| &mut s.rename,
                     move |s: &mut State, tx| {
-                        s.perform(Action::Rename(target.clone(), s.rename.text.clone()), tx)
+                        s.perform(
+                            frame,
+                            Action::Rename(target.clone(), s.rename.text.clone()),
+                            tx,
+                        )
                     },
-                    |s: &mut State, tx| s.perform(Action::Cancel, tx),
+                    move |s: &mut State, tx| s.perform(frame, Action::Cancel, tx),
                 );
             }
             let target = id.clone();
@@ -138,10 +163,12 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                 move |s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
                     match ev.key {
                         Key::Function(2) => {
-                            s.perform(Action::Begin(target.clone(), Mode::Rename), tx)
+                            s.perform(frame, Action::Begin(target.clone(), Mode::Rename), tx)
                         }
-                        Key::Delete => s.perform(Action::Begin(target.clone(), Mode::Delete), tx),
-                        _ => return s.navigate(ev, tx),
+                        Key::Delete => {
+                            s.perform(frame, Action::Begin(target.clone(), Mode::Delete), tx)
+                        }
+                        _ => return s.navigate(frame, ev, tx),
                     }
                     true
                 },
@@ -167,11 +194,83 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
     .key(item.key())
 }
 
-pub fn view(s: &State, frame: crate::Frame) -> El {
+pub fn header(s: &State, frame: Frame) -> El {
+    let k = frame.k;
+    let open = col()
+        .key("open-sessions")
+        .role("button")
+        .label("Open sessions")
+        .expanded(s.drawer)
+        .focusable(true)
+        .press_on_return()
+        .size(TOUCH, TOUCH)
+        .center()
+        .gap(4.0)
+        .children((0..3).map(|_| el().size(18.0, 1.5).fill(k.c.text_base)))
+        .on_press(|s: &mut State, tx: &mut Tx| {
+            s.drawer = true;
+            tx.focus_when_shown("close-sessions", true);
+        });
+    let header = row()
+        .w_full()
+        .h(52.0)
+        .px(8.0)
+        .center_y()
+        .gap(4.0)
+        .child(open);
+    let Some(session) = s.model.selected() else {
+        return header.child(text("Derby").font(k.text(HEADING)).color(k.c.text_base));
+    };
+    let id = session.id.clone();
+    let title = if s.model.mode() == Mode::Rename {
+        rune::text_input(&s.rename, k.text(HEADING))
+            .key("rename")
+            .label("Session title")
+            .single_line()
+            .focus_selected(true)
+            .color(k.c.text_base)
+            .caret(k.c.text_base, k.selection())
+            .on_edit(|s: &mut State| &mut s.rename)
+            .on_submit(move |s: &mut State, tx| {
+                s.perform(frame, Action::Rename(id.clone(), s.rename.text.clone()), tx)
+            })
+            .on_input_key(move |s: &mut State, ev, tx| {
+                if ev.key != Key::Escape {
+                    return false;
+                }
+                s.perform(frame, Action::Cancel, tx);
+                true
+            })
+    } else {
+        row()
+            .key("session-title")
+            .role("button")
+            .label(&session.title)
+            .description("Rename session")
+            .focusable(true)
+            .press_on_return()
+            .center_y()
+            .child(
+                text(&session.title)
+                    .font(k.text(HEADING))
+                    .color(k.c.text_base)
+                    .truncate()
+                    .shrink(),
+            )
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                s.perform(frame, Action::Begin(id.clone(), Mode::Rename), tx)
+            })
+    };
+    header
+        .child(title.h(TOUCH).min_w(0.0).shrink().grow(1.0))
+        .child(crate::menu::trigger(s, frame))
+}
+
+pub fn view(s: &State, frame: Frame) -> El {
     let k = frame.k;
     let c = &k.c;
     let height = frame.layout.target(s.appearance.density.row_height());
-    let node = row()
+    let mut node = row()
         .w_full()
         .h(height)
         .px(8.0)
@@ -185,7 +284,21 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
         )
         .child(el().size(6.0, 6.0).radius(3.0).fill(c.icon_muted))
         .child(text("Offline").font(k.ty.ui).color(c.text_muted));
-    let filter = TextInput::new(&s.filter)
+    if frame.compact() {
+        node = node.child(
+            row()
+                .key("close-sessions")
+                .role("button")
+                .label("Close sessions")
+                .size(TOUCH, TOUCH)
+                .center()
+                .focusable(true)
+                .press_on_return()
+                .child(icon(k.glyph.close, 18.0).color(c.text_base))
+                .on_press(|s: &mut State| s.drawer = false),
+        );
+    }
+    let mut filter = TextInput::new(&s.filter)
         .label("Filter sessions")
         .placeholder("Filter sessions")
         .width(None)
@@ -193,9 +306,11 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
         .on_change(|s: &mut State, tx| {
             s.model.dispatch(Action::Filter(s.filter.text.clone()));
             tx.scroll_to_instant("sidebar-scroll", 0.0, 0.0)
-        })
-        .build(k)
-        .key("filter");
+        });
+    if frame.layout != Layout::Wide {
+        filter = filter.height(height);
+    }
+    let filter = filter.build(k).key("filter");
     let quiet = s.model.primary() != Some(crate::model::Primary::New);
     let new = row()
         .key("new")
@@ -221,7 +336,7 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
                 })
                 .font(k.ty.ui_medium),
         )
-        .on_press(|s: &mut State, tx: &mut Tx| s.perform(Action::New, tx));
+        .on_press(move |s: &mut State, tx: &mut Tx| s.perform(frame, Action::New, tx));
     let mut sidebar = Sidebar::new()
         .label("Sessions")
         .header_padding(12.0, 8.0)

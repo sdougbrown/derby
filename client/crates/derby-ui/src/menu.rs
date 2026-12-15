@@ -1,5 +1,5 @@
 use crate::{
-    State, horse,
+    Frame, State, horse,
     model::{Action, Mode},
 };
 use rune::{Align, Color, El, HasPopup, Side, Tx, col, el, row, text};
@@ -8,27 +8,43 @@ use rune_kit_core::Kit;
 const TRIGGER: &str = "session-actions";
 const LABEL: &str = "Session actions";
 
-pub fn trigger(s: &State, k: &Kit) -> El {
+pub fn trigger(s: &State, frame: Frame) -> El {
+    overflow(s, frame, TRIGGER).on_press(|s: &mut State, tx: &mut Tx| open(s, TRIGGER.into(), tx))
+}
+
+pub fn row_trigger(s: &State, frame: Frame, id: &str) -> El {
+    let anchor = format!("session-{id}");
+    let id = id.to_owned();
+    overflow(s, frame, &anchor)
+        .key(format!("actions-{id}"))
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            s.model.dispatch(Action::Select(id.clone()));
+            open(s, anchor.clone(), tx);
+        })
+}
+
+fn overflow(s: &State, frame: Frame, anchor: &str) -> El {
+    let k = frame.k;
     row()
-        .key(TRIGGER)
+        .key(anchor)
         .role("button")
         .label(LABEL)
         .has_popup(HasPopup::Menu)
-        .expanded(s.menu_anchor.as_deref() == Some(TRIGGER))
+        .expanded(s.menu_anchor.as_deref() == Some(anchor))
         .focusable(true)
         .press_on_return()
         .focus_ring(2.0, 1.0, k.c.bg_accent)
-        .size(32.0, 28.0)
+        .size(frame.layout.target(32.0), frame.layout.target(28.0))
         .center()
         .gap(3.0)
         .radius(k.radius.md)
         .hover(k.c.hover)
         .press(k.c.pressed)
         .children((0..3).map(|_| el().size(3.0, 3.0).radius(1.5).fill(k.c.text_base)))
-        .on_press(|s: &mut State, tx: &mut Tx| open(s, TRIGGER.into(), tx))
 }
 
 pub fn open(s: &mut State, anchor: String, tx: &mut Tx) {
+    s.drawer = false;
     s.menu_anchor = Some(anchor);
     tx.focus_when_shown("start-rename", true);
 }
@@ -39,7 +55,6 @@ fn card(k: &Kit, anchor: &str, label: &str, items: impl IntoIterator<Item = El>)
         .key("actions-menu")
         .role("menu")
         .label(label)
-        .anchored(anchor, Side::Bottom, Align::End, 4.0)
         .modal_tx(true, |s: &mut State, _| s.menu_anchor = None)
         .focus_return(anchor)
         .focus_group()
@@ -81,7 +96,8 @@ fn card(k: &Kit, anchor: &str, label: &str, items: impl IntoIterator<Item = El>)
         )
 }
 
-fn item(k: &Kit, key: &str, label: &str, action: Action) -> El {
+fn item(frame: Frame, key: &str, label: &str, action: Action) -> El {
+    let k = frame.k;
     let fg = if matches!(action, Action::Begin(_, Mode::Delete)) {
         k.c.danger.fg
     } else {
@@ -95,7 +111,7 @@ fn item(k: &Kit, key: &str, label: &str, action: Action) -> El {
         .press_on_return()
         .focus_ring(1.0, -1.0, k.c.bg_accent)
         .center_y()
-        .h(32.0)
+        .h(frame.layout.target(32.0))
         .w_full()
         .px(10.0)
         .radius(k.radius.md)
@@ -106,33 +122,45 @@ fn item(k: &Kit, key: &str, label: &str, action: Action) -> El {
         .child(text(label).font(k.ty.ui).color(fg))
         .on_press(move |s: &mut State, tx: &mut Tx| {
             s.menu_anchor = None;
-            s.perform(action.clone(), tx);
+            s.perform(frame, action.clone(), tx);
         })
 }
 
-pub fn session(s: &State, k: &Kit) -> Option<El> {
+pub fn session(s: &State, frame: Frame) -> Option<El> {
     let anchor = s.menu_anchor.as_deref()?;
     let session = s.model.selected()?;
     let id = &session.id;
-    Some(card(
-        k,
+    let anchor = if frame.compact() { TRIGGER } else { anchor };
+    let card = card(
+        frame.k,
         anchor,
         LABEL,
         [
             item(
-                k,
+                frame,
                 "start-rename",
                 "Rename",
                 Action::Begin(id.clone(), Mode::Rename),
             ),
-            item(k, "bind", "Bind", Action::Begin(id.clone(), Mode::Bind)),
-            item(k, "fork", "Fork", Action::Fork(id.clone())).disabled(!session.can_fork),
+            item(frame, "bind", "Bind", Action::Begin(id.clone(), Mode::Bind)),
+            item(frame, "fork", "Fork", Action::Fork(id.clone())).disabled(!session.can_fork),
             item(
-                k,
+                frame,
                 "delete",
                 "Delete",
                 Action::Begin(id.clone(), Mode::Delete),
             ),
         ],
-    ))
+    );
+    Some(if frame.compact() {
+        frame.scrim().justify_end().child(
+            col().padding(12.0).w_full().child(
+                card.w_full()
+                    .max_h((frame.height - 24.0).max(0.0))
+                    .scroll(Default::default()),
+            ),
+        )
+    } else {
+        card.anchored(anchor, Side::Bottom, Align::End, 4.0)
+    })
 }

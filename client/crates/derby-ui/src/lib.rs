@@ -5,7 +5,6 @@ mod conversation;
 pub mod draft;
 mod fixtures;
 mod frame;
-use frame::Frame;
 mod horse;
 mod menu;
 pub mod model;
@@ -16,14 +15,16 @@ pub mod transcript;
 mod tray;
 use derby_theme::{Appearance, FAMILIES, FONTS, HEADING};
 pub use fixtures::SCENES;
+use frame::Frame;
 use model::{Action, Mode, Model};
 use rune::{App, AppSpec, Cx, El, TextEdit, Tx, col, row, text};
-use rune_kit_core::{Button, ButtonVariant, Dialog, Kit, SheetState, shell::PaneState};
+use rune_kit_core::{Button, ButtonVariant, Dialog, SheetState, shell::PaneState};
 pub use store::AppearanceStore;
 
 pub struct State {
     pub model: Model,
     pub previews: std::collections::BTreeMap<String, rune::Pixels>,
+    drawer: bool,
     pane: PaneState,
     filter: TextEdit,
     rename: TextEdit,
@@ -39,6 +40,7 @@ impl Default for State {
         Self {
             model: fixtures::projects(),
             previews: Default::default(),
+            drawer: false,
             pane: PaneState::new(288.0).range(derby_theme::SIDEBAR_MIN, 380.0),
             filter: TextEdit::default(),
             rename: TextEdit::default(),
@@ -78,7 +80,7 @@ impl State {
         }
     }
 
-    fn perform(&mut self, action: Action, tx: &mut Tx) {
+    fn perform(&mut self, frame: Frame, action: Action, tx: &mut Tx) {
         let reveal = matches!(
             action,
             Action::New | Action::Bind(..) | Action::Fork(_) | Action::Begin(_, Mode::Rename)
@@ -91,14 +93,20 @@ impl State {
             }
             _ => self.model.dispatch(action),
         }
-        if reveal && let Some(i) = self.model.selected_row() {
+        self.drawer = false;
+        if reveal
+            && !frame.compact()
+            && let Some(i) = self.model.selected_row()
+        {
             tx.scroll_to_instant(
                 "sidebar-scroll",
                 0.0,
-                i.saturating_sub(4) as f32 * self.appearance.density.row_height(),
+                i.saturating_sub(4) as f32
+                    * frame.layout.target(self.appearance.density.row_height()),
             );
         }
         match self.model.mode() {
+            Mode::Browse if frame.compact() => tx.focus_when_shown("open-sessions", true),
             Mode::Browse => self.focus_selection(tx),
             Mode::Rename => {
                 self.pane.set_open(true);
@@ -109,20 +117,21 @@ impl State {
     }
 }
 
-fn button(k: &Kit, key: &str, label: &str, action: Action) -> El {
+fn button(frame: Frame, key: &str, label: &str, action: Action) -> El {
     Button::new(label)
         .variant(ButtonVariant::Ghost)
-        .on_press(move |s: &mut State, tx: &mut Tx| s.perform(action.clone(), tx))
-        .build(k)
+        .on_press(move |s: &mut State, tx: &mut Tx| s.perform(frame, action.clone(), tx))
+        .build(frame.k)
         .key(key)
         .press_on_return()
 }
 
-fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
+fn overlay(s: &State, frame: Frame, layer: &mut Vec<El>) {
+    let k = frame.k;
     let Some(session) = s.model.selected() else {
         return;
     };
-    let cancel = button(k, "cancel", "Cancel", Action::Cancel);
+    let cancel = button(frame, "cancel", "Cancel", Action::Cancel);
     let (title, body) = match s.model.mode() {
         Mode::Delete => (
             "Delete session?",
@@ -135,7 +144,7 @@ fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                         .wrap(),
                 )
                 .child(row().gap(8.0).child(cancel).child(button(
-                    k,
+                    frame,
                     "confirm-delete",
                     "Delete",
                     Action::ConfirmDelete(session.id.clone()),
@@ -147,7 +156,7 @@ fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .gap(4.0)
                 .children(s.model.projects().map(|p| {
                     button(
-                        k,
+                        frame,
                         &format!("bind-{}", p.id),
                         &p.name,
                         Action::Bind(session.id.clone(), p.id.clone()),
@@ -158,10 +167,10 @@ fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
         _ => return,
     };
     Dialog::new("session-dialog", title)
-        .width(416.0)
+        .width(416.0f32.min(frame.width - 24.0))
         .fit()
         .open(true)
-        .on_close_tx(|s: &mut State, tx| s.perform(Action::Cancel, tx))
+        .on_close_tx(move |s: &mut State, tx| s.perform(frame, Action::Cancel, tx))
         .child(
             col()
                 .px(16.0)
@@ -187,6 +196,11 @@ fn main_pane(s: &State, frame: Frame) -> El {
         .w_full()
         .h_full()
         .fill(k.c.bg_base);
+    let main = if frame.compact() {
+        main.child(sidebar::header(s, frame))
+    } else {
+        main
+    };
     let Some(session) = s.model.selected() else {
         let hint = text(if s.model.is_empty() {
             "No session open"
@@ -203,36 +217,44 @@ fn main_pane(s: &State, frame: Frame) -> El {
                 .child(col().grow(1.0).center().child(hint))
                 .child(composer::view(s, frame).max_w(derby_theme::COLUMN));
         }
+        if frame.compact() {
+            return main.child(col().center().grow(1.0).child(hint));
+        }
         return main.center().child(hint);
     };
     let project = s.model.project(session.project_id.as_deref());
-    let header = row()
-        .h(52.0)
-        .w_full()
-        .px(gutter)
-        .gap(8.0)
-        .center_y()
-        .child(
-            text(&session.title)
-                .font(k.text(HEADING))
-                .color(k.c.text_base)
-                .truncate()
-                .grow(1.0),
-        )
-        .child(
-            text(project.map_or("Unbound", |p| &p.name))
-                .font(k.ty.ui)
-                .color(k.c.text_muted)
-                .max_w(152.0)
-                .truncate()
-                .px(8.0)
-                .radius(k.radius.md)
-                .border(1.0, k.c.border_base),
-        )
-        .child(menu::trigger(s, k));
+    let main = if frame.compact() {
+        main
+    } else {
+        let header = row()
+            .h(52.0)
+            .w_full()
+            .px(gutter)
+            .gap(8.0)
+            .center_y()
+            .child(
+                text(&session.title)
+                    .font(k.text(HEADING))
+                    .color(k.c.text_base)
+                    .truncate()
+                    .grow(1.0),
+            )
+            .child(
+                text(project.map_or("Unbound", |p| &p.name))
+                    .font(k.ty.ui)
+                    .color(k.c.text_muted)
+                    .max_w(152.0)
+                    .truncate()
+                    .px(8.0)
+                    .radius(k.radius.md)
+                    .border(1.0, k.c.border_base),
+            )
+            .child(menu::trigger(s, frame));
+        main.child(header)
+    };
     let transcript = conversation::view(s, k, &session.id, project.map_or("Unbound", |p| &p.path));
     let composer = composer::view(s, frame);
-    main.child(header).child(
+    main.child(
         row()
             .w_full()
             .grow(1.0)
@@ -254,8 +276,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let frame = Frame::new(s, cx);
     let k = frame.k;
     let mut layer = vec![];
-    layer.extend(menu::session(s, k));
-    overlay(s, k, &mut layer);
+    layer.extend(frame.drawer(s));
+    layer.extend(menu::session(s, frame));
+    overlay(s, frame, &mut layer);
     silks::sheet(s, k, cx, &mut layer);
     frame.build(s, main_pane(s, frame), layer)
 }
