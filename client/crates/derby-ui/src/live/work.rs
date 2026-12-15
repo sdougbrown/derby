@@ -1,8 +1,13 @@
 //! A receiver is a request generation. Leaving a view drops its receiver;
 //! no completion can be picked up by the next visit, even to the same path.
 use super::{Core, Input, LiveHost, mpsc};
-use crate::work::ReadError;
+mod projects;
+use crate::{
+    model::Project,
+    work::{Fetch, Pages, ReadError, Tab, Work},
+};
 use derby_link::{CallError, Link, SubmitError, Ticket};
+use derby_wire::derby as wire;
 use derby_wire::{CallResult, Method};
 use mpsc::TryRecvError;
 
@@ -67,6 +72,101 @@ impl Pending {
             _ => Err(Failure::Unconfirmed),
         })
     }
+}
+
+#[derive(PartialEq)]
+enum View {
+    Overview,
+    Ledger(Option<chrono::NaiveDate>),
+    Tasks,
+    Automations,
+}
+
+impl View {
+    fn current(work: &Work) -> Option<Self> {
+        Some(match work.tab {
+            Tab::Overview => Self::Overview,
+            Tab::Ledger => Self::Ledger(work.date),
+            Tab::Tasks => Self::Tasks,
+            Tab::Automations => Self::Automations,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Controller {
+    current: Option<(String, View)>,
+    pending: Option<Pending>,
+    token: Option<String>,
+}
+
+impl Controller {
+    pub fn poll(&mut self, host: &LiveHost, project: Option<&mut Project>) -> bool {
+        let Some((project, view)) = project.and_then(|p| View::current(&p.work).map(|v| (p, v)))
+        else {
+            *self = Self::default();
+            return false;
+        };
+        let work = &mut project.work;
+        let changed = self
+            .current
+            .as_ref()
+            .is_none_or(|(id, last)| id != &project.id || last != &view);
+        if changed || matches!(work.fetch, Fetch::Refresh | Fetch::More(_)) {
+            if view == View::Ledger(None)
+                && matches!(&self.current,Some((id,View::Ledger(Some(_)))) if id==&project.id)
+            {
+                self.current = Some((project.id.clone(), view));
+                self.pending = None;
+                work.fetch = Fetch::Ready;
+                return true;
+            }
+            self.token = match &work.fetch {
+                Fetch::More(token) if !changed => Some(token.clone()),
+                _ => None,
+            };
+            self.pending = Some(projects::start(
+                host,
+                project.id.clone(),
+                work,
+                &view,
+                self.token.clone().map(wire::PageToken),
+            ));
+            self.current = Some((project.id.clone(), view));
+            work.fetch = Fetch::Loading;
+            return true;
+        }
+        let Some(reply) = self.pending.as_mut().and_then(Pending::poll) else {
+            return false;
+        };
+        self.pending = None;
+        let result = reply.and_then(|r| projects::apply(host, project, r, self.token.is_some()));
+        let work = &mut project.work;
+        match result {
+            Ok(Some(next)) => self.pending = Some(next),
+            Ok(None) if View::current(work).as_ref() != Some(&view) => {
+                return self.poll(host, Some(project));
+            }
+            Ok(None) => work.fetch = Fetch::Ready,
+            Err(error) => {
+                let error = error.read();
+                if matches!(error, ReadError::InvalidPagination(_)) {
+                    self.token = None;
+                }
+                work.fetch = Fetch::Failed(error, self.token.clone());
+            }
+        }
+        true
+    }
+}
+
+fn page<T>(pages: &mut Pages<T>, append: bool, data: wire::Page, items: impl Iterator<Item = T>) {
+    if !append {
+        pages.items.clear();
+    }
+    pages.items.extend(items);
+    pages.next_page_token = data.next_page_token.map(|v| v.to_string());
 }
 
 impl Failure {

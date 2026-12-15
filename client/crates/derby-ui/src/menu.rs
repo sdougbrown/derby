@@ -176,8 +176,7 @@ pub fn view(s: &State, frame: Frame) -> Option<El> {
                 anchor,
                 "Project actions",
                 [
-                    item(frame, "open-work", "Open work", Action::OpenWork(id.into()))
-                        .disabled(s.model.status.is_some()),
+                    item(frame, "open-work", "Open work", Action::OpenWork(id.into())),
                     item(frame, "toggle-project", label, Action::Toggle(project)),
                     item(
                         frame,

@@ -105,6 +105,7 @@ pub struct Model {
 
 #[cfg(not(target_arch = "wasm32"))]
 struct Live {
+    work: crate::live::work::Controller,
     manager: crate::live::HostManager,
     id: crate::live::HostId,
     current: crate::live::Snapshot,
@@ -122,6 +123,7 @@ impl Model {
         assert!(manager.host(&id).is_some());
         let mut model = Self::load(vec![], vec![], BTreeSet::new());
         model.live = Some(Live {
+            work: Default::default(),
             manager,
             id,
             current: Default::default(),
@@ -131,6 +133,20 @@ impl Model {
     }
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn poll(&mut self) -> bool {
+        let changed = self.poll_host();
+        let Some(live) = &mut self.live else {
+            return false;
+        };
+        let project = self
+            .work_id
+            .as_ref()
+            .and_then(|id| self.projects.get_mut(id));
+        live.work
+            .poll(live.manager.host(&live.id).unwrap(), project)
+            || changed
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn poll_host(&mut self) -> bool {
         let Some(live) = &mut self.live else {
             return false;
         };
@@ -144,22 +160,32 @@ impl Model {
         let selection_changed = live.current.selected != next.selected;
         if changed {
             self.sessions = next.catalog.sessions.clone();
-            self.projects = next
-                .catalog
-                .projects
-                .iter()
-                .map(|(id, (name, path))| {
-                    (
-                        id.clone(),
-                        Project {
-                            id: id.clone(),
-                            name: name.clone(),
-                            path: path.clone(),
-                            work: Default::default(),
-                        },
-                    )
-                })
-                .collect();
+            self.projects.retain(|id, project| {
+                next.catalog.projects.contains_key(id)
+                    || project
+                        .work
+                        .source
+                        .editor
+                        .as_ref()
+                        .is_some_and(|e| e.dirty())
+            });
+            if self
+                .work_id
+                .as_ref()
+                .is_some_and(|id| !self.projects.contains_key(id))
+            {
+                self.work_id = None;
+            }
+            for (id, (name, path)) in &next.catalog.projects {
+                let project = self.projects.entry(id.clone()).or_insert_with(|| Project {
+                    id: id.clone(),
+                    name: String::new(),
+                    path: String::new(),
+                    work: Default::default(),
+                });
+                project.name.clone_from(name);
+                project.path.clone_from(path);
+            }
         }
         let selected = next.selected.clone();
         if let Some(id) = &selected {
@@ -423,7 +449,10 @@ impl Model {
                 New | NewIn(_) => {
                     let project = match action {
                         NewIn(id) => Some(id),
-                        _ => self.selected().and_then(|s| s.project_id.clone()),
+                        _ => self
+                            .work_id
+                            .clone()
+                            .or_else(|| self.selected().and_then(|s| s.project_id.clone())),
                     };
                     live.host()
                         .action(NewIn(project.unwrap_or_else(|| "-".into())));
@@ -448,7 +477,7 @@ impl Model {
                 {
                     return live.host().answer(a.clone(), &live.current);
                 }
-                OpenWork(_) | Begin(_, Mode::Bind) | Bind(..) | Answer(_) => return,
+                Begin(_, Mode::Bind) | Bind(..) | Answer(_) => return,
                 _ => {}
             }
         }
@@ -466,7 +495,12 @@ impl Model {
                     self.selected = None;
                     if let Some(session) = self.sessions.values().find(|s| s.project_id == project)
                     {
-                        self.select(session.id.clone());
+                        let id = session.id.clone();
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if let Some(live) = &self.live {
+                            live.host().action(Select(id.clone()));
+                        }
+                        self.select(id);
                     }
                 }
             }

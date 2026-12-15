@@ -15,6 +15,9 @@ pub(super) fn view(s: &State, frame: Frame, project: &Project, style: WorkStyle)
     let body = match work.tab {
         Tab::Source => return super::source::view(frame, project, style),
         Tab::Git => return super::git::view(panel, project),
+        _ if !detail && matches!(work.fetch, Fetch::Loading | Fetch::Failed(..)) => {
+            panel.progress(&work.fetch).unwrap()
+        }
         Tab::Overview => panel.overview(project),
         Tab::Ledger => match work.date {
             Some(date) => panel.entry(s, work, date),
@@ -59,6 +62,31 @@ pub(super) struct Panel {
 }
 
 impl Panel {
+    pub(super) fn progress(&self, fetch: &Fetch) -> Option<El> {
+        match fetch {
+            Fetch::Loading => Some(self.meta("Loading…").role("status")),
+            Fetch::Failed(error, token) => {
+                Some(col().gap(8.).child(self.failure(error)).child(self.request(
+                    "retry",
+                    "Retry",
+                    token.clone(),
+                )))
+            }
+            _ => None,
+        }
+    }
+    pub(super) fn request(&self, key: &str, label: &str, token: Option<String>) -> El {
+        Button::new(label)
+            .variant(ButtonVariant::Ghost)
+            .on_press(move |s: &mut State| {
+                if let Some(work) = s.model.work_mut() {
+                    work.fetch = token.clone().map_or(Fetch::Refresh, Fetch::More);
+                }
+            })
+            .build(self.frame.k)
+            .key(key)
+            .press_on_return()
+    }
     pub(super) fn heading(&self, label: &str) -> El {
         text(label)
             .role("heading")
@@ -107,11 +135,26 @@ impl Panel {
                     location.child(self.meta(&format!("{label}  {}", timestamp(time))).wrap());
             }
         }
+        let fixture = || {
+            let mut counts = Activity {
+                ledger: work.ledger.all().count(),
+                automations: work.automations.all().count(),
+                ..Default::default()
+            };
+            for task in work.tasks.all() {
+                counts.tasks[task.state as usize] += 1;
+            }
+            counts
+        };
+        let activity = work.activity.clone().unwrap_or_else(fixture);
+        if work.activity.is_some() {
+            location = location.child(self.request("refresh", "Refresh", None));
+        }
         let mut counts = col().gap(8.0).child(self.heading("Activity"));
         for (label, count) in [
-            ("Ledger entries", work.ledger.all().count()),
-            ("Automations", work.automations.all().count()),
-            ("Tasks", work.tasks.all().count()),
+            ("Ledger entries", activity.ledger),
+            ("Automations", activity.automations),
+            ("Tasks", activity.tasks.iter().sum()),
         ] {
             counts = counts.child(
                 row()
@@ -135,7 +178,7 @@ impl Panel {
             TaskState::Done,
         ]
         .map(|state| {
-            let n = work.tasks.all().filter(|t| t.state == state).count();
+            let n = activity.tasks[state as usize];
             format!("{n} {}", state.label().to_lowercase())
         });
         col()
@@ -189,6 +232,10 @@ impl Panel {
                         .variant(ButtonVariant::Ghost)
                         .on_press(move |s: &mut State| {
                             if let Some(work) = s.model.work_mut().filter(|w| w.tab == tab) {
+                                if !matches!(work.fetch, Fetch::Fixture) {
+                                    work.fetch = token.clone().map_or(Fetch::Refresh, Fetch::More);
+                                    return;
+                                }
                                 match tab {
                                     Tab::Ledger => work.ledger.load(&token),
                                     Tab::Tasks => work.tasks.load(&token),
@@ -367,7 +414,11 @@ impl Panel {
                     .disabled(disabled)
                     .on_press(move |s: &mut State, tx: &mut Tx| {
                         if let Some(work) = s.model.work_mut() {
-                            if token.is_some() {
+                            if let Some(next) = &token {
+                                if !matches!(work.fetch, Fetch::Fixture) {
+                                    work.fetch = Fetch::More(next.clone());
+                                    return;
+                                }
                                 work.ledger.load(&token);
                             }
                             work.date = destination
@@ -391,6 +442,9 @@ impl Panel {
             .gap(12.0)
             .child(nav)
             .child(self.heading(&date.format("%-d %B %Y").to_string()));
+        if let Some(progress) = self.progress(&work.fetch) {
+            return body.child(progress);
+        }
         let Some(entry) = work.entries.get(&date) else {
             return body.child(self.failure(&ReadError::NotFound(
                 "This entry is no longer available.".into(),

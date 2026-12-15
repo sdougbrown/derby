@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Default)]
 pub struct Work {
+    pub fetch: Fetch,
+    pub activity: Option<Activity>,
     pub tab: Tab,
     pub detail: Option<Detail>,
     pub ledger: Pages<LedgerEntryRef>,
@@ -16,6 +18,23 @@ pub struct Work {
     pub git: super::git::Git,
 }
 
+#[derive(Clone, Debug, Default)]
+pub enum Fetch {
+    #[default]
+    Fixture,
+    Refresh,
+    More(String),
+    Loading,
+    Ready,
+    Failed(ReadError, Option<String>),
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Activity {
+    pub ledger: usize,
+    pub automations: usize,
+    pub tasks: [usize; 4],
+}
 #[derive(Clone, Debug)]
 pub struct Detail {
     pub status_summary: Option<String>,
