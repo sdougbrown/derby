@@ -98,7 +98,7 @@
                   "bounds": [
                     8.0,
                     52.0,
-                    87.6,
+                    81.6,
                     44.0
                   ],
                   "key": "tab-overview",
@@ -116,9 +116,9 @@
                     "scroll-into-view"
                   ],
                   "bounds": [
-                    95.6,
+                    89.6,
                     52.0,
-                    71.1,
+                    65.1,
                     44.0
                   ],
                   "controls": [
@@ -139,9 +139,9 @@
                     "scroll-into-view"
                   ],
                   "bounds": [
-                    166.7,
+                    154.7,
                     52.0,
-                    63.0,
+                    57.0,
                     44.0
                   ],
                   "key": "tab-tasks",
@@ -159,14 +159,34 @@
                     "scroll-into-view"
                   ],
                   "bounds": [
-                    229.7,
+                    211.7,
                     52.0,
-                    108.5,
+                    102.5,
                     44.0
                   ],
                   "key": "tab-automations",
                   "name": "Automations",
                   "position": 4,
+                  "role": "tab",
+                  "states": [
+                    "unselected"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    314.2,
+                    52.0,
+                    65.4,
+                    44.0
+                  ],
+                  "key": "tab-source",
+                  "name": "Source",
+                  "position": 5,
                   "role": "tab",
                   "states": [
                     "unselected"
@@ -182,7 +202,7 @@
                 0.0,
                 0.0
               ],
-              "setSize": 4,
+              "setSize": 5,
               "states": [
                 "clips"
               ]

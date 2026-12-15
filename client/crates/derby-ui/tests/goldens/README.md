@@ -1,6 +1,6 @@
 # Derby UI goldens
 
-`work-*` covers project overview, ledger paging, read-only Markdown, inline retry, tasks and automations. `phone-work-*` shows the full-width stack and tab strip, `phone-project-menu` the project action sheet, and `tablet-work-tasks` the same stacked rows beside the narrow sidebar. The project disclosure toggles sessions; the name opens Work. From a session row press Left, then Return to open its project.
+`work-*` covers project overview, ledger paging, read-only Markdown, inline retry, tasks, automations and source. `work-source*` shows a directory, partial literal search and a truncated preview. Compare `work-editor` with `work-editor-stale`: the owner’s 900-second draft stays in the editor while the refreshed 300-second version appears above it. `phone-work-source` and `phone-editor-stale` exercise the same paths at touch sizes. `phone-work-*` shows the full-width stack and tab strip, `phone-project-menu` the project action sheet, and `tablet-work-tasks` the same stacked rows beside the narrow sidebar. The project disclosure toggles sessions; the name opens Work. From a session row press Left, then Return to open its project.
 
 The `transcript-*` scenes cover streaming and rich Markdown, attachment previews, tool calls, live and retired permissions, child status and compaction/handoff. The live ask owns the only yellow button. Its expanded arguments are from an explicitly linked tool call, not from the native request. The selected sidebar scenes also capture the empty transcript and its typing hint.
 

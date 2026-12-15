@@ -1,3 +1,5 @@
+#[path = "work/source.rs"]
+mod source;
 use derby_ui::{SCENES, State, app};
 use rune::{Env, Key, KeyEvent, Runtime, TouchPhase};
 

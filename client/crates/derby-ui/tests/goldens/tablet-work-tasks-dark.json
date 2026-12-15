@@ -958,6 +958,26 @@
                   "states": [
                     "unselected"
                   ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    558.2,
+                    52.0,
+                    71.4,
+                    44.0
+                  ],
+                  "key": "tab-source",
+                  "name": "Source",
+                  "position": 5,
+                  "role": "tab",
+                  "states": [
+                    "unselected"
+                  ]
                 }
               ],
               "key": "work-tablist",
@@ -969,7 +989,7 @@
                 0.0,
                 0.0
               ],
-              "setSize": 4,
+              "setSize": 5,
               "states": [
                 "clips"
               ]

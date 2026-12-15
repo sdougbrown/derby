@@ -1,0 +1,710 @@
+{
+  "bounds": [
+    0.0,
+    0.0,
+    390.0,
+    844.0
+  ],
+  "children": [
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        390.0,
+        844.0
+      ],
+      "children": [
+        {
+          "bounds": [
+            0.0,
+            0.0,
+            390.0,
+            820.0
+          ],
+          "children": [
+            {
+              "actions": [
+                "click",
+                "focus",
+                "expand"
+              ],
+              "bounds": [
+                8.0,
+                4.0,
+                44.0,
+                44.0
+              ],
+              "key": "open-sessions",
+              "name": "Open sessions",
+              "role": "button",
+              "states": [
+                "collapsed"
+              ]
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                56.0,
+                4.0,
+                84.3,
+                44.0
+              ],
+              "key": "back-sessions",
+              "name": "Back to sessions",
+              "role": "button"
+            },
+            {
+              "bounds": [
+                144.3,
+                16.0,
+                5.1,
+                20.0
+              ],
+              "name": "/",
+              "role": "label"
+            },
+            {
+              "bounds": [
+                153.3,
+                14.0,
+                228.7,
+                24.0
+              ],
+              "name": "atlas",
+              "role": "label"
+            },
+            {
+              "actions": [
+                "scroll-up",
+                "scroll-down",
+                "set-scroll-offset"
+              ],
+              "bounds": [
+                0.0,
+                52.0,
+                390.0,
+                44.0
+              ],
+              "children": [
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    8.0,
+                    52.0,
+                    81.6,
+                    44.0
+                  ],
+                  "key": "tab-overview",
+                  "name": "Overview",
+                  "position": 1,
+                  "role": "tab",
+                  "states": [
+                    "unselected"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    89.6,
+                    52.0,
+                    65.1,
+                    44.0
+                  ],
+                  "key": "tab-ledger",
+                  "name": "Ledger",
+                  "position": 2,
+                  "role": "tab",
+                  "states": [
+                    "unselected"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    154.7,
+                    52.0,
+                    57.0,
+                    44.0
+                  ],
+                  "key": "tab-tasks",
+                  "name": "Tasks",
+                  "position": 3,
+                  "role": "tab",
+                  "states": [
+                    "unselected"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    211.7,
+                    52.0,
+                    102.5,
+                    44.0
+                  ],
+                  "key": "tab-automations",
+                  "name": "Automations",
+                  "position": 4,
+                  "role": "tab",
+                  "states": [
+                    "unselected"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    314.2,
+                    52.0,
+                    65.4,
+                    44.0
+                  ],
+                  "controls": [
+                    "work-panel-4"
+                  ],
+                  "key": "tab-source",
+                  "name": "Source",
+                  "position": 5,
+                  "role": "tab",
+                  "states": [
+                    "selected"
+                  ]
+                }
+              ],
+              "key": "work-tablist",
+              "name": "Project work",
+              "orientation": "horizontal",
+              "role": "tab-list",
+              "scroll": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "setSize": 5,
+              "states": [
+                "clips"
+              ]
+            },
+            {
+              "bounds": [
+                0.0,
+                97.0,
+                390.0,
+                723.0
+              ],
+              "children": [
+                {
+                  "actions": [
+                    "scroll-up",
+                    "scroll-down",
+                    "set-scroll-offset"
+                  ],
+                  "bounds": [
+                    0.0,
+                    97.0,
+                    390.0,
+                    723.0
+                  ],
+                  "children": [
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        109.0,
+                        57.1,
+                        44.0
+                      ],
+                      "key": "back-source",
+                      "name": "Back",
+                      "role": "button"
+                    },
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        81.1,
+                        120.5,
+                        93.6,
+                        21.0
+                      ],
+                      "name": "src/cache.rs",
+                      "role": "label"
+                    },
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        28.0,
+                        173.0,
+                        334.0,
+                        20.0
+                      ],
+                      "name": "This file changed since you opened it.",
+                      "role": "alert",
+                      "states": [
+                        "live-assertive"
+                      ]
+                    },
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        28.0,
+                        199.0,
+                        334.0,
+                        42.0
+                      ],
+                      "name": "Latest  ·  196 B  ·  SHA 178e37c91899  ·  14 Dec 2026, 16:22 UTC",
+                      "role": "label"
+                    },
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        28.0,
+                        247.0,
+                        334.0,
+                        100.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "scroll-into-view",
+                            "scroll-up",
+                            "scroll-down",
+                            "set-scroll-offset"
+                          ],
+                          "bounds": [
+                            28.0,
+                            247.0,
+                            334.0,
+                            100.0
+                          ],
+                          "children": [
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                28.0,
+                                247.0,
+                                334.0,
+                                205.0
+                              ],
+                              "children": [
+                                {
+                                  "actions": [
+                                    "scroll-into-view",
+                                    "scroll-up",
+                                    "scroll-down",
+                                    "scroll-left",
+                                    "scroll-right",
+                                    "set-scroll-offset"
+                                  ],
+                                  "bounds": [
+                                    64.0,
+                                    247.0,
+                                    298.0,
+                                    205.0
+                                  ],
+                                  "children": [
+                                    {
+                                      "actions": [
+                                        "scroll-into-view"
+                                      ],
+                                      "bounds": [
+                                        64.0,
+                                        247.0,
+                                        581.6,
+                                        205.0
+                                      ],
+                                      "children": [
+                                        {
+                                          "actions": [
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            74.0,
+                                            255.0,
+                                            561.6,
+                                            189.0
+                                          ],
+                                          "key": "code",
+                                          "name": "use crate::Route;\n\nconst TTL: u64 = 300;\n\npub fn keep(route: &Route) -> bool {\n    // Keep unchanged routes warm between the nightly timetable imports.\n    route.age() < TTL && !route.changed()\n}\n",
+                                          "role": "label"
+                                        }
+                                      ],
+                                      "key": "code-pane",
+                                      "role": "group"
+                                    }
+                                  ],
+                                  "key": "scroll-x",
+                                  "role": "scroll-view",
+                                  "scroll": [
+                                    0.0,
+                                    0.0,
+                                    0.0
+                                  ],
+                                  "states": [
+                                    "clips"
+                                  ]
+                                }
+                              ],
+                              "key": "body",
+                              "role": "group"
+                            }
+                          ],
+                          "key": "scroll",
+                          "role": "scroll-view",
+                          "scroll": [
+                            0.0,
+                            0.0,
+                            105.0
+                          ],
+                          "states": [
+                            "clips"
+                          ]
+                        }
+                      ],
+                      "key": "latest-text",
+                      "role": "code"
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        28.0,
+                        353.0,
+                        334.0,
+                        44.0
+                      ],
+                      "key": "reload-latest",
+                      "name": "Reload latest",
+                      "role": "button"
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        28.0,
+                        401.0,
+                        334.0,
+                        44.0
+                      ],
+                      "key": "keep-editing",
+                      "name": "Keep editing",
+                      "role": "button"
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        28.0,
+                        449.0,
+                        334.0,
+                        44.0
+                      ],
+                      "key": "save-latest",
+                      "name": "Save onto latest",
+                      "role": "button"
+                    },
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        525.0,
+                        285.2,
+                        20.0
+                      ],
+                      "name": "Unsaved changes",
+                      "role": "status",
+                      "states": [
+                        "live-polite"
+                      ]
+                    },
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        309.2,
+                        513.0,
+                        64.8,
+                        44.0
+                      ],
+                      "key": "save",
+                      "name": "Save",
+                      "role": "button",
+                      "states": [
+                        "disabled"
+                      ]
+                    },
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        565.0,
+                        358.0,
+                        186.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "scroll-into-view",
+                            "scroll-up",
+                            "scroll-down",
+                            "set-scroll-offset"
+                          ],
+                          "bounds": [
+                            16.0,
+                            565.0,
+                            358.0,
+                            186.0
+                          ],
+                          "children": [
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                16.0,
+                                565.0,
+                                358.0,
+                                205.0
+                              ],
+                              "children": [
+                                {
+                                  "actions": [
+                                    "scroll-into-view",
+                                    "scroll-up",
+                                    "scroll-down",
+                                    "scroll-left",
+                                    "scroll-right",
+                                    "set-scroll-offset"
+                                  ],
+                                  "bounds": [
+                                    52.0,
+                                    565.0,
+                                    322.0,
+                                    205.0
+                                  ],
+                                  "children": [
+                                    {
+                                      "actions": [
+                                        "scroll-into-view"
+                                      ],
+                                      "bounds": [
+                                        52.0,
+                                        565.0,
+                                        581.6,
+                                        205.0
+                                      ],
+                                      "children": [
+                                        {
+                                          "actions": [
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            52.0,
+                                            741.0,
+                                            581.6,
+                                            21.0
+                                          ],
+                                          "key": "active-line",
+                                          "role": "group"
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "set-value",
+                                            "replace-selected-text",
+                                            "set-text-selection",
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            62.0,
+                                            573.0,
+                                            561.6,
+                                            189.0
+                                          ],
+                                          "key": "input",
+                                          "name": "File contents",
+                                          "role": "multiline-text-input",
+                                          "selection": [
+                                            9,
+                                            0,
+                                            9,
+                                            0
+                                          ],
+                                          "value": "use crate::Route;\n\nconst TTL: u64 = 900;\n\npub fn keep(route: &Route) -> bool {\n    // Keep unchanged routes warm between the nightly timetable imports.\n    route.age() < TTL && !route.changed()\n}\n"
+                                        }
+                                      ],
+                                      "key": "code-pane",
+                                      "role": "group"
+                                    }
+                                  ],
+                                  "key": "scroll-x",
+                                  "role": "scroll-view",
+                                  "scroll": [
+                                    0.0,
+                                    0.0,
+                                    0.0
+                                  ],
+                                  "states": [
+                                    "clips"
+                                  ]
+                                }
+                              ],
+                              "key": "body",
+                              "role": "group"
+                            }
+                          ],
+                          "key": "scroll",
+                          "role": "scroll-view",
+                          "scroll": [
+                            0.0,
+                            0.0,
+                            19.0
+                          ],
+                          "states": [
+                            "clips"
+                          ]
+                        }
+                      ],
+                      "key": "editor",
+                      "role": "group"
+                    },
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        759.0,
+                        358.0,
+                        21.0
+                      ],
+                      "name": "196 B  ·  SHA e16f4ecb53b4",
+                      "role": "label"
+                    }
+                  ],
+                  "key": "source-atlas-src-true",
+                  "role": "scroll-view",
+                  "scroll": [
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "states": [
+                    "clips"
+                  ]
+                }
+              ],
+              "key": "work-panel-4",
+              "name": "Source",
+              "role": "tab-panel"
+            }
+          ],
+          "key": "main",
+          "name": "Work",
+          "role": "group"
+        },
+        {
+          "bounds": [
+            0.0,
+            820.0,
+            390.0,
+            24.0
+          ],
+          "children": [
+            {
+              "bounds": [
+                12.0,
+                822.0,
+                279.2,
+                20.0
+              ],
+              "name": "~/Code/atlas",
+              "role": "label"
+            },
+            {
+              "bounds": [
+                291.2,
+                822.0,
+                86.8,
+                20.0
+              ],
+              "name": "Offline · local",
+              "role": "label"
+            }
+          ],
+          "name": "Workspace",
+          "role": "status",
+          "states": [
+            "live-polite"
+          ]
+        }
+      ],
+      "key": "kit-root",
+      "role": "group"
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1.0,
+        1.0
+      ],
+      "role": "status",
+      "states": [
+        "live-polite"
+      ]
+    }
+  ],
+  "name": "Derby",
+  "role": "window"
+}

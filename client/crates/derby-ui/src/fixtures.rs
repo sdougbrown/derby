@@ -1,3 +1,4 @@
+mod source;
 mod work;
 use crate::work::Tab;
 use crate::{
@@ -174,6 +175,13 @@ fn silks(s: &mut State) {
 
 pub type Scene = (&'static str, fn(&mut State));
 pub const SCENES: &[Scene] = &[
+    ("work-source", source::browse),
+    ("phone-work-source", source::browse),
+    ("work-source-search", source::search),
+    ("work-editor", source::dirty),
+    ("work-editor-stale", source::stale),
+    ("phone-editor-stale", source::stale),
+    ("work-source-truncated", source::truncated),
     ("work-overview", |s| {
         work::open(s, Tab::Overview);
     }),

@@ -1,7 +1,7 @@
 use crate::{State, model::Action, work::*};
 use chrono::{TimeZone, Utc};
 
-fn pages<T>(mut items: Vec<T>) -> Pages<T> {
+pub(super) fn pages<T>(mut items: Vec<T>) -> Pages<T> {
     let page_size = 6;
     let tail = items.split_off(page_size);
     let next_page_token = Some("after-six".to_owned());
@@ -40,6 +40,7 @@ pub(super) fn project(id: &str) -> Work {
     if id != "atlas" {
         return work;
     }
+    work.source = super::source::project();
     let detail = work.detail.as_mut().unwrap();
     detail.status_summary = Some("The importer now keeps unchanged routes warm. Verify the cache hit rate after tonight’s import before rolling out the new index.".into());
     detail.git_head_sha = Some("eb1ad754fab0d2d6e198ffffbfa2489bbc3bca77".into());
