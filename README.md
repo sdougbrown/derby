@@ -128,11 +128,22 @@ Open the exact HTTPS URL in `checks.endpoint` on an owner device. The browser co
 
 Tap **Attach** to choose images, drop them on the composer or paste into the Message field. Use PNG, JPEG, WebP or GIF. The browser composer accepts up to 10 images and 5 MiB **total** per message (the model input limit is lower than the 25 MiB blob limit). If any file fails these checks, none from that gesture are added. Cancelling keeps the draft. Pasting an image and its file representation together adds it once; selecting it again deliberately adds another copy.
 
+On paste, Rune can also read image bytes for a clipboard preview before Derby applies its size limits. That local read is not a second upload. On a memory-constrained phone, use the picker instead.
+
 Wait for **Ready**, then send a prompt or a mid-run message. The browser uploads the file directly to the same HTTPS origin and sends only a blob reference over `/ws`. Accepted uploads are retained; unused uploads expire. **Retry** checks an interrupted transfer; **Re-upload** starts a fresh upload when needed. Neither sends the message. If the model refuses images, remove them or switch models. File handles stay in this tab only.
 
 `scripts/build-derby-web.sh` builds just the assets in `client/target/derby-web`. Rune's loader chooses WebGPU or WebGL2 before downloading the app. `scripts/build-derbyd.sh OUTPUT` stages the full tree and a SHA-256 manifest in the ignored `bridge/cmd/derbyd/web/` directory, then builds with `derby_web,ts_omit_peerapiserver`. The server verifies the embedded files as a unit, never reads a web root from disk, and revalidates cached assets through the owner gate.
 
-For the opt-in mobile smoke, first run the release script, then use Node 24 and Playwright Chromium (build 1255). The command below installs only the Playwright library; if Chromium isn't cached, explicitly install it with `.cache/browser/node_modules/.bin/playwright-core install chromium`. Without `DERBY_BROWSER=1` the tagged test reports `SKIP` under `-v`.
+To serve the packaged app, follow [the tailnet setup](#run-derby-on-a-remote-tailnet-node) or run the binary in the foreground with that instance stopped. Use the same private paths and owner login:
+
+```sh
+export GOTOOLCHAIN=auto
+scripts/build-derbyd.sh "$base/derbyd"
+"$base/derbyd" --config "$cfg" serve --tailnet-hostname "$node" --owner-login "$login" \
+  --tsnet-state-dir "$node_dir" --auth-key-file "$key_file" --poo-settings "$settings"
+```
+
+For browser acceptance, build the package first. Use Node 24 and Playwright Chromium (build 1255). The command below installs only the Playwright library; if Chromium isn't cached, explicitly install it with `.cache/browser/node_modules/.bin/playwright-core install chromium`. Without `DERBY_BROWSER=1` the tagged test reports `SKIP` under `-v`.
 
 ```sh
 npm install --prefix .cache/browser playwright-core@1.65.2
@@ -140,7 +151,16 @@ GOTOOLCHAIN=auto NODE_PATH="$PWD/.cache/browser/node_modules" DERBY_BROWSER=1 \
   go test -count=1 -v -tags derby_web,ts_omit_peerapiserver ./bridge/cmd/derbyd -run '^TestWebBrowser$'
 ```
 
-The test uses a test-only loopback TLS listener, a fixture owner lookup and a scripted poo session. Chromium runs headless with `--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader` and `?renderer=webgl` to exercise the fallback. It saves a 390×844 touch viewport to `.cache/derby-web.png`. The test drives the picker, cancellation, paste and drop, checks limits and interrupted transfers, and verifies the sent reference, retained receipt and original media bytes against the real blob routes. No production listener or real tailnet is used.
+The test uses a test-only loopback TLS listener, a fixture owner lookup and a scripted poo session. Chromium runs headless with `--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader` and `?renderer=webgl` to exercise the fallback. Two touch contexts check the accessible controls, active-run reconnect, permission retirement and lost acknowledgements. The test also covers picker cancellation, paste, drop, interrupted transfers, retention, media bytes and owner/origin refusals. Captures are in `.cache/derby-web-*.png`.
+
+On `grace` only, the separate live smoke requires the owner’s Tailscale login, MagicDNS, HTTPS and a reusable private test key file at `~/private/tailnet-authkey`. It enrolls disposable nodes, requests real certificates, starts a test-only build with isolated settings and checks logout. Never deploy the `derby_e2e` build. This test skips in CI and without explicit opt-in.
+
+```sh
+GOTOOLCHAIN=auto NODE_PATH="$PWD/.cache/browser/node_modules" DERBY_LIVE_TAILNET_WEB=1 \
+  go test -count=1 -v -timeout 10m -tags derby_web,ts_omit_peerapiserver ./bridge/cmd/derbyd -run '^TestLiveTailnetWeb$'
+```
+
+See [web acceptance evidence](docs/evidence/web-v2.md) for results, limitations and physical-device checks.
 
 ### Sessions and development
 
