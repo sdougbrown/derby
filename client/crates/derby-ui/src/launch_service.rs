@@ -145,7 +145,7 @@ fn service(
                 .into(),
         );
     }
-    prepare(config, socket).map_err(|e| format!("{}: {e}", config.display()))?;
+    prepare(home, config, socket).map_err(|e| format!("{}: {e}", config.display()))?;
     let runtime = home.join(".run");
     if socket.starts_with(&runtime) && !runtime.exists() {
         private_dir(&runtime).map_err(|e| format!("{}: {e}", runtime.display()))?;
@@ -184,34 +184,87 @@ fn private_dir(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn prepare(path: &Path, socket: &Path) -> io::Result<()> {
+fn local_roots(home: &Path) -> Value {
+    let base = home.join(".derby-v2");
+    json!({
+        "config_root": base.join("config"),
+        "state_root": base.join("state"),
+        "backup_root": base.join("backups"),
+        "cache_root": base.join("cache"),
+        "log_root": base.join("log"),
+    })
+}
+
+fn canonical_socket(path: &Path) -> PathBuf {
+    let mut tail = Vec::new();
+    let mut current = path;
+    while !current.exists() {
+        if let Some(name) = current.file_name() {
+            tail.push(name.to_os_string());
+        }
+        match current.parent() {
+            Some(parent) => current = parent,
+            None => return path.to_path_buf(),
+        }
+    }
+    let mut resolved = fs::canonicalize(current).unwrap_or_else(|_| current.to_path_buf());
+    for part in tail.into_iter().rev() {
+        resolved.push(part);
+    }
+    resolved
+}
+
+fn write_config(dir: &Path, path: &Path, config: &Value, replace: bool) -> io::Result<()> {
+    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+    serde_json::to_writer_pretty(&mut temp, config)?;
+    temp.as_file().sync_all()?;
+    let result = if replace {
+        temp.persist(path).map(|_| ()).map_err(|e| e.error)
+    } else {
+        temp.persist_noclobber(path)
+            .map(|_| ())
+            .map_err(|e| e.error)
+    };
+    result
+}
+
+fn prepare(home: &Path, path: &Path, socket: &Path) -> io::Result<()> {
     let dir = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     private_dir(dir)?;
+    private_dir(&home.join(".derby-v2"))?;
     match fs::symlink_metadata(path) {
         Ok(meta) => {
             if !meta.is_file() {
                 return Err(io::Error::other("expected a regular file"));
             }
-            let existing: Value = serde_json::from_slice(&fs::read(path)?)?;
-            if existing["service"]["local_socket"] != json!(socket) {
+            let mut existing: Value = serde_json::from_slice(&fs::read(path)?)?;
+            let current = existing["service"]["local_socket"].as_str();
+            if current.is_none_or(|s| canonical_socket(Path::new(s)) != canonical_socket(socket)) {
                 return Err(io::Error::other(
                     "different local socket; config left unchanged",
                 ));
             }
-            return Ok(());
+            let missing_roots = existing.get("roots").is_none();
+            let outdated = current != Some(&socket.to_string_lossy());
+            if missing_roots || outdated {
+                existing["service"]["local_socket"] = json!(socket);
+                if missing_roots {
+                    existing["roots"] = local_roots(home);
+                }
+                write_config(dir, path, &existing, true)?;
+            }
+            Ok(())
         }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => (),
-        Err(e) => return Err(e),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            let mut config: Value = serde_json::from_str(include_str!(
+                "../../../../contracts/fixtures/config/valid/defaults.json"
+            ))?;
+            config["service"] = json!({"local_socket": socket});
+            config["roots"] = local_roots(home);
+            write_config(dir, path, &config, false)
+        }
+        Err(e) => Err(e),
     }
-    let mut config: Value = serde_json::from_str(include_str!(
-        "../../../../contracts/fixtures/config/valid/defaults.json"
-    ))?;
-    config["service"] = json!({"local_socket": socket});
-    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
-    serde_json::to_writer_pretty(&mut temp, &config)?;
-    temp.as_file().sync_all()?;
-    temp.persist_noclobber(path).map_err(|e| e.error)?;
-    Ok(())
 }
 
 // Keep draining after the cap so a noisy command can't block on either pipe.
@@ -316,6 +369,10 @@ mod tests {
             value.as_object_mut().unwrap().remove("service"),
             Some(json!({"local_socket": socket}))
         );
+        assert_eq!(
+            value.as_object_mut().unwrap().remove("roots"),
+            Some(local_roots(home))
+        );
         let template: Value = serde_json::from_str(include_str!(
             "../../../../contracts/fixtures/config/valid/defaults.json"
         ))
@@ -330,6 +387,27 @@ mod tests {
                 0o700
             );
         }
+    }
+
+    #[test]
+    fn prepare_repairs_a_generated_config_missing_v2_roots() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let dir = home.join("config");
+        fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("local-service.json");
+        let socket = home.join("runtime/derbyd.sock");
+        let template: Value = serde_json::from_str(include_str!(
+            "../../../../contracts/fixtures/config/valid/defaults.json"
+        ))
+        .unwrap();
+        let mut old = template.clone();
+        old["service"] = json!({"local_socket": socket});
+        fs::write(&config, serde_json::to_vec(&old).unwrap()).unwrap();
+        prepare(home, &config, &socket).unwrap();
+        let repaired: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+        assert_eq!(repaired["roots"], local_roots(home));
+        assert_eq!(repaired["service"]["local_socket"], json!(socket));
     }
 
     #[test]
