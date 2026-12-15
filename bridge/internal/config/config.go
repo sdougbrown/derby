@@ -52,10 +52,11 @@ type SessionsConfig struct {
 }
 
 type ServiceConfig struct {
-	TailnetHostname string `json:"tailnet_hostname"`
-	OwnerLogin      string `json:"owner_login"`
-	AuthKeyFile     string `json:"auth_key_file"`
-	TSNetStateDir   string `json:"tsnet_state_dir"`
+	LocalSocket     string `json:"local_socket,omitempty"`
+	TailnetHostname string `json:"tailnet_hostname,omitempty"`
+	OwnerLogin      string `json:"owner_login,omitempty"`
+	AuthKeyFile     string `json:"auth_key_file,omitempty"`
+	TSNetStateDir   string `json:"tsnet_state_dir,omitempty"`
 	PooSettings     string `json:"poo_settings,omitempty"`
 }
 
@@ -346,6 +347,11 @@ func ApplyEnv(cfg *Config, lookup platform.LookupEnv) error {
 func (c Config) Validate() error {
 	if err := domain.ValidateSchemaVersion("schema_version", c.SchemaVersion, SchemaVersion); err != nil {
 		return err
+	}
+	if c.Service != nil {
+		if err := c.Service.Validate(); err != nil {
+			return err
+		}
 	}
 	if err := validateBindAddr(c.Network.BindAddr); err != nil {
 		return err

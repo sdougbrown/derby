@@ -2,12 +2,72 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/sdougbrown/derby/bridge/internal/domain"
 )
+
+func TestServiceModes(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, err := Default(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(home, "link")
+	if err := os.Symlink(home, link); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, "s")
+	const remote = `"tailnet_hostname":"derby","owner_login":"me","auth_key_file":"/key","tsnet_state_dir":"/node"`
+	local := `"local_socket":"` + path + `"`
+	for _, tc := range []struct{ fields, field string }{
+		{remote, ""}, {local + `,"poo_settings":"/settings"`, ""},
+		{"", "service"}, {`"poo_settings":"/settings"`, "service"},
+		{local + `,` + remote, "service.local_socket"},
+		{local + `,"owner_login":"me"`, "service.local_socket"},
+		{local + `,"auth_key_file":""`, "service.auth_key_file"},
+		{remote + `,"local_socket":null`, "service.local_socket"},
+		{`"tailnet_hostname":"derby"`, "service.owner_login"},
+		{local + `,"poo_settings":"relative"`, "service.poo_settings"},
+	} {
+		data, err := json.Marshal(base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(home, "config.json")
+		if err := os.WriteFile(file, []byte(string(data[:len(data)-1])+`,"service":{`+tc.fields+`}}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(file, home, lookupFromMap(nil))
+		if tc.field == "" {
+			if err != nil {
+				t.Fatalf("%s: %v", tc.fields, err)
+			}
+			if cfg.Service == nil {
+				t.Fatal("lost service config")
+			}
+			continue
+		}
+		var refusal domain.ValidationError
+		if !errors.As(err, &refusal) || refusal.Field != tc.field {
+			t.Errorf("%s: wanted %s, got %v", tc.fields, tc.field, err)
+		}
+	}
+	for _, bad := range []string{"relative", "/", path + "/../s", path + "//s", path + "\n", path + "?", path + "#", path + strings.Repeat("é", 54), link + "/s", path + "/missing/s", home + "/local.json"} {
+		base.Service = &ServiceConfig{LocalSocket: bad}
+		var refusal domain.ValidationError
+		if err := base.Validate(); !errors.As(err, &refusal) || refusal.Field != "service.local_socket" {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+}
 
 func TestLoadDefaultsAndEnvOverrides(t *testing.T) {
 	t.Parallel()

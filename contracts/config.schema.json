@@ -56,8 +56,17 @@
     "service": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["tailnet_hostname", "owner_login", "auth_key_file", "tsnet_state_dir"],
+      "description": "Choose exactly one service transport: an owner-only local Unix socket or an owner-authenticated tsnet node.",
+      "if": {"required": ["local_socket"]},
+      "then": {"properties": {"tailnet_hostname": false, "owner_login": false, "auth_key_file": false, "tsnet_state_dir": false}},
+      "else": {"required": ["tailnet_hostname", "owner_login", "auth_key_file", "tsnet_state_dir"]},
       "properties": {
+        "local_socket": {
+          "description": "Clean absolute socket path in a private canonical directory. Maximum 107 bytes on Linux, 103 on macOS. local.json is reserved for discovery.",
+          "type": "string",
+          "maxLength": 107,
+          "pattern": "^(?!.*\/local\\.json$)(?:/(?!\\.{1,2}(?:/|$))[^/?#\\x00-\\x1f\\x7f-\\x9f]+)+$"
+        },
         "tailnet_hostname": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"},
         "owner_login": {"type": "string", "minLength": 1},
         "auth_key_file": {"$ref": "#/$defs/absolutePath"},
