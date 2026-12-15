@@ -17,7 +17,7 @@ All global flags precede the command. `--config` accepts a strict JSON config ma
 
 ### Install the v2 user service
 
-Run one Derby instance per user. Give it a new private state root and its own tsnet node. Enable MagicDNS and HTTPS certificates, and restrict node access to the owner in your tailnet policy. Run the commands from a host signed in to Tailscale as that owner, not a tagged machine. `derbyd serve` checks the actual peer login on every request, including `/ws` and `GET /health`. It opens no loopback, LAN or host-IP app listener. No token or forwarding header can bypass the owner check.
+Run one Derby instance per user with a new private state root. Choose [local mode](#run-derby-on-this-computer-local-mode) or a remote tailnet node. Both use the same user service, so uninstall with the original config before switching modes.
 
 From the repository root, build a release and start with the complete config template. Use a fresh directory. The build tag removes the extra PeerAPI listener. Install and update probe the staged binary and refuse it unless `has_peer_api_server` is false.
 
@@ -31,6 +31,45 @@ export GOTOOLCHAIN=auto
 go build -tags ts_omit_peerapiserver -o "$base/derbyd" ./bridge/cmd/derbyd
 "$base/derbyd" version
 ```
+
+#### Run Derby on this computer (local mode)
+
+No tailnet account, auth key or node is needed. The service listens only on a Unix socket (`0600`), never TCP. It checks the kernel peer UID on every request, requires `Host: localhost` and refuses `Origin`. Closing the app leaves the service running. Linux starts it with the user manager at login; macOS uses the GUI login session.
+
+Add these top-level fields to the complete template above. Replace the example paths with absolute paths; Derby does not expand variables. Omit `poo_settings` to use normal poo settings discovery, or set it to your existing absolute settings path. Keep the same session directory as the poo CLI to share sessions.
+
+```json
+{
+  "roots": {
+    "config_root": "/home/alex/.derby-v2/config",
+    "state_root": "/home/alex/.derby-v2/state",
+    "backup_root": "/home/alex/.derby-v2/backups",
+    "log_root": "/home/alex/.derby-v2/log"
+  },
+  "service": {"local_socket": "/run/user/1000/derby/derbyd.sock"}
+}
+```
+
+Use `$XDG_RUNTIME_DIR/derby/derbyd.sock` on Linux. If unset, first create `$HOME/.run` with mode `0700` and use `$HOME/.run/derby/derbyd.sock`. On macOS use the canonical path `$(cd "$TMPDIR" && pwd -P)/derby-$(id -u)/derbyd.sock`. The limit is 107 bytes on Linux and 103 on macOS. Use a dedicated, user-owned `0700` socket directory with no symlinks. Derby can recreate **only this last directory** after reboot if its parent is also private (`0700`) and yours. Ancestors must be owned by you or root and not writable by others, except root-owned sticky directories such as `/tmp`.
+
+```sh
+derby() { "$base/derbyd" --config "$cfg" service "$@"; }
+derby install --binary "$base/derbyd"
+derby check
+derby logs --lines 100
+derby restart
+go build -tags ts_omit_peerapiserver -o "$base/candidate" ./bridge/cmd/derbyd
+derby update --binary "$base/candidate"
+derby check
+```
+
+Check for `checks.endpoint` equal to `unix:<absolute path>`, matching definition, healthy manager and HTTP `204` from `GET /health`. A failed update restores and checks the previous bundle; failed recovery leaves the service stopped. `derby uninstall` stops the service and removes the unit, managed bundle, socket, discovery file and empty socket directory. It retains your config, state and sessions.
+
+Before listening, `derbyd` atomically publishes `local.json` (`0600`) beside the socket. It contains only `version` (1), `pid` (integer), `socket` (absolute path without `unix:`), `state_root` (absolute path), `started_at` (RFC3339 UTC) and `build_version` (string). Clean shutdown removes its own record. After a crash, Derby probes before removing a stale owned socket and replaces a private v1 record for that socket. An unsafe, malformed or unrelated file or a write failure stops startup with `local_discovery_failed`; inspect the directory before retrying. A record alone does not prove readiness: check ownership, the live PID and socket health. The desktop chooser (L3) and support for multiple hosts (L4) are separate work.
+
+#### Run Derby on a remote tailnet node
+
+Enable MagicDNS and HTTPS certificates, and restrict node access to the owner in your tailnet policy. Run the commands from a host signed in to Tailscale as that owner, not a tagged machine. `derbyd serve` checks the actual peer login on every request, including `/ws` and `GET /health`. It opens no loopback, LAN or host-IP app listener. No token or forwarding header can bypass the owner check.
 
 Provision the Tailscale auth key in a private regular file (`0600`). Never put the key in the config, shell command or service definition. Add the following top-level fields to the template, keeping its schema version, limits, pagination and validation. Replace the example paths with absolute paths, choose a single lowercase DNS label, and use the exact owner login. Set `poo_settings` to your existing poo settings file, or omit it for normal settings discovery in the service environment.
 

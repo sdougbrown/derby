@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -76,7 +77,7 @@ func TestLocalBeforeStores(t *testing.T) {
 	if err := os.Chmod(filepath.Dir(path), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := openLocal(path, io.Discard); err != errLocalDir {
+	if _, err := openLocal(path, "/state", "test", io.Discard); err != errLocalDir {
 		t.Fatalf("unsafe parent: %v", err)
 	}
 }
@@ -89,7 +90,7 @@ func TestLocalRuntimeDirectory(t *testing.T) {
 		if err := os.Chmod(base, mode); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := openLocal(path, io.Discard); err != errLocalDir {
+		if _, err := openLocal(path, "/state", "test", io.Discard); err != errLocalDir {
 			t.Fatalf("created beneath %o: %v", mode, err)
 		}
 		if _, err := os.Lstat(dir); !os.IsNotExist(err) {
@@ -99,7 +100,7 @@ func TestLocalRuntimeDirectory(t *testing.T) {
 	if err := os.Chmod(base, 0700); err != nil {
 		t.Fatal(err)
 	}
-	entry, err := openLocal(path, io.Discard)
+	entry, err := openLocal(path, "/state", "test", io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +114,7 @@ func TestLocalRuntimeDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, socket := range []string{path, filepath.Join(dir, "child", "s")} {
-		if _, err := openLocal(socket, io.Discard); err != errLocalDir {
+		if _, err := openLocal(socket, "/state", "test", io.Discard); err != errLocalDir {
 			t.Fatalf("accepted writable ancestor: %v", err)
 		}
 	}
@@ -132,13 +133,13 @@ func TestLocalSocketLifecycle(t *testing.T) {
 	if err := os.Chmod(path, 0o660); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := openLocal(path, io.Discard); err != errLocalUnsafe {
+	if _, err := openLocal(path, "/state", "test", io.Discard); err != errLocalUnsafe {
 		t.Fatalf("unsafe socket: %v", err)
 	}
 	if err := os.Chmod(path, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	entry, err := openLocal(path, io.Discard)
+	entry, err := openLocal(path, "/state", "test", io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +150,7 @@ func TestLocalSocketLifecycle(t *testing.T) {
 	if info, err := os.Lstat(path); err != nil || info.Mode() != os.ModeSocket|0o600 || !owned(info) {
 		t.Fatalf("socket not private: %v %v", info, err)
 	}
-	if _, err := openLocal(path, io.Discard); err != errLocalActive {
+	if _, err := openLocal(path, "/state", "test", io.Discard); err != errLocalActive {
 		t.Fatalf("live socket: %v", err)
 	}
 	if err := os.Rename(path, path+"-old"); err != nil {
@@ -204,7 +205,7 @@ func TestLocalRuntimeCleanup(t *testing.T) {
 
 func TestLocalPeerCredentials(t *testing.T) {
 	var logs bytes.Buffer
-	entry, err := openLocal(localPath(t), &logs)
+	entry, err := openLocal(localPath(t), "/state", "test", &logs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,8 +244,69 @@ func TestLocalPeerCredentials(t *testing.T) {
 	}
 }
 
+func TestLocalDiscovery(t *testing.T) {
+	path := localPath(t)
+	file := filepath.Join(filepath.Dir(path), "local.json")
+	stale := []byte(`{"version":1,"pid":1,"socket":"` + path + `"}`)
+	if err := os.WriteFile(file, stale, 0600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, err := openLocal(path, "/state", "test", io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer entry.Close()
+	if after, err := os.Stat(file); err != nil || os.SameFile(before, after) {
+		t.Fatalf("not atomically replaced: %v", err)
+	}
+	if err := os.Rename(file, file+".moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, stale, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := entry.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(file); err != nil || !bytes.Equal(got, stale) {
+		t.Fatalf("removed replacement: %v", err)
+	}
+	if err := cleanupLocalRuntime(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(file); !os.IsNotExist(err) {
+		t.Fatalf("left stale discovery: %v", err)
+	}
+}
+
+func TestLocalDiscoveryRefusal(t *testing.T) {
+	path := localPath(t)
+	file := filepath.Join(filepath.Dir(path), "local.json")
+	if err := os.Symlink(path+".target", file); err != nil {
+		t.Fatal(err)
+	}
+	if entry, err := openLocal(path, "/state", "test", io.Discard); err != errLocalDiscovery {
+		if err == nil {
+			entry.Close()
+		}
+		t.Fatalf("startup refusal: %v", err)
+	}
+	if _, err := os.Readlink(file); err != nil {
+		t.Fatal("replaced symlink")
+	}
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatalf("socket left behind: %v", err)
+	}
+}
+
 func TestServeLocal(t *testing.T) {
 	path, home := localPath(t), t.TempDir()
+	discovery := filepath.Join(filepath.Dir(path), "local.json")
+	state := filepath.Join(home, "state")
 	t.Setenv("HOME", home)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -255,7 +317,7 @@ func TestServeLocal(t *testing.T) {
 	var logs bytes.Buffer
 	done := make(chan int, 1)
 	go func() {
-		done <- run(ctx, []string{"--home", home, "serve", "--local-socket", path, "--poo-settings", "testdata/local.json"}, w, &logs, func(string) (string, bool) { return "", false })
+		done <- run(ctx, []string{"--home", home, "--version", "example", "serve", "--local-socket", path, "--poo-settings", "testdata/local.json"}, w, &logs, func(k string) (string, bool) { return state, k == "DERBY_STATE_ROOT" })
 		_ = w.Close()
 	}()
 	defer func() {
@@ -271,9 +333,26 @@ func TestServeLocal(t *testing.T) {
 		if _, err := os.Lstat(path); !os.IsNotExist(err) {
 			t.Errorf("socket left behind: %v", err)
 		}
+		if _, err := os.Lstat(discovery); !os.IsNotExist(err) {
+			t.Errorf("discovery left behind: %v", err)
+		}
 	}()
 	if line, err := bufio.NewReader(r).ReadString('\n'); err != nil || line != "listening on unix:"+path+"\n" {
 		t.Fatalf("startup: %q %v", line, err)
+	}
+	if info, err := os.Lstat(discovery); err != nil || info.Mode() != 0600 || !owned(info) {
+		t.Fatalf("discovery: %v %v", info, err)
+	}
+	data, err := os.ReadFile(discovery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(data, &fields); err != nil || len(fields) != 6 || fields["version"] != float64(1) || fields["pid"] != float64(os.Getpid()) || fields["socket"] != path || fields["state_root"] != state || fields["build_version"] != "example" {
+		t.Fatalf("unexpected discovery: %s", data)
+	}
+	if _, err := time.Parse(time.RFC3339, fields["started_at"].(string)); err != nil {
+		t.Fatal(err)
 	}
 	client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return new(net.Dialer).DialContext(ctx, "unix", path)

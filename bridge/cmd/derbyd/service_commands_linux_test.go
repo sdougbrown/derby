@@ -134,7 +134,7 @@ func testServiceLifecycle(t *testing.T, makeSpec func(*testing.T) serviceSpec) {
 							if server != nil {
 								_ = server.Close()
 							}
-							entry, err := openLocal(spec.localSocket(), io.Discard)
+							entry, err := openLocal(spec.localSocket(), spec.Config.Roots.StateRoot, "test", io.Discard)
 							if err != nil {
 								t.Fatal(err)
 							}

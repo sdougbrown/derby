@@ -107,7 +107,7 @@ func runServe(ctx context.Context, cfg config.Config, version string, args []str
 			fmt.Fprintln(stderr, "serve: local_socket_conflict: --local-socket allows only --poo-settings")
 			return 2
 		}
-		entry, err := openLocal(*local, stderr)
+		entry, err := openLocal(*local, cfg.Roots.StateRoot, version, stderr)
 		if err != nil {
 			fmt.Fprintf(stderr, "serve: %v\n", err)
 			return 1

@@ -113,13 +113,20 @@ func cleanupLocalRuntime(path string) error {
 	if err := clearStale(root.Root, path, filepath.Base(path)); err != nil {
 		return err
 	}
+	if info, _, err := readDiscovery(root.Root, path); err != nil {
+		return err
+	} else if info != nil {
+		if err := root.Remove(discoveryName); err != nil {
+			return err
+		}
+	}
 	if err := unix.Rmdir(dir); err != nil && !errors.Is(err, unix.ENOTEMPTY) {
 		return err
 	}
 	return nil
 }
 
-func openLocal(path string, logs io.Writer) (_ ingress, err error) {
+func openLocal(path, stateRoot, version string, logs io.Writer) (_ ingress, err error) {
 	exists, err := inspectLocalDir(path)
 	if err != nil {
 		return ingress{}, err
@@ -170,7 +177,19 @@ func openLocal(path string, logs io.Writer) (_ ingress, err error) {
 			_ = remove()
 		}
 	}()
-	if root.Chmod(name, 0o600) != nil || unix.Listen(fd, unix.SOMAXCONN) != nil {
+	if root.Chmod(name, 0o600) != nil {
+		return ingress{}, errLocalListen
+	}
+	unpublish, err := publishDiscovery(root.Root, path, stateRoot, version)
+	if err != nil {
+		return ingress{}, err
+	}
+	defer func() {
+		if err != nil {
+			_ = unpublish()
+		}
+	}()
+	if unix.Listen(fd, unix.SOMAXCONN) != nil {
 		return ingress{}, errLocalListen
 	}
 	ln, err := net.FileListener(file)
@@ -179,7 +198,7 @@ func openLocal(path string, logs io.Writer) (_ ingress, err error) {
 	}
 	return ingress{
 		Listener: localListener{ln, sync.OnceValue(func() error {
-			return errors.Join(remove(), ln.Close(), root.Close())
+			return errors.Join(remove(), ln.Close(), unpublish(), root.Close())
 		})},
 		owner:       localOwner{peerUID: peerUID, log: slog.New(slog.NewTextHandler(logs, nil))},
 		connContext: localContext,
