@@ -149,6 +149,42 @@ impl SourceStyle {
     }
 }
 
+pub struct SettingsStyle {
+    pub sheet: Color,
+    pub control: Color,
+    pub invalid: Color,
+    pub unavailable: Color,
+    pub current: Color,
+    pub draft: Color,
+    pub target: f32,
+}
+
+impl SettingsStyle {
+    pub fn new(k: &Kit, layout: Layout) -> Self {
+        Self {
+            sheet: k.c.surface_raised,
+            control: k.c.bg_base,
+            invalid: k.c.danger.fg,
+            unavailable: k.c.warning.fg,
+            current: k.c.text_muted,
+            draft: k.c.bg_accent,
+            target: layout.target(36.0),
+        }
+    }
+
+    pub fn field_kit(&self, k: &Kit) -> Kit {
+        let mut fields = k.clone();
+        fields.ty.ui_compact = k.ty.ui;
+        fields.c.border_focus = k.c.bg_accent;
+        fields.metrics.button.as_mut().unwrap().regular.height = self.target;
+        fields.metrics.popup_row = Some(rune_kit_core::PopupRowMetrics {
+            height: self.target,
+            ..rune_kit_core::PopupRowMetrics::kit(k)
+        });
+        fields
+    }
+}
+
 pub struct ComposerStyle {
     pub field: Color,
     pub border: Color,
@@ -455,7 +491,7 @@ fn build(dark: bool, accent: Accent) -> Kit {
 }
 
 #[test]
-fn work_contrast_meets_aa_at_every_scale() {
+fn settings_and_work_contrast_meet_aa_at_every_scale() {
     for dark in [true, false] {
         for accent in Accent::ALL {
             for font_size in [FontSize::Small, FontSize::Default, FontSize::Large] {
@@ -470,7 +506,15 @@ fn work_contrast_meets_aa_at_every_scale() {
                     let git = GitStyle::new(k, style);
                     let source = SourceStyle::new(k, style);
                     let editor = source.editor_kit(k);
+                    let settings = SettingsStyle::new(k, layout);
                     for (fg, bg) in [
+                        (k.c.text_base, settings.control),
+                        (settings.current, settings.control),
+                        (k.c.text_base, settings.sheet),
+                        (settings.current, settings.sheet),
+                        (settings.draft, settings.sheet),
+                        (settings.invalid, settings.sheet),
+                        (settings.unavailable, settings.sheet),
                         (k.c.text_base, git.addition),
                         (k.c.text_base, git.removal),
                         (k.c.text_base, git.file_header),
