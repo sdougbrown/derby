@@ -22,9 +22,9 @@
           ],
           "bounds": [
             12.0,
-            602.0,
+            556.0,
             366.0,
-            230.0
+            276.0
           ],
           "children": [
             {
@@ -35,7 +35,7 @@
               ],
               "bounds": [
                 18.0,
-                644.0,
+                598.0,
                 354.0,
                 44.0
               ],
@@ -54,12 +54,29 @@
               ],
               "bounds": [
                 18.0,
-                690.0,
+                644.0,
                 354.0,
                 44.0
               ],
               "key": "bind",
               "name": "Bind",
+              "role": "menu-item"
+            },
+            {
+              "actions": [
+                "click",
+                "focus",
+                "scroll-into-view"
+              ],
+              "bounds": [
+                18.0,
+                690.0,
+                354.0,
+                44.0
+              ],
+              "hasPopup": "dialog",
+              "key": "open-settings",
+              "name": "Session settings…",
               "role": "menu-item"
             },
             {

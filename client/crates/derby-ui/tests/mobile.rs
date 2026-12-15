@@ -1,5 +1,7 @@
 #[path = "work/git.rs"]
 mod git;
+#[path = "mobile/settings.rs"]
+mod settings;
 #[path = "work/source.rs"]
 mod source;
 use derby_ui::{SCENES, State, app};
