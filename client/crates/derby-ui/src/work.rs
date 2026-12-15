@@ -1,4 +1,5 @@
 mod data;
+pub mod git;
 mod panel;
 pub mod source;
 use crate::{
@@ -18,15 +19,17 @@ pub enum Tab {
     Tasks,
     Automations,
     Source,
+    Git,
 }
 
 impl Tab {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Overview,
         Self::Ledger,
         Self::Tasks,
         Self::Automations,
         Self::Source,
+        Self::Git,
     ];
     fn label(self) -> &'static str {
         match self {
@@ -35,6 +38,7 @@ impl Tab {
             Self::Tasks => "Tasks",
             Self::Automations => "Automations",
             Self::Source => "Source",
+            Self::Git => "Git",
         }
     }
     pub(crate) fn key(self) -> String {
@@ -67,7 +71,18 @@ pub(crate) fn view(s: &State, frame: Frame, project: &Project) -> El {
     let current = project.work.tab;
     let tabs = Tabs::new("work")
         .label("Project work")
-        .tablist(row().scroll_x().scroll_x_wheel(true).w_full().px(8.0))
+        .tablist(
+            row()
+                .scroll_x()
+                .scroll_x_wheel(true)
+                .w_full()
+                .px(8.0)
+                .on_layout_tx(|s: &mut State, _, tx| {
+                    if let Some(work) = s.model.work_mut() {
+                        tx.scroll_into_view(work.tab.key());
+                    }
+                }),
+        )
         .selected(current as usize)
         .on_select_tx(|s: &mut State, index, _, tx| {
             if Tab::ALL[index] != Tab::Source

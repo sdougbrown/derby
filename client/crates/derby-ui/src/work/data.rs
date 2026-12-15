@@ -13,6 +13,7 @@ pub struct Work {
     pub tasks: Pages<Task>,
     pub automations: Pages<Automation>,
     pub source: super::source::Source,
+    pub git: super::git::Git,
 }
 
 #[derive(Clone, Debug)]
@@ -79,6 +80,7 @@ pub enum ReadError {
     InvalidPagination(String),
     ServiceUnavailable(String),
     PathNotAllowed(String),
+    CapabilityUnavailable(String),
     InvalidRequest(String),
     InvalidSearchPattern(String),
     RequestTooLarge(String),
@@ -92,6 +94,7 @@ impl ReadError {
             Self::NotFound(m) => ("Not found", m),
             Self::InvalidPagination(m) => ("Page unavailable", m),
             Self::PathNotAllowed(m) => ("Path not allowed", m),
+            Self::CapabilityUnavailable(m) => ("Capability unavailable", m),
             Self::InvalidRequest(m) => ("Invalid request", m),
             Self::InvalidSearchPattern(m) => ("Invalid search pattern", m),
             Self::RequestTooLarge(m) => ("Request too large", m),

@@ -14,6 +14,7 @@ pub(super) fn view(s: &State, frame: Frame, project: &Project, style: WorkStyle)
     let detail = work.tab == Tab::Ledger && work.date.is_some();
     let body = match work.tab {
         Tab::Source => return super::source::view(frame, project, style),
+        Tab::Git => return super::git::view(panel, project),
         Tab::Overview => panel.overview(project),
         Tab::Ledger => match work.date {
             Some(date) => panel.entry(s, work, date),
@@ -51,22 +52,23 @@ pub(super) fn view(s: &State, frame: Frame, project: &Project, style: WorkStyle)
     )
 }
 
-struct Panel {
-    frame: Frame,
-    style: WorkStyle,
+#[derive(Clone, Copy)]
+pub(super) struct Panel {
+    pub(super) frame: Frame,
+    pub(super) style: WorkStyle,
 }
 
 impl Panel {
-    fn heading(&self, label: &str) -> El {
+    pub(super) fn heading(&self, label: &str) -> El {
         text(label)
             .role("heading")
             .font(self.frame.k.text(HEADING))
             .color(self.frame.k.c.text_base)
     }
-    fn meta(&self, label: &str) -> El {
+    pub(super) fn meta(&self, label: &str) -> El {
         text(label).font(self.style.cell).color(self.style.header)
     }
-    fn rule(&self) -> El {
+    pub(super) fn rule(&self) -> El {
         el().w_full().h(1.0).fill(self.style.rule)
     }
     fn overview(&self, project: &Project) -> El {
@@ -156,7 +158,7 @@ impl Panel {
                         &[("State", 108.0), ("Priority", 76.0), ("Updated", 184.0)],
                     ),
                     Tab::Automations => ("Automation", &[("Mode", 124.0), ("Status", 184.0)]),
-                    Tab::Overview | Tab::Source => unreachable!(),
+                    Tab::Overview | Tab::Source | Tab::Git => unreachable!(),
                 };
                 list = list
                     .child(
@@ -191,7 +193,7 @@ impl Panel {
                                     Tab::Ledger => work.ledger.load(&token),
                                     Tab::Tasks => work.tasks.load(&token),
                                     Tab::Automations => work.automations.load(&token),
-                                    Tab::Overview | Tab::Source => unreachable!(),
+                                    Tab::Overview | Tab::Source | Tab::Git => unreachable!(),
                                 }
                             }
                         })
@@ -203,7 +205,7 @@ impl Panel {
         }
         list
     }
-    fn failure(&self, error: &ReadError) -> El {
+    pub(super) fn failure(&self, error: &ReadError) -> El {
         text(error.message())
             .role("alert")
             .pt(12.0)
@@ -212,7 +214,7 @@ impl Panel {
             .wrap_anywhere()
     }
 
-    fn line(&self) -> El {
+    pub(super) fn line(&self) -> El {
         row()
             .w_full()
             .h(self.style.row_height)
@@ -264,7 +266,7 @@ impl Panel {
             }
         })
     }
-    fn marker(&self, label: &str, color: Color) -> El {
+    pub(super) fn marker(&self, label: &str, color: Color) -> El {
         row()
             .center_y()
             .gap(6.0)
