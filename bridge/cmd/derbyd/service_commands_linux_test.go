@@ -66,7 +66,7 @@ func TestRunServiceInstallFailureDisablesSystemdUnit(t *testing.T) {
 }
 
 func TestV2ServiceLifecycle(t *testing.T) {
-	for _, scenario := range []string{"peer-api", "rollback", "failed-rollback", "side-by-side"} {
+	for _, scenario := range []string{"peer-api", "rollback", "failed-rollback", "side-by-side", "unhealthy-check"} {
 		t.Run(scenario, func(t *testing.T) {
 			spec := newManagedServiceSpec(t)
 			binary := writeExecutable(t, filepath.Join(spec.Home, "release"))
@@ -117,7 +117,11 @@ func TestV2ServiceLifecycle(t *testing.T) {
 					return []byte(`{"has_peer_api_server":false}`), nil, nil
 				}
 			}}
+			unhealthy := false
 			stubHealth(t, spec, func() int {
+				if unhealthy {
+					return 503
+				}
 				if starts >= 2 && (scenario == "failed-rollback" || (scenario == "rollback" && starts == 2)) {
 					return 403
 				}
@@ -175,6 +179,17 @@ func TestV2ServiceLifecycle(t *testing.T) {
 				}
 				call(0, "restart")
 				call(0, "check")
+			case "unhealthy-check":
+				call(0, "check")
+				unhealthy = true
+				var stdout, stderr bytes.Buffer
+				if code := runServiceCommand(t.Context(), spec, []string{"check"}, &stdout, &stderr, runner); code != 1 {
+					t.Fatalf("unhealthy check exited %d", code)
+				}
+				if msg := stdout.String() + stderr.String(); !strings.Contains(msg, "503") {
+					t.Fatalf("unhealthy check did not name the status: %s", msg)
+				}
+				unhealthy = false
 			}
 			call(0, "uninstall")
 			if active || read(legacy) != oldBinary || read(legacyUnit) != oldBinary {
