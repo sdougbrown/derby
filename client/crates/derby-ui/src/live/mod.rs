@@ -360,6 +360,8 @@ fn pump<L: Link, T: Transfer>(
         }
         if status == Status::Connected {
             sidebar.drive(&mut driver, &mut journal);
+            let _ = driver
+                .dispatch(|s, _| ((), s.refresh_history(start.elapsed()).into_iter().collect()));
             if let Some(id) = journal.saved().selected.as_deref() {
                 transcript::fetch_metadata(&mut driver, id, &mut metadata);
             }
@@ -410,6 +412,12 @@ fn pump<L: Link, T: Transfer>(
             .next_deadline()
             .into_iter()
             .chain(composer.deadline(start.elapsed()))
+            .chain(
+                driver
+                    .store()
+                    .history_deadline()
+                    .map(|due| due.max(start.elapsed() + Duration::from_millis(10))),
+            )
             .min()
             .map(|due| start + due);
         Ok(Some((snapshot, deadline)))

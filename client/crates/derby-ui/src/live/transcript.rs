@@ -114,6 +114,18 @@ impl Projection {
     }
     fn row(&mut self, row: &[Row], message: &mut Option<String>) {
         let mut call = ToolCall::default();
+        // Delivered inputs already own their live attachment metadata. Show
+        // the reconciled text first, without repeating history's attachments.
+        let row = match row.split_last() {
+            Some((Row::History(h), [Row::Event(event), ..]))
+                if matches!(event.as_ref(), Event::InputDelivered(_)) =>
+            {
+                self.entries
+                    .push(Entry::User(h.text.clone().unwrap_or_default()));
+                &row[..row.len() - 1]
+            }
+            _ => row,
+        };
         for facet in row {
             match facet {
                 Row::Event(event) => match event.as_ref() {
