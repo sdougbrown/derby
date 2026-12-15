@@ -405,7 +405,7 @@ fn second_dropped_ready_offer_reschedules_without_a_second_send() {
 }
 
 #[test]
-fn transient_load_failure_rearms_non_restored_record() {
+fn locked_session_waits_for_explicit_load_before_lookup() {
     let mut c = open_live();
     let send = super::submission::prepare(&mut c, prompt("keep trying"));
     let id = super::submission::submission_id(&send);
@@ -414,9 +414,15 @@ fn transient_load_failure_rearms_non_restored_record() {
     let commands = c.error(attach, "session_not_found");
     let mut load = c.expect(commands, Method::SessionLoad, json!({"session_id":"s"}));
     for _ in 0..2 {
+        let before = c.session().submission().status();
         assert!(c.error(load, "session_locked").is_empty());
-        let commands = c.store.retry_due(c.connection);
-        load = c.expect(commands, Method::SessionLoad, json!({"session_id":"s"}));
+        assert!(c.session().locked());
+        assert!(c.store.retry_due(c.connection).is_empty());
+        assert!(c.store.attach("s").is_none());
+        assert_eq!(c.session().submission().status(), before);
+        let retry = c.store.load("s").unwrap();
+        load = c.expect(vec![retry], Method::SessionLoad, json!({"session_id":"s"}));
+        assert!(c.store.load("s").is_none());
         assert!(c.store.retry_due(c.connection).is_empty());
     }
     let commands = c.result(load, info(1));

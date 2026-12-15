@@ -85,6 +85,7 @@ enum Phase {
     Restarting,
     Subscribed,
     Closed,
+    Locked,
     Recovering(Recovery),
     Blocked,
 }
@@ -154,6 +155,10 @@ impl Session {
     }
     pub fn subscribed(&self) -> bool {
         matches!(self.phase, Phase::Subscribed)
+    }
+    /// Another poo process holds the durable session. Only `Store::load` retries.
+    pub fn locked(&self) -> bool {
+        matches!(self.phase, Phase::Locked)
     }
     pub fn rows(&self) -> &[Vec<Entry>] {
         self.transcript.rows()
@@ -544,7 +549,7 @@ impl Store {
                 Phase::Subscribed | Phase::Recovering(_) | Phase::Blocked if !shared => {
                     Phase::Closed
                 }
-                Phase::Recovering(_) | Phase::Blocked | Phase::Closed => {
+                Phase::Recovering(_) | Phase::Blocked | Phase::Closed | Phase::Locked => {
                     std::mem::take(&mut session.phase)
                 }
                 _ => Phase::Idle,
@@ -657,6 +662,12 @@ impl Store {
         });
         let s = session.and_then(|id| self.sessions.get(id));
         let recovery = s.is_some_and(Session::recovering);
+        if s.is_some_and(Session::locked)
+            && (method == Method::SessionAttach
+                || method == Method::SessionLoad && submission.is_some())
+        {
+            return;
+        }
         if emitted
             && matches!(method, Method::SessionAttach | Method::SessionLoad)
             && session.is_some_and(|id| self.establishing(id).is_some())
@@ -753,6 +764,10 @@ impl Store {
         if matches!(kind, OperationKind::Load { .. })
             && let Some(s) = session.and_then(|id| self.sessions.get_mut(id))
         {
+            if s.locked() {
+                s.phase = Phase::Closed;
+                s.fault = None;
+            }
             s.submission.resume_missing();
         }
         self.operations.entry(id).or_insert(Operation {
@@ -818,7 +833,7 @@ impl Store {
         session.attach(id, live)
     }
 
-    /// Open a closed durable session, or probe storage for a journaled input.
+    /// Open a closed durable session, explicitly retry a lock, or probe storage for a journaled input.
     pub fn load(&mut self, id: &str) -> Option<Command> {
         self.capabilities.as_ref()?;
         if self.establishing(id).is_some() {
@@ -827,7 +842,7 @@ impl Store {
         let session = self.sessions.get(id)?;
         if !(session.durable || session.submission.has_unresolved())
             || session.uncertain_load.is_some()
-            || !matches!(session.phase, Phase::Closed)
+            || !matches!(session.phase, Phase::Closed | Phase::Locked)
         {
             return None;
         }
@@ -1061,7 +1076,7 @@ impl Store {
                     let establishing = self.establishing(&id).is_some();
                     let s = self.sessions.entry(id).or_default();
                     s.durable = row.mode != "ephemeral";
-                    if !row.open && !establishing {
+                    if !row.open && !establishing && !s.locked() {
                         s.uncertain_load = None;
                         s.close(call);
                     }
@@ -1084,6 +1099,9 @@ impl Store {
                 let Some(s) = self.sessions.get_mut(id) else {
                     return vec![];
                 };
+                if s.locked() {
+                    return vec![];
+                }
                 // Close ends the opening, even if a detach already retired its subscription.
                 let same_opening = s.opening == target.confirmed.opening
                     && s.opened_by == target.confirmed.opened_by;
@@ -1408,8 +1426,9 @@ fn session_reply(
                         return vec![];
                     }
                 }
-                (Method::SessionLoad, Some("session_not_found")) => {
+                (Method::SessionLoad, Some("session_locked")) => {
                     s.close(call);
+                    s.phase = Phase::Locked;
                 }
                 (Method::SessionLoad, _) if matches!(&error, ReplyError::Server(_)) => {
                     s.close(call)

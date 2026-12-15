@@ -511,7 +511,7 @@ fn shutdown_load_miss_keeps_record_until_later_attach() {
 }
 
 #[test]
-fn transient_or_lost_load_does_not_settle_restored_record() {
+fn locked_or_lost_load_does_not_settle_restored_record() {
     for lost in [false, true] {
         let (mut c, id, load) = restore_and_miss_attach();
         if lost {
@@ -523,8 +523,12 @@ fn transient_or_lost_load_does_not_settle_restored_record() {
             c.expect(commands, Method::SessionLoad, json!({"session_id":"s"}));
         } else {
             assert!(c.error(load, "session_locked").is_empty());
-            let commands = c.store.retry_due(c.connection);
-            c.expect(commands, Method::SessionLoad, json!({"session_id":"s"}));
+            c.reconnect();
+            assert!(c.initialize_features(true, None, true).is_empty());
+            assert!(c.store.retry_due(c.connection).is_empty());
+            assert!(c.session().locked());
+            let retry = c.store.load("s").unwrap();
+            c.expect(vec![retry], Method::SessionLoad, json!({"session_id":"s"}));
         }
         assert!(matches!(
             c.session().submission().unresolved(&id),

@@ -353,10 +353,9 @@ impl Store {
         if let Some(view) = &self.view {
             let id = &view.session;
             if !view.retiring
-                && self
-                    .sessions
-                    .get(id)
-                    .is_some_and(|s| !matches!(s.phase, crate::Phase::Closed))
+                && self.sessions.get(id).is_some_and(|s| {
+                    !matches!(s.phase, crate::Phase::Closed | crate::Phase::Locked)
+                })
             {
                 return None;
             }

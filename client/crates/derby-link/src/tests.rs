@@ -885,13 +885,10 @@ fn failed_recovery_does_not_block_unrelated_requests_or_discard() {
     assert_eq!(attach["method"], "session/attach");
     t.socket.put(json!({"jsonrpc":"2.0","id":attach["id"],"error":{"code":-32000,"message":"not in hub","data":{"code":"session_not_found"}}}));
     t.pump();
-    for _ in 0..3 {
-        let frames = t.socket.frames();
-        let load = frames.last().unwrap();
-        assert_eq!(load["method"], "session/load");
-        t.socket.put(json!({"jsonrpc":"2.0","id":load["id"],"error":{"code":-32000,"message":"temporarily locked","data":{"code":"session_locked"}}}));
-        t.pump();
-    }
+    let load = last_request(&t, "session/load");
+    t.socket.put(json!({"jsonrpc":"2.0","id":load["id"],"error":{"code":-32000,"message":"temporarily locked","data":{"code":"session_locked"}}}));
+    t.pump();
+    assert_eq!(last_request(&t, "session/load"), load);
     let request = t.driver.request(Method::SessionList, json!({}));
     let discard = t
         .driver
