@@ -15,10 +15,7 @@ use crate::{
     AppearanceStore, Model, State,
     live::{HostManager, state_root},
 };
-use derby_hosts::{
-    HostDescriptor, HostId, HostKind, Places, PlacesStore, default_local_socket,
-    parse_local_endpoint,
-};
+use derby_hosts::{HostDescriptor, HostId, HostKind, Places, PlacesStore, parse_local_endpoint};
 use service::{Local, Task};
 use sha2::{Digest, Sha256};
 use std::{
@@ -81,7 +78,7 @@ pub fn boot(wake: impl Fn() + Send + Sync + 'static) -> State {
         Launch::new(
             PlacesStore::user(),
             state_root(),
-            default_local_socket().ok(),
+            service::local_socket(),
             wake,
             Arc::new(service::work),
         )

@@ -29,6 +29,60 @@ pub(super) struct Local {
     pub error: Option<String>,
 }
 
+struct Configured {
+    socket: PathBuf,
+    config_root: Option<PathBuf>,
+}
+
+fn config_path() -> Option<PathBuf> {
+    Some(
+        PlacesStore::user()?
+            .path()
+            .with_file_name("local-service.json"),
+    )
+}
+
+fn configured() -> Option<Configured> {
+    let config: Value = serde_json::from_slice(&fs::read(config_path()?).ok()?).ok()?;
+    let socket = PathBuf::from(config["service"]["local_socket"].as_str()?);
+    if !socket.is_absolute() {
+        return None;
+    }
+    let config_root = config["roots"]["config_root"]
+        .as_str()
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute());
+    Some(Configured {
+        socket,
+        config_root,
+    })
+}
+
+pub(super) fn local_socket() -> Option<PathBuf> {
+    configured()
+        .map(|c| c.socket)
+        .or_else(|| default_local_socket().ok())
+}
+
+fn probe_local_service(socket: Option<PathBuf>) -> LocalProbe {
+    let configured = configured();
+    let target = socket.or_else(|| configured.as_ref().map(|c| c.socket.clone()));
+    let mut probe = target
+        .as_deref()
+        .map_or_else(probe_default_local, probe_local);
+    if let Some(config) = configured
+        && let Some(root) = config.config_root
+    {
+        probe.installed |= installed_in(&root);
+    }
+    probe
+}
+
+fn installed_in(root: &Path) -> bool {
+    let binary = root.join("service-v2/derbyd");
+    fs::symlink_metadata(&binary).is_ok_and(|meta| meta.is_file())
+}
+
 pub(super) fn work(task: Task, socket: Option<PathBuf>) -> Local {
     let error = if task == Task::Check {
         None
@@ -37,9 +91,7 @@ pub(super) fn work(task: Task, socket: Option<PathBuf>) -> Local {
     };
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        let probe = socket
-            .as_deref()
-            .map_or_else(probe_default_local, probe_local);
+        let probe = probe_local_service(socket.clone());
         if probe.running || error.is_some() {
             return Local {
                 probe,
@@ -98,14 +150,20 @@ fn start(task: Task) -> Result<(), String> {
         .ok_or("No config directory")?
         .path()
         .with_file_name("local-service.json");
+    let configured = configured();
     let bin = binary()
         .or_else(|| {
-            if task != Task::Start || !local_installed() {
+            if task != Task::Start || (!local_installed() && !managed_installed(&config)) {
                 return None;
             }
-            let root = env::var_os("DERBY_CONFIG_ROOT")
-                .map(PathBuf::from)
-                .filter(|p| p.is_absolute())
+            let root = configured
+                .as_ref()
+                .and_then(|c| c.config_root.clone())
+                .or_else(|| {
+                    env::var_os("DERBY_CONFIG_ROOT")
+                        .map(PathBuf::from)
+                        .filter(|p| p.is_absolute())
+                })
                 .or_else(|| {
                     if cfg!(target_os = "macos") {
                         Some(home.join("Library/Application Support/Derby/config"))
@@ -116,14 +174,11 @@ fn start(task: Task) -> Result<(), String> {
             Some(root.join("service-v2/derbyd"))
         })
         .ok_or(MISSING)?;
-    service(
-        task,
-        &home,
-        &config,
-        &default_local_socket().map_err(|e| e.to_string())?,
-        &bin,
-        run,
-    )
+    let socket = match configured {
+        Some(c) => c.socket,
+        None => default_local_socket().map_err(|e| e.to_string())?,
+    };
+    service(task, &home, &config, &socket, &bin, run)
 }
 
 fn service(
