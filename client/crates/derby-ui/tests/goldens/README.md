@@ -1,5 +1,7 @@
 # Derby UI goldens
 
+The `transcript-*` scenes cover streaming and rich Markdown, attachment previews, tool calls, live and retired permissions, child status and compaction/handoff. The live ask owns the only yellow button. Its expanded arguments are from an explicitly linked tool call, not from the native request. The selected sidebar scenes also capture the empty transcript and its typing hint.
+
 `menu-open` captures the session race card. Compare `silks-sheet` (defaults) with `silks-cobalt` (Cobalt, Compact, Large) to check the saddlecloth, selection, spacing and text scale. Scene runs use no desktop appearance store.
 
 From the repository root on Linux x86-64:
