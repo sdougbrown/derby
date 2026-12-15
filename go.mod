@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/coder/websocket v1.8.15
-	github.com/sdougbrown/poo v0.28.0
+	github.com/sdougbrown/poo v0.29.0
 	golang.org/x/sys v0.50.0
 	tailscale.com v1.106.5
 )

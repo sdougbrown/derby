@@ -108,7 +108,7 @@ Derby uses no bearer tokens. Passkeys are not enabled. Agent tools follow poo’
 
 ## Source layout
 
-- [`bridge/cmd/derbyd`](bridge/cmd/derbyd/) hosts poo v0.28.0 sessions, Derby project methods, upload routes and attachment resolution. It also manages user services.
+- [`bridge/cmd/derbyd`](bridge/cmd/derbyd/) hosts poo v0.29.0 sessions, Derby project methods, upload routes and attachment resolution. It also manages user services.
 - [`client/crates`](client/crates/) contains `derby-wire` (protocol), `derby-state` (session state), `derby-link` (connections), `derby-hosts` (saved places and discovery), `derby-theme` and `derby-ui` (desktop `derby` binary and web app).
 - [Derby contracts](contracts/derby/) extend the [pinned poo protocol](contracts/poo/SOURCE.md). [Config fixtures](contracts/fixtures/config/) provide valid and invalid examples.
 - [`build-derby-web.sh`](scripts/build-derby-web.sh) builds the WebGPU and WebGL2 assets. [`build-derbyd.sh`](scripts/build-derbyd.sh) embeds them and a SHA-256 manifest in the daemon.
