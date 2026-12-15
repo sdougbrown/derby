@@ -207,3 +207,62 @@ fn bind_and_fork_unbound_session() {
     assert_ne!(fork.id, "g");
     assert_eq!(fork.project_id.as_deref(), Some("atlas"));
 }
+
+#[test]
+fn work_heading_tabs_and_project_menu_by_keyboard() {
+    let mut rt = runtime();
+    click(&mut rt, "session-b");
+    key(&mut rt, Key::Left);
+    focus(&rt, "work-atlas");
+    key(&mut rt, Key::Enter);
+    focus(&rt, "tab-overview");
+    key(&mut rt, Key::Right);
+    focus(&rt, "tab-ledger");
+    assert!(rt.find("ledger-2026-12-14").is_some());
+    click(&mut rt, "project-actions-quarry");
+    focus(&rt, "open-work");
+    key(&mut rt, Key::Down);
+    focus(&rt, "toggle-project");
+    key(&mut rt, Key::Escape);
+    focus(&rt, "project-actions-quarry");
+    key(&mut rt, Key::Enter);
+    key(&mut rt, Key::End);
+    key(&mut rt, Key::Enter);
+    assert_eq!(
+        rt.state.model.selected().unwrap().project_id.as_deref(),
+        Some("quarry")
+    );
+    click(&mut rt, "work-atlas");
+    assert!(rt.find("ledger-2026-12-14").is_some());
+    click(&mut rt, "back-sessions");
+    assert_eq!(
+        rt.state.model.selected().unwrap().project_id.as_deref(),
+        Some("atlas")
+    );
+}
+
+#[test]
+fn work_tables_follow_silks() {
+    let mut rt = runtime();
+    click(&mut rt, "work-atlas");
+    click(&mut rt, "tab-tasks");
+    let row_height = rt.presented("task-t0").unwrap().0[3];
+    let title_width = rt.presented("tab-automations").unwrap().0[2];
+    click(&mut rt, "appearance");
+    for k in [
+        Key::End,
+        Key::Tab,
+        Key::Right,
+        Key::Tab,
+        Key::Right,
+        Key::Tab,
+        Key::Right,
+        Key::Escape,
+    ] {
+        key(&mut rt, k);
+    }
+    assert!(rt.presented("task-t0").unwrap().0[3] < row_height);
+    assert!(rt.presented("tab-automations").unwrap().0[2] > title_width);
+    assert_eq!(rt.state.appearance().scheme, Scheme::Light);
+    assert_eq!(rt.state.appearance().accent, Accent::RaceGreen);
+}

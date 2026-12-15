@@ -1,0 +1,489 @@
+{
+  "bounds": [
+    0.0,
+    0.0,
+    390.0,
+    844.0
+  ],
+  "children": [
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        390.0,
+        844.0
+      ],
+      "children": [
+        {
+          "bounds": [
+            0.0,
+            0.0,
+            390.0,
+            820.0
+          ],
+          "children": [
+            {
+              "actions": [
+                "click",
+                "focus",
+                "expand"
+              ],
+              "bounds": [
+                8.0,
+                4.0,
+                44.0,
+                44.0
+              ],
+              "key": "open-sessions",
+              "name": "Open sessions",
+              "role": "button",
+              "states": [
+                "collapsed"
+              ]
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                56.0,
+                4.0,
+                84.3,
+                44.0
+              ],
+              "key": "back-sessions",
+              "name": "Back to sessions",
+              "role": "button"
+            },
+            {
+              "bounds": [
+                144.3,
+                16.0,
+                5.1,
+                20.0
+              ],
+              "name": "/",
+              "role": "label"
+            },
+            {
+              "bounds": [
+                153.3,
+                14.0,
+                228.7,
+                24.0
+              ],
+              "name": "atlas",
+              "role": "label"
+            },
+            {
+              "actions": [
+                "scroll-up",
+                "scroll-down",
+                "set-scroll-offset"
+              ],
+              "bounds": [
+                0.0,
+                52.0,
+                390.0,
+                44.0
+              ],
+              "children": [
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    8.0,
+                    52.0,
+                    87.6,
+                    44.0
+                  ],
+                  "key": "tab-overview",
+                  "name": "Overview",
+                  "position": 1,
+                  "role": "tab",
+                  "states": [
+                    "unselected"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    95.6,
+                    52.0,
+                    71.1,
+                    44.0
+                  ],
+                  "controls": [
+                    "work-panel-1"
+                  ],
+                  "key": "tab-ledger",
+                  "name": "Ledger",
+                  "position": 2,
+                  "role": "tab",
+                  "states": [
+                    "selected"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    166.7,
+                    52.0,
+                    63.0,
+                    44.0
+                  ],
+                  "key": "tab-tasks",
+                  "name": "Tasks",
+                  "position": 3,
+                  "role": "tab",
+                  "states": [
+                    "unselected"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    229.7,
+                    52.0,
+                    108.5,
+                    44.0
+                  ],
+                  "key": "tab-automations",
+                  "name": "Automations",
+                  "position": 4,
+                  "role": "tab",
+                  "states": [
+                    "unselected"
+                  ]
+                }
+              ],
+              "key": "work-tablist",
+              "name": "Project work",
+              "orientation": "horizontal",
+              "role": "tab-list",
+              "scroll": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "setSize": 4,
+              "states": [
+                "clips"
+              ]
+            },
+            {
+              "bounds": [
+                0.0,
+                97.0,
+                390.0,
+                723.0
+              ],
+              "children": [
+                {
+                  "actions": [
+                    "scroll-up",
+                    "scroll-down",
+                    "set-scroll-offset"
+                  ],
+                  "bounds": [
+                    0.0,
+                    97.0,
+                    390.0,
+                    723.0
+                  ],
+                  "children": [
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        117.0,
+                        358.0,
+                        69.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            16.0,
+                            151.0,
+                            358.0,
+                            20.0
+                          ],
+                          "name": "14 Dec 2026  ·  Updated 14 Dec 2026, 16:22 UTC",
+                          "role": "label"
+                        }
+                      ],
+                      "key": "ledger-2026-12-14",
+                      "name": "14 Dec 2026, Verify the cache hit rate after the nightly import, updated 14 Dec 2026, 16:22 UTC",
+                      "role": "button"
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        186.0,
+                        358.0,
+                        69.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            16.0,
+                            220.0,
+                            358.0,
+                            20.0
+                          ],
+                          "name": "13 Dec 2026  ·  Updated 13 Dec 2026, 16:22 UTC",
+                          "role": "label"
+                        }
+                      ],
+                      "key": "ledger-2026-12-13",
+                      "name": "13 Dec 2026, Keep unchanged routes warm, updated 13 Dec 2026, 16:22 UTC",
+                      "role": "button"
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        255.0,
+                        358.0,
+                        89.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            16.0,
+                            309.0,
+                            358.0,
+                            20.0
+                          ],
+                          "name": "12 Dec 2026  ·  Updated 12 Dec 2026, 16:22 UTC",
+                          "role": "label"
+                        }
+                      ],
+                      "key": "ledger-2026-12-12",
+                      "name": "12 Dec 2026, Compare route tables before and after importing regional timetables, updated 12 Dec 2026, 16:22 UTC",
+                      "role": "button"
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        344.0,
+                        358.0,
+                        69.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            16.0,
+                            378.0,
+                            358.0,
+                            20.0
+                          ],
+                          "name": "11 Dec 2026  ·  Updated 11 Dec 2026, 16:22 UTC",
+                          "role": "label"
+                        }
+                      ],
+                      "key": "ledger-2026-12-11",
+                      "name": "11 Dec 2026, Trace invalidation across batch boundaries, updated 11 Dec 2026, 16:22 UTC",
+                      "role": "button"
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        413.0,
+                        358.0,
+                        69.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            16.0,
+                            447.0,
+                            358.0,
+                            20.0
+                          ],
+                          "name": "10 Dec 2026  ·  Updated 10 Dec 2026, 16:22 UTC",
+                          "role": "label"
+                        }
+                      ],
+                      "key": "ledger-2026-12-10",
+                      "name": "10 Dec 2026, Record the baseline hit rate, updated 10 Dec 2026, 16:22 UTC",
+                      "role": "button"
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        482.0,
+                        358.0,
+                        69.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            16.0,
+                            516.0,
+                            358.0,
+                            20.0
+                          ],
+                          "name": "9 Dec 2026  ·  Updated 9 Dec 2026, 16:22 UTC",
+                          "role": "label"
+                        }
+                      ],
+                      "key": "ledger-2026-12-09",
+                      "name": "9 Dec 2026, Review the route index, updated 9 Dec 2026, 16:22 UTC",
+                      "role": "button"
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        563.0,
+                        95.1,
+                        44.0
+                      ],
+                      "key": "load-more",
+                      "name": "Load more",
+                      "role": "button"
+                    }
+                  ],
+                  "key": "atlas-tab-ledger-false",
+                  "role": "scroll-view",
+                  "scroll": [
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "states": [
+                    "clips"
+                  ]
+                }
+              ],
+              "key": "work-panel-1",
+              "name": "Ledger",
+              "role": "tab-panel"
+            }
+          ],
+          "key": "main",
+          "name": "Work",
+          "role": "group"
+        },
+        {
+          "bounds": [
+            0.0,
+            820.0,
+            390.0,
+            24.0
+          ],
+          "children": [
+            {
+              "bounds": [
+                12.0,
+                822.0,
+                279.2,
+                20.0
+              ],
+              "name": "~/Code/atlas",
+              "role": "label"
+            },
+            {
+              "bounds": [
+                291.2,
+                822.0,
+                86.8,
+                20.0
+              ],
+              "name": "Offline · local",
+              "role": "label"
+            }
+          ],
+          "name": "Workspace",
+          "role": "status",
+          "states": [
+            "live-polite"
+          ]
+        }
+      ],
+      "key": "kit-root",
+      "role": "group"
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1.0,
+        1.0
+      ],
+      "role": "status",
+      "states": [
+        "live-polite"
+      ]
+    }
+  ],
+  "name": "Derby",
+  "role": "window"
+}

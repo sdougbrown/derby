@@ -1,5 +1,7 @@
 # Derby UI goldens
 
+`work-*` covers project overview, ledger paging, read-only Markdown, inline retry, tasks and automations. `phone-work-*` shows the full-width stack and tab strip, `phone-project-menu` the project action sheet, and `tablet-work-tasks` the same stacked rows beside the narrow sidebar. The project disclosure toggles sessions; the name opens Work. From a session row press Left, then Return to open its project.
+
 The `transcript-*` scenes cover streaming and rich Markdown, attachment previews, tool calls, live and retired permissions, child status and compaction/handoff. The live ask owns the only yellow button. Its expanded arguments are from an explicitly linked tool call, not from the native request. The selected sidebar scenes also capture the empty transcript and its typing hint.
 
 `menu-open` captures the session race card. Compare `silks-sheet` (defaults) with `silks-cobalt` (Cobalt, Compact, Large) to check the saddlecloth, selection, spacing and text scale. Scene runs use no desktop appearance store.
@@ -22,7 +24,7 @@ The installer fetches only the SwiftShader ICD, Vulkan loader, manifest and lice
 | --- | --- |
 | `phone-landscape-composer` | `844x390` |
 | Other `phone-*` | `390x844` |
-| `tablet-transcript` | `820x1180` |
+| `tablet-*` | `820x1180` |
 | Desktop (all remaining scenes) | `1280x800` |
 
 The CLI doesn't expose device insets. `phone-composer-attachments` supplies 47 px top and 34 px bottom; landscape supplies 44 px on each side and 21 px bottom. Both use the normal frame layout. The input tests separately set Rune's safe area and keyboard inset at runtime.

@@ -1,0 +1,113 @@
+{
+  "bounds": [
+    0.0,
+    0.0,
+    390.0,
+    844.0
+  ],
+  "children": [
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        390.0,
+        844.0
+      ],
+      "children": [
+        {
+          "actions": [
+            "scroll-up",
+            "scroll-down",
+            "set-scroll-offset"
+          ],
+          "bounds": [
+            12.0,
+            648.0,
+            366.0,
+            184.0
+          ],
+          "children": [
+            {
+              "actions": [
+                "click",
+                "focus",
+                "scroll-into-view"
+              ],
+              "bounds": [
+                18.0,
+                690.0,
+                354.0,
+                44.0
+              ],
+              "key": "open-work",
+              "name": "Open work",
+              "role": "menu-item",
+              "states": [
+                "focused"
+              ]
+            },
+            {
+              "actions": [
+                "click",
+                "focus",
+                "scroll-into-view"
+              ],
+              "bounds": [
+                18.0,
+                736.0,
+                354.0,
+                44.0
+              ],
+              "key": "toggle-project",
+              "name": "Collapse",
+              "role": "menu-item"
+            },
+            {
+              "actions": [
+                "click",
+                "focus",
+                "scroll-into-view"
+              ],
+              "bounds": [
+                18.0,
+                782.0,
+                354.0,
+                44.0
+              ],
+              "key": "new-in-project",
+              "name": "New session",
+              "role": "menu-item"
+            }
+          ],
+          "key": "actions-menu",
+          "name": "Project actions",
+          "role": "menu",
+          "scroll": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "states": [
+            "clips"
+          ]
+        }
+      ],
+      "key": "kit-root",
+      "role": "group"
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1.0,
+        1.0
+      ],
+      "role": "status",
+      "states": [
+        "live-polite"
+      ]
+    }
+  ],
+  "name": "Derby",
+  "role": "window"
+}

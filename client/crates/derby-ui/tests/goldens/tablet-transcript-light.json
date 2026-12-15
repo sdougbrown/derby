@@ -139,9 +139,6 @@
                   "children": [
                     {
                       "actions": [
-                        "click",
-                        "focus",
-                        "collapse",
                         "scroll-into-view"
                       ],
                       "bounds": [
@@ -150,12 +147,82 @@
                         204.0,
                         44.0
                       ],
-                      "key": "project-atlas",
-                      "name": "atlas, 3",
-                      "role": "button",
-                      "states": [
-                        "expanded"
-                      ]
+                      "children": [
+                        {
+                          "actions": [
+                            "click",
+                            "focus",
+                            "collapse",
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            8.0,
+                            168.0,
+                            44.0,
+                            44.0
+                          ],
+                          "key": "project-atlas",
+                          "name": "atlas sessions, 3",
+                          "role": "button",
+                          "states": [
+                            "expanded"
+                          ]
+                        },
+                        {
+                          "actions": [
+                            "click",
+                            "focus",
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            52.0,
+                            168.0,
+                            116.0,
+                            44.0
+                          ],
+                          "children": [
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                159.3,
+                                180.0,
+                                8.7,
+                                20.0
+                              ],
+                              "name": "3",
+                              "role": "label"
+                            }
+                          ],
+                          "key": "work-atlas",
+                          "name": "Open work for atlas",
+                          "role": "button"
+                        },
+                        {
+                          "actions": [
+                            "click",
+                            "focus",
+                            "expand",
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            168.0,
+                            168.0,
+                            44.0,
+                            44.0
+                          ],
+                          "hasPopup": "menu",
+                          "key": "project-actions-atlas",
+                          "name": "Project actions",
+                          "role": "button",
+                          "states": [
+                            "collapsed"
+                          ]
+                        }
+                      ],
+                      "key": "group-atlas",
+                      "role": "group"
                     },
                     {
                       "actions": [
@@ -291,9 +358,6 @@
                     },
                     {
                       "actions": [
-                        "click",
-                        "focus",
-                        "collapse",
                         "scroll-into-view"
                       ],
                       "bounds": [
@@ -302,12 +366,82 @@
                         204.0,
                         44.0
                       ],
-                      "key": "project-quarry",
-                      "name": "quarry, 2",
-                      "role": "button",
-                      "states": [
-                        "expanded"
-                      ]
+                      "children": [
+                        {
+                          "actions": [
+                            "click",
+                            "focus",
+                            "collapse",
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            8.0,
+                            344.0,
+                            44.0,
+                            44.0
+                          ],
+                          "key": "project-quarry",
+                          "name": "quarry sessions, 2",
+                          "role": "button",
+                          "states": [
+                            "expanded"
+                          ]
+                        },
+                        {
+                          "actions": [
+                            "click",
+                            "focus",
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            52.0,
+                            344.0,
+                            116.0,
+                            44.0
+                          ],
+                          "children": [
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                159.5,
+                                356.0,
+                                8.6,
+                                20.0
+                              ],
+                              "name": "2",
+                              "role": "label"
+                            }
+                          ],
+                          "key": "work-quarry",
+                          "name": "Open work for quarry",
+                          "role": "button"
+                        },
+                        {
+                          "actions": [
+                            "click",
+                            "focus",
+                            "expand",
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            168.0,
+                            344.0,
+                            44.0,
+                            44.0
+                          ],
+                          "hasPopup": "menu",
+                          "key": "project-actions-quarry",
+                          "name": "Project actions",
+                          "role": "button",
+                          "states": [
+                            "collapsed"
+                          ]
+                        }
+                      ],
+                      "key": "group-quarry",
+                      "role": "group"
                     },
                     {
                       "actions": [
@@ -399,9 +533,6 @@
                     },
                     {
                       "actions": [
-                        "click",
-                        "focus",
-                        "collapse",
                         "scroll-into-view"
                       ],
                       "bounds": [
@@ -410,12 +541,82 @@
                         204.0,
                         44.0
                       ],
-                      "key": "project-tide",
-                      "name": "tide, 1",
-                      "role": "button",
-                      "states": [
-                        "expanded"
-                      ]
+                      "children": [
+                        {
+                          "actions": [
+                            "click",
+                            "focus",
+                            "collapse",
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            8.0,
+                            476.0,
+                            44.0,
+                            44.0
+                          ],
+                          "key": "project-tide",
+                          "name": "tide sessions, 1",
+                          "role": "button",
+                          "states": [
+                            "expanded"
+                          ]
+                        },
+                        {
+                          "actions": [
+                            "click",
+                            "focus",
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            52.0,
+                            476.0,
+                            116.0,
+                            44.0
+                          ],
+                          "children": [
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                162.3,
+                                488.0,
+                                5.7,
+                                20.0
+                              ],
+                              "name": "1",
+                              "role": "label"
+                            }
+                          ],
+                          "key": "work-tide",
+                          "name": "Open work for tide",
+                          "role": "button"
+                        },
+                        {
+                          "actions": [
+                            "click",
+                            "focus",
+                            "expand",
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            168.0,
+                            476.0,
+                            44.0,
+                            44.0
+                          ],
+                          "hasPopup": "menu",
+                          "key": "project-actions-tide",
+                          "name": "Project actions",
+                          "role": "button",
+                          "states": [
+                            "collapsed"
+                          ]
+                        }
+                      ],
+                      "key": "group-tide",
+                      "role": "group"
                     },
                     {
                       "actions": [

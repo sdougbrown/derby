@@ -1,0 +1,469 @@
+{
+  "bounds": [
+    0.0,
+    0.0,
+    390.0,
+    844.0
+  ],
+  "children": [
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        390.0,
+        844.0
+      ],
+      "children": [
+        {
+          "bounds": [
+            0.0,
+            0.0,
+            390.0,
+            820.0
+          ],
+          "children": [
+            {
+              "actions": [
+                "click",
+                "focus",
+                "expand"
+              ],
+              "bounds": [
+                8.0,
+                4.0,
+                44.0,
+                44.0
+              ],
+              "key": "open-sessions",
+              "name": "Open sessions",
+              "role": "button",
+              "states": [
+                "collapsed"
+              ]
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                56.0,
+                4.0,
+                84.3,
+                44.0
+              ],
+              "key": "back-sessions",
+              "name": "Back to sessions",
+              "role": "button"
+            },
+            {
+              "bounds": [
+                144.3,
+                16.0,
+                5.1,
+                20.0
+              ],
+              "name": "/",
+              "role": "label"
+            },
+            {
+              "bounds": [
+                153.3,
+                14.0,
+                228.7,
+                24.0
+              ],
+              "name": "atlas",
+              "role": "label"
+            },
+            {
+              "actions": [
+                "scroll-up",
+                "scroll-down",
+                "set-scroll-offset"
+              ],
+              "bounds": [
+                0.0,
+                52.0,
+                390.0,
+                44.0
+              ],
+              "children": [
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    8.0,
+                    52.0,
+                    87.6,
+                    44.0
+                  ],
+                  "controls": [
+                    "work-panel-0"
+                  ],
+                  "key": "tab-overview",
+                  "name": "Overview",
+                  "position": 1,
+                  "role": "tab",
+                  "states": [
+                    "selected"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    95.6,
+                    52.0,
+                    71.1,
+                    44.0
+                  ],
+                  "key": "tab-ledger",
+                  "name": "Ledger",
+                  "position": 2,
+                  "role": "tab",
+                  "states": [
+                    "unselected"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    166.7,
+                    52.0,
+                    63.0,
+                    44.0
+                  ],
+                  "key": "tab-tasks",
+                  "name": "Tasks",
+                  "position": 3,
+                  "role": "tab",
+                  "states": [
+                    "unselected"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    229.7,
+                    52.0,
+                    108.5,
+                    44.0
+                  ],
+                  "key": "tab-automations",
+                  "name": "Automations",
+                  "position": 4,
+                  "role": "tab",
+                  "states": [
+                    "unselected"
+                  ]
+                }
+              ],
+              "key": "work-tablist",
+              "name": "Project work",
+              "orientation": "horizontal",
+              "role": "tab-list",
+              "scroll": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "setSize": 4,
+              "states": [
+                "clips"
+              ]
+            },
+            {
+              "bounds": [
+                0.0,
+                97.0,
+                390.0,
+                723.0
+              ],
+              "children": [
+                {
+                  "actions": [
+                    "scroll-up",
+                    "scroll-down",
+                    "set-scroll-offset"
+                  ],
+                  "bounds": [
+                    0.0,
+                    97.0,
+                    390.0,
+                    723.0
+                  ],
+                  "children": [
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        117.0,
+                        358.0,
+                        21.0
+                      ],
+                      "name": "~/Code/atlas",
+                      "role": "label"
+                    },
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        146.0,
+                        358.0,
+                        20.0
+                      ],
+                      "name": "Created  1 Dec 2026, 16:22 UTC",
+                      "role": "label"
+                    },
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        174.0,
+                        358.0,
+                        20.0
+                      ],
+                      "name": "Updated  14 Dec 2026, 16:22 UTC",
+                      "role": "label"
+                    },
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        235.0,
+                        358.0,
+                        20.0
+                      ],
+                      "name": "Status",
+                      "role": "heading"
+                    },
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        263.0,
+                        358.0,
+                        60.0
+                      ],
+                      "name": "The importer now keeps unchanged routes warm. Verify the cache hit rate after tonight’s import before rolling out the new index.",
+                      "role": "label"
+                    },
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        331.0,
+                        358.0,
+                        42.0
+                      ],
+                      "name": "HEAD  eb1ad754fab0d2d6e198ffffbfa2489bbc3bca77",
+                      "role": "label"
+                    },
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        414.0,
+                        358.0,
+                        20.0
+                      ],
+                      "name": "Activity",
+                      "role": "heading"
+                    },
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        442.0,
+                        144.0,
+                        20.0
+                      ],
+                      "name": "Ledger entries",
+                      "role": "label"
+                    },
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        160.0,
+                        442.0,
+                        8.1,
+                        20.0
+                      ],
+                      "name": "8",
+                      "role": "label"
+                    },
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        470.0,
+                        144.0,
+                        20.0
+                      ],
+                      "name": "Automations",
+                      "role": "label"
+                    },
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        160.0,
+                        470.0,
+                        7.4,
+                        20.0
+                      ],
+                      "name": "7",
+                      "role": "label"
+                    },
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        498.0,
+                        144.0,
+                        20.0
+                      ],
+                      "name": "Tasks",
+                      "role": "label"
+                    },
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        160.0,
+                        498.0,
+                        8.1,
+                        20.0
+                      ],
+                      "name": "8",
+                      "role": "label"
+                    },
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        526.0,
+                        358.0,
+                        20.0
+                      ],
+                      "name": "3 open  ·  1 in progress  ·  1 blocked  ·  3 done",
+                      "role": "label"
+                    }
+                  ],
+                  "key": "atlas-tab-overview-false",
+                  "role": "scroll-view",
+                  "scroll": [
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "states": [
+                    "clips"
+                  ]
+                }
+              ],
+              "key": "work-panel-0",
+              "name": "Overview",
+              "role": "tab-panel"
+            }
+          ],
+          "key": "main",
+          "name": "Work",
+          "role": "group"
+        },
+        {
+          "bounds": [
+            0.0,
+            820.0,
+            390.0,
+            24.0
+          ],
+          "children": [
+            {
+              "bounds": [
+                12.0,
+                822.0,
+                279.2,
+                20.0
+              ],
+              "name": "~/Code/atlas",
+              "role": "label"
+            },
+            {
+              "bounds": [
+                291.2,
+                822.0,
+                86.8,
+                20.0
+              ],
+              "name": "Offline · local",
+              "role": "label"
+            }
+          ],
+          "name": "Workspace",
+          "role": "status",
+          "states": [
+            "live-polite"
+          ]
+        }
+      ],
+      "key": "kit-root",
+      "role": "group"
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1.0,
+        1.0
+      ],
+      "role": "status",
+      "states": [
+        "live-polite"
+      ]
+    }
+  ],
+  "name": "Derby",
+  "role": "window"
+}

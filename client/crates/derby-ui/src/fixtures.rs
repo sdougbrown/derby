@@ -1,3 +1,5 @@
+mod work;
+use crate::work::Tab;
 use crate::{
     State,
     draft::{self, Attachment, Refusal, Status, Upload},
@@ -19,7 +21,7 @@ pub fn projects() -> Model {
         id: name.into(),
         name: name.into(),
         path: format!("~/Code/{name}"),
-        work: Default::default(),
+        work: work::project(name),
     });
     let sessions = vec![
         session("a", "Index the route table", Some("atlas")),
@@ -172,6 +174,36 @@ fn silks(s: &mut State) {
 
 pub type Scene = (&'static str, fn(&mut State));
 pub const SCENES: &[Scene] = &[
+    ("work-overview", |s| {
+        work::open(s, Tab::Overview);
+    }),
+    ("work-ledger", |s| {
+        work::open(s, Tab::Ledger);
+    }),
+    ("work-ledger-detail", |s| {
+        let w = work::open(s, Tab::Ledger);
+        w.date = Some(w.ledger.items[0].date);
+    }),
+    ("work-ledger-error", work::unavailable),
+    ("work-tasks", |s| {
+        work::open(s, Tab::Tasks);
+    }),
+    ("work-automations", |s| {
+        work::open(s, Tab::Automations);
+    }),
+    ("phone-work-overview", |s| {
+        work::open(s, Tab::Overview);
+    }),
+    ("phone-work-ledger", |s| {
+        work::open(s, Tab::Ledger);
+    }),
+    ("phone-project-menu", |s| {
+        work::open(s, Tab::Overview);
+        s.menu_anchor = Some("project-actions-atlas".into());
+    }),
+    ("tablet-work-tasks", |s| {
+        work::open(s, Tab::Tasks);
+    }),
     ("phone-sidebar-drawer", |s| {
         rich(s);
         s.drawer = true;
