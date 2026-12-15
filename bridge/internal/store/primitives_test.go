@@ -1,14 +1,11 @@
 package store
 
 import (
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
-
-	"github.com/sdougbrown/derby/bridge/internal/testutil"
 )
 
 type jsonCounter struct {
@@ -183,50 +180,4 @@ func TestCheckModeAndRepairMode(t *testing.T) {
 	if err := RepairMode(path, 0o600); err != nil {
 		t.Fatalf("RepairMode returned error: %v", err)
 	}
-}
-
-func TestValidateStartupCatalogs(t *testing.T) {
-	t.Parallel()
-
-	root := t.TempDir()
-	paths := StartupCatalogPaths{
-		Version:       copyFixture(t, root, "version.json", "contracts/fixtures/stores/v1/version.valid.json"),
-		Backends:      copyFixture(t, root, "backends.json", "contracts/fixtures/stores/v1/backends.valid.json"),
-		RunPresets:    copyFixture(t, root, "run-presets.json", "contracts/fixtures/stores/v1/run-presets.valid.json"),
-		Conversations: copyFixture(t, root, "conversations.json", "contracts/fixtures/stores/v1/conversations.valid.json"),
-		Work:          copyFixture(t, root, "work.json", "contracts/fixtures/stores/v1/work.valid.json"),
-		Projects:      copyFixture(t, root, "projects.json", "contracts/fixtures/stores/v1/projects.valid.json"),
-		Tasks:         copyFixture(t, root, "tasks.json", "contracts/fixtures/stores/v1/tasks.valid.json"),
-		Automations:   copyFixture(t, root, "automations.json", "contracts/fixtures/stores/v1/automations.valid.json"),
-		Approvals:     copyFixture(t, root, "approvals.json", "contracts/fixtures/stores/v1/approvals.valid.json"),
-	}
-	if err := ValidateStartupCatalogs(paths); err != nil {
-		t.Fatalf("ValidateStartupCatalogs returned error: %v", err)
-	}
-
-	copyFixture(t, root, "projects.json", "contracts/fixtures/stores/v1/projects.refuse-relative-root.json")
-	if err := ValidateStartupCatalogs(paths); err == nil {
-		t.Fatal("expected invalid catalog to fail startup validation")
-	}
-}
-
-func copyFixture(t *testing.T, root, name, fixture string) string {
-	t.Helper()
-	path := filepath.Join(root, name)
-	data, err := os.ReadFile(filepath.Join(testutil.RepoRoot(t), fixture))
-	if err != nil {
-		t.Fatalf("ReadFile returned error: %v", err)
-	}
-	var raw any
-	if err := json.Unmarshal(data, &raw); err != nil {
-		t.Fatalf("Unmarshal returned error: %v", err)
-	}
-	formatted, err := json.Marshal(raw)
-	if err != nil {
-		t.Fatalf("Marshal returned error: %v", err)
-	}
-	if err := os.WriteFile(path, append(formatted, '\n'), 0o600); err != nil {
-		t.Fatalf("WriteFile returned error: %v", err)
-	}
-	return path
 }

@@ -62,7 +62,7 @@ func (state *fakeLaunchdState) run(path string, args []string) ([]byte, []byte, 
 }
 
 func TestRunTokenRotatePersistsOnlyDigestAndRestartsManagedService(t *testing.T) {
-	cfg := presetCLIConfig(t)
+	cfg := ownerCLIConfig(t)
 	cfg.Network.TailnetHostname = "laptop.example.ts.net"
 	home := filepath.Dir(filepath.Dir(cfg.Roots.ConfigRoot))
 	cfg.Service = &config.ServiceConfig{TailnetHostname: "derby-test", OwnerLogin: "user@example.com", AuthKeyFile: filepath.Join(home, "key"), TSNetStateDir: t.TempDir()}
@@ -139,7 +139,7 @@ func TestRunTokenRotatePersistsOnlyDigestAndRestartsManagedService(t *testing.T)
 }
 
 func TestRunTokenRotateStopsFailedRestartBeforeCredentialRollback(t *testing.T) {
-	cfg := presetCLIConfig(t)
+	cfg := ownerCLIConfig(t)
 	cfg.Network.TailnetHostname = "laptop.example.ts.net"
 	home := filepath.Dir(filepath.Dir(cfg.Roots.ConfigRoot))
 	service, lock, err := openCredentialService(cfg, "test")
@@ -210,7 +210,7 @@ func TestRunTokenRotateStopsFailedRestartBeforeCredentialRollback(t *testing.T) 
 }
 
 func TestRunTokenRotateRestoresServiceWhenStopFailsBeforeMutation(t *testing.T) {
-	cfg := presetCLIConfig(t)
+	cfg := ownerCLIConfig(t)
 	cfg.Network.TailnetHostname = "laptop.example.ts.net"
 	home := filepath.Dir(filepath.Dir(cfg.Roots.ConfigRoot))
 	cfg.Service = &config.ServiceConfig{TailnetHostname: "derby-test", OwnerLogin: "user@example.com", AuthKeyFile: filepath.Join(home, "key"), TSNetStateDir: t.TempDir()}
@@ -261,7 +261,7 @@ func TestRunTokenRotateRestoresServiceWhenStopFailsBeforeMutation(t *testing.T) 
 }
 
 func TestRunTokenRotateRefusesNonTerminalFileBeforeMutation(t *testing.T) {
-	cfg := presetCLIConfig(t)
+	cfg := ownerCLIConfig(t)
 	cfg.Network.TailnetHostname = "laptop.example.ts.net"
 	home := filepath.Dir(filepath.Dir(cfg.Roots.ConfigRoot))
 	output, err := os.CreateTemp(t.TempDir(), "token-output-")

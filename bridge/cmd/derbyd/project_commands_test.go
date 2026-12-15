@@ -13,7 +13,7 @@ import (
 )
 
 func TestProjectLedgerAndTaskCLICommands(t *testing.T) {
-	cfg := presetCLIConfig(t)
+	cfg := ownerCLIConfig(t)
 	workspace := filepath.Join(t.TempDir(), "Code")
 	if err := os.Mkdir(workspace, 0o700); err != nil {
 		t.Fatal(err)
@@ -90,7 +90,7 @@ func TestProjectLedgerAndTaskCLICommands(t *testing.T) {
 }
 
 func TestStage6CLITemplatesDoNotRequireState(t *testing.T) {
-	cfg := presetCLIConfig(t)
+	cfg := ownerCLIConfig(t)
 	cfg.Roots.StateRoot = filepath.Join(t.TempDir(), "missing")
 	for _, tc := range []struct {
 		name   string
@@ -127,7 +127,7 @@ func TestStage6CLITemplatesDoNotRequireState(t *testing.T) {
 }
 
 func TestProjectCLIHonorsExclusiveStateLock(t *testing.T) {
-	cfg := presetCLIConfig(t)
+	cfg := ownerCLIConfig(t)
 	lock, err := store.AcquireStateRootLock(cfg.Roots.StateRoot)
 	if err != nil {
 		t.Fatal(err)

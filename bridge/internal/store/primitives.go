@@ -12,7 +12,6 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/sdougbrown/derby/bridge/internal/domain"
 	"github.com/sdougbrown/derby/bridge/internal/platform"
 )
 
@@ -44,24 +43,6 @@ type ModeMismatchError struct {
 
 func (e ModeMismatchError) Error() string {
 	return fmt.Sprintf("%s mode %04o, want %04o", e.Path, e.Got, e.Want)
-}
-
-type StartupCatalogPaths struct {
-	Version       string
-	Backends      string
-	RunPresets    string
-	Conversations string
-	Work          string
-	Projects      string
-	Tasks         string
-	Automations   string
-	Approvals     string
-}
-
-type CatalogSpec struct {
-	Name     string
-	Path     string
-	Validate func(string) error
 }
 
 type NDJSONResult[T any] struct {
@@ -327,154 +308,6 @@ func RepairMode(path string, want os.FileMode) error {
 		return err
 	}
 	return CheckMode(path, want)
-}
-
-func ValidateStartupCatalogs(paths StartupCatalogPaths) error {
-	if err := ValidateCatalogs(
-		CatalogSpec{Name: "version", Path: paths.Version, Validate: validateVersionCatalogFile},
-		CatalogSpec{Name: "backends", Path: paths.Backends, Validate: validateBackendsCatalogFile},
-		CatalogSpec{Name: "run_presets", Path: paths.RunPresets, Validate: validateRunPresetsCatalogFile},
-		CatalogSpec{Name: "conversations", Path: paths.Conversations, Validate: validateConversationsCatalogFile},
-		CatalogSpec{Name: "work", Path: paths.Work, Validate: validateWorkCatalogFile},
-		CatalogSpec{Name: "projects", Path: paths.Projects, Validate: validateProjectsCatalogFile},
-		CatalogSpec{Name: "tasks", Path: paths.Tasks, Validate: validateTasksCatalogFile},
-		CatalogSpec{Name: "automations", Path: paths.Automations, Validate: validateAutomationsCatalogFile},
-		CatalogSpec{Name: "approvals", Path: paths.Approvals, Validate: validateApprovalsCatalogFile},
-	); err != nil {
-		return err
-	}
-	if _, err := os.Stat(paths.Version); os.IsNotExist(err) {
-		return nil
-	} else if err != nil {
-		return err
-	}
-	version, err := ReadJSON[VersionStore](paths.Version)
-	if err != nil {
-		return err
-	}
-	for _, catalog := range []struct{ name, path string }{
-		{name: "backends", path: paths.Backends}, {name: "run_presets", path: paths.RunPresets},
-		{name: "conversations", path: paths.Conversations}, {name: "work", path: paths.Work},
-		{name: "projects", path: paths.Projects}, {name: "tasks", path: paths.Tasks},
-		{name: "automations", path: paths.Automations}, {name: "approvals", path: paths.Approvals},
-	} {
-		if err := validateCatalogDeploymentIdentity(catalog.name, catalog.path, version); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func validateCatalogDeploymentIdentity(name, path string, version VersionStore) error {
-	if strings.TrimSpace(path) == "" {
-		return nil
-	}
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		return nil
-	} else if err != nil {
-		return fmt.Errorf("%s: %w", name, err)
-	}
-	content, err := os.ReadFile(path)
-	if err != nil {
-		return fmt.Errorf("%s: %w", name, err)
-	}
-	var header domain.StoreHeader
-	if err := json.Unmarshal(content, &header); err != nil {
-		return fmt.Errorf("%s: %w", name, err)
-	}
-	if header.DeploymentID != version.DeploymentID || header.ActivationEpoch != version.ActivationEpoch {
-		return fmt.Errorf("%s: deployment identity does not match version.json", name)
-	}
-	return nil
-}
-
-func ValidateCatalogs(specs ...CatalogSpec) error {
-	for _, spec := range specs {
-		if strings.TrimSpace(spec.Path) == "" || spec.Validate == nil {
-			continue
-		}
-		if _, err := os.Stat(spec.Path); os.IsNotExist(err) {
-			continue
-		} else if err != nil {
-			return fmt.Errorf("%s: %w", spec.Name, err)
-		}
-		if err := spec.Validate(spec.Path); err != nil {
-			return fmt.Errorf("%s: %w", spec.Name, err)
-		}
-	}
-	return nil
-}
-
-func validateVersionCatalogFile(path string) error {
-	value, err := ReadJSON[VersionStore](path)
-	if err != nil {
-		return err
-	}
-	return value.Validate()
-}
-
-func validateBackendsCatalogFile(path string) error {
-	value, err := ReadJSON[BackendCatalog](path)
-	if err != nil {
-		return err
-	}
-	return value.Validate()
-}
-
-func validateRunPresetsCatalogFile(path string) error {
-	value, err := ReadJSON[RunPresetCatalog](path)
-	if err != nil {
-		return err
-	}
-	return value.Validate()
-}
-
-func validateConversationsCatalogFile(path string) error {
-	value, err := ReadJSON[ConversationCatalog](path)
-	if err != nil {
-		return err
-	}
-	return value.Validate()
-}
-
-func validateWorkCatalogFile(path string) error {
-	value, err := ReadJSON[WorkCatalog](path)
-	if err != nil {
-		return err
-	}
-	return value.Validate()
-}
-
-func validateProjectsCatalogFile(path string) error {
-	value, err := ReadJSON[ProjectCatalog](path)
-	if err != nil {
-		return err
-	}
-	return value.Validate()
-}
-
-func validateTasksCatalogFile(path string) error {
-	value, err := ReadJSON[TaskCatalog](path)
-	if err != nil {
-		return err
-	}
-	return value.Validate()
-}
-
-func validateAutomationsCatalogFile(path string) error {
-	value, err := ReadJSON[AutomationCatalog](path)
-	if err != nil {
-		return err
-	}
-	return value.Validate()
-}
-
-func validateApprovalsCatalogFile(path string) error {
-	value, err := ReadJSON[ApprovalCatalog](path)
-	if err != nil {
-		return err
-	}
-	return value.Validate()
 }
 
 func withPathLock(path string, fn func() error) error {

@@ -62,8 +62,8 @@ func (s *CatalogService) attachmentBatch(blobIDs []string) ([]uploads.Record, er
 	if err != nil {
 		return nil, errAttachmentUnavailable
 	}
-	byID := make(map[string]uploads.Record, len(snapshot.Work.Uploads))
-	for _, upload := range snapshot.Work.Uploads {
+	byID := make(map[string]uploads.Record, len(snapshot.Uploads))
+	for _, upload := range snapshot.Uploads {
 		byID[upload.UploadID] = upload
 	}
 	batch := make([]uploads.Record, len(blobIDs))

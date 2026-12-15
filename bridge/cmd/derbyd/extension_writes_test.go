@@ -2,10 +2,7 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,7 +45,7 @@ func writeFixtures(t *testing.T, match func(readFixtureFrame) bool, run func(*te
 func TestSourcePatchFixtures(t *testing.T) {
 	root, _ := readFixtureCheckout(t)
 	cfg := readFixtureConfig(t, root)
-	ext := derbyExtension{catalog: seedReadCatalog(t, cfg, root, true)}
+	ext := derbyExtension{catalog: seedReadCatalog(t, cfg, root)}
 	writeFixtures(t, func(r readFixtureFrame) bool { return r.Method == "derby/source.patch" }, func(t *testing.T, r, want readFixtureFrame) {
 		name := strings.Trim(string(r.ID), `"`)
 		prepareReadExchange(t, cfg, ext.catalog, root, name)
@@ -75,23 +72,13 @@ func writeFixtureJSON(t *testing.T, data any) []byte {
 	return body
 }
 
-func TestSourcePatchHTTPParityAndAuditRecovery(t *testing.T) {
+func TestSourcePatchReplayAndAuditRecovery(t *testing.T) {
 	root, _ := readFixtureCheckout(t)
 	cfg := readFixtureConfig(t, root)
-	catalog := seedReadCatalog(t, cfg, root, true)
+	catalog := seedReadCatalog(t, cfg, root)
 	ext := derbyExtension{catalog: catalog}
-	mux := http.NewServeMux()
-	catalog.BindRoutes(nil, mux)
 	params := map[string]string{"path": "README.md", "original_sha256": originalSHA, "new_text": "Updated\n"}
 	key := "key-patch-parity"
-	httpPatch := func() *httptest.ResponseRecorder {
-		r := httptest.NewRequest(http.MethodPatch, "/api/v1/projects/derby/source/file", bytes.NewReader(writeFixtureJSON(t, params)))
-		r.Header.Set("Content-Type", "application/json")
-		r.Header.Set("Idempotency-Key", key)
-		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, r)
-		return w
-	}
 	rpcPatch := func() (any, string) {
 		params["project_id"], params["idempotency_key"] = "derby", key
 		got, rpcErr := ext.Dispatch("derby/source.patch", writeFixtureJSON(t, params), nil)
@@ -105,13 +92,8 @@ func TestSourcePatchHTTPParityAndAuditRecovery(t *testing.T) {
 	lp := filepath.Join(cfg.Roots.StateRoot, "ledger")
 	mustReadFixture(t, os.Rename(lp, lp+".saved"))
 	mustReadFixture(t, os.WriteFile(lp, nil, 0600))
-	var envelope struct {
-		Data  json.RawMessage
-		Error *struct{ Code string }
-	}
-	mustReadFixture(t, json.Unmarshal(httpPatch().Body.Bytes(), &envelope))
-	if envelope.Error == nil || envelope.Error.Code != "execution_uncertain" {
-		t.Fatalf("HTTP error: %+v", envelope.Error)
+	if _, code := rpcPatch(); code != "execution_uncertain" {
+		t.Fatalf("initial patch error: %s", code)
 	}
 	if _, code := rpcPatch(); code != "execution_uncertain" {
 		t.Fatalf("RPC error: %s", code)
@@ -130,21 +112,19 @@ func TestSourcePatchHTTPParityAndAuditRecovery(t *testing.T) {
 	if !os.SameFile(before, after) {
 		t.Fatal("recovery replaced the file again")
 	}
-	w := httpPatch()
-	mustReadFixture(t, json.Unmarshal(w.Body.Bytes(), &envelope))
-	if w.Code != http.StatusOK || w.Header().Get("Idempotency-Replayed") != "true" {
-		t.Fatalf("HTTP replay: %d %s", w.Code, w.Body.Bytes())
+	replay, code := rpcPatch()
+	if code != "" {
+		t.Fatal(code)
 	}
 	var view map[string]any
-	mustReadFixture(t, json.Unmarshal(envelope.Data, &view))
-	view["idempotency_replayed"] = true
-	assertReadJSON(t, writeFixtureJSON(t, got), writeFixtureJSON(t, view))
+	mustReadFixture(t, json.Unmarshal(writeFixtureJSON(t, replay), &view))
+	if view["idempotency_replayed"] != true {
+		t.Fatal("missing replay marker")
+	}
+	assertReadJSON(t, writeFixtureJSON(t, got), writeFixtureJSON(t, replay))
 	key = "key-patch-stale-parity"
 	if _, code := rpcPatch(); code != "stale_content" {
 		t.Fatal(code)
 	}
-	mustReadFixture(t, json.Unmarshal(httpPatch().Body.Bytes(), &envelope))
-	if envelope.Error == nil || envelope.Error.Code != "stale_content" {
-		t.Fatalf("HTTP error: %+v", envelope.Error)
-	}
+
 }

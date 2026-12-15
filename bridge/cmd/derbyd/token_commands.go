@@ -156,6 +156,9 @@ func openCredentialService(cfg config.Config, version string) (*api.CatalogServi
 	if report.HasChanges() {
 		return fail(fmt.Errorf("state root permissions are insecure; run repair-permissions before rotating credentials"))
 	}
+	if err := store.PrepareV2Root(cfg.Roots.StateRoot); err != nil {
+		return fail(err)
+	}
 	service, err := api.NewCatalogService(api.CatalogOptions{Config: cfg, Version: version})
 	if err != nil {
 		return fail(err)

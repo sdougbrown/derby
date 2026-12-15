@@ -32,7 +32,7 @@ func openV2(cfg config.Config, open func() error) (*store.StateRootLock, error) 
 }
 
 func openV2Catalog(cfg config.Config, version string, validateProjects bool) (*api.CatalogService, error) {
-	catalog, err := api.NewCatalogService(api.CatalogOptions{Config: cfg, Version: version, V2: true})
+	catalog, err := api.NewCatalogService(api.CatalogOptions{Config: cfg, Version: version})
 	if err != nil {
 		return nil, err
 	}

@@ -14,7 +14,7 @@ import (
 
 func TestCatalogSourceDoesNotOpenOutsideFile(t *testing.T) {
 	root, _ := readFixtureCheckout(t)
-	ext := derbyExtension{catalog: seedReadCatalog(t, readFixtureConfig(t, root), root, true)}
+	ext := derbyExtension{catalog: seedReadCatalog(t, readFixtureConfig(t, root), root)}
 	outside := filepath.Join(filepath.Dir(root), "private.txt")
 	writeReadFixture(t, filepath.Dir(root), "private.txt", "outside")
 	mustReadFixture(t, os.Symlink(outside, filepath.Join(root, "link.txt")))

@@ -4,13 +4,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
-	"strings"
 
 	"github.com/sdougbrown/derby/bridge/internal/api"
 	"github.com/sdougbrown/derby/bridge/internal/config"
-	"github.com/sdougbrown/derby/bridge/internal/ledger"
 	"github.com/sdougbrown/derby/bridge/internal/store"
 )
 
@@ -20,73 +16,18 @@ type localCatalog struct {
 }
 
 func openLocalCatalog(cfg config.Config, version string, validateProjects ...bool) (*localCatalog, error) {
-	stateRoot := strings.TrimSpace(cfg.Roots.StateRoot)
-	if stateRoot == "" {
-		return nil, fmt.Errorf("state root is required")
-	}
-	if err := store.ValidateRootPath(stateRoot, "state root"); err != nil {
-		return nil, err
-	}
-	if err := os.MkdirAll(stateRoot, 0o700); err != nil {
-		return nil, err
-	}
-	if err := store.ValidateRootPath(stateRoot, "state root"); err != nil {
-		return nil, err
-	}
-	lock, err := store.AcquireStateRootLock(stateRoot)
+	var service *api.CatalogService
+	lock, err := openV2(cfg, func() error {
+		var err error
+		service, err = openV2Catalog(cfg, version, len(validateProjects) == 0 || validateProjects[0])
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-	failed := true
-	defer func() {
-		if failed {
-			_ = lock.Close()
-		}
-	}()
-	marker, err := store.ReadJSON[store.VersionStore](filepath.Join(stateRoot, "version.json"))
-	if err == nil && marker.SchemaVersion == store.V2VersionSchema {
-		if err := store.PrepareV2Root(stateRoot); err != nil {
-			return nil, err
-		}
-		service, err := openV2Catalog(cfg, version, len(validateProjects) == 0 || validateProjects[0])
-		if err != nil {
-			return nil, err
-		}
-		failed = false
-		return &localCatalog{service: service, lock: lock}, nil
-	}
-	report, err := store.InspectPermissions(stateRoot)
-	if err != nil {
-		return nil, err
-	}
-	if report.HasChanges() {
-		return nil, fmt.Errorf("state root permissions are insecure; run `derbyd repair-permissions --dry-run` then `derbyd repair-permissions --apply`")
-	}
-	service, err := api.NewCatalogService(api.CatalogOptions{Config: cfg, Version: version})
-	if err != nil {
-		return nil, err
-	}
-	if err := service.RecoverPendingCatalogTransaction(); err != nil {
-		return nil, err
-	}
-	if err := service.ReconcileApprovals(); err != nil {
-		return nil, err
-	}
-	if _, err := ledger.RecoverAudit(stateRoot); err != nil {
-		return nil, err
-	}
-	paths := service.Paths()
-	if err := store.ValidateStartupCatalogs(store.StartupCatalogPaths{Version: paths.Version, Backends: paths.Backends, RunPresets: paths.RunPresets, Conversations: paths.Conversations, Work: paths.Work, Projects: paths.Projects, Tasks: paths.Tasks, Automations: paths.Automations, Approvals: paths.Approvals}); err != nil {
-		return nil, err
-	}
-	if len(validateProjects) == 0 || validateProjects[0] {
-		if err := service.ValidateProjectState(); err != nil {
-			return nil, err
-		}
-	}
-	failed = false
 	return &localCatalog{service: service, lock: lock}, nil
 }
+
 func (c *localCatalog) Close() {
 	if c != nil && c.lock != nil {
 		_ = c.lock.Close()

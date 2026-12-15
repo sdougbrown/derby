@@ -90,11 +90,6 @@ type gitLogEntryView struct {
 	Subject     string `json:"subject"`
 }
 
-func (s *CatalogService) handleListSourceEntries(w http.ResponseWriter, r *http.Request) {
-	data, err := s.ListSource(r.Context(), r.PathValue("projectId"), r.URL.Query().Get("path"), s.httpPage(r))
-	writeRead(w, r, data, err)
-}
-
 func (s *CatalogService) ListSource(ctx context.Context, id, relative string, page PageQuery) (listView[sourceEntryView], *APIError) {
 	snapshot, apiErr := s.readSnapshot(ctx)
 	if apiErr != nil {
@@ -126,11 +121,6 @@ func (s *CatalogService) ListSource(ctx context.Context, id, relative string, pa
 	return listView[sourceEntryView]{Items: items, Page: pageMetaView{PageSize: pageSize, NextPageToken: next}}, nil
 }
 
-func (s *CatalogService) handleGetSourceFile(w http.ResponseWriter, r *http.Request) {
-	data, err := s.ReadSource(r.Context(), r.PathValue("projectId"), r.URL.Query().Get("path"))
-	writeRead(w, r, data, err)
-}
-
 func (s *CatalogService) ReadSource(ctx context.Context, id, relative string) (sourceFileView, *APIError) {
 	snapshot, apiErr := s.readSnapshot(ctx)
 	if apiErr != nil {
@@ -153,21 +143,6 @@ func (s *CatalogService) ReadSource(ctx context.Context, id, relative string) (s
 		return sourceFileView{}, mapSourceError(err)
 	}
 	return sourceFileView{Path: file.Path, MediaType: "text/plain; charset=utf-8", SizeBytes: file.SizeBytes, SHA256: file.SHA256, PreviewText: file.Text, Truncated: false, LineCount: file.LineCount}, nil
-}
-
-func (s *CatalogService) handleSearchSource(w http.ResponseWriter, r *http.Request) {
-	snapshot, apiErr := s.readSnapshot(r.Context())
-	if apiErr != nil {
-		WriteError(w, r, apiErr)
-		return
-	}
-	var request SearchSourceRequest
-	if apiErr := decodeCatalogJSONBody(w, r, int64(s.config.Limits.HTTP.MaxJSONBodyBytes), &request, "invalid_request"); apiErr != nil {
-		WriteError(w, r, apiErr)
-		return
-	}
-	data, err := s.searchSource(r.Context(), snapshot, r.PathValue("projectId"), request)
-	writeRead(w, r, data, err)
 }
 
 func (s *CatalogService) CheckRequestBudget(size int) *APIError {
@@ -281,11 +256,6 @@ func collectSearchMatches(ctx context.Context, file source.TextFile, query strin
 	return true
 }
 
-func (s *CatalogService) handleGetGitStatus(w http.ResponseWriter, r *http.Request) {
-	data, err := s.GitStatus(r.Context(), r.PathValue("projectId"))
-	writeRead(w, r, data, err)
-}
-
 func (s *CatalogService) GitStatus(ctx context.Context, id string) (gitStatusView, *APIError) {
 	snapshot, apiErr := s.readSnapshot(ctx)
 	if apiErr != nil {
@@ -308,16 +278,6 @@ func (s *CatalogService) GitStatus(ctx context.Context, id string) (gitStatusVie
 		unstaged = append(unstaged, gitPathStatusView(item))
 	}
 	return gitStatusView{Head: gitHeadView{Branch: status.Head.Branch, CommitSHA: status.Head.CommitSHA, Dirty: status.Head.Dirty}, Staged: staged, Unstaged: unstaged, Untracked: append([]string{}, status.Untracked...)}, nil
-}
-
-func (s *CatalogService) handleGetGitDiff(w http.ResponseWriter, r *http.Request) {
-	var path *string
-	if r.URL.Query().Has("path") {
-		value := r.URL.Query().Get("path")
-		path = &value
-	}
-	data, err := s.GitDiff(r.Context(), r.PathValue("projectId"), r.URL.Query().Get("scope"), path)
-	writeRead(w, r, data, err)
 }
 
 func (s *CatalogService) GitDiff(ctx context.Context, id string, scope string, path *string) (gitDiffView, *APIError) {
@@ -346,11 +306,6 @@ func (s *CatalogService) GitDiff(ctx context.Context, id string, scope string, p
 	return gitDiffView{Scope: diff.Scope, Path: diff.Path, HeadSHA: diff.HeadSHA, Text: diff.Text, Truncated: diff.Truncated}, nil
 }
 
-func (s *CatalogService) handleListGitBranches(w http.ResponseWriter, r *http.Request) {
-	data, err := s.GitBranches(r.Context(), r.PathValue("projectId"))
-	writeRead(w, r, data, err)
-}
-
 func (s *CatalogService) GitBranches(ctx context.Context, id string) (gitBranchListView, *APIError) {
 	snapshot, apiErr := s.readSnapshot(ctx)
 	if apiErr != nil {
@@ -369,11 +324,6 @@ func (s *CatalogService) GitBranches(ctx context.Context, id string) (gitBranchL
 		items = append(items, gitBranchView{Name: item.Name, IsHead: item.IsHead, LastCommitSHA: item.LastCommitSHA})
 	}
 	return gitBranchListView{Current: branches.Current, Items: items}, nil
-}
-
-func (s *CatalogService) handleListGitLog(w http.ResponseWriter, r *http.Request) {
-	data, err := s.GitLog(r.Context(), r.PathValue("projectId"), s.httpPage(r))
-	writeRead(w, r, data, err)
 }
 
 func (s *CatalogService) GitLog(ctx context.Context, id string, page PageQuery) (listView[gitLogEntryView], *APIError) {

@@ -2,7 +2,6 @@ package api
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -24,9 +23,9 @@ import (
 // Helpers
 // ---------------------------------------------------------------------------
 
-func reserveUploadForTest(t *testing.T, server *Server, service *CatalogService, filename, mediaType string, sizeBytes int64, idempotencyKey string) string {
+func reserveUploadForTest(t *testing.T, server http.Handler, service *CatalogService, filename, mediaType string, sizeBytes int64, idempotencyKey string) string {
 	t.Helper()
-	rec := authedJSONRequest(t, server, http.MethodPost, "/api/v1/uploads",
+	rec := uploadRequest(t, server, http.MethodPost, "/api/v1/uploads",
 		map[string]any{"filename": filename, "media_type": mediaType, "size_bytes": sizeBytes},
 		map[string]string{"Idempotency-Key": idempotencyKey})
 	if rec.Code != http.StatusCreated {
@@ -41,68 +40,39 @@ func reserveUploadForTest(t *testing.T, server *Server, service *CatalogService,
 	return envelope.Data.ID
 }
 
-func putUploadContentForTest(t *testing.T, server *Server, uploadID string, content []byte) *httptest.ResponseRecorder {
+func putUploadContentForTest(t *testing.T, server http.Handler, uploadID string, content []byte) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPut, "/api/v1/uploads/"+uploadID, bytes.NewReader(content))
-	req.Header.Set("Authorization", "Bearer "+testToken)
 	req.Header.Set("Content-Type", "application/octet-stream")
 	req.Header.Set("Content-Length", strconv.Itoa(len(content)))
 	rec := httptest.NewRecorder()
-	server.Handler().ServeHTTP(rec, req)
+	server.ServeHTTP(rec, req)
 	return rec
 }
 
-func getUploadForTest(t *testing.T, server *Server, uploadID string) *httptest.ResponseRecorder {
+func getUploadForTest(t *testing.T, server http.Handler, uploadID string) *httptest.ResponseRecorder {
 	t.Helper()
-	return authedJSONRequest(t, server, http.MethodGet, "/api/v1/uploads/"+uploadID, nil, nil)
+	return uploadRequest(t, server, http.MethodGet, "/api/v1/uploads/"+uploadID, nil, nil)
 }
 
-func getMediaForTest(t *testing.T, server *Server, mediaID, rangeHeader string) *httptest.ResponseRecorder {
+func getMediaForTest(t *testing.T, server http.Handler, mediaID, rangeHeader string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/media/"+mediaID, nil)
-	req.Header.Set("Authorization", "Bearer "+testToken)
 	if rangeHeader != "" {
 		req.Header.Set("Range", rangeHeader)
 	}
 	rec := httptest.NewRecorder()
-	server.Handler().ServeHTTP(rec, req)
+	server.ServeHTTP(rec, req)
 	return rec
 }
 
-// ---------------------------------------------------------------------------
-// Auth
-// ---------------------------------------------------------------------------
-
-func TestUploadAuth(t *testing.T) {
-	t.Parallel()
-
-	server, _ := newCatalogTestServer(t, seedCatalogState(t, seedOptions{}), nil)
-	for _, request := range []struct {
-		method string
-		path   string
-	}{
-		{http.MethodPost, "/api/v1/uploads"},
-		{http.MethodGet, "/api/v1/uploads/upl_test1234567890123456"},
-		{http.MethodPut, "/api/v1/uploads/upl_test1234567890123456"},
-		{http.MethodGet, "/api/v1/media/med_test1234567890123456"},
-	} {
-		req := httptest.NewRequest(request.method, request.path, nil)
-		response := httptest.NewRecorder()
-		server.Handler().ServeHTTP(response, req)
-		if response.Code != http.StatusUnauthorized {
-			t.Fatalf("unauthenticated %s %s status=%d", request.method, request.path, response.Code)
-		}
-	}
-}
-
-// ---------------------------------------------------------------------------
 // Reserve
 // ---------------------------------------------------------------------------
 
 func TestReserveUploadValid(t *testing.T) {
 	t.Parallel()
 
-	server, service := newCatalogTestServer(t, seedCatalogState(t, seedOptions{}), nil)
+	server, service := newUploadHandler(t, seedCatalogState(t), nil)
 	uploadID := reserveUploadForTest(t, server, service, "test.bin", "application/octet-stream", 1024, "key-reserve-1")
 	if uploadID == "" {
 		t.Fatal("empty upload id")
@@ -112,7 +82,7 @@ func TestReserveUploadValid(t *testing.T) {
 	}
 
 	// Verify in work catalog
-	work := mustReadJSON[store.WorkCatalog](t, service.Paths().Work)
+	work := mustReadJSON[uploadCatalog](t, service.uploadCatalogPath())
 	found := false
 	for _, u := range work.Uploads {
 		if u.UploadID == uploadID {
@@ -134,10 +104,10 @@ func TestReserveUploadValid(t *testing.T) {
 func TestReserveUploadIdempotentReplay(t *testing.T) {
 	t.Parallel()
 
-	server, service := newCatalogTestServer(t, seedCatalogState(t, seedOptions{}), nil)
+	server, service := newUploadHandler(t, seedCatalogState(t), nil)
 	uploadID := reserveUploadForTest(t, server, service, "test.bin", "application/octet-stream", 1024, "key-idem-1")
 
-	replay := authedJSONRequest(t, server, http.MethodPost, "/api/v1/uploads",
+	replay := uploadRequest(t, server, http.MethodPost, "/api/v1/uploads",
 		map[string]any{"filename": "test.bin", "media_type": "application/octet-stream", "size_bytes": 1024},
 		map[string]string{"Idempotency-Key": "key-idem-1"})
 	if replay.Code != http.StatusCreated || replay.Header().Get("Idempotency-Replayed") != "true" {
@@ -152,7 +122,7 @@ func TestReserveUploadIdempotentReplay(t *testing.T) {
 	if envelope.Data.ID != uploadID {
 		t.Fatalf("replay upload ID=%s, want %s", envelope.Data.ID, uploadID)
 	}
-	work := mustReadJSON[store.WorkCatalog](t, service.Paths().Work)
+	work := mustReadJSON[uploadCatalog](t, service.uploadCatalogPath())
 	if len(work.Uploads) != 1 {
 		t.Fatalf("upload records=%d, want one", len(work.Uploads))
 	}
@@ -161,11 +131,11 @@ func TestReserveUploadIdempotentReplay(t *testing.T) {
 func TestReserveUploadIdempotencyConflict(t *testing.T) {
 	t.Parallel()
 
-	server, _ := newCatalogTestServer(t, seedCatalogState(t, seedOptions{}), nil)
+	server, _ := newUploadHandler(t, seedCatalogState(t), nil)
 	reserveUploadForTest(t, server, nil, "test.bin", "application/octet-stream", 1024, "key-conflict-1")
 
 	// Different payload same key = conflict
-	rec := authedJSONRequest(t, server, http.MethodPost, "/api/v1/uploads",
+	rec := uploadRequest(t, server, http.MethodPost, "/api/v1/uploads",
 		map[string]any{"filename": "different.bin", "media_type": "application/octet-stream", "size_bytes": 2048},
 		map[string]string{"Idempotency-Key": "key-conflict-1"})
 	assertErrorRecorder(t, rec, http.StatusConflict, "idempotency_key_conflict")
@@ -174,32 +144,32 @@ func TestReserveUploadIdempotencyConflict(t *testing.T) {
 func TestReserveUploadInvalidRequest(t *testing.T) {
 	t.Parallel()
 
-	server, _ := newCatalogTestServer(t, seedCatalogState(t, seedOptions{}), nil)
+	server, _ := newUploadHandler(t, seedCatalogState(t), nil)
 
 	// Missing filename
-	rec := authedJSONRequest(t, server, http.MethodPost, "/api/v1/uploads",
+	rec := uploadRequest(t, server, http.MethodPost, "/api/v1/uploads",
 		map[string]any{"media_type": "application/octet-stream", "size_bytes": 1024},
 		map[string]string{"Idempotency-Key": "key-inv-1"})
 	assertErrorRecorder(t, rec, http.StatusBadRequest, "invalid_request")
 
 	// Missing media_type
-	rec = authedJSONRequest(t, server, http.MethodPost, "/api/v1/uploads",
+	rec = uploadRequest(t, server, http.MethodPost, "/api/v1/uploads",
 		map[string]any{"filename": "test.bin", "size_bytes": 1024},
 		map[string]string{"Idempotency-Key": "key-inv-2"})
 	assertErrorRecorder(t, rec, http.StatusBadRequest, "invalid_request")
 
 	// size_bytes = 0
-	rec = authedJSONRequest(t, server, http.MethodPost, "/api/v1/uploads",
+	rec = uploadRequest(t, server, http.MethodPost, "/api/v1/uploads",
 		map[string]any{"filename": "test.bin", "media_type": "application/octet-stream", "size_bytes": 0},
 		map[string]string{"Idempotency-Key": "key-inv-3"})
 	assertErrorRecorder(t, rec, http.StatusBadRequest, "invalid_request")
 
-	rec = authedJSONRequest(t, server, http.MethodPost, "/api/v1/uploads",
+	rec = uploadRequest(t, server, http.MethodPost, "/api/v1/uploads",
 		map[string]any{"filename": "test.bin", "media_type": "not-a-media-type", "size_bytes": 1},
 		map[string]string{"Idempotency-Key": "key-inv-media-1"})
 	assertErrorRecorder(t, rec, http.StatusUnsupportedMediaType, "unsupported_media_type")
 
-	rec = authedJSONRequest(t, server, http.MethodPost, "/api/v1/uploads",
+	rec = uploadRequest(t, server, http.MethodPost, "/api/v1/uploads",
 		map[string]any{"filename": "test.bin", "media_type": "application/octet-stream", "size_bytes": 26214401},
 		map[string]string{"Idempotency-Key": "key-inv-large-1"})
 	assertErrorRecorder(t, rec, http.StatusRequestEntityTooLarge, "request_too_large")
@@ -208,9 +178,9 @@ func TestReserveUploadInvalidRequest(t *testing.T) {
 func TestReserveUploadInvalidIdempotencyKey(t *testing.T) {
 	t.Parallel()
 
-	server, _ := newCatalogTestServer(t, seedCatalogState(t, seedOptions{}), nil)
+	server, _ := newUploadHandler(t, seedCatalogState(t), nil)
 
-	rec := authedJSONRequest(t, server, http.MethodPost, "/api/v1/uploads",
+	rec := uploadRequest(t, server, http.MethodPost, "/api/v1/uploads",
 		map[string]any{"filename": "test.bin", "media_type": "application/octet-stream", "size_bytes": 1024},
 		map[string]string{"Idempotency-Key": "invalid key with spaces"})
 	assertErrorRecorder(t, rec, http.StatusBadRequest, "invalid_idempotency_key")
@@ -223,7 +193,7 @@ func TestReserveUploadInvalidIdempotencyKey(t *testing.T) {
 func TestPutUploadContentSuccess(t *testing.T) {
 	t.Parallel()
 
-	server, service := newCatalogTestServer(t, seedCatalogState(t, seedOptions{}), nil)
+	server, service := newUploadHandler(t, seedCatalogState(t), nil)
 	uploadID := reserveUploadForTest(t, server, service, "test.bin", "application/octet-stream", 5, "key-put-1")
 
 	// Use binary content that won't be detected as text
@@ -234,7 +204,7 @@ func TestPutUploadContentSuccess(t *testing.T) {
 	}
 
 	// Verify upload is now claimable
-	work := mustReadJSON[store.WorkCatalog](t, service.Paths().Work)
+	work := mustReadJSON[uploadCatalog](t, service.uploadCatalogPath())
 	for _, u := range work.Uploads {
 		if u.UploadID == uploadID {
 			if u.State != uploads.StateClaimable {
@@ -256,26 +226,25 @@ func TestPutUploadContentExpiredAndOversizedFraming(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	server, service := newCatalogTestServer(t, seedCatalogState(t, seedOptions{}), func() time.Time { return now })
+	server, service := newUploadHandler(t, seedCatalogState(t), func() time.Time { return now })
 	expiredID := reserveUploadForTest(t, server, service, "expired.bin", "application/octet-stream", 1, "key-put-expired-1")
-	work := mustReadJSON[store.WorkCatalog](t, service.Paths().Work)
+	work := mustReadJSON[uploadCatalog](t, service.uploadCatalogPath())
 	for index := range work.Uploads {
 		if work.Uploads[index].UploadID == expiredID {
 			work.Uploads[index].ExpiresAt = now.Add(-time.Second).Format(domain.TimestampLayout)
 		}
 	}
-	if err := store.WriteJSONAtomic(service.Paths().Work, work); err != nil {
+	if err := store.WriteJSONAtomic(service.uploadCatalogPath(), work); err != nil {
 		t.Fatal(err)
 	}
 	assertErrorRecorder(t, putUploadContentForTest(t, server, expiredID, []byte{0}), http.StatusGone, "upload_expired")
 
 	uploadID := reserveUploadForTest(t, server, service, "large.bin", "application/octet-stream", 1, "key-put-framing-large-1")
 	request := httptest.NewRequest(http.MethodPut, "/api/v1/uploads/"+uploadID, bytes.NewReader(nil))
-	request.Header.Set("Authorization", "Bearer "+testToken)
 	request.Header.Set("Content-Type", "application/octet-stream")
 	request.Header.Set("Content-Length", "26214401")
 	response := httptest.NewRecorder()
-	server.Handler().ServeHTTP(response, request)
+	server.ServeHTTP(response, request)
 	assertErrorRecorder(t, response, http.StatusRequestEntityTooLarge, "request_too_large")
 	assertUploadState(t, service, uploadID, uploads.StateReserved)
 }
@@ -283,34 +252,32 @@ func TestPutUploadContentExpiredAndOversizedFraming(t *testing.T) {
 func TestPutUploadContentWrongContentType(t *testing.T) {
 	t.Parallel()
 
-	server, service := newCatalogTestServer(t, seedCatalogState(t, seedOptions{}), nil)
+	server, service := newUploadHandler(t, seedCatalogState(t), nil)
 	uploadID := reserveUploadForTest(t, server, service, "test.bin", "application/octet-stream", 5, "key-put-wc-1")
 
 	req := httptest.NewRequest(http.MethodPut, "/api/v1/uploads/"+uploadID, bytes.NewReader([]byte("hello")))
-	req.Header.Set("Authorization", "Bearer "+testToken)
 	req.Header.Set("Content-Type", "text/plain")
 	rec := httptest.NewRecorder()
-	server.Handler().ServeHTTP(rec, req)
+	server.ServeHTTP(rec, req)
 	assertErrorRecorder(t, rec, http.StatusUnsupportedMediaType, "unsupported_media_type")
 }
 
 func TestPutUploadContentNotFound(t *testing.T) {
 	t.Parallel()
 
-	server, _ := newCatalogTestServer(t, seedCatalogState(t, seedOptions{}), nil)
+	server, _ := newUploadHandler(t, seedCatalogState(t), nil)
 
 	req := httptest.NewRequest(http.MethodPut, "/api/v1/uploads/upl_nonexistent1234567890", bytes.NewReader([]byte("hello")))
-	req.Header.Set("Authorization", "Bearer "+testToken)
 	req.Header.Set("Content-Type", "application/octet-stream")
 	rec := httptest.NewRecorder()
-	server.Handler().ServeHTTP(rec, req)
+	server.ServeHTTP(rec, req)
 	assertErrorRecorder(t, rec, http.StatusNotFound, "not_found")
 }
 
 func TestPutUploadContentDuplicate(t *testing.T) {
 	t.Parallel()
 
-	server, service := newCatalogTestServer(t, seedCatalogState(t, seedOptions{}), nil)
+	server, service := newUploadHandler(t, seedCatalogState(t), nil)
 	uploadID := reserveUploadForTest(t, server, service, "test.bin", "application/octet-stream", 5, "key-put-dup-1")
 
 	// First PUT succeeds
@@ -329,7 +296,7 @@ func TestPutUploadContentDuplicate(t *testing.T) {
 func TestPutUploadContentShortWrite(t *testing.T) {
 	t.Parallel()
 
-	server, service := newCatalogTestServer(t, seedCatalogState(t, seedOptions{}), nil)
+	server, service := newUploadHandler(t, seedCatalogState(t), nil)
 	uploadID := reserveUploadForTest(t, server, service, "test.bin", "application/octet-stream", 10, "key-put-short-1")
 
 	rec := putUploadContentForTest(t, server, uploadID, []byte("short"))
@@ -339,7 +306,7 @@ func TestPutUploadContentShortWrite(t *testing.T) {
 func TestPutUploadContentLongWrite(t *testing.T) {
 	t.Parallel()
 
-	server, service := newCatalogTestServer(t, seedCatalogState(t, seedOptions{}), nil)
+	server, service := newUploadHandler(t, seedCatalogState(t), nil)
 	uploadID := reserveUploadForTest(t, server, service, "test.bin", "application/octet-stream", 3, "key-put-long-1")
 
 	rec := putUploadContentForTest(t, server, uploadID, []byte("muchlonger"))
@@ -353,7 +320,7 @@ func TestPutUploadContentLongWrite(t *testing.T) {
 func TestGetUploadSuccess(t *testing.T) {
 	t.Parallel()
 
-	server, service := newCatalogTestServer(t, seedCatalogState(t, seedOptions{}), nil)
+	server, service := newUploadHandler(t, seedCatalogState(t), nil)
 	uploadID := reserveUploadForTest(t, server, service, "test.bin", "application/octet-stream", 1024, "key-get-1")
 
 	rec := getUploadForTest(t, server, uploadID)
@@ -378,7 +345,7 @@ func TestGetUploadSuccess(t *testing.T) {
 func TestGetUploadNotFound(t *testing.T) {
 	t.Parallel()
 
-	server, _ := newCatalogTestServer(t, seedCatalogState(t, seedOptions{}), nil)
+	server, _ := newUploadHandler(t, seedCatalogState(t), nil)
 
 	rec := getUploadForTest(t, server, "upl_nonexistent1234567890")
 	assertErrorRecorder(t, rec, http.StatusNotFound, "not_found")
@@ -391,7 +358,7 @@ func TestGetUploadNotFound(t *testing.T) {
 func TestGetMediaNotFound(t *testing.T) {
 	t.Parallel()
 
-	server, _ := newCatalogTestServer(t, seedCatalogState(t, seedOptions{}), nil)
+	server, _ := newUploadHandler(t, seedCatalogState(t), nil)
 
 	rec := getMediaForTest(t, server, "med_nonexistent1234567890", "")
 	assertErrorRecorder(t, rec, http.StatusNotFound, "not_found")
@@ -430,12 +397,12 @@ func TestSweepExpiredReservedUpload(t *testing.T) {
 	t.Parallel()
 
 	fixedTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	server, service := newCatalogTestServer(t, seedCatalogState(t, seedOptions{}), func() time.Time { return fixedTime })
+	server, service := newUploadHandler(t, seedCatalogState(t), func() time.Time { return fixedTime })
 
 	uploadID := reserveUploadForTest(t, server, service, "test.bin", "application/octet-stream", 100, "key-sweep-1")
 
 	// Manually set expires_at to the past
-	work := mustReadJSON[store.WorkCatalog](t, service.Paths().Work)
+	work := mustReadJSON[uploadCatalog](t, service.uploadCatalogPath())
 	for i, u := range work.Uploads {
 		if u.UploadID == uploadID {
 			u.ExpiresAt = time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC).Format(domain.TimestampLayout)
@@ -443,7 +410,7 @@ func TestSweepExpiredReservedUpload(t *testing.T) {
 			break
 		}
 	}
-	if err := store.WriteJSONAtomic(service.Paths().Work, work); err != nil {
+	if err := store.WriteJSONAtomic(service.uploadCatalogPath(), work); err != nil {
 		t.Fatalf("write work: %v", err)
 	}
 
@@ -452,7 +419,7 @@ func TestSweepExpiredReservedUpload(t *testing.T) {
 	service.SweepExpiredUploads()
 
 	// Verify upload is swept
-	work = mustReadJSON[store.WorkCatalog](t, service.Paths().Work)
+	work = mustReadJSON[uploadCatalog](t, service.uploadCatalogPath())
 	for _, u := range work.Uploads {
 		if u.UploadID == uploadID {
 			if u.State != uploads.StateSwept {
@@ -468,12 +435,12 @@ func TestSweepDoesNotExpireWritingUpload(t *testing.T) {
 	t.Parallel()
 
 	fixedTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	server, service := newCatalogTestServer(t, seedCatalogState(t, seedOptions{}), func() time.Time { return fixedTime })
+	server, service := newUploadHandler(t, seedCatalogState(t), func() time.Time { return fixedTime })
 
 	uploadID := reserveUploadForTest(t, server, service, "test.bin", "application/octet-stream", 100, "key-sweep-write-1")
 
 	// Transition to writing
-	work := mustReadJSON[store.WorkCatalog](t, service.Paths().Work)
+	work := mustReadJSON[uploadCatalog](t, service.uploadCatalogPath())
 	for i, u := range work.Uploads {
 		if u.UploadID == uploadID {
 			u.State = uploads.StateWriting
@@ -481,14 +448,14 @@ func TestSweepDoesNotExpireWritingUpload(t *testing.T) {
 			break
 		}
 	}
-	if err := store.WriteJSONAtomic(service.Paths().Work, work); err != nil {
+	if err := store.WriteJSONAtomic(service.uploadCatalogPath(), work); err != nil {
 		t.Fatalf("write work: %v", err)
 	}
 
 	fixedTime = time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
 	service.SweepExpiredUploads()
 
-	work = mustReadJSON[store.WorkCatalog](t, service.Paths().Work)
+	work = mustReadJSON[uploadCatalog](t, service.uploadCatalogPath())
 	for _, u := range work.Uploads {
 		if u.UploadID == uploadID {
 			if u.State != uploads.StateWriting {
@@ -508,7 +475,7 @@ func TestReconcileInterruptedWritingUpload(t *testing.T) {
 	t.Parallel()
 
 	fixedTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	server, service := newCatalogTestServer(t, seedCatalogState(t, seedOptions{}), func() time.Time { return fixedTime })
+	server, service := newUploadHandler(t, seedCatalogState(t), func() time.Time { return fixedTime })
 
 	uploadID := reserveUploadForTest(t, server, service, "test.bin", "application/octet-stream", 5, "key-recon-1")
 
@@ -523,7 +490,7 @@ func TestReconcileInterruptedWritingUpload(t *testing.T) {
 	}
 
 	// Transition to writing
-	work := mustReadJSON[store.WorkCatalog](t, service.Paths().Work)
+	work := mustReadJSON[uploadCatalog](t, service.uploadCatalogPath())
 	for i, u := range work.Uploads {
 		if u.UploadID == uploadID {
 			u.State = uploads.StateWriting
@@ -531,7 +498,7 @@ func TestReconcileInterruptedWritingUpload(t *testing.T) {
 			break
 		}
 	}
-	if err := store.WriteJSONAtomic(service.Paths().Work, work); err != nil {
+	if err := store.WriteJSONAtomic(service.uploadCatalogPath(), work); err != nil {
 		t.Fatalf("write work: %v", err)
 	}
 
@@ -539,7 +506,7 @@ func TestReconcileInterruptedWritingUpload(t *testing.T) {
 	service.ReconcileInterruptedUploads()
 
 	// Should be claimable now
-	work = mustReadJSON[store.WorkCatalog](t, service.Paths().Work)
+	work = mustReadJSON[uploadCatalog](t, service.uploadCatalogPath())
 	for _, u := range work.Uploads {
 		if u.UploadID == uploadID {
 			if u.State != uploads.StateClaimable {
@@ -558,7 +525,7 @@ func TestReconcileInterruptedWritingUpload(t *testing.T) {
 func TestSymlinkRefusal(t *testing.T) {
 	t.Parallel()
 
-	server, service := newCatalogTestServer(t, seedCatalogState(t, seedOptions{}), nil)
+	server, service := newUploadHandler(t, seedCatalogState(t), nil)
 	uploadID := reserveUploadForTest(t, server, service, "test.bin", "application/octet-stream", 5, "key-sym-1")
 
 	// Create a symlink instead of regular file
@@ -605,13 +572,13 @@ func TestConcurrentPutAndSweep(t *testing.T) {
 		defer clockMu.RUnlock()
 		return fixedTime
 	}
-	server, service := newCatalogTestServer(t, seedCatalogState(t, seedOptions{}), now)
+	server, service := newUploadHandler(t, seedCatalogState(t), now)
 
 	// Reserve
 	uploadID := reserveUploadForTest(t, server, service, "test.bin", "application/octet-stream", 5, "key-conc-1")
 
 	// Manually set to reserved with past expiry
-	work := mustReadJSON[store.WorkCatalog](t, service.Paths().Work)
+	work := mustReadJSON[uploadCatalog](t, service.uploadCatalogPath())
 	for i, u := range work.Uploads {
 		if u.UploadID == uploadID {
 			u.State = uploads.StateReserved
@@ -620,7 +587,7 @@ func TestConcurrentPutAndSweep(t *testing.T) {
 			break
 		}
 	}
-	if err := store.WriteJSONAtomic(service.Paths().Work, work); err != nil {
+	if err := store.WriteJSONAtomic(service.uploadCatalogPath(), work); err != nil {
 		t.Fatalf("write work: %v", err)
 	}
 
@@ -663,7 +630,7 @@ func TestConcurrentPutAndSweep(t *testing.T) {
 func TestPutUploadResponseIsPublishedAndMediaSupportsRanges(t *testing.T) {
 	t.Parallel()
 
-	server, service := newCatalogTestServer(t, seedCatalogState(t, seedOptions{}), nil)
+	server, service := newUploadHandler(t, seedCatalogState(t), nil)
 	content := []byte{0, 1, 2, 3, 4}
 	uploadID := reserveUploadForTest(t, server, service, "recording.bin", "application/octet-stream", int64(len(content)), "key-media-range-1")
 	put := putUploadContentForTest(t, server, uploadID, content)
@@ -678,7 +645,7 @@ func TestPutUploadResponseIsPublishedAndMediaSupportsRanges(t *testing.T) {
 		} `json:"data"`
 	}
 	decodeJSONResponse(t, put, &putEnvelope)
-	if putEnvelope.Data.State != "claimable" || len(putEnvelope.Data.SHA256) != 64 || putEnvelope.Data.MediaID == "" {
+	if putEnvelope.Data.State != "published" || len(putEnvelope.Data.SHA256) != 64 || putEnvelope.Data.MediaID == "" {
 		t.Fatalf("unexpected PUT response: %+v", putEnvelope.Data)
 	}
 
@@ -689,7 +656,7 @@ func TestPutUploadResponseIsPublishedAndMediaSupportsRanges(t *testing.T) {
 	if full.Header().Get("Accept-Ranges") != "bytes" || full.Header().Get("ETag") != `"`+putEnvelope.Data.SHA256+`"` {
 		t.Fatalf("full media headers=%v", full.Header())
 	}
-	if got := full.Header().Get("Content-Disposition"); got != `inline; filename="recording.bin"` {
+	if got := full.Header().Get("Content-Disposition"); got != `attachment; filename="recording.bin"` {
 		t.Fatalf("Content-Disposition=%q", got)
 	}
 
@@ -716,17 +683,16 @@ func TestPutUploadResponseIsPublishedAndMediaSupportsRanges(t *testing.T) {
 func TestChunkedUploadStreamsWithBoundedReadBuffer(t *testing.T) {
 	t.Parallel()
 
-	server, service := newCatalogTestServer(t, seedCatalogState(t, seedOptions{}), nil)
+	server, service := newUploadHandler(t, seedCatalogState(t), nil)
 	const size = 2 << 20
 	uploadID := reserveUploadForTest(t, server, service, "large.bin", "application/octet-stream", size, "key-chunked-1")
 	reader := &uploadChunkReader{remaining: size, chunk: 4096}
 	req := httptest.NewRequest(http.MethodPut, "/api/v1/uploads/"+uploadID, reader)
 	req.ContentLength = -1
 	req.Header.Del("Content-Length")
-	req.Header.Set("Authorization", "Bearer "+testToken)
 	req.Header.Set("Content-Type", "application/octet-stream")
 	rec := httptest.NewRecorder()
-	server.Handler().ServeHTTP(rec, req)
+	server.ServeHTTP(rec, req)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("chunked PUT status=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -739,21 +705,20 @@ func TestUploadLengthAndMIMEFailuresAreTerminalAndUnpublished(t *testing.T) {
 	t.Parallel()
 
 	t.Run("length mismatch", func(t *testing.T) {
-		server, service := newCatalogTestServer(t, seedCatalogState(t, seedOptions{}), nil)
+		server, service := newUploadHandler(t, seedCatalogState(t), nil)
 		uploadID := reserveUploadForTest(t, server, service, "short.bin", "application/octet-stream", 5, "key-terminal-short-1")
 		req := httptest.NewRequest(http.MethodPut, "/api/v1/uploads/"+uploadID, bytes.NewReader([]byte{1, 2, 3}))
 		req.ContentLength = -1
 		req.Header.Del("Content-Length")
-		req.Header.Set("Authorization", "Bearer "+testToken)
 		req.Header.Set("Content-Type", "application/octet-stream")
 		rec := httptest.NewRecorder()
-		server.Handler().ServeHTTP(rec, req)
+		server.ServeHTTP(rec, req)
 		assertErrorRecorder(t, rec, http.StatusUnprocessableEntity, "upload_length_mismatch")
 		assertUploadWriteFailedWithoutContent(t, service, uploadID)
 	})
 
 	t.Run("MIME mismatch", func(t *testing.T) {
-		server, service := newCatalogTestServer(t, seedCatalogState(t, seedOptions{}), nil)
+		server, service := newUploadHandler(t, seedCatalogState(t), nil)
 		content := append([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}, make([]byte, 504)...)
 		uploadID := reserveUploadForTest(t, server, service, "document.pdf", "application/pdf", int64(len(content)), "key-terminal-mime-1")
 		rec := putUploadContentForTest(t, server, uploadID, content)
@@ -765,25 +730,22 @@ func TestUploadLengthAndMIMEFailuresAreTerminalAndUnpublished(t *testing.T) {
 func TestInterruptedPublishedUploadBecomesClaimableAfterRestart(t *testing.T) {
 	t.Parallel()
 
-	root := seedCatalogState(t, seedOptions{})
-	firstServer, service := newCatalogTestServer(t, root, nil)
+	root := seedCatalogState(t)
+	firstServer, service := newUploadHandler(t, root, nil)
 	uploadID := reserveUploadForTest(t, firstServer, service, "restart.bin", "application/octet-stream", 5, "key-upload-restart-1")
-	work := mustReadJSON[store.WorkCatalog](t, service.Paths().Work)
+	work := mustReadJSON[uploadCatalog](t, service.uploadCatalogPath())
 	for index := range work.Uploads {
 		if work.Uploads[index].UploadID == uploadID {
 			work.Uploads[index].State = uploads.StateWriting
 		}
 	}
-	if err := store.WriteJSONAtomic(service.Paths().Work, work); err != nil {
+	if err := store.WriteJSONAtomic(service.uploadCatalogPath(), work); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(service.uploadContentPath(uploadID), []byte{0, 1, 2, 3, 4}, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := firstServer.Shutdown(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	secondServer, secondService := newCatalogTestServer(t, root, nil)
+	secondServer, secondService := newUploadHandler(t, root, nil)
 	response := getUploadForTest(t, secondServer, uploadID)
 	if response.Code != http.StatusOK {
 		t.Fatalf("GET status=%d body=%s", response.Code, response.Body.String())
@@ -794,15 +756,15 @@ func TestInterruptedPublishedUploadBecomesClaimableAfterRestart(t *testing.T) {
 func TestUploadReconciliationRefusesUnsafeAndUnknownContent(t *testing.T) {
 	t.Parallel()
 
-	server, service := newCatalogTestServer(t, seedCatalogState(t, seedOptions{}), nil)
+	server, service := newUploadHandler(t, seedCatalogState(t), nil)
 	uploadID := reserveUploadForTest(t, server, service, "unsafe.bin", "application/octet-stream", 5, "key-reconcile-unsafe-1")
-	work := mustReadJSON[store.WorkCatalog](t, service.Paths().Work)
+	work := mustReadJSON[uploadCatalog](t, service.uploadCatalogPath())
 	for index := range work.Uploads {
 		if work.Uploads[index].UploadID == uploadID {
 			work.Uploads[index].State = uploads.StateWriting
 		}
 	}
-	if err := store.WriteJSONAtomic(service.Paths().Work, work); err != nil {
+	if err := store.WriteJSONAtomic(service.uploadCatalogPath(), work); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(service.uploadsDir(), 0o700); err != nil {
@@ -817,47 +779,40 @@ func TestUploadReconciliationRefusesUnsafeAndUnknownContent(t *testing.T) {
 	}
 }
 
-func TestUploadSweepFailureDegradesHealth(t *testing.T) {
-	t.Parallel()
-
-	_, service := newCatalogTestServer(t, seedCatalogState(t, seedOptions{}), nil)
-	service.mu.Lock()
-	service.uploadSweepErr = fmt.Errorf("test sweep failure")
-	service.mu.Unlock()
-	status, apiErr := service.Health(context.Background())
-	if apiErr == nil || !status.Degraded || status.StoreReady {
-		t.Fatalf("status=%+v apiErr=%v", status, apiErr)
-	}
-}
-
 func TestGetUploadExpiresWithoutWaitingForSweeper(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	server, service := newCatalogTestServer(t, seedCatalogState(t, seedOptions{}), func() time.Time { return now })
+	server, service := newUploadHandler(t, seedCatalogState(t), func() time.Time { return now })
 	uploadID := reserveUploadForTest(t, server, service, "expires.bin", "application/octet-stream", 5, "key-get-expired-1")
-	work := mustReadJSON[store.WorkCatalog](t, service.Paths().Work)
+	work := mustReadJSON[uploadCatalog](t, service.uploadCatalogPath())
 	for index := range work.Uploads {
 		if work.Uploads[index].UploadID == uploadID {
 			work.Uploads[index].ExpiresAt = now.Add(-time.Second).Format(domain.TimestampLayout)
 		}
 	}
-	if err := store.WriteJSONAtomic(service.Paths().Work, work); err != nil {
+	if err := store.WriteJSONAtomic(service.uploadCatalogPath(), work); err != nil {
 		t.Fatal(err)
 	}
 	response := getUploadForTest(t, server, uploadID)
-	assertErrorRecorder(t, response, http.StatusGone, "upload_expired")
-	work = mustReadJSON[store.WorkCatalog](t, service.Paths().Work)
-	for _, upload := range work.Uploads {
-		if upload.UploadID == uploadID && upload.State != uploads.StateExpired {
-			t.Fatalf("state=%s, want expired", upload.State)
-		}
+	var body struct{ Data struct{ State string } }
+	decodeJSONResponse(t, response, &body)
+	if response.Code != http.StatusOK || body.Data.State != "expired" {
+		t.Fatalf("expired GET: %d %s", response.Code, response.Body)
+	}
+}
+func assertUploadState(t *testing.T, service *CatalogService, uploadID string, want uploads.State) {
+	t.Helper()
+	catalog := mustReadJSON[uploadCatalog](t, service.uploadCatalogPath())
+	upload, index := findUpload(catalog.Uploads, uploadID)
+	if index < 0 || upload.State != want {
+		t.Fatalf("upload %s: state %s, want %s", uploadID, upload.State, want)
 	}
 }
 
 func assertUploadWriteFailedWithoutContent(t *testing.T, service *CatalogService, uploadID string) {
 	t.Helper()
-	work := mustReadJSON[store.WorkCatalog](t, service.Paths().Work)
+	work := mustReadJSON[uploadCatalog](t, service.uploadCatalogPath())
 	for _, upload := range work.Uploads {
 		if upload.UploadID != uploadID {
 			continue

@@ -104,21 +104,6 @@ type SnapshotResult struct {
 	Manifest     SnapshotManifest `json:"manifest"`
 }
 
-type RestoreOptions struct {
-	SnapshotRoot     string
-	TargetRoot       string
-	Timeout          time.Duration
-	Coordinator      *StateCoordinator
-	MaxFiles         int
-	MaxBytes         int64
-	MaxFileBytes     int64
-	MaxManifestBytes int64
-	MaxJSONBytes     int64
-	FailureInjector  func(string) error
-	ActivationCheck  func() error
-	Now              func() time.Time
-}
-
 type PermissionChange struct {
 	Path        string `json:"path"`
 	CurrentMode string `json:"current_mode"`
@@ -350,14 +335,6 @@ func RepairPermissions(opts PermissionRepairOptions) (PermissionReport, error) {
 	return verified, nil
 }
 
-func PlanSnapshot(opts SnapshotOptions) (SnapshotResult, error) {
-	return stage14PlanSnapshot(opts)
-}
-
-func SnapshotState(opts SnapshotOptions) (SnapshotResult, error) {
-	return stage14SnapshotState(opts)
-}
-
 func snapshotStateLocked(coordinator *StateCoordinator, lock *StateRootLock, opts SnapshotOptions) (SnapshotResult, error) {
 	if lock == nil {
 		return SnapshotResult{}, fmt.Errorf("state root lock is required")
@@ -388,7 +365,7 @@ func snapshotStateLocked(coordinator *StateCoordinator, lock *StateRootLock, opt
 	if err != nil {
 		return SnapshotResult{}, err
 	}
-	if err := version.Validate(); err != nil {
+	if err := version.ValidateV2(); err != nil {
 		return SnapshotResult{}, err
 	}
 	if err := fsyncManagedState(entries); err != nil {
@@ -438,24 +415,11 @@ func snapshotStateLocked(coordinator *StateCoordinator, lock *StateRootLock, opt
 	if err := WriteJSONAtomic(manifestPath, manifest); err != nil {
 		return SnapshotResult{}, err
 	}
-	verified, err := VerifySnapshot(snapshotRoot)
+	verified, err := verifySnapshot(snapshotRoot)
 	if err != nil {
 		return SnapshotResult{}, err
 	}
 	return SnapshotResult{Root: snapshotRoot, ManifestPath: manifestPath, Manifest: verified}, nil
-}
-
-func VerifySnapshot(snapshotRoot string) (SnapshotManifest, error) {
-	return stage14VerifySnapshotWithLimits(cleanPath(snapshotRoot), stage14SnapshotLimitsFromOptions(0, 0, 0, 0, 0))
-}
-
-func PlanRestoreSnapshot(opts RestoreOptions) (SnapshotManifest, error) {
-	return stage14PlanRestoreSnapshot(opts)
-}
-
-func RestoreSnapshot(opts RestoreOptions) error {
-	_, err := stage14RestoreSnapshotWithResult(opts)
-	return err
 }
 
 func quiesceCoordinator(c *StateCoordinator, timeout time.Duration) (*quiesceLease, error) {
@@ -825,7 +789,7 @@ func scanManagedTree(root, path string, snapshot bool) ([]managedEntry, error) {
 
 func managedRootDir(name string) bool {
 	switch name {
-	case "catalogs", "journals", "artifacts", "events", "conversations", "uploads", "ledger", "backups", "log":
+	case "uploads", "ledger", "backups", "log":
 		return true
 	default:
 		return false
@@ -842,7 +806,7 @@ func managedRootFile(name string) bool {
 
 func managedRootSnapshotFile(name string) bool {
 	switch name {
-	case "version.json", "backends.json", "run-presets.json", "conversations.json", "work.json", "projects.json", "tasks.json", "automations.json", "approvals.json", "approval-payloads.json", "owner-credential.json", "messages.json", "idempotency.json", "catalog-transaction.json":
+	case "version.json", "bindings.json", "uploads.json", "projects.json", "tasks.json", "automations.json", "owner-credential.json", "idempotency.json", "catalog-transaction.json":
 		return true
 	default:
 		return false

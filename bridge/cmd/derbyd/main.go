@@ -8,11 +8,9 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
-	"github.com/sdougbrown/derby/bridge/internal/api"
 	"github.com/sdougbrown/derby/bridge/internal/config"
 	"github.com/sdougbrown/derby/bridge/internal/store"
 	"tailscale.com/feature/buildfeatures"
@@ -33,7 +31,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, lookupEnv
 	fs.SetOutput(stderr)
 	home := fs.String("home", defaultHome(lookupEnv), "home directory used to derive Derby roots")
 	configPath := fs.String("config", "", "path to Derby config JSON")
-	version := fs.String("version", "dev", "version string for health responses")
+	version := fs.String("version", "dev", "version string for the server build")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -53,8 +51,6 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, lookupEnv
 	switch remaining[0] {
 	case "serve":
 		return runServe(ctx, cfg, *version, remaining[1:], stdout, stderr)
-	case "presets":
-		return runPresets(ctx, cfg, *version, remaining[1:], stdout, stderr)
 	case "projects":
 		return runProjects(cfg, *version, remaining[1:], stdout, stderr)
 	case "ledger":
@@ -67,10 +63,6 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, lookupEnv
 		return runToken(ctx, cfg, *version, *home, remaining[1:], stdout, stderr, execCommandRunner{})
 	case "repair-permissions":
 		return runRepairPermissions(cfg, remaining[1:], stdout, stderr)
-	case "backup":
-		return runBackup(cfg, remaining[1:], stdout, stderr)
-	case "restore":
-		return runRestoreProduction(cfg, remaining[1:], stdout, stderr)
 	default:
 		printUsage(stderr)
 		return 2
@@ -135,118 +127,6 @@ func runServe(ctx context.Context, cfg config.Config, version string, args []str
 	return 0
 }
 
-func runPresets(_ context.Context, cfg config.Config, version string, args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
-		printPresetUsage(stderr)
-		return 2
-	}
-	presetAddFile := ""
-	if args[0] == "add" {
-		fs := flag.NewFlagSet("derbyd presets add", flag.ContinueOnError)
-		fs.SetOutput(stderr)
-		file := fs.String("file", "", "preset input JSON path")
-		template := fs.Bool("template", false, "print a versioned JSON template and exit")
-		if err := fs.Parse(args[1:]); err != nil {
-			return 2
-		}
-		if *template {
-			return writeJSON(stdout, api.PresetTemplate())
-		}
-		if strings.TrimSpace(*file) == "" {
-			fmt.Fprintln(stderr, "presets add requires --file or --template")
-			return 2
-		}
-		presetAddFile = *file
-	}
-	service, err := api.NewCatalogService(api.CatalogOptions{Config: cfg, Version: version})
-	if err != nil {
-		fmt.Fprintf(stderr, "bootstrap presets service: %v\n", err)
-		return 1
-	}
-	stateRoot := strings.TrimSpace(cfg.Roots.StateRoot)
-	if stateRoot == "" {
-		fmt.Fprintln(stderr, "state root is required")
-		return 1
-	}
-	if err := store.ValidateRootPath(stateRoot, "state root"); err != nil {
-		fmt.Fprintf(stderr, "validate state root: %v\n", err)
-		return 1
-	}
-	if err := os.MkdirAll(stateRoot, 0o700); err != nil {
-		fmt.Fprintf(stderr, "prepare state root: %v\n", err)
-		return 1
-	}
-	if err := store.ValidateRootPath(stateRoot, "state root"); err != nil {
-		fmt.Fprintf(stderr, "validate state root: %v\n", err)
-		return 1
-	}
-	lock, err := store.AcquireStateRootLock(stateRoot)
-	if err != nil {
-		fmt.Fprintf(stderr, "acquire state root lock: %v\n", err)
-		return 1
-	}
-	defer lock.Close()
-	report, err := store.InspectPermissions(stateRoot)
-	if err != nil {
-		fmt.Fprintf(stderr, "inspect state root permissions: %v\n", err)
-		return 1
-	}
-	if report.HasChanges() {
-		fmt.Fprintln(stderr, "state root permissions are insecure; run `derbyd repair-permissions --dry-run` then `derbyd repair-permissions --apply`")
-		return 1
-	}
-	if err := service.RecoverPendingCatalogTransaction(); err != nil {
-		fmt.Fprintf(stderr, "recover pending catalog transaction: %v\n", err)
-		return 1
-	}
-
-	switch args[0] {
-	case "add":
-		input, err := api.LoadPresetInput(presetAddFile)
-		if err != nil {
-			fmt.Fprintf(stderr, "load preset input: %v\n", err)
-			return 1
-		}
-		if err := service.AddPreset(input); err != nil {
-			fmt.Fprintf(stderr, "add preset: %v\n", err)
-			return 1
-		}
-		return writeJSON(stdout, input)
-	case "list":
-		items, err := service.ListPresetInputs()
-		if err != nil {
-			fmt.Fprintf(stderr, "list presets: %v\n", err)
-			return 1
-		}
-		return writeJSON(stdout, map[string]any{"schema_version": "derby.run-preset-list.v1", "items": items})
-	case "show":
-		if len(args) != 2 {
-			fmt.Fprintln(stderr, "usage: derbyd presets show <preset-id>")
-			return 2
-		}
-		item, err := service.ShowPresetInput(args[1])
-		if err != nil {
-			fmt.Fprintf(stderr, "show preset: %v\n", err)
-			return 1
-		}
-		return writeJSON(stdout, item)
-	case "remove":
-		if len(args) != 2 {
-			fmt.Fprintln(stderr, "usage: derbyd presets remove <preset-id>")
-			return 2
-		}
-		item, err := service.RemovePreset(args[1])
-		if err != nil {
-			fmt.Fprintf(stderr, "remove preset: %v\n", err)
-			return 1
-		}
-		return writeJSON(stdout, item)
-	default:
-		printPresetUsage(stderr)
-		return 2
-	}
-}
-
 func runRepairPermissions(cfg config.Config, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("derbyd repair-permissions", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -295,11 +175,7 @@ func writeJSON(w io.Writer, value any) int {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: derbyd [--home DIR] [--config FILE] [--version VERSION] <version|serve|presets|projects|ledger|tasks|service|token|repair-permissions|backup|restore> ...")
-}
-
-func printPresetUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: derbyd presets <add|list|show|remove> ...")
+	fmt.Fprintln(w, "usage: derbyd [--home DIR] [--config FILE] [--version VERSION] <version|serve|projects|ledger|tasks|service|token|repair-permissions> ...")
 }
 
 func defaultHome(lookupEnv func(string) (string, bool)) string {

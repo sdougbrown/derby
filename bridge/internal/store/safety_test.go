@@ -11,6 +11,14 @@ import (
 	"time"
 )
 
+func snapshotForRepair(opts SnapshotOptions) (SnapshotResult, error) {
+	lock, err := AcquireStateRootLock(opts.StateRoot)
+	if err != nil {
+		return SnapshotResult{}, err
+	}
+	defer lock.Close()
+	return snapshotStateLocked(opts.Coordinator, lock, opts)
+}
 func TestStateCoordinatorSnapshotUsesExactLockOrderWithoutDeadlock(t *testing.T) {
 	t.Parallel()
 
@@ -31,7 +39,7 @@ func TestStateCoordinatorSnapshotUsesExactLockOrderWithoutDeadlock(t *testing.T)
 		_ = lease.Close()
 	}()
 
-	_, err = SnapshotState(SnapshotOptions{
+	_, err = snapshotForRepair(SnapshotOptions{
 		StateRoot:   stateRoot,
 		BackupRoot:  backupRoot,
 		Coordinator: coordinator,
@@ -60,7 +68,7 @@ func TestStateCoordinatorSnapshotTimeoutAbortsAndResumesAdmission(t *testing.T) 
 	}
 	defer lease.Close()
 
-	_, err = SnapshotState(SnapshotOptions{
+	_, err = snapshotForRepair(SnapshotOptions{
 		StateRoot:   stateRoot,
 		BackupRoot:  backupRoot,
 		Coordinator: coordinator,
@@ -81,7 +89,7 @@ func TestSnapshotStateWritesVerifiedManifest(t *testing.T) {
 	t.Parallel()
 
 	stateRoot, backupRoot := seedManagedState(t)
-	result, err := SnapshotState(SnapshotOptions{StateRoot: stateRoot, BackupRoot: backupRoot, Timeout: time.Second})
+	result, err := snapshotForRepair(SnapshotOptions{StateRoot: stateRoot, BackupRoot: backupRoot, Timeout: time.Second})
 	if err != nil {
 		t.Fatalf("SnapshotState returned error: %v", err)
 	}
@@ -95,13 +103,13 @@ func TestSnapshotStateWritesVerifiedManifest(t *testing.T) {
 	for _, file := range result.Manifest.Files {
 		paths = append(paths, file.Path)
 	}
-	if !slices.Contains(paths, "version.json") || !slices.Contains(paths, "work.json") || !slices.Contains(paths, "events/events.ndjson") || !slices.Contains(paths, "journals/events.ndjson") || !slices.Contains(paths, "artifacts/job-1/output.txt") || !slices.Contains(paths, "conversations/conversations.ndjson") || !slices.Contains(paths, "uploads/uploads.ndjson") || !slices.Contains(paths, "ledger/ledger.ndjson") {
+	if !slices.Contains(paths, "version.json") || !slices.Contains(paths, "uploads.json") || !slices.Contains(paths, "uploads/uploads.ndjson") || !slices.Contains(paths, "ledger/ledger.ndjson") {
 		t.Fatalf("unexpected manifest paths: %#v", paths)
 	}
 	if slices.Contains(paths, ".derby.lock") {
 		t.Fatalf("lock file leaked into snapshot: %#v", paths)
 	}
-	verified, err := VerifySnapshot(result.Root)
+	verified, err := verifySnapshot(result.Root)
 	if err != nil {
 		t.Fatalf("VerifySnapshot returned error: %v", err)
 	}
@@ -114,7 +122,7 @@ func TestSnapshotStateFlushesBeforeScanningAndReadingVersion(t *testing.T) {
 	t.Parallel()
 
 	stateRoot, backupRoot := seedManagedState(t)
-	result, err := SnapshotState(SnapshotOptions{
+	result, err := snapshotForRepair(SnapshotOptions{
 		StateRoot:  stateRoot,
 		BackupRoot: backupRoot,
 		Timeout:    time.Second,
@@ -125,7 +133,7 @@ func TestSnapshotStateFlushesBeforeScanningAndReadingVersion(t *testing.T) {
 			if err := WriteJSONAtomic(filepath.Join(stateRoot, "version.json"), version); err != nil {
 				return err
 			}
-			return os.WriteFile(filepath.Join(stateRoot, "journals", "flushed.ndjson"), []byte("{\"type\":\"flushed\"}\n"), 0o600)
+			return os.WriteFile(filepath.Join(stateRoot, "ledger", "flushed.ndjson"), []byte("{\"type\":\"flushed\"}\n"), 0o600)
 		},
 	})
 	if err != nil {
@@ -138,7 +146,7 @@ func TestSnapshotStateFlushesBeforeScanningAndReadingVersion(t *testing.T) {
 	for _, file := range result.Manifest.Files {
 		paths = append(paths, file.Path)
 	}
-	if !slices.Contains(paths, "journals/flushed.ndjson") {
+	if !slices.Contains(paths, "ledger/flushed.ndjson") {
 		t.Fatalf("flush-created file missing from snapshot: %#v", paths)
 	}
 }
@@ -147,17 +155,17 @@ func TestVerifySnapshotFailsOnTamperedFileAndManifest(t *testing.T) {
 	t.Parallel()
 
 	stateRoot, backupRoot := seedManagedState(t)
-	result, err := SnapshotState(SnapshotOptions{StateRoot: stateRoot, BackupRoot: backupRoot, Timeout: time.Second})
+	result, err := snapshotForRepair(SnapshotOptions{StateRoot: stateRoot, BackupRoot: backupRoot, Timeout: time.Second})
 	if err != nil {
 		t.Fatalf("SnapshotState returned error: %v", err)
 	}
 
 	t.Run("tampered file", func(t *testing.T) {
-		path := filepath.Join(result.Root, "work.json")
+		path := filepath.Join(result.Root, "uploads.json")
 		if err := os.WriteFile(path, []byte("tampered\n"), 0o600); err != nil {
 			t.Fatalf("WriteFile returned error: %v", err)
 		}
-		_, err := VerifySnapshot(result.Root)
+		_, err := verifySnapshot(result.Root)
 		if !errors.Is(err, ErrHashMismatch) {
 			t.Fatalf("err = %v, want %v", err, ErrHashMismatch)
 		}
@@ -165,7 +173,7 @@ func TestVerifySnapshotFailsOnTamperedFileAndManifest(t *testing.T) {
 
 	t.Run("tampered manifest", func(t *testing.T) {
 		stateRoot2, backupRoot2 := seedManagedState(t)
-		result2, err := SnapshotState(SnapshotOptions{StateRoot: stateRoot2, BackupRoot: backupRoot2, Timeout: time.Second})
+		result2, err := snapshotForRepair(SnapshotOptions{StateRoot: stateRoot2, BackupRoot: backupRoot2, Timeout: time.Second})
 		if err != nil {
 			t.Fatalf("SnapshotState returned error: %v", err)
 		}
@@ -174,7 +182,7 @@ func TestVerifySnapshotFailsOnTamperedFileAndManifest(t *testing.T) {
 		if err := WriteJSONAtomic(filepath.Join(result2.Root, "manifest.json"), manifest); err != nil {
 			t.Fatalf("WriteJSONAtomic returned error: %v", err)
 		}
-		_, err = VerifySnapshot(result2.Root)
+		_, err = verifySnapshot(result2.Root)
 		if !errors.Is(err, ErrInvalidSnapshot) {
 			t.Fatalf("err = %v, want %v", err, ErrInvalidSnapshot)
 		}
@@ -182,7 +190,7 @@ func TestVerifySnapshotFailsOnTamperedFileAndManifest(t *testing.T) {
 
 	t.Run("manifest identity mismatch", func(t *testing.T) {
 		stateRoot2, backupRoot2 := seedManagedState(t)
-		result2, err := SnapshotState(SnapshotOptions{StateRoot: stateRoot2, BackupRoot: backupRoot2, Timeout: time.Second})
+		result2, err := snapshotForRepair(SnapshotOptions{StateRoot: stateRoot2, BackupRoot: backupRoot2, Timeout: time.Second})
 		if err != nil {
 			t.Fatalf("SnapshotState returned error: %v", err)
 		}
@@ -191,7 +199,7 @@ func TestVerifySnapshotFailsOnTamperedFileAndManifest(t *testing.T) {
 		if err := WriteJSONAtomic(filepath.Join(result2.Root, "manifest.json"), manifest); err != nil {
 			t.Fatalf("WriteJSONAtomic returned error: %v", err)
 		}
-		_, err = VerifySnapshot(result2.Root)
+		_, err = verifySnapshot(result2.Root)
 		if !errors.Is(err, ErrInvalidSnapshot) {
 			t.Fatalf("err = %v, want %v", err, ErrInvalidSnapshot)
 		}
@@ -199,14 +207,14 @@ func TestVerifySnapshotFailsOnTamperedFileAndManifest(t *testing.T) {
 
 	t.Run("extra snapshot entry", func(t *testing.T) {
 		stateRoot2, backupRoot2 := seedManagedState(t)
-		result2, err := SnapshotState(SnapshotOptions{StateRoot: stateRoot2, BackupRoot: backupRoot2, Timeout: time.Second})
+		result2, err := snapshotForRepair(SnapshotOptions{StateRoot: stateRoot2, BackupRoot: backupRoot2, Timeout: time.Second})
 		if err != nil {
 			t.Fatalf("SnapshotState returned error: %v", err)
 		}
 		if err := os.WriteFile(filepath.Join(result2.Root, "extra.txt"), []byte("rogue\n"), 0o600); err != nil {
 			t.Fatalf("WriteFile returned error: %v", err)
 		}
-		_, err = VerifySnapshot(result2.Root)
+		_, err = verifySnapshot(result2.Root)
 		if !errors.Is(err, ErrInvalidSnapshot) {
 			t.Fatalf("err = %v, want %v", err, ErrInvalidSnapshot)
 		}
@@ -225,11 +233,11 @@ func TestSnapshotStateSupportsManagedNestedBackupRootWithoutRecursion(t *testing
 	if err := os.WriteFile(filepath.Join(logRoot, "derby.log"), []byte("not durable state\n"), 0o600); err != nil {
 		t.Fatalf("write log: %v", err)
 	}
-	first, err := SnapshotState(SnapshotOptions{StateRoot: stateRoot, BackupRoot: backupRoot, Timeout: time.Second})
+	first, err := snapshotForRepair(SnapshotOptions{StateRoot: stateRoot, BackupRoot: backupRoot, Timeout: time.Second})
 	if err != nil {
 		t.Fatalf("first SnapshotState returned error: %v", err)
 	}
-	second, err := SnapshotState(SnapshotOptions{StateRoot: stateRoot, BackupRoot: backupRoot, Timeout: time.Second})
+	second, err := snapshotForRepair(SnapshotOptions{StateRoot: stateRoot, BackupRoot: backupRoot, Timeout: time.Second})
 	if err != nil {
 		t.Fatalf("second SnapshotState returned error: %v", err)
 	}
@@ -256,7 +264,7 @@ func TestSnapshotStateRejectsPublicBackupAndSnapshotRoots(t *testing.T) {
 	if err := os.Chmod(publicBackup, 0o755); err != nil {
 		t.Fatalf("Chmod public backup: %v", err)
 	}
-	if _, err := SnapshotState(SnapshotOptions{StateRoot: stateRoot, BackupRoot: publicBackup, Timeout: time.Second}); !errors.Is(err, ErrInvalidSnapshot) {
+	if _, err := snapshotForRepair(SnapshotOptions{StateRoot: stateRoot, BackupRoot: publicBackup, Timeout: time.Second}); !errors.Is(err, ErrInvalidSnapshot) {
 		t.Fatalf("public backup err = %v, want %v", err, ErrInvalidSnapshot)
 	}
 
@@ -265,7 +273,7 @@ func TestSnapshotStateRejectsPublicBackupAndSnapshotRoots(t *testing.T) {
 	if err := os.Symlink(realParent, symlinkParent); err != nil {
 		t.Fatalf("Symlink backup parent: %v", err)
 	}
-	if _, err := SnapshotState(SnapshotOptions{StateRoot: stateRoot, BackupRoot: symlinkParent, Timeout: time.Second}); !errors.Is(err, ErrSymlinkEncountered) {
+	if _, err := snapshotForRepair(SnapshotOptions{StateRoot: stateRoot, BackupRoot: symlinkParent, Timeout: time.Second}); !errors.Is(err, ErrSymlinkEncountered) {
 		t.Fatalf("symlinked backup err = %v, want %v", err, ErrSymlinkEncountered)
 	}
 
@@ -276,7 +284,7 @@ func TestSnapshotStateRejectsPublicBackupAndSnapshotRoots(t *testing.T) {
 	if err := os.Chmod(publicSnapshot, 0o755); err != nil {
 		t.Fatalf("Chmod public snapshot: %v", err)
 	}
-	if _, err := SnapshotState(SnapshotOptions{StateRoot: stateRoot, SnapshotRoot: publicSnapshot, Timeout: time.Second}); !errors.Is(err, ErrInvalidSnapshot) {
+	if _, err := snapshotForRepair(SnapshotOptions{StateRoot: stateRoot, SnapshotRoot: publicSnapshot, Timeout: time.Second}); !errors.Is(err, ErrInvalidSnapshot) {
 		t.Fatalf("public snapshot err = %v, want %v", err, ErrInvalidSnapshot)
 	}
 }
@@ -294,8 +302,8 @@ func TestRepairPermissionsDryRunApplyAndIdempotence(t *testing.T) {
 	if !report.HasChanges() {
 		t.Fatal("expected dry-run report to include changes")
 	}
-	if mode := modeOf(t, filepath.Join(stateRoot, "work.json")); mode != 0o644 {
-		t.Fatalf("dry-run mutated work.json mode to %04o", mode)
+	if mode := modeOf(t, filepath.Join(stateRoot, "uploads.json")); mode != 0o644 {
+		t.Fatalf("dry-run mutated uploads.json mode to %04o", mode)
 	}
 
 	applied, err := RepairPermissions(PermissionRepairOptions{StateRoot: stateRoot, BackupRoot: backupRoot, Timeout: time.Second})
@@ -306,13 +314,7 @@ func TestRepairPermissionsDryRunApplyAndIdempotence(t *testing.T) {
 		t.Fatalf("unexpected applied report: %#v", applied)
 	}
 	assertMode(t, stateRoot, 0o700)
-	assertMode(t, filepath.Join(stateRoot, "work.json"), 0o600)
-	assertMode(t, filepath.Join(stateRoot, "journals"), 0o700)
-	assertMode(t, filepath.Join(stateRoot, "journals", "events.ndjson"), 0o600)
-	assertMode(t, filepath.Join(stateRoot, "events"), 0o700)
-	assertMode(t, filepath.Join(stateRoot, "events", "events.ndjson"), 0o600)
-	assertMode(t, filepath.Join(stateRoot, "conversations"), 0o700)
-	assertMode(t, filepath.Join(stateRoot, "conversations", "conversations.ndjson"), 0o600)
+	assertMode(t, filepath.Join(stateRoot, "uploads.json"), 0o600)
 	assertMode(t, filepath.Join(stateRoot, "uploads"), 0o700)
 	assertMode(t, filepath.Join(stateRoot, "uploads", "uploads.ndjson"), 0o600)
 	assertMode(t, filepath.Join(stateRoot, "ledger"), 0o700)
@@ -378,103 +380,6 @@ func TestRepairPermissionsFailsClosedOnUnknownEntries(t *testing.T) {
 	})
 }
 
-func TestRestoreSnapshotRequiresQuiescence(t *testing.T) {
-	t.Parallel()
-
-	stateRoot, backupRoot := seedManagedState(t)
-	result, err := SnapshotState(SnapshotOptions{StateRoot: stateRoot, BackupRoot: backupRoot, Timeout: time.Second})
-	if err != nil {
-		t.Fatalf("SnapshotState returned error: %v", err)
-	}
-
-	t.Run("active target", func(t *testing.T) {
-		target := filepath.Join(t.TempDir(), "target")
-		lock, err := AcquireStateRootLock(target)
-		if err != nil {
-			t.Fatalf("AcquireStateRootLock returned error: %v", err)
-		}
-		defer lock.Close()
-		err = RestoreSnapshot(RestoreOptions{SnapshotRoot: result.Root, TargetRoot: target, Timeout: time.Second})
-		if !errors.Is(err, ErrStateActive) {
-			t.Fatalf("err = %v, want %v", err, ErrStateActive)
-		}
-	})
-
-	t.Run("active source", func(t *testing.T) {
-		stateRoot2, backupRoot2 := seedManagedState(t)
-		result2, err := SnapshotState(SnapshotOptions{StateRoot: stateRoot2, BackupRoot: backupRoot2, Timeout: time.Second})
-		if err != nil {
-			t.Fatalf("SnapshotState returned error: %v", err)
-		}
-		lock, err := AcquireStateRootLock(result2.Root)
-		if err != nil {
-			t.Fatalf("AcquireStateRootLock returned error: %v", err)
-		}
-		defer lock.Close()
-		err = RestoreSnapshot(RestoreOptions{SnapshotRoot: result2.Root, TargetRoot: filepath.Join(t.TempDir(), "target"), Timeout: time.Second})
-		if !errors.Is(err, ErrStateActive) {
-			t.Fatalf("err = %v, want %v", err, ErrStateActive)
-		}
-	})
-
-	t.Run("non-empty target rejected", func(t *testing.T) {
-		target := filepath.Join(t.TempDir(), "target")
-		if err := os.MkdirAll(target, 0o700); err != nil {
-			t.Fatalf("MkdirAll returned error: %v", err)
-		}
-		stale := filepath.Join(target, "stale.txt")
-		if err := os.WriteFile(stale, []byte("stale\n"), 0o600); err != nil {
-			t.Fatalf("WriteFile returned error: %v", err)
-		}
-		err := RestoreSnapshot(RestoreOptions{SnapshotRoot: result.Root, TargetRoot: target, Timeout: time.Second})
-		if err == nil {
-			t.Fatal("expected RestoreSnapshot to reject non-empty target")
-		}
-		if _, err := os.Stat(stale); err != nil {
-			t.Fatalf("stale file missing after failed restore: %v", err)
-		}
-	})
-
-	t.Run("overlapping roots rejected", func(t *testing.T) {
-		for name, target := range map[string]string{
-			"target inside snapshot":   filepath.Join(result.Root, "restore-target"),
-			"target contains snapshot": filepath.Dir(result.Root),
-		} {
-			t.Run(name, func(t *testing.T) {
-				err := RestoreSnapshot(RestoreOptions{SnapshotRoot: result.Root, TargetRoot: target, Timeout: time.Second})
-				if err == nil || !strings.Contains(err.Error(), "must not overlap") {
-					t.Fatalf("err = %v, want overlap refusal", err)
-				}
-			})
-		}
-	})
-
-	t.Run("symlinked target ancestor rejected", func(t *testing.T) {
-		realTargetParent := t.TempDir()
-		linkedTargetParent := filepath.Join(t.TempDir(), "target-link")
-		if err := os.Symlink(realTargetParent, linkedTargetParent); err != nil {
-			t.Fatalf("Symlink target parent: %v", err)
-		}
-		err := RestoreSnapshot(RestoreOptions{SnapshotRoot: result.Root, TargetRoot: linkedTargetParent, Timeout: time.Second})
-		if !errors.Is(err, ErrSymlinkEncountered) {
-			t.Fatalf("err = %v, want %v", err, ErrSymlinkEncountered)
-		}
-	})
-
-	t.Run("quiesced restore succeeds", func(t *testing.T) {
-		target := filepath.Join(t.TempDir(), "target")
-		if err := RestoreSnapshot(RestoreOptions{SnapshotRoot: result.Root, TargetRoot: target, Timeout: time.Second}); err != nil {
-			t.Fatalf("RestoreSnapshot returned error: %v", err)
-		}
-		if got := mustReadJSON[VersionStore](t, filepath.Join(target, "version.json")); got.DeploymentID != "dep_20260713aa01a001" {
-			t.Fatalf("restored deployment_id = %q", got.DeploymentID)
-		}
-		if mode := modeOf(t, filepath.Join(target, "work.json")); mode != 0o600 {
-			t.Fatalf("restored work.json mode = %04o, want 0600", mode)
-		}
-	})
-}
-
 func TestSnapshotManifestValidateRejectsDuplicatePaths(t *testing.T) {
 	t.Parallel()
 
@@ -482,10 +387,10 @@ func TestSnapshotManifestValidateRejectsDuplicatePaths(t *testing.T) {
 		SchemaVersion:   SnapshotManifestSchema,
 		DeploymentID:    "dep_20260713aa01a001",
 		ActivationEpoch: 1,
-		Directories:     []SnapshotDirectory{{Path: "artifacts"}},
+		Directories:     []SnapshotDirectory{{Path: "uploads"}},
 		Files: []SnapshotFile{
-			{Path: "work.json", SHA256: repeatedHex("a")},
-			{Path: "work.json", SHA256: repeatedHex("b")},
+			{Path: "uploads.json", SHA256: repeatedHex("a")},
+			{Path: "uploads.json", SHA256: repeatedHex("b")},
 		},
 	}
 	if err := manifest.Validate(); !errors.Is(err, ErrInvalidSnapshot) {
@@ -497,18 +402,6 @@ func seedManagedState(t *testing.T) (string, string) {
 	t.Helper()
 	root := filepath.Join(t.TempDir(), "state")
 	backup := filepath.Join(t.TempDir(), "backups")
-	if err := os.MkdirAll(filepath.Join(root, "journals"), 0o700); err != nil {
-		t.Fatalf("MkdirAll returned error: %v", err)
-	}
-	if err := os.MkdirAll(filepath.Join(root, "artifacts", "job-1"), 0o700); err != nil {
-		t.Fatalf("MkdirAll returned error: %v", err)
-	}
-	if err := os.MkdirAll(filepath.Join(root, "events"), 0o700); err != nil {
-		t.Fatalf("MkdirAll returned error: %v", err)
-	}
-	if err := os.MkdirAll(filepath.Join(root, "conversations"), 0o700); err != nil {
-		t.Fatalf("MkdirAll returned error: %v", err)
-	}
 	if err := os.MkdirAll(filepath.Join(root, "uploads"), 0o700); err != nil {
 		t.Fatalf("MkdirAll returned error: %v", err)
 	}
@@ -516,7 +409,7 @@ func seedManagedState(t *testing.T) (string, string) {
 		t.Fatalf("MkdirAll returned error: %v", err)
 	}
 	version := VersionStore{
-		SchemaVersion:             VersionSchema,
+		SchemaVersion:             V2VersionSchema,
 		DeploymentID:              "dep_20260713aa01a001",
 		ActivationEpoch:           1,
 		ActivatedAt:               "2026-07-13T00:00:00Z",
@@ -525,22 +418,7 @@ func seedManagedState(t *testing.T) (string, string) {
 	if err := WriteJSONAtomic(filepath.Join(root, "version.json"), version); err != nil {
 		t.Fatalf("WriteJSONAtomic returned error: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "work.json"), []byte(`{"jobs":[],"uploads":[]}
-`), 0o600); err != nil {
-		t.Fatalf("WriteFile returned error: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "journals", "events.ndjson"), []byte(`{"type":"job.snapshot"}
-`), 0o600); err != nil {
-		t.Fatalf("WriteFile returned error: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "artifacts", "job-1", "output.txt"), []byte("artifact\n"), 0o600); err != nil {
-		t.Fatalf("WriteFile returned error: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "events", "events.ndjson"), []byte(`{"type":"event"}
-`), 0o600); err != nil {
-		t.Fatalf("WriteFile returned error: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "conversations", "conversations.ndjson"), []byte(`{"type":"conversation"}
+	if err := os.WriteFile(filepath.Join(root, "uploads.json"), []byte(`{"reservations":[],"uploads":[]}
 `), 0o600); err != nil {
 		t.Fatalf("WriteFile returned error: %v", err)
 	}
@@ -560,16 +438,7 @@ func setInsecureModes(t *testing.T, stateRoot string) {
 	for _, path := range []string{
 		stateRoot,
 		filepath.Join(stateRoot, "version.json"),
-		filepath.Join(stateRoot, "work.json"),
-		filepath.Join(stateRoot, "journals"),
-		filepath.Join(stateRoot, "journals", "events.ndjson"),
-		filepath.Join(stateRoot, "artifacts"),
-		filepath.Join(stateRoot, "artifacts", "job-1"),
-		filepath.Join(stateRoot, "artifacts", "job-1", "output.txt"),
-		filepath.Join(stateRoot, "events"),
-		filepath.Join(stateRoot, "events", "events.ndjson"),
-		filepath.Join(stateRoot, "conversations"),
-		filepath.Join(stateRoot, "conversations", "conversations.ndjson"),
+		filepath.Join(stateRoot, "uploads.json"),
 		filepath.Join(stateRoot, "uploads"),
 		filepath.Join(stateRoot, "uploads", "uploads.ndjson"),
 		filepath.Join(stateRoot, "ledger"),

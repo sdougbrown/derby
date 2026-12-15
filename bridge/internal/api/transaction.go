@@ -29,17 +29,12 @@ type transactionTarget struct {
 }
 
 var catalogTransactionNames = map[string]bool{
-	"approval-payloads.json": true,
-	"approvals.json":         true,
-	"automations.json":       true,
-	"backends.json":          true,
-	"conversations.json":     true,
-	"idempotency.json":       true,
-	"messages.json":          true,
-	"owner-credential.json":  true,
-	"projects.json":          true,
-	"tasks.json":             true,
-	"work.json":              true,
+	"version.json":          true,
+	"automations.json":      true,
+	"idempotency.json":      true,
+	"owner-credential.json": true,
+	"projects.json":         true,
+	"tasks.json":            true,
 }
 
 func (s *CatalogService) writeCatalogTransaction(targets ...transactionTarget) error {

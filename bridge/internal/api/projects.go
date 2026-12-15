@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"net/http"
 	"os"
 	"sort"
 	"time"
@@ -63,11 +62,6 @@ type automationView struct {
 	Status string `json:"status,omitempty"`
 }
 
-func (s *CatalogService) handleListProjects(w http.ResponseWriter, r *http.Request) {
-	data, err := s.ListProjects(r.Context(), s.httpPage(r))
-	writeRead(w, r, data, err)
-}
-
 func (s *CatalogService) ListProjects(ctx context.Context, page PageQuery) (listView[projectView], *APIError) {
 	snapshot, apiErr := s.readSnapshot(ctx)
 	if apiErr != nil {
@@ -83,11 +77,6 @@ func (s *CatalogService) ListProjects(ctx context.Context, page PageQuery) (list
 	}
 	items, next := slicePage(items, start, pageSize)
 	return listView[projectView]{Items: items, Page: pageMetaView{PageSize: pageSize, NextPageToken: next}}, nil
-}
-
-func (s *CatalogService) handleGetProject(w http.ResponseWriter, r *http.Request) {
-	data, err := s.Project(r.Context(), r.PathValue("projectId"))
-	writeRead(w, r, data, err)
 }
 
 func (s *CatalogService) Project(ctx context.Context, id string) (projectView, *APIError) {
@@ -122,15 +111,6 @@ func (s *CatalogService) Project(ctx context.Context, id string) (projectView, *
 	return view, nil
 }
 
-func (s *CatalogService) handleGetProjectStatus(w http.ResponseWriter, r *http.Request) {
-	data, err := s.ProjectStatus(r.Context(), r.PathValue("projectId"))
-	writeRead(w, r, struct {
-		projectStatusView
-		HideDisplay string `json:"source_path_display,omitempty"`
-		SourcePath  string `json:"source_path"`
-	}{projectStatusView: data, SourcePath: data.SourcePathDisplay}, err)
-}
-
 func (s *CatalogService) ProjectStatus(ctx context.Context, id string) (projectStatusView, *APIError) {
 	snapshot, apiErr := s.readSnapshot(ctx)
 	if apiErr != nil {
@@ -149,11 +129,6 @@ func (s *CatalogService) ProjectStatus(ctx context.Context, id string) (projectS
 		return projectStatusView{}, serviceUnavailableError(err)
 	}
 	return mapProjectStatus(status), nil
-}
-
-func (s *CatalogService) handleListProjectLedgerEntries(w http.ResponseWriter, r *http.Request) {
-	data, err := s.ListProjectLedger(r.Context(), r.PathValue("projectId"), s.httpPage(r))
-	writeRead(w, r, data, err)
 }
 
 func (s *CatalogService) ListProjectLedger(ctx context.Context, id string, page PageQuery) (listView[ledgerEntryRefView], *APIError) {
@@ -185,11 +160,6 @@ func (s *CatalogService) ListProjectLedger(ctx context.Context, id string, page 
 	return listView[ledgerEntryRefView]{Items: items, Page: pageMetaView{PageSize: pageSize, NextPageToken: next}}, nil
 }
 
-func (s *CatalogService) handleGetProjectLedgerEntry(w http.ResponseWriter, r *http.Request) {
-	data, err := s.ProjectLedger(r.Context(), r.PathValue("projectId"), r.PathValue("entryDate"))
-	writeRead(w, r, data, err)
-}
-
 func (s *CatalogService) ProjectLedger(ctx context.Context, id, date string) (ledgerEntryView, *APIError) {
 	snapshot, apiErr := s.readSnapshot(ctx)
 	if apiErr != nil {
@@ -214,11 +184,6 @@ func (s *CatalogService) ProjectLedger(ctx context.Context, id, date string) (le
 		return ledgerEntryView{}, serviceUnavailableError(err)
 	}
 	return ledgerEntryView{ProjectID: project.ProjectID, Date: date, Markdown: markdown, UpdatedAt: entries[len(entries)-1].OccurredAt}, nil
-}
-
-func (s *CatalogService) handleListProjectTasks(w http.ResponseWriter, r *http.Request) {
-	data, err := s.ListProjectTasks(r.Context(), r.PathValue("projectId"), s.httpPage(r))
-	writeRead(w, r, data, err)
 }
 
 func (s *CatalogService) ListProjectTasks(ctx context.Context, id string, page PageQuery) (listView[projectTaskView], *APIError) {
@@ -247,11 +212,6 @@ func (s *CatalogService) ListProjectTasks(ctx context.Context, id string, page P
 	}
 	items, next := slicePage(items, start, pageSize)
 	return listView[projectTaskView]{Items: items, Page: pageMetaView{PageSize: pageSize, NextPageToken: next}}, nil
-}
-
-func (s *CatalogService) handleListProjectAutomations(w http.ResponseWriter, r *http.Request) {
-	data, err := s.ListProjectAutomations(r.Context(), r.PathValue("projectId"), s.httpPage(r))
-	writeRead(w, r, data, err)
 }
 
 func (s *CatalogService) ListProjectAutomations(ctx context.Context, id string, page PageQuery) (listView[automationView], *APIError) {

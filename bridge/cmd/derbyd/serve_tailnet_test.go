@@ -255,7 +255,7 @@ func TestTailnetOwnerGuardsHTTPAndWebSocket(t *testing.T) {
 	})}
 	entry := ingress{Listener: ln, owner: owner, url: "https://" + certHost, web: testWeb(t), closeNode: func() error { return nil }}
 	factory := sessionFactory{requests: new(admissions)}
-	catalog, err := api.NewCatalogService(api.CatalogOptions{V2: true, Config: readFixtureConfig(t, privateTestRoot(t))})
+	catalog, err := api.NewCatalogService(api.CatalogOptions{Config: readFixtureConfig(t, privateTestRoot(t))})
 	mustReadFixture(t, err)
 	done := make(chan error, 1)
 	go func() {

@@ -5,8 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -42,7 +40,7 @@ type readFixtureFrame struct {
 func TestCatalogReadFixtures(t *testing.T) {
 	root, head := readFixtureCheckout(t)
 	cfg := readFixtureConfig(t, root)
-	catalog := seedReadCatalog(t, cfg, root, true)
+	catalog := seedReadCatalog(t, cfg, root)
 	ext := derbyExtension{catalog: catalog}
 	for _, label := range []string{"valid", "invalid"} {
 		file, err := os.Open(filepath.Join("..", "..", "..", "contracts", "derby", "fixtures", label+".ndjson"))
@@ -138,90 +136,10 @@ func prepareReadExchange(t *testing.T, cfg config.Config, catalog *api.CatalogSe
 	}
 }
 
-func TestCatalogReadHTTPParity(t *testing.T) {
-	root, _ := readFixtureCheckout(t)
-	cfg := readFixtureConfig(t, root)
-	ext := derbyExtension{catalog: seedReadCatalog(t, cfg, root, true)}
-	legacy := presetCLIConfig(t)
-	legacy.Roots.WorkspaceRoot = cfg.Roots.WorkspaceRoot
-	mux := http.NewServeMux()
-	seedReadCatalog(t, legacy, root, false).BindRoutes(nil, mux)
-	const base = "/api/v1/projects"
-	for _, tc := range []struct{ method, suffix, params, refusal string }{
-		{"projects.list", "?page_size=1", `{"page_size":1}`, ""},
-		{"projects.get", "/derby", `{"project_id":"derby"}`, ""},
-		{"projects.status", "/derby/status", `{"project_id":"derby"}`, ""},
-		{"projects.list_ledger", "/derby/ledger", `{"project_id":"derby"}`, ""},
-		{"projects.get_ledger", "/derby/ledger/2026-12-13", `{"project_id":"derby","date":"2026-12-13"}`, ""},
-		{"projects.list_tasks", "/derby/tasks", `{"project_id":"derby"}`, ""},
-		{"projects.list_automations", "/derby/automations", `{"project_id":"derby"}`, ""},
-		{"source.list", "/derby/source/entries", `{"project_id":"derby"}`, ""},
-		{"source.read", "/derby/source/file?path=README.md", `{"project_id":"derby","path":"README.md"}`, ""},
-		{"source.search", "/derby/source/search", `{"project_id":"derby","mode":"literal","query":"Original"}`, ""},
-		{"git.status", "/derby/git/status", `{"project_id":"derby"}`, ""},
-		{"git.diff", "/derby/git/diff?scope=working", `{"project_id":"derby","scope":"working"}`, ""},
-		{"git.branches", "/derby/git/branches", `{"project_id":"derby"}`, ""},
-		{"git.log", "/derby/git/log", `{"project_id":"derby"}`, ""},
-		{"git.log", "/derby/git/log?page_token=9223372036854775807", `{"project_id":"derby","page_token":"9223372036854775807"}`, ""},
-		{"projects.list", "?page_token=-1", `{"page_token":"-1"}`, "invalid_pagination"},
-		{"projects.get", "/unknown", `{"project_id":"unknown"}`, "not_found"},
-		{"projects.status", "/unknown/status", `{"project_id":"unknown"}`, "not_found"},
-		{"projects.list_ledger", "/unknown/ledger", `{"project_id":"unknown"}`, "not_found"},
-		{"projects.get_ledger", "/derby/ledger/2026-02-30", `{"project_id":"derby","date":"2026-02-30"}`, "not_found"},
-		{"projects.list_tasks", "/unknown/tasks", `{"project_id":"unknown"}`, "not_found"},
-		{"projects.list_automations", "/unknown/automations", `{"project_id":"unknown"}`, "not_found"},
-		{"source.list", "/derby/source/entries?path=..", `{"project_id":"derby","path":".."}`, "path_not_allowed"},
-		{"source.read", "/derby/source/file?path=.git/config", `{"project_id":"derby","path":".git/config"}`, "path_not_allowed"},
-		{"source.search", "/derby/source/search", `{"project_id":"derby","mode":"regex","query":"("}`, "invalid_search_pattern"},
-		{"git.status", "/unknown/git/status", `{"project_id":"unknown"}`, "not_found"},
-		{"git.diff", "/derby/git/diff?scope=unsupported", `{"project_id":"derby","scope":"unsupported"}`, "invalid_request"},
-		{"git.branches", "/unknown/git/branches", `{"project_id":"unknown"}`, "not_found"},
-		{"git.log", "/derby/git/log?page_size=0", `{"project_id":"derby","page_size":0}`, "invalid_request"},
-	} {
-		t.Run(tc.method+"/"+tc.refusal, func(t *testing.T) {
-			method, body := http.MethodGet, ""
-			if tc.method == "source.search" {
-				method = http.MethodPost
-				var params map[string]any
-				mustReadFixture(t, json.Unmarshal([]byte(tc.params), &params))
-				delete(params, "project_id")
-				encoded, err := json.Marshal(params)
-				mustReadFixture(t, err)
-				body = string(encoded)
-			}
-			r := httptest.NewRequest(method, base+tc.suffix, strings.NewReader(body))
-			r.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-			mux.ServeHTTP(w, r)
-			var reply struct {
-				Data  json.RawMessage
-				Error *api.ErrorBody
-			}
-			mustReadFixture(t, json.Unmarshal(w.Body.Bytes(), &reply))
-			data, rpcErr := ext.Dispatch("derby/"+tc.method, json.RawMessage(tc.params), nil)
-			if tc.refusal != "" {
-				if rpcErr == nil || rpcErr.Data.Code != tc.refusal || reply.Error == nil || reply.Error.Code != tc.refusal {
-					t.Fatalf("RPC error %v / HTTP %s, want %s", rpcErr, w.Body.Bytes(), tc.refusal)
-				}
-				return
-			}
-			if rpcErr != nil || w.Code != http.StatusOK {
-				t.Fatalf("RPC error %v / HTTP %d: %s", rpcErr, w.Code, w.Body.Bytes())
-			}
-			rpcData, err := json.Marshal(data)
-			mustReadFixture(t, err)
-			if tc.method == "projects.status" {
-				reply.Data = bytes.Replace(reply.Data, []byte(`"source_path":`), []byte(`"source_path_display":`), 1)
-			}
-			assertReadJSON(t, rpcData, reply.Data)
-		})
-	}
-}
-
 func TestCatalogReadProjectPaging(t *testing.T) {
 	root, _ := readFixtureCheckout(t)
 	cfg := readFixtureConfig(t, root)
-	catalog := seedReadCatalog(t, cfg, root, true)
+	catalog := seedReadCatalog(t, cfg, root)
 	ext := derbyExtension{catalog: catalog}
 	second := filepath.Join(filepath.Dir(root), "second")
 	mustReadFixture(t, os.Mkdir(second, 0o700))
@@ -281,7 +199,7 @@ func TestCatalogReadProjectPaging(t *testing.T) {
 
 func TestCatalogReadsWithUnusedGitFilter(t *testing.T) {
 	root, _ := readFixtureCheckout(t)
-	ext := derbyExtension{catalog: seedReadCatalog(t, readFixtureConfig(t, root), root, true)}
+	ext := derbyExtension{catalog: seedReadCatalog(t, readFixtureConfig(t, root), root)}
 	writeReadFixture(t, root, "README.md", "Working change\n")
 	for _, tc := range []struct{ method, params string }{
 		{"git.status", `{"project_id":"derby"}`},
@@ -309,7 +227,7 @@ func TestCatalogReadsWithUnusedGitFilter(t *testing.T) {
 
 func TestCatalogSourceConfinesReads(t *testing.T) {
 	root, _ := readFixtureCheckout(t)
-	ext := derbyExtension{catalog: seedReadCatalog(t, readFixtureConfig(t, root), root, true)}
+	ext := derbyExtension{catalog: seedReadCatalog(t, readFixtureConfig(t, root), root)}
 	outside := filepath.Join(filepath.Dir(root), "secret.txt")
 	writeReadFixture(t, filepath.Dir(root), "secret.txt", "secret-marker")
 	mustReadFixture(t, os.Symlink(outside, filepath.Join(root, "link.txt")))
@@ -341,7 +259,7 @@ func TestCatalogSourceConfinesReads(t *testing.T) {
 
 func TestCatalogGitLogCancelsWhileProjectIsLocked(t *testing.T) {
 	root, _ := readFixtureCheckout(t)
-	catalog := seedReadCatalog(t, readFixtureConfig(t, root), root, true)
+	catalog := seedReadCatalog(t, readFixtureConfig(t, root), root)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	holding, release, exited := make(chan struct{}), make(chan struct{}), make(chan struct{})
@@ -420,12 +338,10 @@ func readFixtureConfig(t *testing.T, root string) config.Config {
 	return cfg
 }
 
-func seedReadCatalog(t *testing.T, cfg config.Config, root string, v2 bool) *api.CatalogService {
+func seedReadCatalog(t *testing.T, cfg config.Config, root string) *api.CatalogService {
 	t.Helper()
-	if v2 {
-		mustReadFixture(t, store.PrepareV2Root(cfg.Roots.StateRoot))
-	}
-	catalog, err := api.NewCatalogService(api.CatalogOptions{Config: cfg, V2: v2, Version: "test", Now: func() time.Time { return readFixtureTime(t) }})
+	mustReadFixture(t, store.PrepareV2Root(cfg.Roots.StateRoot))
+	catalog, err := api.NewCatalogService(api.CatalogOptions{Config: cfg, Version: "test", Now: func() time.Time { return readFixtureTime(t) }})
 	mustReadFixture(t, err)
 	_, err = catalog.RegisterProject(projectReadID, root, "Derby")
 	mustReadFixture(t, err)

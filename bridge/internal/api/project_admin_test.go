@@ -15,7 +15,7 @@ import (
 
 func TestProjectAdminRegistrationLedgerTasksRestartAndRemoval(t *testing.T) {
 	t.Parallel()
-	root := seedCatalogState(t, seedOptions{})
+	root := seedCatalogState(t)
 	home := t.TempDir()
 	workspace := filepath.Join(home, "Code")
 	if err := os.Mkdir(workspace, 0o700); err != nil {
@@ -121,7 +121,7 @@ func TestProjectAdminRegistrationLedgerTasksRestartAndRemoval(t *testing.T) {
 }
 
 func TestProjectAdminExplicitlyRecoversInterruptedAddAndRemove(t *testing.T) {
-	root := seedCatalogState(t, seedOptions{})
+	root := seedCatalogState(t)
 	home := t.TempDir()
 	workspace := filepath.Join(home, "Code")
 	source := filepath.Join(workspace, "Demo")
@@ -158,9 +158,6 @@ func TestProjectAdminExplicitlyRecoversInterruptedAddAndRemove(t *testing.T) {
 	catalog := mustReadJSON[store.ProjectCatalog](t, service.Paths().Projects)
 	catalog.Projects = []projects.ProjectRecord{}
 	mustWriteJSON(t, service.Paths().Projects, catalog)
-	backends := mustReadJSON[store.BackendCatalog](t, service.Paths().Backends)
-	backends.Instances = nil
-	mustWriteJSON(t, service.Paths().Backends, backends)
 	if _, err := service.RemoveRegisteredProject(record.ProjectID); err != nil {
 		t.Fatal(err)
 	}

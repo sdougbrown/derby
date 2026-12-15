@@ -12,13 +12,10 @@ import (
 	"syscall"
 	"unicode/utf8"
 
-	"github.com/sdougbrown/derby/bridge/internal/approvals"
 	"github.com/sdougbrown/derby/bridge/internal/domain"
 	"github.com/sdougbrown/derby/bridge/internal/ledger"
 	"github.com/sdougbrown/derby/bridge/internal/platform"
 	"github.com/sdougbrown/derby/bridge/internal/projects"
-	"github.com/sdougbrown/derby/bridge/internal/runconfig"
-	"github.com/sdougbrown/derby/bridge/internal/store"
 )
 
 const ProjectStatusInputSchema = "derby.project-status-input.v1"
@@ -143,13 +140,7 @@ func (s *CatalogService) RegisterProject(projectID, rootPath, name string) (proj
 	}
 	snapshot.Projects.Projects = append(snapshot.Projects.Projects, record)
 	snapshot.Projects.UpdatedAt = now
-	for index := range snapshot.Backends.Instances {
-		if snapshot.Backends.Instances[index].ProjectID == projectID {
-			snapshot.Backends.Instances[index].ProjectRootHash = record.RootHash
-		}
-	}
-	snapshot.Backends.UpdatedAt = now
-	if err := s.writeProjectTransaction(snapshot.Backends, transactionTarget{path: s.paths.Projects, value: snapshot.Projects}); err != nil {
+	if err := s.writeCatalogTransaction(transactionTarget{path: s.paths.Projects, value: snapshot.Projects}); err != nil {
 		var cleanupErr error
 		if initialized {
 			_, cleanupErr = projectLedger.RemoveAssociation(record.RootPath)
@@ -170,22 +161,7 @@ func (s *CatalogService) ValidateProjectState() error {
 }
 
 func validateProjectSnapshot(stateRoot string, snapshot stateSnapshot) error {
-	if err := ledger.ValidateAll(stateRoot, snapshot.Projects, snapshot.Tasks, snapshot.Automations); err != nil {
-		return err
-	}
-	if len(snapshot.Projects.Projects) == 0 {
-		return nil
-	}
-	registered := make(map[string]projects.ProjectRecord, len(snapshot.Projects.Projects))
-	for _, project := range snapshot.Projects.Projects {
-		registered[project.ProjectID] = project
-	}
-	for _, instance := range snapshot.Backends.Instances {
-		if project, ok := registered[instance.ProjectID]; ok && instance.ProjectRootHash != project.RootHash {
-			return fmt.Errorf("backend instance %s has invalid project binding", instance.BackendInstanceID)
-		}
-	}
-	return nil
+	return ledger.ValidateAll(stateRoot, snapshot.Projects, snapshot.Tasks, snapshot.Automations)
 }
 
 func (s *CatalogService) RegisteredProjects() ([]projects.ProjectRecord, error) {
@@ -232,17 +208,7 @@ func (s *CatalogService) RemoveRegisteredProject(projectID string) (projects.Pro
 	if err := ledger.ValidateAll(s.config.Roots.StateRoot, snapshot.Projects, snapshot.Tasks, snapshot.Automations); err != nil {
 		return projects.ProjectRecord{}, err
 	}
-	for _, approval := range snapshot.Approvals.Approvals {
-		if approval.ProjectID == projectID && (approval.State == approvals.StateRequested || approval.State == approvals.StateApproved) {
-			return projects.ProjectRecord{}, fmt.Errorf("project has active approval %s", approval.ApprovalID)
-		}
-	}
-	for _, job := range snapshot.Work.Jobs {
-		if job.ResolvedRunConfig.ProjectID != nil && *job.ResolvedRunConfig.ProjectID == projectID && !job.State.Terminal() {
-			return projects.ProjectRecord{}, fmt.Errorf("project has active job %s", job.JobID)
-		}
-	}
-	oldProjects, oldTasks, oldAutomations, oldBackends := snapshot.Projects, snapshot.Tasks, snapshot.Automations, snapshot.Backends
+	oldProjects, oldTasks, oldAutomations := snapshot.Projects, snapshot.Tasks, snapshot.Automations
 	idx := projectIndex(snapshot.Projects.Projects, projectID)
 	projectsNext := make([]projects.ProjectRecord, 0, len(snapshot.Projects.Projects)-1)
 	projectsNext = append(projectsNext, snapshot.Projects.Projects[:idx]...)
@@ -261,20 +227,12 @@ func (s *CatalogService) RemoveRegisteredProject(projectID string) (projects.Pro
 		}
 	}
 	snapshot.Automations.Automations = automationsNext
-	instancesNext := make([]runconfig.BackendInstanceRecord, 0, len(snapshot.Backends.Instances))
-	for _, instance := range snapshot.Backends.Instances {
-		if instance.ProjectID != projectID {
-			instancesNext = append(instancesNext, instance)
-		}
-	}
-	snapshot.Backends.Instances = instancesNext
 	now := s.nowRFC3339()
 	snapshot.Projects.Projects = projectsNext
 	snapshot.Projects.UpdatedAt = now
 	snapshot.Tasks.UpdatedAt = now
 	snapshot.Automations.UpdatedAt = now
-	snapshot.Backends.UpdatedAt = now
-	if err := s.writeProjectTransaction(snapshot.Backends, transactionTarget{path: s.paths.Projects, value: snapshot.Projects}, transactionTarget{path: s.paths.Tasks, value: snapshot.Tasks}, transactionTarget{path: s.paths.Automations, value: snapshot.Automations}); err != nil {
+	if err := s.writeCatalogTransaction(transactionTarget{path: s.paths.Projects, value: snapshot.Projects}, transactionTarget{path: s.paths.Tasks, value: snapshot.Tasks}, transactionTarget{path: s.paths.Automations, value: snapshot.Automations}); err != nil {
 		return projects.ProjectRecord{}, err
 	}
 	projectLedger, _ := ledger.New(s.config.Roots.StateRoot, projectID, ledger.Options{Now: s.now})
@@ -290,17 +248,10 @@ func (s *CatalogService) RemoveRegisteredProject(projectID string) (projects.Pro
 				return projects.ProjectRecord{}, errors.Join(removeErr, restoreErr)
 			}
 		}
-		rollbackErr := s.writeProjectTransaction(oldBackends, transactionTarget{path: s.paths.Projects, value: oldProjects}, transactionTarget{path: s.paths.Tasks, value: oldTasks}, transactionTarget{path: s.paths.Automations, value: oldAutomations})
+		rollbackErr := s.writeCatalogTransaction(transactionTarget{path: s.paths.Projects, value: oldProjects}, transactionTarget{path: s.paths.Tasks, value: oldTasks}, transactionTarget{path: s.paths.Automations, value: oldAutomations})
 		return projects.ProjectRecord{}, errors.Join(removeErr, rollbackErr)
 	}
 	return project, nil
-}
-
-func (s *CatalogService) writeProjectTransaction(backends store.BackendCatalog, targets ...transactionTarget) error {
-	if !s.v2 {
-		targets = append(targets, transactionTarget{path: s.paths.Backends, value: backends})
-	}
-	return s.writeCatalogTransaction(targets...)
 }
 
 func projectIndex(records []projects.ProjectRecord, id string) int {
