@@ -9,6 +9,7 @@ pub(super) fn start(
     page_token: Option<wire::PageToken>,
 ) -> Pending {
     match view {
+        View::Source(route) => source::start(host, project_id, &mut work.source, route, page_token),
         View::Overview => {
             work.activity = Some(Activity::default());
             host.request(Method::ProjectsGet, wire::ProjectsGetParams { project_id })

@@ -2,6 +2,7 @@
 //! no completion can be picked up by the next visit, even to the same path.
 use super::{Core, Input, LiveHost, mpsc};
 mod projects;
+mod source;
 use crate::{
     model::Project,
     work::{Fetch, Pages, ReadError, Tab, Work},
@@ -80,6 +81,7 @@ enum View {
     Ledger(Option<chrono::NaiveDate>),
     Tasks,
     Automations,
+    Source(source::View),
 }
 
 impl View {
@@ -89,6 +91,7 @@ impl View {
             Tab::Ledger => Self::Ledger(work.date),
             Tab::Tasks => Self::Tasks,
             Tab::Automations => Self::Automations,
+            Tab::Source => Self::Source(source::View::current(&work.source)?),
             _ => return None,
         })
     }
@@ -141,10 +144,22 @@ impl Controller {
             return false;
         };
         self.pending = None;
-        let result = reply.and_then(|r| projects::apply(host, project, r, self.token.is_some()));
+        let result = match &view {
+            View::Source(route) => {
+                source::apply(&mut project.work.source, route, reply, self.token.is_some())
+            }
+            _ => reply.and_then(|r| projects::apply(host, project, r, self.token.is_some())),
+        };
         let work = &mut project.work;
         match result {
             Ok(Some(next)) => self.pending = Some(next),
+            Ok(None)
+                if work.tab == Tab::Source
+                    && work.source.editor.as_ref().is_some_and(|e| !e.refreshing) =>
+            {
+                self.current = View::current(work).map(|v| (project.id.clone(), v));
+                work.fetch = Fetch::Ready;
+            }
             Ok(None) if View::current(work).as_ref() != Some(&view) => {
                 return self.poll(host, Some(project));
             }

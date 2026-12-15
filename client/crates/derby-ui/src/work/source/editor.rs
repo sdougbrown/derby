@@ -74,8 +74,10 @@ pub struct Editor {
     pub error: Option<PatchError>,
     saved: Option<&'static str>,
     confirm: Option<Confirm>,
-    expanded: bool,
-    attempt: Option<Patch>,
+    pub(crate) expanded: bool,
+    pub(crate) attempt: Option<Patch>,
+    pub(crate) saving: bool,
+    pub(crate) refreshing: bool,
 }
 
 impl SourceRead {
@@ -92,7 +94,7 @@ impl SourceRead {
 }
 
 impl Editor {
-    pub(super) fn new(baseline: SourceRead, line: Option<usize>) -> Self {
+    pub(crate) fn new(baseline: SourceRead, line: Option<usize>) -> Self {
         let mut draft = TextEdit::new(&baseline.preview_text);
         let start = line
             .and_then(|line| line.checked_sub(2))
@@ -109,20 +111,26 @@ impl Editor {
             confirm: None,
             expanded: false,
             attempt: None,
+            saving: false,
+            refreshing: false,
         }
     }
     pub fn dirty(&self) -> bool {
         self.draft.text != self.baseline.preview_text
     }
     pub fn can_save(&self) -> bool {
-        self.dirty() && self.baseline.editable() && self.latest.is_none()
+        self.dirty()
+            && self.baseline.editable()
+            && self.latest.is_none()
+            && !self.saving
+            && !self.refreshing
     }
     fn confirm(&mut self, choice: Confirm, tx: &mut Tx) {
         self.confirm = Some(choice);
         tx.focus_when_shown("cancel-source", true);
     }
     fn request(&mut self, project_id: &str, replace: bool, key: String) -> Option<Patch> {
-        if !self.dirty() || !self.baseline.editable() {
+        if !self.dirty() || !self.baseline.editable() || self.saving || self.refreshing {
             return None;
         }
         let original = match (&self.latest, replace) {
@@ -158,6 +166,11 @@ impl Source {
     }
     fn refresh(&mut self) {
         if let Some(editor) = &mut self.editor {
+            if self.live {
+                editor.latest = None;
+                editor.refreshing = true;
+                return;
+            }
             editor.latest = Some(
                 self.files
                     .get(&editor.baseline.path)
@@ -167,8 +180,26 @@ impl Source {
             editor.expanded = true;
         }
     }
-    // Fixture adapter: a stale write triggers a fresh read, never an automatic patch.
     pub(crate) fn save(&mut self, project_id: &str, replace: bool, now: i64) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.live {
+            if let Some(editor) = &mut self.editor {
+                let Ok(random) = getrandom::u64()
+                    .and_then(|a| getrandom::u64().map(|b| format!("{a:016x}{b:016x}")))
+                else {
+                    editor.error = Some(PatchError::ServiceUnavailable);
+                    return;
+                };
+                if editor
+                    .request(project_id, replace, format!("source-{random}"))
+                    .is_some()
+                {
+                    editor.saving = true;
+                    editor.error = None;
+                }
+            }
+            return;
+        }
         let key = format!(
             "source-{now}-{}-{:x}",
             self.patches.len(),
@@ -198,6 +229,13 @@ impl Source {
                 audit_record_id: None,
             })
         });
+        self.complete(patch, result);
+    }
+    pub(crate) fn complete(&mut self, patch: Patch, result: Result<PatchResult, PatchError>) {
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        editor.saving = false;
         match result {
             Ok(result) => {
                 editor.baseline.preview_text = patch.new_text;
@@ -214,6 +252,9 @@ impl Source {
                 editor.attempt = None;
                 editor.latest = None;
                 editor.error = None;
+                if self.live {
+                    return;
+                }
                 self.files
                     .insert(result.path.clone(), editor.baseline.clone());
                 let parent = result.path.rsplit_once('/').map_or("", |p| p.0);
@@ -282,6 +323,9 @@ fn confirm(s: &mut State, frame: Frame, tx: &mut Tx) {
     let Some(choice) = editor.confirm.take() else {
         return;
     };
+    if source.live && !matches!(choice, Confirm::Replace | Confirm::Reload) {
+        source.selected = None;
+    }
     match choice {
         Confirm::Replace => save(s, true, tx),
         Confirm::Reload => {
@@ -454,7 +498,12 @@ impl Browser {
             return body;
         }
         let mut height = height;
-        if let Some(latest) = &editor.latest {
+        if editor.refreshing {
+            body = body.child(self.note("File changed. Loading latest…").role("alert"));
+        }
+        if let Some(latest) = &editor.latest
+            && !editor.saving
+        {
             body = body.child(self.stale(editor, latest));
             height = (height
                 - if editor.expanded {
@@ -467,7 +516,9 @@ impl Browser {
         if let Some(error) = &editor.error {
             body = body.child(self.note(error.reason()).color(k.c.danger.fg).role("alert"));
         }
-        let (label, color) = if editor.dirty() {
+        let (label, color) = if editor.saving {
+            ("Saving…", self.style.dirty)
+        } else if editor.dirty() {
             ("Unsaved changes", self.style.dirty)
         } else if let Some(saved) = editor.saved {
             (saved, self.style.saved)

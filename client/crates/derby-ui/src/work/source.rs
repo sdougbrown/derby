@@ -47,6 +47,9 @@ pub struct SearchResult {
 
 #[derive(Clone, Debug, Default)]
 pub struct Source {
+    pub(crate) live: bool,
+    pub regex: bool,
+    pub glob: TextEdit,
     pub directory: String,
     pub directories: BTreeMap<String, Pages<SourceEntry>>,
     pub files: BTreeMap<String, SourceRead>,
@@ -59,13 +62,16 @@ pub struct Source {
     pub patches: Vec<Patch>,
     pub responses: std::collections::VecDeque<Result<PatchResult, PatchError>>,
     pub line: Option<usize>,
-    due: Option<f64>,
+    pub(crate) due: Option<f64>,
     return_key: String,
 }
 
 impl Source {
     pub fn search(&mut self) {
         self.due = None;
+        if self.live {
+            return;
+        }
         let query = &self.query.text;
         self.results = if query.is_empty() {
             None
@@ -101,12 +107,14 @@ impl Source {
     fn enter(&mut self, path: &str, tx: &mut Tx) {
         self.directory = path.into();
         self.selected = None;
-        self.directories
-            .entry(path.into())
-            .or_insert_with(|| Pages {
-                error: Some(ReadError::NotFound("Directory unavailable.".into())),
-                ..Default::default()
-            });
+        if !self.live {
+            self.directories
+                .entry(path.into())
+                .or_insert_with(|| Pages {
+                    error: Some(ReadError::NotFound("Directory unavailable.".into())),
+                    ..Default::default()
+                });
+        }
         tx.focus_when_shown(
             if path.is_empty() {
                 "source-search"
@@ -120,6 +128,9 @@ impl Source {
     pub fn open(&mut self, path: &str, line: Option<usize>) {
         self.selected = Some(path.to_owned());
         self.line = line;
+        if self.live {
+            return;
+        }
         self.editor = self
             .files
             .get(path)
@@ -130,11 +141,24 @@ impl Source {
     }
 
     fn back(&mut self, tx: &mut Tx) {
+        if self.live {
+            self.selected = None;
+        }
         self.editor = None;
         self.read_error = None;
         let key = self.return_key.clone();
         tx.focus_when_shown(key.clone(), true);
         tx.scroll_into_view(key);
+    }
+}
+
+fn debounce(s: &mut State, tx: &mut Tx) {
+    if let Some(source) = current(s) {
+        source.results = None;
+        source.due = (!source.query.text.is_empty()).then(|| tx.clock() + 0.25);
+        if source.due.is_some() {
+            tx.wake_after(Duration::from_millis(250));
+        }
     }
 }
 
@@ -156,6 +180,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 }
 
 struct Browser {
+    panel: super::panel::Panel,
     frame: Frame,
     style: SourceStyle,
 }
@@ -163,13 +188,17 @@ struct Browser {
 pub(super) fn view(frame: Frame, project: &Project, work: WorkStyle) -> El {
     let source = &project.work.source;
     let browser = Browser {
+        panel: super::panel::Panel { frame, style: work },
         frame,
         style: SourceStyle::new(frame.k, work),
     };
-    let body = if source.editor.is_some() || source.read_error.is_some() {
-        browser.preview(source)
+    let body = if source.editor.is_some()
+        || source.read_error.is_some()
+        || (source.live && source.selected.is_some())
+    {
+        browser.preview(source, &project.work.fetch)
     } else {
-        browser.browse(source)
+        browser.browse(source, &project.work.fetch)
     };
     col().w_full().min_h(0.0).grow(1.0).shrink().child(
         col()
@@ -220,7 +249,7 @@ impl Browser {
             .child(self.action("retry", "Retry", retry))
     }
 
-    fn preview(&self, source: &Source) -> El {
+    fn preview(&self, source: &Source, fetch: &super::Fetch) -> El {
         let k = self.frame.k;
         let mut body = col().w_full().gap(8.0).child(
             row()
@@ -236,6 +265,11 @@ impl Browser {
                         .wrap_anywhere(),
                 ),
         );
+        if source.editor.is_none()
+            && let Some(progress) = self.panel.progress(fetch)
+        {
+            return body.child(progress);
+        }
         if let Some(error) = &source.read_error {
             body = body.child(self.failure(error, |source, _| {
                 source.read_error = None;
@@ -249,7 +283,7 @@ impl Browser {
         body
     }
 
-    fn browse(&self, source: &Source) -> El {
+    fn browse(&self, source: &Source, fetch: &super::Fetch) -> El {
         let k = self.frame.k;
         let search = TextInput::new(&source.query)
             .placeholder("Search project")
@@ -257,15 +291,7 @@ impl Browser {
             .height(self.frame.layout.target(32.0))
             .width(None)
             .on_edit_opt(|s: &mut State| Some(&mut current(s)?.query))
-            .on_change(|s: &mut State, tx| {
-                if let Some(source) = current(s) {
-                    source.results = None;
-                    source.due = (!source.query.text.is_empty()).then(|| tx.clock() + 0.25);
-                    if source.due.is_some() {
-                        tx.wake_after(Duration::from_millis(250));
-                    }
-                }
-            })
+            .on_change(debounce)
             .on_submit(|s: &mut State, _| {
                 if let Some(source) = current(s) {
                     source.search()
@@ -280,10 +306,49 @@ impl Browser {
         if !source.query.text.is_empty() {
             bar = bar.child(self.action("clear-search", "Clear", |source, _| {
                 source.query = TextEdit::default();
+                source.results = None;
                 source.search();
             }));
         }
-        let body = col().w_full().gap(12.0).child(bar);
+        let mut body = col().w_full().gap(12.0).child(bar);
+        if source.live {
+            let glob = TextInput::new(&source.glob)
+                .placeholder("File glob")
+                .label("File glob")
+                .height(self.frame.layout.target(32.))
+                .width(None)
+                .on_edit_opt(|s: &mut State| Some(&mut current(s)?.glob))
+                .on_change(debounce)
+                .build(k)
+                .key("file-glob")
+                .min_w(0.)
+                .grow(1.)
+                .shrink();
+            body = body.child(
+                row()
+                    .w_full()
+                    .gap(8.)
+                    .child(self.action(
+                        "search-mode",
+                        if source.regex { "Regex" } else { "Literal" },
+                        |source, _| {
+                            source.regex = !source.regex;
+                        },
+                    ))
+                    .child(glob),
+            );
+            if source.due.is_some() {
+                return body;
+            }
+            if !source.query.text.is_empty() {
+                if !source.directory.is_empty() {
+                    body = body.child(self.note(&format!("Searching /{}", source.directory)));
+                }
+                if let Some(progress) = self.panel.progress(fetch) {
+                    return body.child(progress);
+                }
+            }
+        }
         if let Some(result) = &source.results {
             return body.child(match result {
                 Ok(result) => self.matches(result, &source.query.text),
@@ -314,6 +379,9 @@ impl Browser {
             .w_full()
             .child(crumbs)
             .child(el().w_full().h(1.0).fill(k.c.border_base));
+        if let Some(progress) = self.panel.progress(fetch) {
+            return body.child(list.child(progress));
+        }
         let Some(pages) = source.directories.get(&source.directory) else {
             return body.child(list.child(self.note("Empty directory")));
         };
@@ -362,6 +430,12 @@ impl Browser {
         };
         if let Some(error) = &pages.error {
             list = list.child(self.failure(error, load));
+        } else if source.live && pages.next_page_token.is_some() {
+            list = list.child(self.panel.request(
+                "load-more",
+                "Load more",
+                pages.next_page_token.clone(),
+            ));
         } else if pages.next_page_token.is_some() {
             list = list.child(self.action("load-more", "Load more", load));
         } else if pages.items.is_empty() {
@@ -383,7 +457,7 @@ impl Browser {
             .on_key(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
                 if ev.key == Key::Left
                     && let Some(source) = current(s)
-                    && source.results.is_none()
+                    && source.query.text.is_empty()
                     && !source.directory.is_empty()
                 {
                     let parent = source
