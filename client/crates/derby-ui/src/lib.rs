@@ -15,6 +15,7 @@ pub mod model;
 pub mod settings;
 mod sidebar;
 mod silks;
+#[cfg(not(target_arch = "wasm32"))]
 mod store;
 pub mod transcript;
 mod tray;
@@ -25,7 +26,14 @@ use frame::Frame;
 use model::{Action, Mode, Model};
 use rune::{App, AppSpec, Cx, El, TextEdit, Tx, col, row, text};
 use rune_kit_core::{Button, ButtonVariant, Dialog, SheetState, shell::PaneState};
+#[cfg(not(target_arch = "wasm32"))]
 pub use store::AppearanceStore;
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(start)]
+pub fn start() {
+    app().run();
+}
 
 pub struct State {
     #[cfg(not(target_arch = "wasm32"))]
@@ -41,6 +49,7 @@ pub struct State {
     menu_anchor: Option<String>,
     silks: SheetState,
     appearance: Appearance,
+    #[cfg(not(target_arch = "wasm32"))]
     store: Option<AppearanceStore>,
     save_failed: bool,
 }
@@ -67,11 +76,13 @@ impl State {
             menu_anchor: None,
             silks: silks::state(),
             appearance: Appearance::default(),
+            #[cfg(not(target_arch = "wasm32"))]
             store: None,
             save_failed: false,
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn with_store(store: AppearanceStore) -> Self {
         Self {
             appearance: store.load(),

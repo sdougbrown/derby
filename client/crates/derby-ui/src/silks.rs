@@ -36,10 +36,13 @@ fn choices<T: Copy + Eq + 'static, const N: usize>(
         .width(None)
         .on_pick(move |s: &mut State, i, _| {
             apply(&mut s.appearance, values[i]);
-            s.save_failed = s
-                .store
-                .as_ref()
-                .is_some_and(|store| store.save(s.appearance).is_err());
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                s.save_failed = s
+                    .store
+                    .as_ref()
+                    .is_some_and(|store| store.save(s.appearance).is_err());
+            }
         })
 }
 

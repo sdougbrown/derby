@@ -4,6 +4,9 @@ version = "0.1.0"
 edition.workspace = true
 publish = false
 
+[lib]
+crate-type = ["cdylib", "rlib"]
+
 [dependencies]
 chrono.workspace = true
 derby-theme = { path = "../derby-theme" }
@@ -12,7 +15,9 @@ rune-kit-core = { workspace = true, features = ["ansi-log", "code-editor", "mark
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
-tempfile = "3"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 derby-hosts = { path = "../derby-hosts" }
@@ -20,3 +25,4 @@ derby-link = { path = "../derby-link" }
 derby-state = { path = "../derby-state" }
 derby-wire = { path = "../derby-wire" }
 getrandom = "0.4"
+tempfile = "3"
