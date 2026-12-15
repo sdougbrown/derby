@@ -153,10 +153,11 @@ GOTOOLCHAIN=auto NODE_PATH="$PWD/.cache/browser/node_modules" DERBY_BROWSER=1 \
 
 The test uses a test-only loopback TLS listener, a fixture owner lookup and a scripted poo session. Chromium runs headless with `--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader` and `?renderer=webgl` to exercise the fallback. Two touch contexts check the accessible controls, active-run reconnect, permission retirement and lost acknowledgements. The test also covers picker cancellation, paste, drop, interrupted transfers, retention, media bytes and owner/origin refusals. Captures are in `.cache/derby-web-*.png`.
 
-On `grace` only, the separate live smoke requires the owner’s Tailscale login, MagicDNS, HTTPS and a reusable private test key file at `~/private/tailnet-authkey`. It enrolls disposable nodes, requests real certificates, starts a test-only build with isolated settings and checks logout. Never deploy the `derby_e2e` build. This test skips in CI and without explicit opt-in.
+On `grace` only, the separate live smoke requires the owner’s Tailscale login, MagicDNS, HTTPS and a reusable private Tailscale auth-key file named by `DERBY_LIVE_AUTHKEY_FILE`, with the owner login in `DERBY_LIVE_TAILNET_OWNER`. It enrolls disposable nodes, requests real certificates, starts a test-only build with isolated settings and checks logout. Never deploy the `derby_e2e` build. This test skips in CI and without explicit opt-in.
 
 ```sh
 GOTOOLCHAIN=auto NODE_PATH="$PWD/.cache/browser/node_modules" DERBY_LIVE_TAILNET_WEB=1 \
+  DERBY_LIVE_TAILNET_OWNER=owner@example.invalid DERBY_LIVE_AUTHKEY_FILE=/secure/path/tailnet-authkey \
   go test -count=1 -v -timeout 10m -tags derby_web,ts_omit_peerapiserver ./bridge/cmd/derbyd -run '^TestLiveTailnetWeb$'
 ```
 
@@ -176,9 +177,9 @@ DERBY_STATE_ROOT=/absolute/path/to/new-v2-state \
   --poo-settings /absolute/path/to/poo.json --loopback-test-owner fixture
 ```
 
-Run the loopback WebSocket integration from `client/` with `DERBY_REQUIRE_GO=1 cargo test --locked -p derby-link --test poo_ws -- --nocapture`. The `derby_e2e` tag enables the loopback test owner check, fake model, and socket controls; never deploy that build. The live tailnet test skips outside the `DERBY_LIVE_TAILNET=1` opt-in and never runs in CI. On `grace`, run `DERBY_LIVE_TAILNET=1 cargo test --locked -p derby-link --test poo_ws derbyd_live_tailnet_owner_and_browser_origin -- --nocapture`.
+Run the loopback WebSocket integration from `client/` with `DERBY_REQUIRE_GO=1 cargo test --locked -p derby-link --test poo_ws -- --nocapture`. The `derby_e2e` tag enables the loopback test owner check, fake model, and socket controls; never deploy that build. The live tailnet test skips outside the `DERBY_LIVE_TAILNET=1` opt-in and never runs in CI. On `grace`, run `DERBY_LIVE_TAILNET=1 DERBY_LIVE_AUTHKEY_FILE=/secure/path/tailnet-authkey cargo test --locked -p derby-link --test poo_ws derbyd_live_tailnet_owner_and_browser_origin -- --nocapture`.
 
-From the repository root on `grace`, run `DERBY_LIVE_SERVICE=1 go test ./bridge/cmd/derbyd -run '^TestLiveService$' -count=1 -timeout 30m -v` to test a temporary systemd unit and ephemeral node outside CI. It uses `~/private/tailnet-authkey` for enrollment. Never deploy a `derby_live_service` build.
+From the repository root on `grace`, run `DERBY_LIVE_SERVICE=1 go test ./bridge/cmd/derbyd -run '^TestLiveService$' -count=1 -timeout 30m -v` to test a temporary systemd unit and ephemeral node outside CI. It reads the auth-key path from `DERBY_LIVE_AUTHKEY_FILE` and the owner login from `DERBY_LIVE_TAILNET_OWNER`. Never deploy a `derby_live_service` build.
 
 Run presets are legacy v1 local-owner configuration. Print the versioned input template before creating a preset file, then manage presets under the same exclusive state-root lock used by the server:
 

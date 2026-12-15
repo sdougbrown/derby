@@ -687,13 +687,12 @@ fn derbyd_live_tailnet_owner_and_browser_origin() {
         assert!(output.status.success(), "tailscale status failed");
         serde_json::from_slice(&output.stdout).unwrap()
     }
-    let owner = "owner@example.invalid";
     let grace = status();
     assert_eq!(grace["Self"]["HostName"], "grace");
-    assert_eq!(
-        grace["User"][grace["Self"]["UserID"].to_string()]["LoginName"],
-        owner
-    );
+    let owner = grace["User"][grace["Self"]["UserID"].to_string()]["LoginName"]
+        .as_str()
+        .expect("tailnet owner login");
+    assert!(!owner.is_empty());
 
     let (signal, wake) = mpsc::sync_channel(1);
     let wait = Wait {
@@ -717,8 +716,11 @@ fn derbyd_live_tailnet_owner_and_browser_origin() {
         .to_str()
         .unwrap()
         .to_ascii_lowercase();
-    let key_file = std::path::PathBuf::from(std::env::var_os("HOME").unwrap())
-        .join("private/tailnet-authkey");
+    let Some(key_file) = std::env::var_os("DERBY_LIVE_AUTHKEY_FILE") else {
+        eprintln!("SKIP: set DERBY_LIVE_AUTHKEY_FILE to the Tailscale auth key file path");
+        return;
+    };
+    let key_file = std::path::PathBuf::from(key_file);
     let binary = root.path().join("derbyd");
     assert!(
         build_derbyd(&wait, &repo, &binary)

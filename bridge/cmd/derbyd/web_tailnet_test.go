@@ -23,15 +23,23 @@ func TestLiveTailnetWeb(t *testing.T) {
 	if _, ci := os.LookupEnv("CI"); ci || os.Getenv("DERBY_LIVE_TAILNET_WEB") != "1" {
 		t.Skip("SKIP: set DERBY_LIVE_TAILNET_WEB=1 on grace outside CI")
 	}
+	owner := os.Getenv("DERBY_LIVE_TAILNET_OWNER")
+	authKeyFile := os.Getenv("DERBY_LIVE_AUTHKEY_FILE")
+	if owner == "" || authKeyFile == "" {
+		t.Skip("SKIP: set DERBY_LIVE_TAILNET_OWNER and DERBY_LIVE_AUTHKEY_FILE")
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 9*time.Minute)
 	defer cancel()
 	client := new(local.Client)
 	status, err := client.Status(ctx)
 	mustReadFixture(t, err)
-	const owner = "owner@example.invalid"
 	if status.Self.HostName != "grace" || status.User[status.Self.UserID].LoginName != owner {
 		t.Fatal("requires owner on grace")
 	}
+	if status.CurrentTailnet == nil || status.CurrentTailnet.MagicDNSSuffix == "" {
+		t.Fatal("requires MagicDNS suffix on the tailnet")
+	}
+	suffix := strings.TrimPrefix(status.CurrentTailnet.MagicDNSSuffix, ".")
 	home, err := os.UserHomeDir()
 	mustReadFixture(t, err)
 	binary := filepath.Join(t.TempDir(), "derbyd")
@@ -46,7 +54,7 @@ func TestLiveTailnetWeb(t *testing.T) {
 			cmd := exec.CommandContext(ctx, binary, "--home", root, "serve",
 				"--e2e-live-tailnet", "--e2e-logout-on-close", "--e2e-fixture-dir", root,
 				"--poo-settings", browserSettings(t, false), "--tailnet-hostname", name, "--owner-login", login,
-				"--auth-key-file", filepath.Join(home, ".secrets", "tailnet-authkey"),
+				"--auth-key-file", authKeyFile,
 				"--tsnet-state-dir", filepath.Join(root, "tsnet"))
 			cmd.Dir = root
 			cmd.Env = []string{"HOME=" + root, "XDG_CONFIG_HOME=" + root, "DERBY_LIVE_TAILNET=1", "DERBY_LIVE_TAILNET_WEB=1",
@@ -74,7 +82,7 @@ func TestLiveTailnetWeb(t *testing.T) {
 			}()
 			line, err := bufio.NewReader(stdout).ReadString('\n')
 			mustReadFixture(t, err)
-			origin := "https://" + name + ".example.ts.net"
+			origin := "https://" + name + "." + suffix
 			if strings.TrimSpace(line) != "listening on "+origin {
 				t.Fatal("unexpected HTTPS readiness")
 			}

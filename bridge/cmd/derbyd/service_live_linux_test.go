@@ -21,12 +21,16 @@ func TestLiveService(t *testing.T) {
 	if _, ci := os.LookupEnv("CI"); ci || os.Getenv("DERBY_LIVE_SERVICE") != "1" {
 		t.Skip("requires DERBY_LIVE_SERVICE=1 outside CI")
 	}
+	owner := os.Getenv("DERBY_LIVE_TAILNET_OWNER")
+	authKeyFile := os.Getenv("DERBY_LIVE_AUTHKEY_FILE")
+	if owner == "" || authKeyFile == "" {
+		t.Skip("requires DERBY_LIVE_TAILNET_OWNER and DERBY_LIVE_AUTHKEY_FILE")
+	}
 	client := new(local.Client)
 	status, err := client.Status(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	const owner = "owner@example.invalid"
 	if status.Self.HostName != "grace" || status.User[status.Self.UserID].LoginName != owner {
 		t.Fatal("requires owner on grace")
 	}
@@ -46,7 +50,7 @@ func TestLiveService(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.Roots.StateRoot = filepath.Join(root, "state-v2")
-	cfg.Service = &config.ServiceConfig{TailnetHostname: name, OwnerLogin: owner, AuthKeyFile: filepath.Join(home, ".secrets", "tailnet-authkey"), TSNetStateDir: filepath.Join(root, "node"), PooSettings: filepath.Join(root, "poo.json")}
+	cfg.Service = &config.ServiceConfig{TailnetHostname: name, OwnerLogin: owner, AuthKeyFile: authKeyFile, TSNetStateDir: filepath.Join(root, "node"), PooSettings: filepath.Join(root, "poo.json")}
 	model := conformance.NewFakeEndpoint(conformance.ScriptedAnswer{Text: "fixture"})
 	defer model.Close()
 	if err := model.WriteSettings(cfg.Service.PooSettings, "fixture", 32768, map[string]any{"profile": "base", "session": map[string]string{"dir": filepath.Join(root, "sessions")}}); err != nil {
