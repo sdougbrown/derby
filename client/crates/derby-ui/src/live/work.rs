@@ -99,6 +99,54 @@ impl View {
     }
 }
 
+fn start(
+    host: &LiveHost,
+    project_id: String,
+    work: &mut Work,
+    view: &View,
+    page_token: Option<wire::PageToken>,
+) -> Pending {
+    match view {
+        View::Source(route) => source::start(host, project_id, &mut work.source, route, page_token),
+        View::Git(route) => git::start(host, project_id, route, page_token),
+        View::Overview => {
+            work.activity = Some(crate::work::Activity::default());
+            host.request(Method::ProjectsGet, wire::ProjectsGetParams { project_id })
+        }
+        View::Ledger(Some(date)) if page_token.is_none() => host.request(
+            Method::ProjectsGetLedger,
+            wire::ProjectsGetLedgerParams {
+                project_id,
+                date: date.to_string(),
+            },
+        ),
+        View::Ledger(_) => host.request(
+            Method::ProjectsListLedger,
+            wire::ProjectsListLedgerParams {
+                project_id,
+                page_token,
+                page_size: None,
+            },
+        ),
+        View::Tasks => host.request(
+            Method::ProjectsListTasks,
+            wire::ProjectsListTasksParams {
+                project_id,
+                page_token,
+                page_size: None,
+            },
+        ),
+        View::Automations => host.request(
+            Method::ProjectsListAutomations,
+            wire::ProjectsListAutomationsParams {
+                project_id,
+                page_token,
+                page_size: None,
+            },
+        ),
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Controller {
     current: Option<(String, View)>,
@@ -119,9 +167,24 @@ impl Controller {
             .as_ref()
             .is_none_or(|(id, last)| id != &project.id || last != &view);
         if changed || matches!(work.fetch, Fetch::Refresh | Fetch::More(_)) {
-            if view == View::Ledger(None)
-                && matches!(&self.current,Some((id,View::Ledger(Some(_)))) if id==&project.id)
+            let previous = self
+                .current
+                .as_ref()
+                .filter(|(id, _)| id == &project.id)
+                .map(|(_, v)| v);
+            // Only a Save press in this file may submit. A displaced ticket has an unknown outcome.
+            if let View::Source(source::View::Save(path)) = &view
+                && !matches!(previous, Some(View::Source(source::View::File(last))) if last==path)
             {
+                let editor = work.source.editor.as_mut().unwrap();
+                editor.saving = false;
+                editor.error = Some(crate::work::source::PatchError::ExecutionUncertain);
+                self.pending = None;
+                self.current = View::current(work).map(|v| (project.id.clone(), v));
+                work.fetch = Fetch::Ready;
+                return true;
+            }
+            if view == View::Ledger(None) && matches!(previous, Some(View::Ledger(Some(_)))) {
                 self.current = Some((project.id.clone(), view));
                 self.pending = None;
                 work.fetch = Fetch::Ready;
@@ -131,7 +194,7 @@ impl Controller {
                 Fetch::More(token) if !changed => Some(token.clone()),
                 _ => None,
             };
-            self.pending = Some(projects::start(
+            self.pending = Some(start(
                 host,
                 project.id.clone(),
                 work,

@@ -1,3 +1,4 @@
+mod work;
 use super::*;
 use crate::{app, draft, model::Model};
 use derby_link::{Failure, Inbound, Inbox, Outbound, TransferTicket};

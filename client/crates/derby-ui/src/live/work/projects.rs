@@ -1,53 +1,5 @@
 use super::*;
-use crate::work::{Activity, Automation, Detail, LedgerEntry, LedgerEntryRef, Task, TaskState};
-
-pub(super) fn start(
-    host: &LiveHost,
-    project_id: String,
-    work: &mut Work,
-    view: &View,
-    page_token: Option<wire::PageToken>,
-) -> Pending {
-    match view {
-        View::Source(route) => source::start(host, project_id, &mut work.source, route, page_token),
-        View::Git(route) => git::start(host, project_id, route, page_token),
-        View::Overview => {
-            work.activity = Some(Activity::default());
-            host.request(Method::ProjectsGet, wire::ProjectsGetParams { project_id })
-        }
-        View::Ledger(Some(date)) if page_token.is_none() => host.request(
-            Method::ProjectsGetLedger,
-            wire::ProjectsGetLedgerParams {
-                project_id,
-                date: date.to_string(),
-            },
-        ),
-        View::Ledger(_) => host.request(
-            Method::ProjectsListLedger,
-            wire::ProjectsListLedgerParams {
-                project_id,
-                page_token,
-                page_size: None,
-            },
-        ),
-        View::Tasks => host.request(
-            Method::ProjectsListTasks,
-            wire::ProjectsListTasksParams {
-                project_id,
-                page_token,
-                page_size: None,
-            },
-        ),
-        View::Automations => host.request(
-            Method::ProjectsListAutomations,
-            wire::ProjectsListAutomationsParams {
-                project_id,
-                page_token,
-                page_size: None,
-            },
-        ),
-    }
-}
+use crate::work::{Automation, Detail, LedgerEntry, LedgerEntryRef, Task, TaskState};
 
 fn state(state: wire::TaskState) -> TaskState {
     match state {
