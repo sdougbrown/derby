@@ -1,0 +1,125 @@
+use derby_ui::{State, app, model::Mode};
+use rune::{Env, Key, KeyEvent, Runtime};
+use serde_json::Value;
+
+fn runtime() -> Runtime<State> {
+    let mut rt = app().headless_runtime((1280.0, 800.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt
+}
+
+fn click(rt: &mut Runtime<State>, key: &str) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("cannot find {key}"));
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.3);
+}
+fn key(rt: &mut Runtime<State>, key: Key) {
+    rt.key(KeyEvent::from(key));
+    rt.frame(0.3);
+}
+fn focused(node: &Value) -> Option<&str> {
+    if node["states"]
+        .as_array()
+        .is_some_and(|s| s.iter().any(|v| v == "focused"))
+    {
+        return node["key"].as_str();
+    }
+    node["children"].as_array()?.iter().find_map(focused)
+}
+fn focus(rt: &Runtime<State>, key: &str) {
+    assert_eq!(focused(&rt.accessibility_json()), Some(key));
+}
+
+#[test]
+fn select_and_move_by_keyboard() {
+    let mut rt = runtime();
+    click(&mut rt, "session-a");
+    assert_eq!(rt.state.model.selected().unwrap().id, "a");
+    key(&mut rt, Key::Down);
+    assert_eq!(rt.state.model.selected().unwrap().id, "b");
+    focus(&rt, "session-b");
+}
+
+#[test]
+fn filter_and_collapse_preserve_the_open_session() {
+    let mut rt = runtime();
+    click(&mut rt, "session-b");
+    click(&mut rt, "project-atlas");
+    assert!(rt.find("session-b").is_none());
+    assert_eq!(rt.state.model.selected().unwrap().id, "b");
+    key(&mut rt, Key::Function(6));
+    focus(&rt, "start-rename");
+    click(&mut rt, "filter");
+    focus(&rt, "input");
+    key(&mut rt, Key::Text("SQL".into()));
+    assert!(rt.find("session-d").is_none());
+    assert!(rt.find("session-e").is_some());
+    key(&mut rt, Key::Tab);
+    focus(&rt, "new");
+}
+
+#[test]
+fn jump_across_unmounted_sessions() {
+    let mut rt = runtime();
+    let (_, load) = derby_ui::SCENES
+        .iter()
+        .find(|(name, _)| *name == "sidebar-long-list")
+        .unwrap();
+    rt.update(|s, _| load(s));
+    rt.frame(0.3);
+    assert!(rt.find("session-run-9999").is_none());
+    click(&mut rt, "session-a");
+    key(&mut rt, Key::End);
+    rt.frame(0.3);
+    focus(&rt, "session-h");
+    assert!(rt.find("session-run-9999").is_some());
+    key(&mut rt, Key::Home);
+    rt.frame(0.3);
+    focus(&rt, "session-a");
+}
+
+#[test]
+fn rename_and_restore_focus() {
+    let mut rt = runtime();
+    click(&mut rt, "session-b");
+    key(&mut rt, Key::Function(2));
+    focus(&rt, "rename");
+    key(&mut rt, Key::Text("Migration".into()));
+    key(&mut rt, Key::Enter);
+    assert_eq!(rt.state.model.selected().unwrap().title, "Migration");
+    focus(&rt, "session-b");
+}
+
+#[test]
+fn cancel_then_confirm_delete() {
+    let mut rt = runtime();
+    click(&mut rt, "session-b");
+    key(&mut rt, Key::Delete);
+    assert_eq!(rt.state.model.mode(), Mode::Delete);
+    key(&mut rt, Key::Escape);
+    assert!(rt.state.model.session("b").is_some());
+    focus(&rt, "session-b");
+    click(&mut rt, "delete");
+    click(&mut rt, "confirm-delete");
+    assert!(rt.state.model.session("b").is_none());
+    focus(&rt, "input");
+}
+
+#[test]
+fn bind_and_fork_unbound_session() {
+    let mut rt = runtime();
+    click(&mut rt, "session-g");
+    click(&mut rt, "bind");
+    assert_eq!(rt.state.model.mode(), Mode::Bind);
+    click(&mut rt, "bind-atlas");
+    assert_eq!(
+        rt.state.model.selected().unwrap().project_id.as_deref(),
+        Some("atlas")
+    );
+    focus(&rt, "session-g");
+    click(&mut rt, "fork");
+    let fork = rt.state.model.selected().unwrap();
+    assert_ne!(fork.id, "g");
+    assert_eq!(fork.project_id.as_deref(), Some("atlas"));
+}

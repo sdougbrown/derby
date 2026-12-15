@@ -79,6 +79,7 @@ fn build(dark: bool) -> Kit {
     c.text_muted = Color::srgb(p.muted);
     c.text_weak = c.text_muted;
     c.icon_muted = c.text_muted;
+    c.submit_fg = if dark { c.bg_base } else { Color::WHITE };
     let ink = if dark { Color::WHITE } else { Color::BLACK };
     c.hover = ink.alpha(0.03);
     c.pressed = ink.alpha(0.06);
@@ -113,6 +114,9 @@ fn build(dark: bool) -> Kit {
 fn text_meets_wcag_aa_on_each_surface() {
     for dark in [true, false] {
         let c = &kit(dark).c;
+        let a = c.submit_fg.luminance() + 0.05;
+        let b = c.bg_accent.luminance() + 0.05;
+        assert!(a.max(b) / a.min(b) >= 4.5);
         for bg in [c.bg_base, c.bg_deep, c.layer_01] {
             for fg in [c.text_base, c.text_muted] {
                 let a = bg.luminance() + 0.05;

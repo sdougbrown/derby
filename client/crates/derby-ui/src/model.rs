@@ -1,0 +1,304 @@
+//! Session list projection. The fixture reducer stands in for the service; the
+//! view sends stable session/project IDs, never virtual row positions.
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Debug)]
+pub struct Project {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct Session {
+    pub id: String,
+    pub title: String,
+    pub project_id: Option<String>,
+    pub can_fork: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Browse,
+    Rename,
+    Bind,
+    Delete,
+}
+
+#[derive(Clone, Debug)]
+pub enum Action {
+    Select(String),
+    Begin(String, Mode),
+    Cancel,
+    Rename(String, String),
+    Bind(String, String),
+    ConfirmDelete(String),
+    Fork(String),
+    New,
+    Toggle(Option<String>),
+    Filter(String),
+}
+
+pub(crate) enum Row {
+    Heading {
+        project_id: Option<String>,
+        count: usize,
+    },
+    Session(String),
+}
+
+impl Row {
+    pub fn key(&self) -> String {
+        match self {
+            Self::Heading {
+                project_id: Some(id),
+                ..
+            } => format!("project-{id}"),
+            Self::Heading {
+                project_id: None, ..
+            } => "unbound".into(),
+            Self::Session(id) => format!("session-{id}"),
+        }
+    }
+}
+
+pub struct Model {
+    projects: BTreeMap<String, Project>,
+    sessions: BTreeMap<String, Session>,
+    hidden: BTreeSet<String>,
+    collapsed: BTreeSet<Option<String>>,
+    filter: String,
+    selected: Option<String>,
+    mode: Mode,
+    pub(crate) rows: Vec<Row>,
+}
+
+impl Model {
+    /// Restore the tombstones before accepting any page, including the first.
+    pub fn load(projects: Vec<Project>, sessions: Vec<Session>, hidden: BTreeSet<String>) -> Self {
+        let mut model = Self {
+            projects: projects.into_iter().map(|p| (p.id.clone(), p)).collect(),
+            sessions: BTreeMap::new(),
+            hidden,
+            collapsed: BTreeSet::new(),
+            filter: String::new(),
+            selected: None,
+            mode: Mode::Browse,
+            rows: vec![],
+        };
+        model.page(sessions);
+        model
+    }
+
+    pub fn page(&mut self, sessions: Vec<Session>) {
+        for s in sessions {
+            if !self.hidden.contains(&s.id) {
+                self.sessions.insert(s.id.clone(), s);
+            }
+        }
+        self.group();
+    }
+
+    pub fn hidden(&self) -> &BTreeSet<String> {
+        &self.hidden
+    }
+    pub fn projects(&self) -> impl Iterator<Item = &Project> {
+        self.projects.values()
+    }
+    pub fn project(&self, id: Option<&str>) -> Option<&Project> {
+        self.projects.get(id?)
+    }
+    pub fn selected(&self) -> Option<&Session> {
+        self.session(self.selected.as_deref()?)
+    }
+    pub(crate) fn selected_row(&self) -> Option<usize> {
+        let selected = self.selected.as_ref()?;
+        self.rows
+            .iter()
+            .position(|row| matches!(row, Row::Session(id) if id == selected))
+    }
+    pub fn session(&self, id: &str) -> Option<&Session> {
+        self.sessions.get(id)
+    }
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+    pub fn is_empty(&self) -> bool {
+        self.sessions.is_empty()
+    }
+    pub fn collapsed(&self, id: &Option<String>) -> bool {
+        self.collapsed.contains(id)
+    }
+
+    fn group(&mut self) {
+        let mut groups = BTreeMap::<_, Vec<_>>::new();
+        for session in self.sessions.values() {
+            if self.filter.is_empty() || session.title.to_lowercase().contains(&self.filter) {
+                groups
+                    .entry(&session.project_id)
+                    .or_default()
+                    .push(&session.id);
+            }
+        }
+        self.rows.clear();
+        for (project_id, ids) in groups
+            .iter()
+            .filter(|(id, _)| id.is_some())
+            .chain(groups.iter().filter(|(id, _)| id.is_none()))
+        {
+            self.rows.push(Row::Heading {
+                project_id: (*project_id).clone(),
+                count: ids.len(),
+            });
+            if !self.collapsed(project_id) {
+                self.rows
+                    .extend(ids.iter().map(|id| Row::Session((*id).clone())));
+            }
+        }
+    }
+
+    fn active(&self, id: &str, mode: Mode) -> bool {
+        self.mode == mode && self.selected.as_deref() == Some(id)
+    }
+
+    fn create(&mut self, title: String, project_id: Option<String>) {
+        let mut n = self.sessions.len() + self.hidden.len();
+        while self.sessions.contains_key(&format!("local-{n}"))
+            || self.hidden.contains(&format!("local-{n}"))
+        {
+            n += 1;
+        }
+        let id = format!("local-{n}");
+        self.collapsed.remove(&project_id);
+        self.sessions.insert(
+            id.clone(),
+            Session {
+                id: id.clone(),
+                title,
+                project_id,
+                can_fork: true,
+            },
+        );
+        self.selected = Some(id);
+    }
+
+    pub fn dispatch(&mut self, action: Action) {
+        use Action::*;
+        match action {
+            Select(id) if self.sessions.contains_key(&id) => {
+                self.selected = Some(id);
+                self.mode = Mode::Browse;
+                return;
+            }
+            Begin(id, mode) if self.active(&id, Mode::Browse) => {
+                if mode == Mode::Rename && self.selected_row().is_none() {
+                    self.collapsed.remove(&self.sessions[&id].project_id);
+                    self.filter.clear();
+                    self.group();
+                }
+                self.mode = mode;
+                return;
+            }
+            Cancel => {
+                self.mode = Mode::Browse;
+                return;
+            }
+            Rename(id, title) if self.active(&id, Mode::Rename) && !title.trim().is_empty() => {
+                self.sessions.get_mut(&id).unwrap().title = title.trim().into();
+            }
+            Bind(id, project)
+                if self.active(&id, Mode::Bind) && self.projects.contains_key(&project) =>
+            {
+                let target = Some(project);
+                self.collapsed.remove(&target);
+                self.sessions.get_mut(&id).unwrap().project_id = target;
+            }
+            ConfirmDelete(id) if self.active(&id, Mode::Delete) => {
+                self.hidden.insert(id.clone());
+                self.sessions.remove(&id);
+                self.selected = None;
+            }
+            Fork(id) if self.active(&id, Mode::Browse) && self.sessions[&id].can_fork => {
+                let source = &self.sessions[&id];
+                self.create(
+                    format!("{} (fork)", source.title),
+                    source.project_id.clone(),
+                );
+            }
+            New => {
+                self.filter.clear();
+                self.create(
+                    "New session".into(),
+                    self.selected().and_then(|s| s.project_id.clone()),
+                );
+            }
+            Toggle(id) => {
+                if !self.collapsed.remove(&id) {
+                    self.collapsed.insert(id);
+                }
+            }
+            Filter(query) => self.filter = query.trim().to_lowercase(),
+            _ => return,
+        }
+        self.mode = Mode::Browse;
+        self.group();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Action::*, *};
+
+    fn session(id: &str) -> Session {
+        Session {
+            id: id.into(),
+            title: id.into(),
+            project_id: None,
+            can_fork: false,
+        }
+    }
+
+    #[test]
+    fn tombstones_survive_late_pages_and_reload() {
+        let mut model = Model::load(vec![], vec![session("a")], BTreeSet::new());
+        model.dispatch(Select("a".into()));
+        model.dispatch(ConfirmDelete("a".into()));
+        assert!(model.selected().is_some());
+        model.dispatch(Begin("a".into(), Mode::Delete));
+        model.dispatch(ConfirmDelete("a".into()));
+        model.page(vec![session("a")]);
+        assert!(model.is_empty());
+        let restored = Model::load(
+            vec![],
+            vec![session("a"), session("b")],
+            model.hidden().clone(),
+        );
+        assert!(restored.session("a").is_none());
+        assert!(restored.session("b").is_some());
+    }
+
+    #[test]
+    fn stale_confirmation_and_revoked_fork_cannot_mutate_selection() {
+        let mut model = Model::load(
+            vec![],
+            vec![
+                session("a"),
+                Session {
+                    can_fork: true,
+                    ..session("b")
+                },
+            ],
+            BTreeSet::new(),
+        );
+        model.dispatch(Select("a".into()));
+        model.dispatch(Begin("a".into(), Mode::Delete));
+        model.dispatch(Select("b".into()));
+        model.dispatch(Begin("b".into(), Mode::Delete));
+        model.dispatch(ConfirmDelete("a".into()));
+        assert!(model.hidden().is_empty());
+        model.dispatch(Cancel);
+        model.page(vec![session("b")]);
+        model.dispatch(Fork("b".into()));
+        assert_eq!(model.selected().unwrap().id, "b");
+    }
+}
