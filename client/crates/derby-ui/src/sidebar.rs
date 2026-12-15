@@ -4,7 +4,7 @@ use crate::{
 };
 use rune::{El, Key, KeyEvent, Tx, col, el, icon, row, text};
 use rune_kit_core::{
-    Kit, Spinner, TextInput,
+    Spinner, TextInput,
     shell::{Sidebar, SidebarRow},
 };
 
@@ -50,10 +50,11 @@ impl State {
     }
 }
 
-fn item(s: &State, k: &Kit, i: usize) -> El {
+fn item(s: &State, frame: crate::Frame, i: usize) -> El {
+    let k = frame.k;
     let c = &k.c;
     let item = &s.model.rows[i];
-    let height = s.appearance.density.row_height();
+    let height = frame.layout.target(s.appearance.density.row_height());
     match item {
         Row::Heading { project_id, count } => {
             let name = s
@@ -166,9 +167,10 @@ fn item(s: &State, k: &Kit, i: usize) -> El {
     .key(item.key())
 }
 
-pub fn view(s: &State, k: &'static Kit) -> El {
+pub fn view(s: &State, frame: crate::Frame) -> El {
+    let k = frame.k;
     let c = &k.c;
-    let height = s.appearance.density.row_height();
+    let height = frame.layout.target(s.appearance.density.row_height());
     let node = row()
         .w_full()
         .h(height)
@@ -244,7 +246,7 @@ pub fn view(s: &State, k: &'static Kit) -> El {
         .virtual_rows(
             s.model.rows.len(),
             |s: &State, i| s.model.rows[i].key().into(),
-            move |s, i| item(s, k, i),
+            move |s, i| item(s, frame, i),
         )
         .build(k)
         .fill(c.bg_deep)

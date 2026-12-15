@@ -18,6 +18,42 @@ pub const PROJECT: TextStyle = TextStyle::new(18.0, 600.0).lh(24.0);
 pub const PROSE: TextStyle = TextStyle::new(15.0, 400.0).lh(24.0);
 pub const CODE: TextStyle = TextStyle::new(13.0, 400.0).mono().lh(21.0);
 pub const COLUMN: f32 = 736.0;
+pub const SIDEBAR_MIN: f32 = 220.0;
+pub const TOUCH: f32 = 44.0;
+pub const MEDIUM: f32 = 720.0;
+pub const WIDE: f32 = 1024.0;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Layout {
+    Compact,
+    Medium,
+    Wide,
+}
+
+impl Layout {
+    pub fn for_width(width: f32) -> Self {
+        if width < MEDIUM {
+            Self::Compact
+        } else if width < WIDE {
+            Self::Medium
+        } else {
+            Self::Wide
+        }
+    }
+
+    /// Silks density always controls gaps. Only wide windows may reduce hit areas.
+    pub fn target(self, desktop: f32) -> f32 {
+        if self == Self::Wide {
+            desktop
+        } else {
+            desktop.max(TOUCH)
+        }
+    }
+
+    pub fn gutter(self) -> f32 {
+        if self == Self::Compact { 16.0 } else { 20.0 }
+    }
+}
 
 pub struct ComposerStyle {
     pub field: Color,
@@ -43,7 +79,7 @@ impl ComposerStyle {
             ready: c.success.fg,
             warning: c.warning.fg,
             refusal: c.danger.fg,
-            target: if touch { 44.0 } else { 32.0 },
+            target: if touch { TOUCH } else { 32.0 },
         }
     }
 }
@@ -172,6 +208,10 @@ pub struct Appearance {
 
 impl Appearance {
     pub fn kit(self, system_dark: bool) -> &'static Kit {
+        self.kit_for(system_dark, Layout::Wide)
+    }
+
+    pub fn kit_for(self, system_dark: bool, layout: Layout) -> &'static Kit {
         let dark = match self.scheme {
             Scheme::System => system_dark,
             Scheme::Dark => true,
@@ -184,10 +224,27 @@ impl Appearance {
         };
         // Virtual rows keep a static reference to their Kit. Share by resolved palette and scale.
         type Sizes = [OnceLock<Kit>; 3];
-        static KITS: [[Sizes; Accent::ALL.len()]; 2] =
-            [const { [const { [const { OnceLock::new() }; 3] }; Accent::ALL.len()] }; 2];
-        KITS[dark as usize][self.accent as usize][self.font_size as usize]
-            .get_or_init(|| build(dark, self.accent).with_text_scale(size as f32 / 14.0))
+        type Accents = [Sizes; Accent::ALL.len()];
+        static KITS: [[Accents; 2]; 2] = [const {
+            [const { [const { [const { OnceLock::new() }; 3] }; Accent::ALL.len()] }; 2]
+        }; 2];
+        let touch = layout != Layout::Wide;
+        KITS[touch as usize][dark as usize][self.accent as usize][self.font_size as usize]
+            .get_or_init(|| {
+                let mut k = build(dark, self.accent).with_text_scale(size as f32 / 14.0);
+                if touch {
+                    k.metrics.button.as_mut().unwrap().regular.height = TOUCH;
+                    let mut icons = rune_kit_core::IconButtonMetrics::kit(&k);
+                    icons.regular.size = TOUCH;
+                    k.metrics.icon_button = Some(icons);
+                    k.metrics.segmented = Some(rune_kit_core::SegmentedMetrics {
+                        height: TOUCH,
+                        padding_x: 4.0,
+                        ..rune_kit_core::SegmentedMetrics::kit(&k)
+                    });
+                }
+                k
+            })
     }
 }
 

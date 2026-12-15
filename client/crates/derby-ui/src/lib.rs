@@ -4,6 +4,8 @@ mod composer;
 mod conversation;
 pub mod draft;
 mod fixtures;
+mod frame;
+use frame::Frame;
 mod horse;
 mod menu;
 pub mod model;
@@ -16,10 +18,7 @@ use derby_theme::{Appearance, FAMILIES, FONTS, HEADING};
 pub use fixtures::SCENES;
 use model::{Action, Mode, Model};
 use rune::{App, AppSpec, Cx, El, TextEdit, Tx, col, row, text};
-use rune_kit_core::{
-    Button, ButtonVariant, Dialog, Kit, SheetState,
-    shell::{PaneState, SplitView, Toolbar},
-};
+use rune_kit_core::{Button, ButtonVariant, Dialog, Kit, SheetState, shell::PaneState};
 pub use store::AppearanceStore;
 
 pub struct State {
@@ -40,7 +39,7 @@ impl Default for State {
         Self {
             model: fixtures::projects(),
             previews: Default::default(),
-            pane: PaneState::new(288.0).range(220.0, 380.0),
+            pane: PaneState::new(288.0).range(derby_theme::SIDEBAR_MIN, 380.0),
             filter: TextEdit::default(),
             rename: TextEdit::default(),
             menu_anchor: None,
@@ -179,7 +178,9 @@ fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .build(k, layer);
 }
 
-fn main_pane(s: &State, k: &Kit, cx: &Cx<State>) -> El {
+fn main_pane(s: &State, frame: Frame) -> El {
+    let k = frame.k;
+    let gutter = frame.layout.gutter();
     let main = col()
         .key("main")
         .label("Session")
@@ -197,10 +198,10 @@ fn main_pane(s: &State, k: &Kit, cx: &Cx<State>) -> El {
         if s.model.is_empty() && s.model.projects().next().is_some() {
             return main
                 .center()
-                .px(20.0)
-                .pb(20.0)
+                .px(gutter)
+                .pb(gutter)
                 .child(col().grow(1.0).center().child(hint))
-                .child(composer::view(s, k, cx).max_w(derby_theme::COLUMN));
+                .child(composer::view(s, frame).max_w(derby_theme::COLUMN));
         }
         return main.center().child(hint);
     };
@@ -208,7 +209,7 @@ fn main_pane(s: &State, k: &Kit, cx: &Cx<State>) -> El {
     let header = row()
         .h(52.0)
         .w_full()
-        .px(20.0)
+        .px(gutter)
         .gap(8.0)
         .center_y()
         .child(
@@ -230,68 +231,33 @@ fn main_pane(s: &State, k: &Kit, cx: &Cx<State>) -> El {
         )
         .child(menu::trigger(s, k));
     let transcript = conversation::view(s, k, &session.id, project.map_or("Unbound", |p| &p.path));
-    let composer = composer::view(s, k, cx);
+    let composer = composer::view(s, frame);
     main.child(header).child(
-        row().w_full().grow(1.0).center().px(20.0).pb(20.0).child(
-            col()
-                .h_full()
-                .w_full()
-                .max_w(derby_theme::COLUMN)
-                .child(transcript)
-                .child(composer),
-        ),
+        row()
+            .w_full()
+            .grow(1.0)
+            .center()
+            .px(gutter)
+            .pb(gutter)
+            .child(
+                col()
+                    .h_full()
+                    .w_full()
+                    .max_w(derby_theme::COLUMN)
+                    .child(transcript)
+                    .child(composer),
+            ),
     )
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let k = s.appearance.kit(cx.system_dark());
+    let frame = Frame::new(s, cx);
+    let k = frame.k;
     let mut layer = vec![];
     layer.extend(menu::session(s, k));
     overlay(s, k, &mut layer);
     silks::sheet(s, k, cx, &mut layer);
-    let split = SplitView::new(main_pane(s, k, cx))
-        .toolbar(Toolbar::new().title("Derby"))
-        .flat_main(true)
-        .frame_inset(0.0)
-        .sidebar_padding(0.0, 0.0)
-        .sidebar(&s.pane, |s: &mut State| &mut s.pane, sidebar::view(s, k))
-        .grip_tab_stop(true)
-        .grip_labels("Resize sessions", "Resize inspector")
-        .build(k);
-    let path = s
-        .model
-        .selected()
-        .and_then(|session| s.model.project(session.project_id.as_deref()))
-        .map_or("", |p| &p.path);
-    let status = row()
-        .role("status")
-        .label("Workspace")
-        .h(24.0)
-        .w_full()
-        .px(12.0)
-        .center_y()
-        .fill(k.c.bg_deep)
-        .child(
-            text(path)
-                .font(k.ty.mono)
-                .color(k.c.text_muted)
-                .grow(1.0)
-                .truncate(),
-        )
-        .child(text("Offline · local").font(k.ty.ui).color(k.c.text_muted));
-    let [top, right, bottom, left] = cx.safe_area();
-    rune_kit_core::root(
-        col()
-            .w_full()
-            .h_full()
-            .pt(top)
-            .pr(right)
-            .pb(bottom.max(cx.keyboard_inset()))
-            .pl(left)
-            .child(split.grow(1.0).min_h(0.0))
-            .child(status),
-        layer,
-    )
+    frame.build(s, main_pane(s, frame), layer)
 }
 
 pub fn app() -> App<State> {

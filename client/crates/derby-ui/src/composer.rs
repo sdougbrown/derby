@@ -4,7 +4,7 @@ use crate::{
     model::{Action, Primary},
 };
 use derby_theme::ComposerStyle;
-use rune::{Cx, El, Key, Tx, col, el, row, text};
+use rune::{El, Key, Tx, col, el, row, text};
 use rune_kit_core::{Kit, SegmentedControl, TextArea};
 
 impl MessageMode {
@@ -89,10 +89,10 @@ fn refusal(reason: &Refusal) -> String {
     }
 }
 
-pub fn view(s: &State, k: &Kit, cx: &Cx<State>) -> El {
-    let (width, height) = cx.window_size();
-    let stacked = width < 900.0;
-    let style = ComposerStyle::new(k, width <= 1024.0 || cx.touch_controls());
+pub fn view(s: &State, frame: crate::Frame) -> El {
+    let k = frame.k;
+    let stacked = frame.layout != derby_theme::Layout::Wide;
+    let style = ComposerStyle::new(k, frame.touch);
     let empty = Default::default();
     let draft = s.model.draft().unwrap_or(&empty);
     let id = s.model.selected().map_or("", |session| &session.id);
@@ -106,7 +106,7 @@ pub fn view(s: &State, k: &Kit, cx: &Cx<State>) -> El {
         .label("Message")
         .placeholder("Message")
         .width(None)
-        .auto_grow(1, if height < 500.0 { 2 } else { 6 })
+        .auto_grow(1, if frame.height < 500.0 { 2 } else { 6 })
         .wrap_anywhere()
         .read_only(!draft.editable() || id.is_empty())
         .on_edit_opt(move |s: &mut State| {
