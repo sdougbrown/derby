@@ -85,6 +85,39 @@ impl WorkStyle {
     }
 }
 
+pub struct SourceStyle {
+    pub row_height: f32,
+    pub selected: Color,
+    pub matched: Color,
+    pub dirty: Color,
+    pub saved: Color,
+    pub read_only: Color,
+    pub stale: Color,
+    pub code: TextStyle,
+}
+
+impl SourceStyle {
+    pub fn new(k: &Kit, work: WorkStyle) -> Self {
+        Self {
+            row_height: work.row_height,
+            selected: work.surface.mix(k.c.bg_accent, 0.08),
+            matched: work.surface.mix(k.c.bg_accent, 0.32),
+            dirty: work.waiting,
+            saved: work.done,
+            read_only: work.header,
+            stale: work.surface.mix(work.waiting, 0.09),
+            code: k.text(CODE),
+        }
+    }
+
+    pub fn editor_kit(&self, k: &Kit) -> Kit {
+        let mut editor = k.clone();
+        // Rune's line-number gutter uses text_faint on layer_01.
+        editor.c.text_faint = self.read_only;
+        editor
+    }
+}
+
 pub struct ComposerStyle {
     pub field: Color,
     pub border: Color,
@@ -403,6 +436,21 @@ fn work_contrast_meets_aa_at_every_scale() {
                     }
                     .kit_for(dark, layout);
                     let style = WorkStyle::new(k, Density::Compact, layout);
+                    let source = SourceStyle::new(k, style);
+                    let editor = source.editor_kit(k);
+                    for (fg, bg) in [
+                        (source.dirty, style.surface),
+                        (source.saved, style.surface),
+                        (source.read_only, style.surface),
+                        (k.c.text_base, source.selected),
+                        (k.c.text_base, source.matched),
+                        (k.c.text_base, source.stale),
+                        (editor.c.text_faint, editor.c.layer_01),
+                    ] {
+                        let a = fg.luminance() + 0.05;
+                        let b = bg.luminance() + 0.05;
+                        assert!(a.max(b) / a.min(b) >= 4.5, "{} on {}", fg.hex(), bg.hex());
+                    }
                     for fg in [
                         k.c.text_base,
                         k.c.bg_accent,
