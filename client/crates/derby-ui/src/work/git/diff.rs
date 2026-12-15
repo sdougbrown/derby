@@ -104,6 +104,21 @@ impl Diff {
     }
 }
 
+#[test]
+fn file_headers_and_literal_markers_in_truncated_hunks() {
+    use Kind::*;
+    let patch = "--- a/file\n+++ b/file\n@@ -1,2 +1,2 @@\n context\n--- old\n+++ new\ndiff --git a/next b/next\n--- a/next\n+++ b/next\n@@ -1 +1 @@\n-old\n+part";
+    let diff = Diff::new(String::new(), patch.into(), true);
+    let kinds = diff.lines.iter().map(|(_, kind)| *kind).collect::<Vec<_>>();
+    assert_eq!(
+        kinds,
+        [
+            File, File, Hunk, Context, Remove, Add, File, File, File, Hunk, Remove, Add
+        ]
+    );
+    assert_eq!(diff.line(kinds.len() - 1), "+part");
+}
+
 impl View {
     pub(super) fn diff(&self, git: &Git, request: &DiffRequest) -> El {
         let gutter = self.panel.frame.layout.gutter();
@@ -173,6 +188,7 @@ impl View {
             .min_w(diff.width(font) + 2.0 * gutter)
             .role("list")
             .label("Unified diff")
+            .growth(rune::GrowthSpec::default())
             .virtual_rows(
                 diff.lines.len(),
                 font.line_height,

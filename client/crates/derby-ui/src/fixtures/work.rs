@@ -41,9 +41,10 @@ pub(super) fn project(id: &str) -> Work {
         return work;
     }
     work.source = super::source::project();
+    work.git = super::git::project();
     let detail = work.detail.as_mut().unwrap();
     detail.status_summary = Some("The importer now keeps unchanged routes warm. Verify the cache hit rate after tonight’s import before rolling out the new index.".into());
-    detail.git_head_sha = Some("eb1ad754fab0d2d6e198ffffbfa2489bbc3bca77".into());
+    detail.git_head_sha = Some(super::git::HEAD.into());
     let mut refs = Vec::new();
     for (i, objective) in [
         "Verify the cache hit rate after the nightly import",

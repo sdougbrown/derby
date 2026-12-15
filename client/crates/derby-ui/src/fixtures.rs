@@ -1,3 +1,4 @@
+mod git;
 mod source;
 mod work;
 use crate::work::Tab;
@@ -175,6 +176,13 @@ fn silks(s: &mut State) {
 
 pub type Scene = (&'static str, fn(&mut State));
 pub const SCENES: &[Scene] = &[
+    ("work-git-status", git::status),
+    ("work-git-diff", git::diff),
+    ("work-git-branches", git::branches),
+    ("work-git-log", git::log),
+    ("work-git-clean", git::clean),
+    ("phone-work-git-status", git::status),
+    ("phone-work-git-diff", git::diff),
     ("work-source", source::browse),
     ("phone-work-source", source::browse),
     ("work-source-search", source::search),

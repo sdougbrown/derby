@@ -77,9 +77,9 @@ pub(crate) fn view(s: &State, frame: Frame, project: &Project) -> El {
                 .scroll_x_wheel(true)
                 .w_full()
                 .px(8.0)
-                .on_layout_tx(|s: &mut State, _, tx| {
-                    if let Some(work) = s.model.work_mut() {
-                        tx.scroll_into_view(work.tab.key());
+                .on_layout_tx(move |_: &mut State, _, tx| {
+                    if current == Tab::Git {
+                        tx.scroll_into_view(current.key());
                     }
                 }),
         )

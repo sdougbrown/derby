@@ -1,0 +1,700 @@
+{
+  "bounds": [
+    0.0,
+    0.0,
+    390.0,
+    844.0
+  ],
+  "children": [
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        390.0,
+        844.0
+      ],
+      "children": [
+        {
+          "bounds": [
+            0.0,
+            0.0,
+            390.0,
+            820.0
+          ],
+          "children": [
+            {
+              "actions": [
+                "click",
+                "focus",
+                "expand"
+              ],
+              "bounds": [
+                8.0,
+                4.0,
+                44.0,
+                44.0
+              ],
+              "key": "open-sessions",
+              "name": "Open sessions",
+              "role": "button",
+              "states": [
+                "collapsed"
+              ]
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                56.0,
+                4.0,
+                84.3,
+                44.0
+              ],
+              "key": "back-sessions",
+              "name": "Back to sessions",
+              "role": "button"
+            },
+            {
+              "bounds": [
+                144.3,
+                16.0,
+                5.1,
+                20.0
+              ],
+              "name": "/",
+              "role": "label"
+            },
+            {
+              "bounds": [
+                153.3,
+                14.0,
+                228.7,
+                24.0
+              ],
+              "name": "atlas",
+              "role": "label"
+            },
+            {
+              "actions": [
+                "scroll-up",
+                "scroll-down",
+                "scroll-left",
+                "scroll-right",
+                "set-scroll-offset"
+              ],
+              "bounds": [
+                0.0,
+                52.0,
+                390.0,
+                44.0
+              ],
+              "children": [
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    -25.5,
+                    52.0,
+                    81.6,
+                    44.0
+                  ],
+                  "key": "tab-overview",
+                  "name": "Overview",
+                  "position": 1,
+                  "role": "tab",
+                  "states": [
+                    "unselected"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    56.0,
+                    52.0,
+                    65.1,
+                    44.0
+                  ],
+                  "key": "tab-ledger",
+                  "name": "Ledger",
+                  "position": 2,
+                  "role": "tab",
+                  "states": [
+                    "unselected"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    121.1,
+                    52.0,
+                    57.0,
+                    44.0
+                  ],
+                  "key": "tab-tasks",
+                  "name": "Tasks",
+                  "position": 3,
+                  "role": "tab",
+                  "states": [
+                    "unselected"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    178.1,
+                    52.0,
+                    102.5,
+                    44.0
+                  ],
+                  "key": "tab-automations",
+                  "name": "Automations",
+                  "position": 4,
+                  "role": "tab",
+                  "states": [
+                    "unselected"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    280.6,
+                    52.0,
+                    65.4,
+                    44.0
+                  ],
+                  "key": "tab-source",
+                  "name": "Source",
+                  "position": 5,
+                  "role": "tab",
+                  "states": [
+                    "unselected"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    346.0,
+                    52.0,
+                    44.0,
+                    44.0
+                  ],
+                  "controls": [
+                    "work-panel-5"
+                  ],
+                  "key": "tab-git",
+                  "name": "Git",
+                  "position": 6,
+                  "role": "tab",
+                  "states": [
+                    "selected"
+                  ]
+                }
+              ],
+              "key": "work-tablist",
+              "name": "Project work",
+              "orientation": "horizontal",
+              "role": "tab-list",
+              "scroll": [
+                33.5,
+                0.0,
+                0.0
+              ],
+              "setSize": 6,
+              "states": [
+                "clips"
+              ]
+            },
+            {
+              "bounds": [
+                0.0,
+                97.0,
+                390.0,
+                723.0
+              ],
+              "children": [
+                {
+                  "bounds": [
+                    16.0,
+                    109.0,
+                    256.0,
+                    48.0
+                  ],
+                  "children": [
+                    {
+                      "actions": [
+                        "click",
+                        "focus"
+                      ],
+                      "bounds": [
+                        18.0,
+                        111.0,
+                        84.0,
+                        44.0
+                      ],
+                      "controls": [
+                        "git-panel-0"
+                      ],
+                      "key": "git-status",
+                      "name": "Status",
+                      "position": 1,
+                      "role": "tab",
+                      "states": [
+                        "selected"
+                      ]
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus"
+                      ],
+                      "bounds": [
+                        102.0,
+                        111.0,
+                        84.0,
+                        44.0
+                      ],
+                      "key": "git-branches",
+                      "name": "Branches",
+                      "position": 2,
+                      "role": "tab",
+                      "states": [
+                        "unselected"
+                      ]
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus"
+                      ],
+                      "bounds": [
+                        186.0,
+                        111.0,
+                        84.0,
+                        44.0
+                      ],
+                      "key": "git-log",
+                      "name": "Log",
+                      "position": 3,
+                      "role": "tab",
+                      "states": [
+                        "unselected"
+                      ]
+                    }
+                  ],
+                  "key": "git-tablist",
+                  "name": "Git views",
+                  "orientation": "horizontal",
+                  "role": "tab-list",
+                  "setSize": 3
+                },
+                {
+                  "bounds": [
+                    0.0,
+                    157.0,
+                    390.0,
+                    663.0
+                  ],
+                  "children": [
+                    {
+                      "actions": [
+                        "click",
+                        "focus"
+                      ],
+                      "bounds": [
+                        16.0,
+                        165.0,
+                        57.1,
+                        44.0
+                      ],
+                      "key": "back-status",
+                      "name": "Back",
+                      "role": "button"
+                    },
+                    {
+                      "bounds": [
+                        81.1,
+                        176.5,
+                        93.6,
+                        21.0
+                      ],
+                      "name": "src/cache.rs",
+                      "role": "label"
+                    },
+                    {
+                      "bounds": [
+                        16.0,
+                        217.5,
+                        43.5,
+                        20.0
+                      ],
+                      "name": "Staged",
+                      "role": "label"
+                    },
+                    {
+                      "bounds": [
+                        67.5,
+                        217.0,
+                        62.4,
+                        21.0
+                      ],
+                      "name": "eb1ad754fab0d2d6e198ffffbfa2489bbc3bca77",
+                      "role": "label"
+                    },
+                    {
+                      "bounds": [
+                        137.9,
+                        217.5,
+                        84.3,
+                        20.0
+                      ],
+                      "name": "Diff truncated",
+                      "role": "label"
+                    },
+                    {
+                      "actions": [
+                        "scroll-up",
+                        "scroll-down",
+                        "scroll-left",
+                        "scroll-right",
+                        "set-scroll-offset"
+                      ],
+                      "bounds": [
+                        0.0,
+                        255.0,
+                        390.0,
+                        557.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            0.0,
+                            255.0,
+                            601.4,
+                            315.0
+                          ],
+                          "children": [
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                0.0,
+                                255.0,
+                                601.4,
+                                21.0
+                              ],
+                              "key": "line-0",
+                              "name": "diff --git a/src/cache.rs b/src/cache.rs",
+                              "role": "label"
+                            },
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                0.0,
+                                276.0,
+                                601.4,
+                                21.0
+                              ],
+                              "key": "line-1",
+                              "name": "index 14aa865..8848a31 100644",
+                              "role": "label"
+                            },
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                0.0,
+                                297.0,
+                                601.4,
+                                21.0
+                              ],
+                              "key": "line-2",
+                              "name": "--- a/src/cache.rs",
+                              "role": "label"
+                            },
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                0.0,
+                                318.0,
+                                601.4,
+                                21.0
+                              ],
+                              "key": "line-3",
+                              "name": "+++ b/src/cache.rs",
+                              "role": "label"
+                            },
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                0.0,
+                                339.0,
+                                601.4,
+                                21.0
+                              ],
+                              "key": "line-4",
+                              "name": "@@ -1,7 +1,8 @@",
+                              "role": "label"
+                            },
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                0.0,
+                                360.0,
+                                601.4,
+                                21.0
+                              ],
+                              "key": "line-5",
+                              "name": " use crate::Route;",
+                              "role": "label"
+                            },
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                0.0,
+                                381.0,
+                                601.4,
+                                21.0
+                              ],
+                              "key": "line-6",
+                              "name": " ",
+                              "role": "label"
+                            },
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                0.0,
+                                402.0,
+                                601.4,
+                                21.0
+                              ],
+                              "key": "line-7",
+                              "name": "-const TTL: u64 = 300;",
+                              "role": "label"
+                            },
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                0.0,
+                                423.0,
+                                601.4,
+                                21.0
+                              ],
+                              "key": "line-8",
+                              "name": "+const TTL: u64 = 600;",
+                              "role": "label"
+                            },
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                0.0,
+                                444.0,
+                                601.4,
+                                21.0
+                              ],
+                              "key": "line-9",
+                              "name": " ",
+                              "role": "label"
+                            },
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                0.0,
+                                465.0,
+                                601.4,
+                                21.0
+                              ],
+                              "key": "line-10",
+                              "name": " pub fn keep(route: &Route) -> bool {",
+                              "role": "label"
+                            },
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                0.0,
+                                486.0,
+                                601.4,
+                                21.0
+                              ],
+                              "key": "line-11",
+                              "name": "-    route.age() < TTL",
+                              "role": "label"
+                            },
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                0.0,
+                                507.0,
+                                601.4,
+                                21.0
+                              ],
+                              "key": "line-12",
+                              "name": "+    // Keep unchanged routes warm between the nightly timetable imports.",
+                              "role": "label"
+                            },
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                0.0,
+                                528.0,
+                                601.4,
+                                21.0
+                              ],
+                              "key": "line-13",
+                              "name": "+    route.age() < TTL && !route.changed()",
+                              "role": "label"
+                            },
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                0.0,
+                                549.0,
+                                601.4,
+                                21.0
+                              ],
+                              "key": "line-14",
+                              "name": " }",
+                              "role": "label"
+                            }
+                          ],
+                          "name": "Unified diff",
+                          "role": "list",
+                          "setSize": 15
+                        }
+                      ],
+                      "key": "git-diff",
+                      "role": "scroll-view",
+                      "scroll": [
+                        0.0,
+                        0.0,
+                        0.0
+                      ],
+                      "states": [
+                        "clips"
+                      ]
+                    }
+                  ],
+                  "key": "git-panel-0",
+                  "name": "Status",
+                  "role": "tab-panel"
+                }
+              ],
+              "key": "work-panel-5",
+              "name": "Git",
+              "role": "tab-panel"
+            }
+          ],
+          "key": "main",
+          "name": "Work",
+          "role": "group"
+        },
+        {
+          "bounds": [
+            0.0,
+            820.0,
+            390.0,
+            24.0
+          ],
+          "children": [
+            {
+              "bounds": [
+                12.0,
+                822.0,
+                279.2,
+                20.0
+              ],
+              "name": "~/Code/atlas",
+              "role": "label"
+            },
+            {
+              "bounds": [
+                291.2,
+                822.0,
+                86.8,
+                20.0
+              ],
+              "name": "Offline · local",
+              "role": "label"
+            }
+          ],
+          "name": "Workspace",
+          "role": "status",
+          "states": [
+            "live-polite"
+          ]
+        }
+      ],
+      "key": "kit-root",
+      "role": "group"
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1.0,
+        1.0
+      ],
+      "role": "status",
+      "states": [
+        "live-polite"
+      ]
+    }
+  ],
+  "name": "Derby",
+  "role": "window"
+}

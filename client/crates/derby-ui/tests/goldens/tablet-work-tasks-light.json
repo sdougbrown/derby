@@ -978,6 +978,26 @@
                   "states": [
                     "unselected"
                   ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    629.6,
+                    52.0,
+                    44.0,
+                    44.0
+                  ],
+                  "key": "tab-git",
+                  "name": "Git",
+                  "position": 6,
+                  "role": "tab",
+                  "states": [
+                    "unselected"
+                  ]
                 }
               ],
               "key": "work-tablist",
@@ -989,7 +1009,7 @@
                 0.0,
                 0.0
               ],
-              "setSize": 5,
+              "setSize": 6,
               "states": [
                 "clips"
               ]
