@@ -6,5 +6,5 @@ publish = false
 
 [dependencies]
 rune.workspace = true
-rune-kit-core.workspace = true
+rune-kit-core = { workspace = true, features = ["markdown"] }
 serde.workspace = true

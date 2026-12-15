@@ -7,7 +7,7 @@ publish = false
 [dependencies]
 derby-theme = { path = "../derby-theme" }
 rune.workspace = true
-rune-kit-core.workspace = true
+rune-kit-core = { workspace = true, features = ["markdown", "syntax"] }
 serde.workspace = true
 serde_json.workspace = true
 tempfile = "3"

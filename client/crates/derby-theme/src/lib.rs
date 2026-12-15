@@ -1,7 +1,9 @@
 //! Derby's shared Rune theme.
 
 use rune::{Anim, Color, Curve, Easing, Spring, TextStyle};
-use rune_kit_core::{ButtonMetrics, Kit, PaletteFocus, PaletteSeed, Radius, StateColors};
+use rune_kit_core::{
+    ButtonMetrics, Kit, MarkdownStyle, PaletteFocus, PaletteSeed, Radius, StateColors,
+};
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
@@ -13,6 +15,44 @@ pub const FONTS: &[&[u8]] = &[
 pub const FAMILIES: (&str, &str) = ("Inter", "IBM Plex Mono");
 pub const HEADING: TextStyle = TextStyle::new(15.0, 600.0).lh(20.0);
 pub const PROJECT: TextStyle = TextStyle::new(18.0, 600.0).lh(24.0);
+pub const PROSE: TextStyle = TextStyle::new(15.0, 400.0).lh(24.0);
+pub const CODE: TextStyle = TextStyle::new(13.0, 400.0).mono().lh(21.0);
+pub const COLUMN: f32 = 736.0;
+
+pub struct TranscriptStyle {
+    pub markdown: MarkdownStyle,
+    pub tool: Color,
+    pub permission: Color,
+    pub gap: f32,
+}
+
+impl TranscriptStyle {
+    pub fn new(k: &Kit, density: Density) -> Self {
+        let c = &k.c;
+        let gap = density.gap();
+        let markdown = MarkdownStyle::from_kit(k)
+            .body_font(k.text(PROSE))
+            .heading_font(1, k.text(TextStyle::new(21.0, 600.0).lh(28.0)))
+            .heading_font(2, k.text(PROJECT))
+            .heading_font(3, k.text(TextStyle::new(16.0, 600.0).lh(24.0)))
+            .paragraph_margin(0.0, 8.0 + gap / 2.0)
+            .list(20.0, gap / 2.0)
+            .quote(c.text_muted, 2.0, 12.0, c.text_base)
+            .inline_code_font(CODE.size / PROSE.size, CODE.weight)
+            .inline_code_text(c.text_base)
+            .inline_code_bg(c.pressed)
+            .code_block_font(k.text(CODE))
+            .code_block(c.layer_01, c.border_base)
+            .code_block_radius(k.radius.lg)
+            .syntax_highlight(true);
+        Self {
+            markdown,
+            tool: c.layer_01,
+            permission: c.surface_raised,
+            gap,
+        }
+    }
+}
 
 /// Derby yellow, the brand fill for the one primary action per view.
 pub const YELLOW: u32 = 0xf4c430;
@@ -151,7 +191,7 @@ const LIGHT: Ink = Ink {
     text: 0x1b1e22,
     muted: 0x5f6670,
     enamel: 0xffffff,
-    success: 0x2f7d5b,
+    success: 0x2c7656,
     warning: 0x8a5a10,
     danger: 0xb3392e,
 };
@@ -217,6 +257,61 @@ fn build(dark: bool, accent: Accent) -> Kit {
     buttons.regular.radius = k.radius.md;
     k.metrics.button = Some(buttons);
     k
+}
+
+#[test]
+fn transcript_contrast_meets_aa_at_every_scale() {
+    use rune_kit_core::syntax::{Syntax::*, SyntaxTheme};
+    for dark in [true, false] {
+        for font_size in [FontSize::Small, FontSize::Default, FontSize::Large] {
+            let k = Appearance {
+                font_size,
+                ..Appearance::default()
+            }
+            .kit(dark);
+            let style = TranscriptStyle::new(k, Density::Comfortable);
+            let c = &k.c;
+            let check = |fg: Color, bg: Color| {
+                let a = fg.luminance() + 0.05;
+                let b = bg.luminance() + 0.05;
+                assert!(a.max(b) / a.min(b) >= 4.5, "{} on {}", fg.hex(), bg.hex());
+            };
+            for bg in [c.bg_base, style.tool, style.permission] {
+                for fg in [
+                    c.text_base,
+                    c.text_muted,
+                    c.success.fg,
+                    c.warning.fg,
+                    c.danger.fg,
+                ] {
+                    check(fg, bg);
+                }
+            }
+            check(c.text_base, rune_kit_core::over(c.pressed, c.bg_base));
+            let syntax = SyntaxTheme::from_kit(k);
+            for kind in [
+                Keyword,
+                String,
+                Number,
+                Comment,
+                Type,
+                Function,
+                Property,
+                Punctuation,
+                Inserted,
+                Deleted,
+                Parameter,
+                Heading,
+                Link,
+                Operator,
+                Regex,
+                Attribute,
+                Variable,
+            ] {
+                check(syntax.color(kind), c.layer_01);
+            }
+        }
+    }
 }
 
 #[test]
