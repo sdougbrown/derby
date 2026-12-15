@@ -40,8 +40,6 @@ func TestLiveTailnetWeb(t *testing.T) {
 		t.Fatal("requires MagicDNS suffix on the tailnet")
 	}
 	suffix := strings.TrimPrefix(status.CurrentTailnet.MagicDNSSuffix, ".")
-	home, err := os.UserHomeDir()
-	mustReadFixture(t, err)
 	binary := filepath.Join(t.TempDir(), "derbyd")
 	build := exec.CommandContext(ctx, "go", "build", "-tags", "ts_omit_peerapiserver,derby_web,derby_e2e", "-o", binary, ".")
 	build.Stderr = os.Stderr
