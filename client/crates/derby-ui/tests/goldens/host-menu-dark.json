@@ -137,7 +137,7 @@
                 288.0,
                 44.0
               ],
-              "name": "Oak Hill · Connected",
+              "name": "Oak Hill · Connected · Active",
               "role": "label"
             },
             {
@@ -154,7 +154,7 @@
               ],
               "description": "wss://studio.tailnet.ts.net/ws",
               "key": "switch-studio",
-              "name": "Studio · Work",
+              "name": "Studio · Work · Connect",
               "role": "menu-item",
               "states": [
                 "focused"

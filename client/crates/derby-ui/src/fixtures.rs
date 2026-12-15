@@ -222,6 +222,19 @@ fn silks(s: &mut State) {
     drop(s.silks.open());
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn shared_projects() -> Model {
+    Model::load(
+        vec![projects().project(Some("atlas")).unwrap().clone()],
+        vec![
+            session("a", "Index the route table", Some("atlas")),
+            session("b", "Review cache invalidation", Some("atlas")),
+            session("g", "Check shell startup time", None),
+        ],
+        Default::default(),
+    )
+}
+
 pub type Scene = (&'static str, fn(&mut State));
 pub const SCENES: &[Scene] = &[
     #[cfg(not(target_arch = "wasm32"))]
@@ -240,6 +253,15 @@ pub const SCENES: &[Scene] = &[
         selected(s);
         crate::launch::menu_scene(s);
     }),
+    #[cfg(not(target_arch = "wasm32"))]
+    ("hosts-unified", |s| crate::launch::hosts_scene(s, false)),
+    #[cfg(not(target_arch = "wasm32"))]
+    ("phone-hosts-unified", |s| {
+        crate::launch::hosts_scene(s, false);
+        s.drawer = true;
+    }),
+    #[cfg(not(target_arch = "wasm32"))]
+    ("hosts-new-choice", |s| crate::launch::hosts_scene(s, true)),
     ("model-picker", model_picker),
     ("model-picker-filtered", |s| {
         selected(s);

@@ -542,3 +542,34 @@ pub(crate) fn menu_scene(s: &mut State) {
     l.page = Page::Menu;
     s.model.status = Some("Connected".into());
 }
+
+pub(crate) fn hosts_scene(s: &mut State, choice: bool) {
+    use crate::{fixtures::shared_projects, model::Action, transcript::Entry};
+    s.model = shared_projects();
+    if !choice {
+        s.model.dispatch(Action::Select("b".into()));
+        s.model
+            .transcript_mut("b")
+            .unwrap()
+            .entries
+            .push(Entry::User(
+                "Does the cache survive a restart on Oak Hill?".into(),
+            ));
+    }
+    menu_scene(s);
+    let mut studio = shared_projects();
+    studio.dispatch(Action::Select("b".into()));
+    studio
+        .transcript_mut("b")
+        .unwrap()
+        .entries
+        .push(Entry::User("Check the cache on Studio.".into()));
+    studio.status = Some(if choice { "Connected" } else { "Offline" }.into());
+    let l = launch(s);
+    l.inactive.insert(HostId::new("studio").unwrap(), studio);
+    l.page = if choice {
+        Page::NewSession
+    } else {
+        Page::Sessions
+    };
+}
