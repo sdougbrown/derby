@@ -9,6 +9,7 @@ mod go_quote;
 mod live;
 pub mod settings;
 pub mod submission;
+mod tail;
 mod transcript;
 
 use settings::{OwnedView, Settings, ViewOperation};
@@ -140,6 +141,7 @@ pub struct Session {
     reconnect: bool,
     durable: bool,
     pages: Option<Pages>,
+    tail: tail::Tail,
     transcript: Transcript,
     asks: BTreeMap<String, ServerRequest>,
     live: Live,
@@ -190,6 +192,7 @@ impl Session {
     }
 
     fn retire(&mut self, phase: Phase) {
+        self.tail = Default::default();
         self.submission.retire();
         self.phase = phase;
         self.asks.clear();
@@ -198,6 +201,8 @@ impl Session {
     }
 
     fn confirm(&mut self, call: RequestId, opening: Option<i64>, boundary: Option<i64>, new: bool) {
+        self.tail = Default::default();
+        self.tail.wake();
         self.confirmed_by = Some(call);
         if new || self.opened_by.is_none() {
             self.opened_by = Some(call);
@@ -333,6 +338,9 @@ impl Session {
             self.asks.remove(&e.ask_id);
         }
         commands.extend(self.submission.observe(&event));
+        if tail::input_run(&event).is_some() {
+            self.tail.wake();
+        }
         self.transcript.push(Entry::Event(event));
         self.seq = seq;
         true
@@ -434,6 +442,7 @@ enum OperationKind {
         before: Option<i64>,
         recovery: bool,
     },
+    HistoryTail,
     Pull {
         rev: Option<i64>,
         recovery: bool,
@@ -699,6 +708,19 @@ impl Store {
             Method::SessionDetach => OperationKind::Detach {
                 restart: emitted && s.is_some_and(|s| matches!(s.phase, Phase::Restarting)),
             },
+            Method::SessionHistory if emitted && params["limit"].is_number() => {
+                let Some(s) = session
+                    .filter(|id| Some(*id) == self.selected_session())
+                    .and_then(|id| self.sessions.get_mut(id))
+                else {
+                    return;
+                };
+                if !s.subscribed() || s.pages.is_some() || s.tail.pending.is_some() {
+                    return;
+                }
+                s.tail.pending = Some(id);
+                OperationKind::HistoryTail
+            }
             Method::SessionHistory if emitted => OperationKind::History {
                 before: params["before_seq"].as_i64(),
                 recovery,
@@ -1027,6 +1049,11 @@ impl Store {
             OperationKind::SendInput { submission_id } => target.map_or_else(Vec::new, |target| {
                 let mut commands = Vec::new();
                 if let Some(s) = self.sessions.get_mut(&target.session) {
+                    if s.confirmation() == target.confirmed && s.subscribed()
+                        && let Ok(CallResult::RunPrompt(result)) = &reply.outcome
+                        && !result.run_id.is_empty() {
+                        s.tail.accept(&result.run_id);
+                    }
                     commands.extend(s.submission.send_reply(&submission_id, (connection, reply.id), reply));
                 }
                 commands.extend(self.resolve_submissions(Some(&target.session), Some(&submission_id)));
@@ -1347,6 +1374,7 @@ fn session_reply(
         {
             detached(s, id, call, true, live)
         }
+        (OperationKind::HistoryTail, outcome) => s.tail.reply(id, call, outcome, &mut s.transcript),
         (OperationKind::History { before, recovery }, outcome) => {
             if recovery != s.recovering()
                 || !s.pages.as_ref().is_some_and(|pages| pages.before == before)
@@ -1532,6 +1560,15 @@ fn attachment_reply(
     vec![]
 }
 
+fn valid_page(items: &[poo::HistoryItem], before: Option<i64>, more: bool) -> bool {
+    !(items.windows(2).any(|pair| pair[0].seq >= pair[1].seq)
+        || items.first().is_some_and(|item| item.seq <= 0)
+        || items
+            .last()
+            .is_some_and(|item| before.is_some_and(|n| item.seq >= n))
+        || (more && items.is_empty()))
+}
+
 fn history_reply(
     s: &mut Session,
     id: &str,
@@ -1543,13 +1580,7 @@ fn history_reply(
         return vec![];
     };
     let items = result.items.unwrap_or_default();
-    if items.windows(2).any(|pair| pair[0].seq >= pair[1].seq)
-        || items.first().is_some_and(|item| item.seq <= 0)
-        || items
-            .last()
-            .is_some_and(|item| pages.before.is_some_and(|n| item.seq >= n))
-        || (result.has_more && items.is_empty())
-    {
+    if !valid_page(&items, pages.before, result.has_more) {
         let fault = Fault::InvalidReply(Method::SessionHistory);
         if matches!(s.phase, Phase::Recovering(Recovery::Reset(_))) {
             s.fail_recovery(fault);

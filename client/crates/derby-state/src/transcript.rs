@@ -114,6 +114,16 @@ impl Transcript {
         &self.rows
     }
 
+    pub(crate) fn add_prompt(&mut self, index: usize, item: poo::HistoryItem) {
+        let entry = Entry::History(Box::new(item));
+        if let Some(row) = self.rows.get_mut(index) {
+            row.push(entry);
+        } else {
+            // A prompt acceptance can arrive before its run.started event.
+            self.push(entry);
+        }
+    }
+
     pub(crate) fn metadata(&self, key: &InputKey) -> Option<&AttachmentMetadata> {
         let index = *self.index.get(&Key::Input(key.clone()))?;
         match &self.rows[index][1] {

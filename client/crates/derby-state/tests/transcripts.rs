@@ -15,6 +15,8 @@ mod settings;
 mod submission;
 #[path = "transcripts/submission_recovery.rs"]
 mod submission_recovery;
+#[path = "transcripts/tail.rs"]
+mod tail;
 #[path = "transcripts/uploads.rs"]
 mod uploads;
 

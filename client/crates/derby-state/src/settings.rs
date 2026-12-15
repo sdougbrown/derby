@@ -208,6 +208,13 @@ impl Store {
 
     pub fn select_session(&mut self, session: Option<&str>) -> Commands {
         if self.selected.as_deref() != session {
+            if let Some(s) = self
+                .selected
+                .as_ref()
+                .and_then(|id| self.sessions.get_mut(id))
+            {
+                s.tail = Default::default();
+            }
             if let Some(view) = self.view.as_mut() {
                 view.retiring = true;
                 self.sessions
@@ -217,6 +224,9 @@ impl Store {
                     .snapshot = None;
             }
             self.selected = session.map(str::to_owned);
+            if let Some(s) = session.and_then(|id| self.sessions.get_mut(id)) {
+                s.tail.wake();
+            }
             self.view_fault = None;
         }
         self.drive_view().into_iter().collect()
