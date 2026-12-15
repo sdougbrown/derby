@@ -1,6 +1,6 @@
 # Derby UI goldens
 
-From the session actions menu, choose **Session settings…**. Compare `session-settings` with `session-settings-draft` to see the current and proposed reasoning levels. `session-settings-error` keeps the rejected choice in its field, while `session-settings-unavailable` shows why a model change requires a fork. `phone-session-settings` and `phone-settings-error` show the stacked controls and pinned actions at 390×844.
+Choose the model above the composer to open `model-picker`. Type `ds` for `model-picker-filtered`: contiguous matches come first, then earlier subsequences. Up/Down stop at the ends; Home/End jump there. Enter chooses, Escape dismisses. `model-picker-error` keeps the rejected draft beside the search while the chip shows the effective model. Choose **Reasoning** for `effort-popover`, or press Shift+Tab in the idle composer to cycle levels. `phone-model-picker` and `phone-effort-popover` show both panels anchored above the composer at 390×844.
 
 `work-git-*` covers the three read-only Git views, a clean tree and a truncated staged diff. Compare `phone-work-git-status` with `phone-work-git-diff` at 390×844: the selected Git tab stays in view, the long path truncates and the patch extends past the right edge inside its own two-axis viewport. The mobile input tests pan it and check the page width.
 

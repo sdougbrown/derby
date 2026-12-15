@@ -1,0 +1,400 @@
+{
+  "bounds": [
+    0.0,
+    0.0,
+    1280.0,
+    800.0
+  ],
+  "children": [
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1280.0,
+        800.0
+      ],
+      "children": [
+        {
+          "bounds": [
+            416.0,
+            178.0,
+            360.0,
+            456.0
+          ],
+          "children": [
+            {
+              "bounds": [
+                422.0,
+                184.0,
+                293.0,
+                36.0
+              ],
+              "children": [
+                {
+                  "bounds": [
+                    422.0,
+                    184.0,
+                    285.0,
+                    36.0
+                  ],
+                  "children": [
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "set-value",
+                        "replace-selected-text",
+                        "set-text-selection"
+                      ],
+                      "activeDescendant": "setting-option-claude-sonnet",
+                      "autoComplete": "list",
+                      "bounds": [
+                        430.0,
+                        192.0,
+                        277.0,
+                        20.0
+                      ],
+                      "key": "input",
+                      "name": "Search models",
+                      "placeholder": "Search models",
+                      "role": "text-input",
+                      "states": [
+                        "focused",
+                        "invalid"
+                      ],
+                      "value": ""
+                    }
+                  ],
+                  "key": "value",
+                  "role": "group"
+                }
+              ],
+              "controls": [
+                "setting-options"
+              ],
+              "key": "model-search",
+              "name": "Search models",
+              "role": "combo-box",
+              "states": [
+                "expanded"
+              ]
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                719.0,
+                186.0,
+                51.1,
+                32.0
+              ],
+              "key": "clear-search",
+              "name": "Clear search",
+              "role": "button"
+            },
+            {
+              "bounds": [
+                422.0,
+                224.0,
+                348.0,
+                40.0
+              ],
+              "children": [
+                {
+                  "actions": [
+                    "scroll-up",
+                    "scroll-down",
+                    "set-scroll-offset"
+                  ],
+                  "bounds": [
+                    430.0,
+                    224.0,
+                    332.0,
+                    40.0
+                  ],
+                  "children": [
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        430.0,
+                        224.0,
+                        332.0,
+                        40.0
+                      ],
+                      "name": "Draft: claude-sonnet · \"claude-sonnet\" is no chat model of the catalog's",
+                      "role": "status",
+                      "states": [
+                        "live-polite"
+                      ]
+                    }
+                  ],
+                  "role": "scroll-view",
+                  "scroll": [
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "states": [
+                    "clips"
+                  ]
+                }
+              ],
+              "key": "settings-notice",
+              "role": "group"
+            },
+            {
+              "actions": [
+                "scroll-up",
+                "scroll-down",
+                "set-scroll-offset"
+              ],
+              "bounds": [
+                422.0,
+                268.0,
+                348.0,
+                360.0
+              ],
+              "children": [
+                {
+                  "actions": [
+                    "click",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    422.0,
+                    268.0,
+                    348.0,
+                    36.0
+                  ],
+                  "key": "setting-option-claude-sonnet",
+                  "name": "claude-sonnet",
+                  "role": "list-box-option",
+                  "states": [
+                    "selected"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    422.0,
+                    304.0,
+                    348.0,
+                    36.0
+                  ],
+                  "key": "setting-option-deepseek-v4",
+                  "name": "deepseek-v4 (current)",
+                  "role": "list-box-option",
+                  "states": [
+                    "unselected"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    422.0,
+                    340.0,
+                    348.0,
+                    36.0
+                  ],
+                  "key": "setting-option-deepseek-v4.1-flash",
+                  "name": "deepseek-v4.1-flash",
+                  "role": "list-box-option",
+                  "states": [
+                    "unselected"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    422.0,
+                    376.0,
+                    348.0,
+                    36.0
+                  ],
+                  "key": "setting-option-gemini-flash",
+                  "name": "gemini-flash",
+                  "role": "list-box-option",
+                  "states": [
+                    "unselected"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    422.0,
+                    412.0,
+                    348.0,
+                    36.0
+                  ],
+                  "key": "setting-option-gemini-pro",
+                  "name": "gemini-pro",
+                  "role": "list-box-option",
+                  "states": [
+                    "unselected"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    422.0,
+                    448.0,
+                    348.0,
+                    36.0
+                  ],
+                  "key": "setting-option-gpt-5",
+                  "name": "gpt-5",
+                  "role": "list-box-option",
+                  "states": [
+                    "unselected"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    422.0,
+                    484.0,
+                    348.0,
+                    36.0
+                  ],
+                  "key": "setting-option-gpt-5-mini",
+                  "name": "gpt-5-mini",
+                  "role": "list-box-option",
+                  "states": [
+                    "unselected"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    422.0,
+                    520.0,
+                    348.0,
+                    36.0
+                  ],
+                  "key": "setting-option-llama-4",
+                  "name": "llama-4",
+                  "role": "list-box-option",
+                  "states": [
+                    "unselected"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    422.0,
+                    556.0,
+                    348.0,
+                    36.0
+                  ],
+                  "key": "setting-option-mistral-large",
+                  "name": "mistral-large",
+                  "role": "list-box-option",
+                  "states": [
+                    "unselected"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    422.0,
+                    592.0,
+                    348.0,
+                    36.0
+                  ],
+                  "key": "setting-option-qwen-coder",
+                  "name": "qwen-coder",
+                  "role": "list-box-option",
+                  "states": [
+                    "unselected"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    422.0,
+                    628.0,
+                    348.0,
+                    36.0
+                  ],
+                  "key": "setting-option-qwen-plus",
+                  "name": "qwen-plus",
+                  "role": "list-box-option",
+                  "states": [
+                    "unselected"
+                  ]
+                }
+              ],
+              "key": "setting-options",
+              "name": "Chat model",
+              "role": "list-box",
+              "scroll": [
+                0.0,
+                0.0,
+                36.0
+              ],
+              "states": [
+                "clips"
+              ]
+            }
+          ],
+          "key": "setting-picker",
+          "name": "Chat model",
+          "role": "dialog",
+          "states": [
+            "modal"
+          ]
+        }
+      ],
+      "key": "kit-root",
+      "role": "group"
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1.0,
+        1.0
+      ],
+      "role": "status",
+      "states": [
+        "live-polite"
+      ]
+    }
+  ],
+  "name": "Derby",
+  "role": "window"
+}

@@ -801,21 +801,48 @@
               "bounds": [
                 284.0,
                 16.0,
-                388.9,
+                140.0,
                 20.0
               ],
               "name": "Review cache invalidation",
               "role": "label"
             },
             {
-              "bounds": [
-                680.9,
-                16.0,
-                47.1,
-                20.0
+              "actions": [
+                "click",
+                "focus",
+                "expand"
               ],
-              "name": "atlas",
-              "role": "label"
+              "bounds": [
+                432.0,
+                4.0,
+                103.6,
+                44.0
+              ],
+              "hasPopup": "dialog",
+              "key": "model-chip",
+              "name": "Chat model: deepseek-v4",
+              "role": "button",
+              "states": [
+                "collapsed"
+              ]
+            },
+            {
+              "bounds": [
+                539.6,
+                4.0,
+                120.8,
+                44.0
+              ],
+              "description": "Wait for the run to finish.",
+              "hasPopup": "dialog",
+              "key": "effort-chip",
+              "name": "Reasoning: Low",
+              "role": "button",
+              "states": [
+                "disabled",
+                "collapsed"
+              ]
             },
             {
               "actions": [
@@ -1037,6 +1064,7 @@
                             474.0,
                             48.0
                           ],
+                          "description": "Shift+Tab cycles reasoning while idle.",
                           "key": "input",
                           "name": "Message",
                           "placeholder": "Message",

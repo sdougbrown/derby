@@ -85,7 +85,7 @@
                 16.0,
                 99.0,
                 358.0,
-                453.0
+                409.0
               ],
               "children": [
                 {
@@ -98,7 +98,7 @@
                     16.0,
                     99.0,
                     358.0,
-                    453.0
+                    409.0
                   ],
                   "children": [
                     {
@@ -187,6 +187,46 @@
               "key": "transcript",
               "name": "Transcript",
               "role": "region"
+            },
+            {
+              "actions": [
+                "click",
+                "focus",
+                "expand"
+              ],
+              "bounds": [
+                16.0,
+                508.0,
+                103.6,
+                44.0
+              ],
+              "hasPopup": "dialog",
+              "key": "model-chip",
+              "name": "Chat model: deepseek-v4",
+              "role": "button",
+              "states": [
+                "collapsed"
+              ]
+            },
+            {
+              "actions": [
+                "click",
+                "focus",
+                "expand"
+              ],
+              "bounds": [
+                123.6,
+                508.0,
+                120.8,
+                44.0
+              ],
+              "hasPopup": "dialog",
+              "key": "effort-chip",
+              "name": "Reasoning: Low",
+              "role": "button",
+              "states": [
+                "collapsed"
+              ]
             },
             {
               "actions": [
@@ -570,6 +610,7 @@
                             336.0,
                             72.0
                           ],
+                          "description": "Shift+Tab cycles reasoning while idle.",
                           "key": "input",
                           "name": "Message",
                           "placeholder": "Message",

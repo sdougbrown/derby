@@ -1,0 +1,209 @@
+{
+  "bounds": [
+    0.0,
+    0.0,
+    1280.0,
+    800.0
+  ],
+  "children": [
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1280.0,
+        800.0
+      ],
+      "children": [
+        {
+          "bounds": [
+            416.0,
+            474.0,
+            360.0,
+            160.0
+          ],
+          "children": [
+            {
+              "bounds": [
+                422.0,
+                480.0,
+                293.0,
+                36.0
+              ],
+              "children": [
+                {
+                  "bounds": [
+                    422.0,
+                    480.0,
+                    285.0,
+                    36.0
+                  ],
+                  "children": [
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "set-value",
+                        "replace-selected-text",
+                        "set-text-selection"
+                      ],
+                      "activeDescendant": "setting-option-deepseek-v4",
+                      "autoComplete": "list",
+                      "bounds": [
+                        430.0,
+                        488.0,
+                        277.0,
+                        20.0
+                      ],
+                      "key": "input",
+                      "name": "Search models",
+                      "placeholder": "Search models",
+                      "role": "text-input",
+                      "selection": [
+                        1,
+                        2,
+                        1,
+                        2
+                      ],
+                      "states": [
+                        "focused"
+                      ],
+                      "value": "ds"
+                    }
+                  ],
+                  "key": "value",
+                  "role": "group"
+                }
+              ],
+              "controls": [
+                "setting-options"
+              ],
+              "key": "model-search",
+              "name": "Search models",
+              "role": "combo-box",
+              "states": [
+                "expanded"
+              ]
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                719.0,
+                482.0,
+                51.1,
+                32.0
+              ],
+              "key": "clear-search",
+              "name": "Clear search",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "scroll-up",
+                "scroll-down",
+                "set-scroll-offset"
+              ],
+              "bounds": [
+                422.0,
+                520.0,
+                348.0,
+                108.0
+              ],
+              "children": [
+                {
+                  "actions": [
+                    "click",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    422.0,
+                    520.0,
+                    348.0,
+                    36.0
+                  ],
+                  "key": "setting-option-deepseek-v4",
+                  "name": "deepseek-v4 (current)",
+                  "role": "list-box-option",
+                  "states": [
+                    "selected"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    422.0,
+                    556.0,
+                    348.0,
+                    36.0
+                  ],
+                  "key": "setting-option-deepseek-v4.1-flash",
+                  "name": "deepseek-v4.1-flash",
+                  "role": "list-box-option",
+                  "states": [
+                    "unselected"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    422.0,
+                    592.0,
+                    348.0,
+                    36.0
+                  ],
+                  "key": "setting-option-claude-sonnet",
+                  "name": "claude-sonnet",
+                  "role": "list-box-option",
+                  "states": [
+                    "unselected"
+                  ]
+                }
+              ],
+              "key": "setting-options",
+              "name": "Chat model",
+              "role": "list-box",
+              "scroll": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "states": [
+                "clips"
+              ]
+            }
+          ],
+          "key": "setting-picker",
+          "name": "Chat model",
+          "role": "dialog",
+          "states": [
+            "modal"
+          ]
+        }
+      ],
+      "key": "kit-root",
+      "role": "group"
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1.0,
+        1.0
+      ],
+      "role": "status",
+      "states": [
+        "live-polite"
+      ]
+    }
+  ],
+  "name": "Derby",
+  "role": "window"
+}

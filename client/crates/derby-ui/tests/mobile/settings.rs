@@ -3,7 +3,11 @@ use derby_ui::settings::*;
 use serde_json::Value;
 
 const DESKTOP: (f32, f32) = (1280.0, 800.0);
-const APPLY: &str = "settings-apply";
+const MODEL: &str = "model-chip";
+const EFFORT: &str = "effort-chip";
+const SEARCH: &str = "model-search";
+const PICKER: &str = "setting-picker";
+const LIST: &str = "setting-options";
 
 fn control(rt: &Ui, name: &str) -> Value {
     fn find<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
@@ -36,301 +40,328 @@ fn contains(rt: &Ui, label: &str) -> bool {
     rt.accessibility_json().to_string().contains(label)
 }
 
-fn blocked(rt: &Ui, reason: &str) {
-    let button = control(rt, APPLY);
-    assert!(
-        button["states"].to_string().contains("disabled"),
-        "{button}"
-    );
-    assert!(
-        button["description"].as_str().unwrap().contains(reason),
-        "{button}"
-    );
+fn shift_tab(rt: &mut Ui) {
+    let mut event = KeyEvent::from(Key::Tab);
+    event.mods.shift = true;
+    rt.key(event);
+    rt.frame(0.3);
 }
 
-fn open(rt: &mut Ui) {
-    click(rt, "session-actions");
-    click(rt, "open-settings");
+fn submitted(rt: &Ui, expected: &[(&str, &str)]) {
+    let requests = &rt.state.model.settings().unwrap().requests;
+    assert_eq!(requests.len(), expected.len());
+    for (request, &(model, level)) in requests.iter().zip(expected) {
+        let Request::FormSubmit {
+            session_id,
+            form: "session",
+            values,
+        } = request
+        else {
+            panic!("expected a session submit");
+        };
+        assert_eq!(session_id, "b");
+        assert_eq!(values.chat_model.as_deref(), Some(model));
+        assert_eq!(values.reasoning.as_deref(), Some(level));
+    }
+}
+
+fn apply(rt: &mut Ui) {
+    update(rt, |s| s.submitted(Ok(s.draft().unwrap())));
 }
 
 #[test]
-fn keyboard_enters_traps_and_restores_focus() {
-    let mut rt = scene("sidebar-projects", DESKTOP);
-    click(&mut rt, "session-b");
+fn model_keyboard_search_navigation_and_focus_return() {
+    let mut rt = scene("sidebar-selected", DESKTOP);
+    rt.update(|_, tx| tx.focus(MODEL, true));
+    rt.frame(0.3);
+    key(&mut rt, Key::Enter);
+    assert_eq!(focus(&rt), "input");
+    assert!(contains(&rt, "deepseek-v4 (current)"));
+    assert!(!contains(&rt, "embed-small"));
+    assert_eq!(control(&rt, SEARCH)["role"], "combo-box");
+    assert_eq!(control(&rt, LIST)["role"], "list-box");
+    assert_eq!(
+        control(&rt, "input")["activeDescendant"],
+        "setting-option-claude-sonnet"
+    );
+    key(&mut rt, Key::End);
+    rt.settle_all();
+    rt.frame(0.0);
+    let [_, y, _, h] = rect(&rt, LIST);
+    let [_, last, _, height] = rect(&rt, "setting-option-qwen-plus");
+    assert!(
+        last + height <= y + h + 1.0,
+        "{last} + {height} vs {y} + {h}"
+    );
+    key(&mut rt, Key::Home);
+    key(&mut rt, Key::Text("DS".into()));
+    assert!(contains(&rt, "deepseek-v4 (current)") && contains(&rt, "deepseek-v4.1-flash"));
+    assert!(!contains(&rt, "gemini-pro"));
+    key(&mut rt, Key::Text("z".into()));
+    assert!(contains(&rt, "No matching models"));
+    key(&mut rt, Key::Enter);
+    submitted(&rt, &[]);
+    key(&mut rt, Key::Tab);
+    assert_eq!(focus(&rt), "clear-search");
+    key(&mut rt, Key::Tab);
+    assert_eq!(focus(&rt), "input");
+    click(&mut rt, "clear-search");
+    assert!(contains(&rt, "gemini-pro"));
+    assert_eq!(focus(&rt), "input");
+    key(&mut rt, Key::Escape);
+    assert_eq!(focus(&rt), MODEL);
+    click(&mut rt, MODEL);
+    tap_at(&mut rt, 30.0, 80.0);
+    assert!(rt.find(PICKER).is_none());
+    assert_eq!(focus(&rt), MODEL);
+}
+
+#[test]
+fn contiguous_then_early_subsequences_win_and_enter_sends_once() {
+    let mut rt = scene("sidebar-selected", DESKTOP);
+    update(&mut rt, |form| {
+        form.fields[0].options = ["deepseek-v4", "zds", "d-s", "ads", "ds2", "ds1", "sd"]
+            .map(String::from)
+            .into()
+    });
+    click(&mut rt, MODEL);
+    key(&mut rt, Key::Text("dS".into()));
+    let mut previous = 0.0;
+    for name in ["ds1", "ds2", "ads", "zds", "d-s", "deepseek-v4"] {
+        let top = rect(&rt, &format!("setting-option-{name}"))[1];
+        assert!(top > previous, "{name}");
+        previous = top;
+    }
+    assert!(rt.find("setting-option-sd").is_none());
     for k in [
-        Key::Function(6),
+        Key::Up,
+        Key::Down,
+        Key::Down,
+        Key::Up,
         Key::Enter,
-        Key::Down,
-        Key::Down,
         Key::Enter,
     ] {
         key(&mut rt, k);
     }
-    assert_eq!(focus(&rt), "settings-close");
-    for name in [
-        "models.chat-trigger",
-        "reasoning-trigger",
-        "settings-cancel",
-        "settings-close",
-    ] {
-        key(&mut rt, Key::Tab);
-        assert_eq!(focus(&rt), name);
-    }
-    key(&mut rt, Key::Tab);
-    key(&mut rt, Key::Enter);
-    assert!(contains(&rt, "DeepSeek V4.1 Flash"));
-    key(&mut rt, Key::Escape);
-    assert_eq!(focus(&rt), "models.chat-trigger");
-    key(&mut rt, Key::Escape);
-    assert_eq!(focus(&rt), "session-actions");
+    submitted(&rt, &[("ds2", "low")]);
+    assert!(contains(&rt, "Applying…"));
+    apply(&mut rt);
+    assert!(rt.find(PICKER).is_none());
+    assert_eq!(focus(&rt), MODEL);
+    assert!(contains(&rt, "Chat model: ds2"));
 }
 
 #[test]
-fn touch_draft_survives_resize_but_not_cancel() {
+fn refused_choice_stays_visible_across_error_and_dismissal() {
     let mut rt = scene("sidebar-selected", PHONE);
-    rt.set_safe_area([47.0, 0.0, 34.0, 0.0]);
-    rt.frame(0.3);
-    tap(&mut rt, "session-actions");
-    tap(&mut rt, "open-settings");
-    rt.settle_all();
-    rt.frame(0.0);
-    assert!(rect(&rt, "settings")[1] >= 47.0);
-    let actions = rect(&rt, "settings-actions");
-    assert!(actions[1] + actions[3] <= 810.0);
-    blocked(&rt, "No changes");
-    tap(&mut rt, "reasoning-trigger");
-    for level in ["low", "medium", "high"] {
-        target(&rt, &format!("reasoning-option-{level}"));
-    }
-    tap(&mut rt, "reasoning-option-high");
-    assert_eq!(rect(&rt, "settings-actions"), actions);
-    target(&rt, APPLY);
-    assert!(contains(&rt, "Unsaved changes"));
-    for size in [(844.0, 390.0), DESKTOP, PHONE] {
-        rt.set_viewport(size, 1.0);
-        rt.settle_all();
-        rt.frame(0.3);
-        assert!(contains(&rt, "Current: Low") && contains(&rt, "Draft: High"));
-        let [x, y, w, h] = rect(&rt, APPLY);
-        assert!(x >= 0.0 && x + w <= size.0 && y + h <= size.1 - 34.0);
-    }
-    tap(&mut rt, "settings-cancel");
-    assert_eq!(focus(&rt), "session-actions");
-    tap(&mut rt, "session-actions");
-    tap(&mut rt, "open-settings");
-    assert_eq!(control(&rt, "reasoning-trigger")["value"], "Low");
-    tap(&mut rt, "settings-close");
-    assert_eq!(focus(&rt), "session-actions");
-}
-
-fn submitted(rt: &Ui, expected: &[&str]) {
-    let requests = &rt.state.model.settings().unwrap().requests;
-    assert_eq!(requests.len(), expected.len());
-    for (request, level) in requests.iter().zip(expected) {
-        let Request::FormSubmit {
-            session_id,
-            form,
-            values,
-        } = request
-        else {
-            panic!("expected submit")
-        };
-        assert_eq!((session_id.as_str(), *form), ("b", "session"));
-        assert_eq!(values.chat_model.as_deref(), Some("fixture"));
-        assert_eq!(values.reasoning.as_deref(), Some(*level));
-    }
-}
-
-#[test]
-fn apply_sends_complete_values_once_and_only_corrected_draft_after_error() {
-    let mut rt = scene("sidebar-selected", DESKTOP);
-    open(&mut rt);
-    click(&mut rt, "reasoning-trigger");
-    click(&mut rt, "reasoning-option-high");
-    click(&mut rt, APPLY);
-    blocked(&rt, "Applying changes");
-    click(&mut rt, APPLY);
-    submitted(&rt, &["high"]);
+    tap(&mut rt, MODEL);
+    tap(&mut rt, "setting-option-claude-sonnet");
+    submitted(&rt, &[("claude-sonnet", "low")]);
     update(&mut rt, |s| {
         s.submitted(Err(SettingsError::Field {
-            field: Field::Reasoning,
-            message: "Choose a lower level.".into(),
+            field: Field::ChatModel,
+            message: "Model no longer offered".into(),
         }))
     });
-    let field = control(&rt, "reasoning-trigger");
-    assert!(field["states"].to_string().contains("invalid"));
-    assert_eq!(field["description"], "Choose a lower level.");
-    assert!(contains(&rt, "Current: Low") && contains(&rt, "Draft: High"));
-    blocked(&rt, "highlighted");
-    click(&mut rt, "reasoning-trigger");
-    click(&mut rt, "reasoning-option-medium");
-    click(&mut rt, APPLY);
-    submitted(&rt, &["high", "medium"]);
-    update(&mut rt, |s| {
-        s.submitted(Ok(Values {
-            chat_model: Some("fixture".into()),
-            reasoning: Some("medium".into()),
-        }))
-    });
-    blocked(&rt, "Saved");
-    assert!(!contains(&rt, "Draft:"));
-    click(&mut rt, "settings-close");
-    open(&mut rt);
-    assert_eq!(control(&rt, "reasoning-trigger")["value"], "Medium");
-}
-
-#[test]
-fn unavailable_and_table_reasons_disable_apply() {
-    use Unavailable::*;
-    let mut rt = scene("session-settings-draft", PHONE);
-    for (state, reason) in [
-        (Disconnected, "Disconnected"),
-        (ViewNotNegotiated, "hasn’t enabled"),
-        (NoSelection, "Select a session"),
-        (ViewPending, "Opening"),
-        (FormPending, "Loading settings"),
-        (SubmitPending, "Applying changes"),
-        (NoDraft, "No changes"),
-        (ForkUnverified, "hasn’t been verified"),
-        (Table("Running a tool".into()), "Running a tool"),
-    ] {
-        update(&mut rt, |s| s.unavailable = Some(state));
-        blocked(&rt, reason);
-        tap(&mut rt, APPLY);
-        submitted(&rt, &[]);
-    }
-}
-
-#[test]
-fn unknown_validation_is_form_level_and_incompatibility_keeps_draft() {
-    for reason in [
-        "Provider rejected this combination",
-        "provider check failed: default is no chat model of the catalog's",
-    ] {
-        let mut rt = scene("session-settings-draft", PHONE);
-        tap(&mut rt, APPLY);
-        update(&mut rt, |s| {
-            s.submitted(Err(SettingsError::InvalidForm {
-                message: reason.into(),
-            }))
-        });
-        blocked(&rt, reason);
-        assert!(!contains(&rt, "\"invalid\""));
-        assert!(contains(&rt, "Draft: High"));
-    }
-    let mut rt = scene("session-settings-draft", DESKTOP);
-    click(&mut rt, APPLY);
+    assert!(contains(&rt, "Draft: claude-sonnet") && contains(&rt, "Model no longer offered"));
+    assert!(contains(&rt, "invalid"));
+    assert!(rt.find(PICKER).is_some());
+    tap(&mut rt, "setting-option-gemini-pro");
     update(&mut rt, |s| {
         s.submitted(Err(SettingsError::RequiresFork {
-            message: "The new model cannot read this session".into(),
+            message: "Cannot read this session".into(),
             reason: Unavailable::ForkUnverified,
         }))
     });
-    blocked(&rt, "Fork unavailable");
-    assert!(
-        contains(&rt, "cannot read this session")
-            && contains(&rt, "Current: Low")
-            && contains(&rt, "Draft: High")
+    assert!(contains(&rt, "Cannot read this session") && contains(&rt, "Fork unavailable"));
+    assert_eq!(
+        control(&rt, "input")["activeDescendant"],
+        "setting-option-gemini-pro"
     );
+    key(&mut rt, Key::Escape);
+    assert!(contains(&rt, "Draft: gemini-pro"));
+    assert!(contains(&rt, "Chat model: deepseek-v4"));
+    tap(&mut rt, MODEL);
+    tap(&mut rt, "setting-option-gemini-flash");
+    update(&mut rt, |s| {
+        s.submitted(Err(SettingsError::InvalidForm {
+            message: "Unrecognized validation".into(),
+        }))
+    });
+    assert!(contains(&rt, "Unrecognized validation"));
+    assert!(
+        !control(&rt, "input")["states"]
+            .to_string()
+            .contains("invalid")
+    );
+    assert!(contains(&rt, "Draft: gemini-flash"));
 }
 
 #[test]
-fn retry_reads_instead_of_replaying_and_uncertainty_needs_matching_read() {
-    let mut rt = scene("session-settings-draft", PHONE);
-    tap(&mut rt, APPLY);
+fn uncertainty_and_wire_retry_never_replay_a_choice() {
+    let mut rt = scene("sidebar-selected", DESKTOP);
+    click(&mut rt, MODEL);
+    key(&mut rt, Key::Enter);
     let lost = UncertainSubmit {
-        connection: 2,
-        request: 7,
+        connection: 3,
+        request: 9,
     };
     update(&mut rt, |s| {
         s.unavailable = Some(Unavailable::Uncertain(lost))
     });
-    blocked(&rt, "Outcome unknown — checking status");
-    for (form, request) in [
+    for (form, id) in [
         ("other", lost),
         (
             "session",
             UncertainSubmit {
-                connection: 3,
+                connection: 4,
                 ..lost
             },
         ),
     ] {
-        update(&mut rt, |s| {
-            s.read(form, Some(request), s.effective.clone())
-        });
-        tap(&mut rt, APPLY);
-        submitted(&rt, &["high"]);
+        update(&mut rt, |s| s.read(form, Some(id), s.effective.clone()));
+        assert!(contains(&rt, "Outcome unknown — checking status"));
+        key(&mut rt, Key::Enter);
+        click(&mut rt, "setting-option-gemini-pro");
+        submitted(&rt, &[("claude-sonnet", "low")]);
     }
     update(&mut rt, |s| {
         s.read("session", Some(lost), s.effective.clone())
     });
-    submitted(&rt, &["high"]);
-    tap(&mut rt, APPLY);
-    submitted(&rt, &["high", "high"]);
+    submitted(&rt, &[("claude-sonnet", "low")]);
+    click(&mut rt, "setting-option-gemini-pro");
     update(&mut rt, |s| {
         s.submitted(Err(SettingsError::Wire("Server busy".into())))
     });
-    blocked(&rt, "Server busy");
-    tap(&mut rt, "settings-retry");
+    assert!(contains(&rt, "Server busy"));
+    click(&mut rt, "settings-retry");
     assert!(
-        matches!(&rt.state.model.settings().unwrap().requests[..],[_,_,Request::Form{session_id,form:"session"}] if session_id=="b")
+        matches!(&rt.state.model.settings().unwrap().requests[..], [_,_,Request::Form{session_id, form:"session"}] if session_id == "b")
     );
-    blocked(&rt, "Loading");
+    assert!(contains(&rt, "Loading settings"));
     update(&mut rt, |s| s.read("session", None, s.effective.clone()));
-    assert!(contains(&rt, "Draft: High"));
+    assert!(contains(&rt, "Draft: gemini-pro"));
 }
 
 #[test]
-fn snapshot_order_text_mask_and_unknown_controls() {
-    let mut rt = scene("session-settings", PHONE);
-    update(&mut rt, |s| {
-        s.fields.reverse();
-        s.fields[0].kind = "text".into();
-        s.fields[0].label = "Effort".into();
-        s.fields[1].kind = "text".into();
-        s.fields[1].masked = true;
-        s.effective.chat_model = Some("secret-model".into());
-        s.fields
-            .push(FormField::select("future", "Future", &["other"]));
-    });
-    assert!(rect(&rt, "reasoning")[1] < rect(&rt, "models.chat")[1]);
-    assert!(contains(&rt, "Effort"));
-    tap(&mut rt, "reasoning");
-    key(&mut rt, Key::End);
-    key(&mut rt, Key::Text("er".into()));
-    assert!(contains(&rt, "Draft: lower"));
-    tap(&mut rt, "models.chat");
-    key(&mut rt, Key::Text("hidden".into()));
-    assert!(!contains(&rt, "secret-model") && !contains(&rt, "hidden"));
-    assert!(contains(&rt, "Draft: ••••••"));
-    update(&mut rt, |s| {
-        s.error = Some(SettingsError::Field {
-            field: Field::ChatModel,
-            message: "secret-model was rejected".into(),
-        });
-    });
-    assert!(!contains(&rt, "secret-model"));
-    assert!(
-        control(&rt, "future")["states"]
-            .to_string()
-            .contains("disabled")
-    );
-    update(&mut rt, |s| s.fields[0].kind = "dial".into());
-    assert!(
-        control(&rt, "reasoning")["description"]
-            .as_str()
-            .unwrap()
-            .contains("isn’t supported")
-    );
-}
-
-#[test]
-fn silks_reflows_settings_and_long_failures_keep_actions_reachable() {
+fn shift_tab_wraps_only_after_observed_success_and_keeps_focus() {
     let mut rt = scene("sidebar-selected", DESKTOP);
-    open(&mut rt);
-    let width = rect(&rt, "settings-cancel")[2];
-    click(&mut rt, "settings-cancel");
+    click(&mut rt, "message");
+    key(&mut rt, Key::Text("Keep typing".into()));
+    let mut expected = vec![];
+    for level in ["medium", "high", "low"] {
+        shift_tab(&mut rt);
+        shift_tab(&mut rt);
+        expected.push(("deepseek-v4", level));
+        submitted(&rt, &expected);
+        apply(&mut rt);
+        assert!(rt.state.model.draft().unwrap().edit.focused);
+        assert_eq!(
+            rt.state
+                .model
+                .settings()
+                .unwrap()
+                .effective
+                .reasoning
+                .as_deref(),
+            Some(level)
+        );
+    }
+    shift_tab(&mut rt);
+    update(&mut rt, |s| {
+        s.submitted(Err(SettingsError::Field {
+            field: Field::Reasoning,
+            message: "reasoning: the chat model does not declare this level".into(),
+        }))
+    });
+    assert!(
+        contains(&rt, "does not declare this level")
+            && contains(&rt, "Reasoning: Low")
+            && contains(&rt, "Draft: Medium")
+    );
+    assert_eq!(rt.state.model.draft().unwrap().edit.text, "Keep typing");
+    assert!(rt.state.model.draft().unwrap().edit.focused);
+    let mut working = scene("composer-working", DESKTOP);
+    click(&mut working, "message");
+    shift_tab(&mut working);
+    submitted(&working, &[]);
+    assert!(working.state.model.draft().unwrap().edit.focused);
+}
+
+#[test]
+fn disabled_chips_explain_why_and_consume_shift_tab() {
+    let mut rt = scene("sidebar-selected", DESKTOP);
+    click(&mut rt, "message");
+    for (reason, message) in [
+        (Unavailable::Disconnected, "Disconnected"),
+        (Unavailable::ViewNotNegotiated, "hasn’t enabled"),
+        (Unavailable::NoSelection, "Select a session"),
+        (Unavailable::ViewPending, "Opening"),
+        (Unavailable::FormPending, "Loading"),
+        (Unavailable::SubmitPending, "Applying"),
+        (Unavailable::Table("Read only".into()), "Read only"),
+        (
+            Unavailable::Uncertain(UncertainSubmit {
+                connection: 1,
+                request: 1,
+            }),
+            "Outcome unknown",
+        ),
+    ] {
+        update(&mut rt, |s| s.unavailable = Some(reason));
+        shift_tab(&mut rt);
+        for chip in [MODEL, EFFORT] {
+            let button = control(&rt, chip);
+            assert!(
+                button["states"].to_string().contains("disabled")
+                    && button["description"].to_string().contains(message),
+                "{button}"
+            );
+        }
+        assert!(rt.state.model.draft().unwrap().edit.focused);
+    }
+    update(&mut rt, |s| {
+        s.unavailable = None;
+        s.fields[1].options.clear();
+    });
+    shift_tab(&mut rt);
+    assert!(contains(&rt, "No reasoning levels available"));
+    update(&mut rt, |s| {
+        s.fields[1].unavailable = Some("The model sets its own reasoning".into())
+    });
+    shift_tab(&mut rt);
+    assert!(contains(&rt, "The model sets its own reasoning"));
+    assert!(rt.state.model.draft().unwrap().edit.focused);
+    submitted(&rt, &[]);
+}
+
+#[test]
+fn effort_keyboard_and_touch_share_the_current_level() {
+    let mut rt = scene("sidebar-selected", PHONE);
+    tap(&mut rt, EFFORT);
+    assert!(contains(&rt, "Low (current)"));
+    key(&mut rt, Key::Tab);
+    assert_eq!(focus(&rt), LIST);
+    key(&mut rt, Key::Escape);
+    assert_eq!(focus(&rt), EFFORT);
+    key(&mut rt, Key::Enter);
+    key(&mut rt, Key::Down);
+    key(&mut rt, Key::Enter);
+    submitted(&rt, &[("deepseek-v4", "medium")]);
+    apply(&mut rt);
+    assert_eq!(focus(&rt), EFFORT);
+    tap(&mut rt, EFFORT);
+    assert!(contains(&rt, "Medium (current)"));
+    tap(&mut rt, "setting-option-high");
+    submitted(&rt, &[("deepseek-v4", "medium"), ("deepseek-v4", "high")]);
+    apply(&mut rt);
+    assert!(contains(&rt, "Reasoning: High"));
+}
+
+#[test]
+fn silks_and_insets_keep_pickers_anchored_at_touch_size() {
+    let mut rt = scene("sidebar-selected", DESKTOP);
+    let width = rect(&rt, EFFORT)[2];
     click(&mut rt, "appearance");
     for k in [
         Key::End,
@@ -344,24 +375,41 @@ fn silks_reflows_settings_and_long_failures_keep_actions_reachable() {
     ] {
         key(&mut rt, k);
     }
-    open(&mut rt);
-    assert!(rect(&rt, "settings-cancel")[2] > width);
-    rt.set_viewport(PHONE, 1.0);
-    rt.set_safe_area([47.0, 0.0, 34.0, 0.0]);
-    rt.set_keyboard_inset(290.0);
-    update(&mut rt, |s| {
-        s.error = Some(SettingsError::InvalidForm {
-            message: "The selected model is unavailable. ".repeat(32),
-        })
-    });
-    rt.settle_all();
-    rt.frame(0.0);
-    for key in ["settings-close", APPLY, "settings-cancel"] {
-        target(&rt, key);
-        let [x, y, w, h] = rect(&rt, key);
-        assert!(
-            x >= 0.0 && x + w <= 390.0 && y >= 47.0 && y + h <= 554.0,
-            "{key} at {x} {y} {w} {h}"
-        );
+    assert!(rect(&rt, EFFORT)[2] > width);
+    for size in [PHONE, (820.0, 1180.0)] {
+        rt.set_viewport(size, 1.0);
+        rt.set_safe_area([47.0, 0.0, 34.0, 0.0]);
+        rt.set_keyboard_inset(290.0);
+        rt.frame(0.3);
+        for chip in [MODEL, EFFORT] {
+            tap(&mut rt, chip);
+            rt.settle_all();
+            rt.frame(0.0);
+            let [x, y, w, h] = rect(&rt, PICKER);
+            assert!(
+                x >= 0.0
+                    && x + w <= size.0
+                    && y >= 47.0
+                    && y + h <= size.1 - 290.0
+                    && h <= size.1 * 0.6
+                    && y + h <= rect(&rt, chip)[1],
+                "{chip}: {x} {y} {w} {h}"
+            );
+            if chip == MODEL {
+                for key in [SEARCH, "clear-search", "setting-option-claude-sonnet"] {
+                    target(&rt, key);
+                }
+            } else {
+                for key in [
+                    "setting-option-low",
+                    "setting-option-medium",
+                    "setting-option-high",
+                ] {
+                    target(&rt, key);
+                }
+            }
+            tap_at(&mut rt, 3.0, 70.0);
+            assert!(rt.find(PICKER).is_none());
+        }
     }
 }

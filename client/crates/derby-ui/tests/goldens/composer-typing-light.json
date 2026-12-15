@@ -858,7 +858,7 @@
                                     416.0,
                                     100.0,
                                     736.0,
-                                    546.0
+                                    514.0
                                   ],
                                   "children": [
                                     {
@@ -871,7 +871,7 @@
                                         416.0,
                                         100.0,
                                         736.0,
-                                        546.0
+                                        514.0
                                       ],
                                       "children": [
                                         {
@@ -962,6 +962,46 @@
                                   "role": "region"
                                 },
                                 {
+                                  "actions": [
+                                    "click",
+                                    "focus",
+                                    "expand"
+                                  ],
+                                  "bounds": [
+                                    416.0,
+                                    614.0,
+                                    103.6,
+                                    32.0
+                                  ],
+                                  "hasPopup": "dialog",
+                                  "key": "model-chip",
+                                  "name": "Chat model: deepseek-v4",
+                                  "role": "button",
+                                  "states": [
+                                    "collapsed"
+                                  ]
+                                },
+                                {
+                                  "actions": [
+                                    "click",
+                                    "focus",
+                                    "expand"
+                                  ],
+                                  "bounds": [
+                                    523.6,
+                                    614.0,
+                                    120.8,
+                                    32.0
+                                  ],
+                                  "hasPopup": "dialog",
+                                  "key": "effort-chip",
+                                  "name": "Reasoning: Low",
+                                  "role": "button",
+                                  "states": [
+                                    "collapsed"
+                                  ]
+                                },
+                                {
                                   "bounds": [
                                     416.0,
                                     646.0,
@@ -1005,6 +1045,7 @@
                                                 714.0,
                                                 48.0
                                               ],
+                                              "description": "Shift+Tab cycles reasoning while idle.",
                                               "key": "input",
                                               "name": "Message",
                                               "placeholder": "Message",

@@ -107,7 +107,7 @@
             1056.0,
             92.0,
             204.0,
-            216.0
+            182.0
           ],
           "children": [
             {
@@ -154,22 +154,6 @@
                 192.0,
                 32.0
               ],
-              "hasPopup": "dialog",
-              "key": "open-settings",
-              "name": "Session settings…",
-              "role": "menu-item"
-            },
-            {
-              "actions": [
-                "click",
-                "focus"
-              ],
-              "bounds": [
-                1062.0,
-                236.0,
-                192.0,
-                32.0
-              ],
               "key": "fork",
               "name": "Fork",
               "role": "menu-item"
@@ -181,7 +165,7 @@
               ],
               "bounds": [
                 1062.0,
-                270.0,
+                236.0,
                 192.0,
                 32.0
               ],

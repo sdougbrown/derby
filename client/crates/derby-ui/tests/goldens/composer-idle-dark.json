@@ -635,12 +635,46 @@
                                 {
                                   "bounds": [
                                     728.7,
-                                    349.0,
+                                    333.0,
                                     110.6,
                                     20.0
                                   ],
                                   "name": "No session open",
                                   "role": "label"
+                                },
+                                {
+                                  "bounds": [
+                                    416.0,
+                                    638.0,
+                                    91.7,
+                                    32.0
+                                  ],
+                                  "description": "Select a session first.",
+                                  "hasPopup": "dialog",
+                                  "key": "model-chip",
+                                  "name": "Chat model: Chat model",
+                                  "role": "button",
+                                  "states": [
+                                    "disabled",
+                                    "collapsed"
+                                  ]
+                                },
+                                {
+                                  "bounds": [
+                                    511.7,
+                                    638.0,
+                                    140.8,
+                                    32.0
+                                  ],
+                                  "description": "Select a session first.",
+                                  "hasPopup": "dialog",
+                                  "key": "effort-chip",
+                                  "name": "Reasoning: Not set",
+                                  "role": "button",
+                                  "states": [
+                                    "disabled",
+                                    "collapsed"
+                                  ]
                                 },
                                 {
                                   "bounds": [
@@ -684,6 +718,7 @@
                                                 714.0,
                                                 24.0
                                               ],
+                                              "description": "Shift+Tab cycles reasoning while idle.",
                                               "key": "input",
                                               "name": "Message",
                                               "placeholder": "Message",

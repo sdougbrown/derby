@@ -1,0 +1,135 @@
+{
+  "bounds": [
+    0.0,
+    0.0,
+    390.0,
+    844.0
+  ],
+  "children": [
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        390.0,
+        844.0
+      ],
+      "children": [
+        {
+          "bounds": [
+            123.6,
+            514.0,
+            212.0,
+            144.0
+          ],
+          "children": [
+            {
+              "actions": [
+                "focus",
+                "scroll-up",
+                "scroll-down",
+                "set-scroll-offset"
+              ],
+              "activeDescendant": "setting-option-low",
+              "bounds": [
+                129.6,
+                520.0,
+                200.0,
+                132.0
+              ],
+              "children": [
+                {
+                  "actions": [
+                    "click",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    129.6,
+                    520.0,
+                    200.0,
+                    44.0
+                  ],
+                  "key": "setting-option-low",
+                  "name": "Low (current)",
+                  "role": "list-box-option",
+                  "states": [
+                    "selected"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    129.6,
+                    564.0,
+                    200.0,
+                    44.0
+                  ],
+                  "key": "setting-option-medium",
+                  "name": "Medium",
+                  "role": "list-box-option",
+                  "states": [
+                    "unselected"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    129.6,
+                    608.0,
+                    200.0,
+                    44.0
+                  ],
+                  "key": "setting-option-high",
+                  "name": "High",
+                  "role": "list-box-option",
+                  "states": [
+                    "unselected"
+                  ]
+                }
+              ],
+              "key": "setting-options",
+              "name": "Reasoning",
+              "role": "list-box",
+              "scroll": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "states": [
+                "focused",
+                "clips"
+              ]
+            }
+          ],
+          "key": "setting-picker",
+          "name": "Reasoning",
+          "role": "dialog",
+          "states": [
+            "modal"
+          ]
+        }
+      ],
+      "key": "kit-root",
+      "role": "group"
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1.0,
+        1.0
+      ],
+      "role": "status",
+      "states": [
+        "live-polite"
+      ]
+    }
+  ],
+  "name": "Derby",
+  "role": "window"
+}
