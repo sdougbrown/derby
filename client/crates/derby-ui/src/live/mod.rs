@@ -6,6 +6,7 @@ mod sidebar;
 #[cfg(test)]
 mod tests;
 mod transcript;
+pub(crate) mod work;
 use crate::model::Action;
 use derby_link::{Driver, Link, NativeLink, Refusal, State, Timing, Transfer};
 use derby_state::Store;
@@ -73,6 +74,7 @@ pub(crate) struct Snapshot {
     pub blocked: Option<&'static str>,
 }
 enum Input {
+    Work(work::Request),
     Settings(crate::settings::Request),
     Edit(String, String),
     Compose(String, crate::draft::Request, Vec<PathBuf>),
@@ -250,6 +252,7 @@ fn run<L: Link, T: Transfer>(
             through += 1;
             match input {
                 Input::Stop => stop = true,
+                Input::Work(request) => request.submit(&mut driver),
                 Input::Settings(req) => {
                     if !settings::submit(&mut driver, req) {
                         sidebar.notice = Some("Cannot change settings right now".into())
