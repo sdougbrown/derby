@@ -5,9 +5,17 @@ const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
 const image = { name: 'photo.png', mimeType: 'image/png', buffer: png };
 
 async function choose(page, files) {
-    const chooser = page.waitForEvent('filechooser');
-    await tap(button(page, 'Add attachment'));
-    const dialog = await chooser;
+    let dialog;
+    for (let attempt = 0; attempt < 4 && !dialog; attempt++) {
+        const chooser = page.waitForEvent('filechooser', { timeout: 2500 });
+        await tap(button(page, 'Add attachment'));
+        try {
+            dialog = await chooser;
+        } catch (error) {
+            if (attempt === 3) throw error;
+            await new Promise(resolve => setTimeout(resolve, 150));
+        }
+    }
     if (files) await dialog.setFiles(files);
     else await dialog.element().dispatchEvent('cancel');
     await page.locator('input[type=file]').waitFor({ state: 'detached' });
@@ -128,9 +136,19 @@ async function uploads(page, origin, frames, errors, mode) {
 // Touch the real canvas at the bounds of Rune's click-through accessibility mirror.
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 async function tap(control) {
-    // Forced taps bypass Playwright's stability check. Wait for the mirror
-    // to stop moving when the previous gesture changed the composer height.
+    // Forced taps bypass Playwright's stability check, so wait until the
+    // mirror stops moving after a gesture changed the composer or tray.
     await control.scrollIntoViewIfNeeded();
+    let previous = null;
+    for (let i = 0; i < 80; i++) {
+        const box = await control.boundingBox();
+        if (box && previous && box.x === previous.x && box.y === previous.y
+            && box.width === previous.width && box.height === previous.height) {
+            break;
+        }
+        previous = box;
+        await new Promise(resolve => setTimeout(resolve, 25));
+    }
     await control.tap({ force: true });
 }
 const editor = page => page.getByRole('group', { name: 'Composer' }).getByRole('textbox', { name: 'Message' });
