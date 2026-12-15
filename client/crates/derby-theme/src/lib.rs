@@ -55,6 +55,36 @@ impl Layout {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct WorkStyle {
+    pub surface: Color,
+    pub rule: Color,
+    pub header: Color,
+    pub cell: TextStyle,
+    pub row_height: f32,
+    pub done: Color,
+    pub waiting: Color,
+    pub failed: Color,
+}
+
+impl WorkStyle {
+    pub fn new(k: &Kit, density: Density, layout: Layout) -> Self {
+        Self {
+            surface: k.c.bg_base,
+            rule: k.c.border_base,
+            header: k.c.text_muted,
+            cell: k.text(TextStyle::new(13.0, 400.0).lh(20.0)),
+            row_height: layout.target(match density {
+                Density::Comfortable => 32.0,
+                Density::Compact => 30.0,
+            }),
+            done: k.c.success.fg,
+            waiting: k.c.warning.fg,
+            failed: k.c.danger.fg,
+        }
+    }
+}
+
 pub struct ComposerStyle {
     pub field: Color,
     pub border: Color,
@@ -358,6 +388,42 @@ fn build(dark: bool, accent: Accent) -> Kit {
     buttons.regular.radius = k.radius.md;
     k.metrics.button = Some(buttons);
     k
+}
+
+#[test]
+fn work_contrast_meets_aa_at_every_scale() {
+    for dark in [true, false] {
+        for accent in Accent::ALL {
+            for font_size in [FontSize::Small, FontSize::Default, FontSize::Large] {
+                for layout in [Layout::Compact, Layout::Medium, Layout::Wide] {
+                    let k = Appearance {
+                        accent,
+                        font_size,
+                        ..Appearance::default()
+                    }
+                    .kit_for(dark, layout);
+                    let style = WorkStyle::new(k, Density::Compact, layout);
+                    for fg in [
+                        k.c.text_base,
+                        k.c.bg_accent,
+                        style.header,
+                        style.done,
+                        style.waiting,
+                        style.failed,
+                    ] {
+                        let a = fg.luminance() + 0.05;
+                        let b = style.surface.luminance() + 0.05;
+                        assert!(
+                            a.max(b) / a.min(b) >= 4.5,
+                            "{} on {}",
+                            fg.hex(),
+                            style.surface.hex()
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[test]
