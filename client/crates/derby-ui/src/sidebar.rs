@@ -93,6 +93,7 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                 let id = p.id.clone();
                 let active = s.model.work_project().is_some_and(|p| p.id == id);
                 row()
+                    .focus_group()
                     .w_full()
                     .h(height)
                     .center_y()
@@ -114,6 +115,7 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                             .key(format!("work-{id}"))
                             .role("button")
                             .label(format!("Open work for {name}"))
+                            .focus_selected(true)
                             .focusable(true)
                             .press_on_return()
                             .focus_ring(1.0, -1.0, c.bg_accent)
@@ -215,6 +217,17 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
             let mut built = r.build(k).role("listitem").a11y_selected(selected).on_key(
                 move |s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
                     match ev.key {
+                        Key::Left => {
+                            let Some(project) = s
+                                .model
+                                .session(&target)
+                                .and_then(|s| s.project_id.as_deref())
+                            else {
+                                return false;
+                            };
+                            tx.scroll_into_view(format!("group-{project}"));
+                            tx.focus_when_shown(format!("work-{project}"), true);
+                        }
                         Key::Function(2) => {
                             s.perform(frame, Action::Begin(target.clone(), Mode::Rename), tx)
                         }

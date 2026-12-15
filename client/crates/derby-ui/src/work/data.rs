@@ -1,0 +1,131 @@
+//! Project reads are scoped to their owning Project. Tokens are opaque, dates identify ledger days.
+use super::Tab;
+use chrono::{DateTime, NaiveDate, Utc};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, Default)]
+pub struct Work {
+    pub tab: Tab,
+    pub detail: Option<Detail>,
+    pub ledger: Pages<LedgerEntryRef>,
+    pub entries: BTreeMap<NaiveDate, LedgerEntry>,
+    pub date: Option<NaiveDate>,
+    pub tasks: Pages<Task>,
+    pub automations: Pages<Automation>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Detail {
+    pub status_summary: Option<String>,
+    pub git_head_sha: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug)]
+pub struct LedgerEntryRef {
+    pub date: NaiveDate,
+    pub objective: Option<String>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug)]
+pub struct LedgerEntry {
+    pub markdown: String,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TaskState {
+    Open,
+    InProgress,
+    Blocked,
+    Done,
+}
+
+impl TaskState {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Open => "Open",
+            Self::InProgress => "In progress",
+            Self::Blocked => "Blocked",
+            Self::Done => "Done",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Task {
+    pub id: String,
+    pub title: String,
+    pub state: TaskState,
+    pub priority: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Automation {
+    pub id: String,
+    pub name: String,
+    pub mode: String,
+    pub status: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub enum ReadError {
+    NotFound(String),
+    InvalidPagination(String),
+    ServiceUnavailable(String),
+    PathNotAllowed(String),
+}
+
+#[derive(Clone, Debug)]
+pub struct Page<T> {
+    pub items: Vec<T>,
+    pub page_size: usize,
+    pub next_page_token: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Pages<T> {
+    pub items: Vec<T>,
+    pub next_page_token: Option<String>,
+    pub error: Option<ReadError>,
+    // The fixture service consumes each response once, including a retry of the first page.
+    pub(crate) responses: BTreeMap<Option<String>, Page<T>>,
+}
+
+impl<T> Default for Pages<T> {
+    fn default() -> Self {
+        Self {
+            items: vec![],
+            next_page_token: None,
+            error: None,
+            responses: BTreeMap::new(),
+        }
+    }
+}
+
+impl<T> Pages<T> {
+    pub(super) fn all(&self) -> impl Iterator<Item = &T> {
+        self.items
+            .iter()
+            .chain(self.responses.values().flat_map(|p| &p.items))
+    }
+
+    pub(crate) fn load(&mut self, token: &Option<String>) {
+        if token != &self.next_page_token {
+            return;
+        }
+        if let Some(page) = self.responses.remove(token) {
+            self.items.extend(page.items);
+            self.next_page_token = page.next_page_token;
+            self.error = None;
+        } else {
+            self.error = Some(ReadError::InvalidPagination(
+                "This page is no longer available.".into(),
+            ));
+        }
+    }
+}

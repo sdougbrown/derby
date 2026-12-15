@@ -801,6 +801,7 @@ dependencies = [
 name = "derby-ui"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "derby-theme",
  "rune",
  "rune-kit-core",

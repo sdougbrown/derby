@@ -208,13 +208,13 @@ impl Model {
         let mut groups = BTreeMap::<_, Vec<_>>::new();
         if self.filter.is_empty() {
             for id in self.projects.keys() {
-                groups.insert(Some(id.clone()), vec![]);
+                groups.insert(Some(id), vec![]);
             }
         }
         for session in self.sessions.values() {
             if self.filter.is_empty() || session.title.to_lowercase().contains(&self.filter) {
                 groups
-                    .entry(session.project_id.clone())
+                    .entry(session.project_id.as_ref())
                     .or_default()
                     .push(&session.id);
             }
@@ -225,11 +225,13 @@ impl Model {
             .filter(|(id, _)| id.is_some())
             .chain(groups.iter().filter(|(id, _)| id.is_none()))
         {
+            let project_id = project_id.cloned();
+            let collapsed = self.collapsed(&project_id);
             self.rows.push(Row::Heading {
-                project_id: (*project_id).clone(),
+                project_id,
                 count: ids.len(),
             });
-            if !self.collapsed(project_id) {
+            if !collapsed {
                 self.rows
                     .extend(ids.iter().map(|id| Row::Session((*id).clone())));
             }

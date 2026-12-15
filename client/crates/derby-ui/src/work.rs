@@ -1,7 +1,10 @@
+mod data;
+mod panel;
 use crate::{
     Frame, State,
     model::{Action, Project},
 };
+pub use data::*;
 use derby_theme::{PROJECT, WorkStyle};
 use rune::{El, col, el, row, text};
 use rune_kit_core::headless::{TabItem, Tabs};
@@ -28,11 +31,6 @@ impl Tab {
     pub(crate) fn key(self) -> String {
         format!("tab-{}", self.label().to_lowercase())
     }
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct Work {
-    pub tab: Tab,
 }
 
 pub(crate) fn view(s: &State, frame: Frame, project: &Project) -> El {
@@ -78,7 +76,7 @@ pub(crate) fn view(s: &State, frame: Frame, project: &Project) -> El {
             let mut trigger = col()
                 .key(tab.key())
                 .h(frame.layout.target(36.0))
-                .min_w(44.0)
+                .min_w(derby_theme::TOUCH)
                 .focus_ring(1.0, -1.0, k.c.bg_accent)
                 .hover_fill(k.c.hover)
                 .child(
@@ -93,14 +91,7 @@ pub(crate) fn view(s: &State, frame: Frame, project: &Project) -> El {
             }
             let item = TabItem::new(tab.key(), tab.label()).trigger(trigger);
             if selected {
-                item.panel(
-                    col()
-                        .grow(1.0)
-                        .min_h(0.0)
-                        .shrink()
-                        .w_full()
-                        .child(text(tab.label()).font(style.cell).color(k.c.text_base)),
-                )
+                item.panel(panel::view(s, frame, project, style))
             } else {
                 item
             }

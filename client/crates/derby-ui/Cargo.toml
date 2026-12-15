@@ -5,6 +5,7 @@ edition.workspace = true
 publish = false
 
 [dependencies]
+chrono.workspace = true
 derby-theme = { path = "../derby-theme" }
 rune.workspace = true
 rune-kit-core = { workspace = true, features = ["ansi-log", "markdown", "syntax"] }
