@@ -1,5 +1,7 @@
 //! Host-persisted input receipts. The draft is a projection, not the journal.
 
+pub mod upload;
+
 use crate::{
     Command, Commands, Connection, Phase, Session, Store, load_session, reconcile_attach,
     server_code,
@@ -19,12 +21,18 @@ enum InputKind {
     Message,
 }
 
-/// Immutable journal entry. The host stores this before acknowledging it.
+/// Replace atomically by submission ID in effect order. Once submitted the input is immutable.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Record {
     submission_id: String,
     kind: InputKind,
     params: Value,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    uploads: Vec<upload::Upload>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    draft_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    refusal: Option<Refusal>,
 }
 
 impl Record {
@@ -83,8 +91,9 @@ pub enum Acceptance {
     Message { input_id: String },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Refusal {
+    UnsupportedAttachment,
     SubmissionConflict,
     InvalidParams,
     Server { code: Option<String> },
@@ -93,6 +102,7 @@ pub enum Refusal {
 impl Refusal {
     fn from_code(code: Option<&str>) -> Self {
         match code {
+            Some("unsupported_attachment") => Self::UnsupportedAttachment,
             Some("submission_conflict") => Self::SubmissionConflict,
             Some("invalid_params") => Self::InvalidParams,
             code => Self::Server {
@@ -104,6 +114,7 @@ impl Refusal {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Status {
+    Draft,
     Persisting,
     Ready,
     Sending,
@@ -134,6 +145,10 @@ pub enum Resolution {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Unavailable {
+    AttachmentRefsUnsupported,
+    AttachmentsNotReady,
+    UploadRefused(upload::Failure),
+    Refused(Refusal),
     Unsupported,
     NotAttached,
     InvalidInput,
@@ -156,6 +171,9 @@ type Call = (Connection, RequestId);
 
 #[derive(Debug)]
 enum Lifecycle {
+    Draft {
+        persisting: bool,
+    },
     Persisting {
         scope: Option<Scope>,
     },
@@ -227,12 +245,13 @@ enum Step {
 struct Entry {
     record: Record,
     lifecycle: Lifecycle,
+    transfer: Weak<()>,
 }
 
 impl Entry {
     fn step(&mut self, step: Step) -> bool {
         use Cause::{Unconfirmed, Unknown};
-        use Lifecycle::{InFlight, Persisting, Ready, Settled, Uncertain};
+        use Lifecycle::{Draft, InFlight, Persisting, Ready, Settled, Uncertain};
 
         self.lifecycle = match (&self.lifecycle, step) {
             (Persisting { scope: Some(scope) }, Step::Persisted(Some(live))) if *scope == live => {
@@ -380,9 +399,11 @@ impl Entry {
                     original_request: *original_request,
                 },
             },
-            (Uncertain { .. } | Ready { .. } | Persisting { .. }, Step::Discard) => Settled {
-                outcome: Outcome::Discarded,
-            },
+            (Draft { .. } | Uncertain { .. } | Ready { .. } | Persisting { .. }, Step::Discard) => {
+                Settled {
+                    outcome: Outcome::Discarded,
+                }
+            }
             _ => return false,
         };
         true
@@ -390,6 +411,13 @@ impl Entry {
 
     fn status(&self) -> Option<Status> {
         Some(match &self.lifecycle {
+            Lifecycle::Draft { persisting: true } => Status::Persisting,
+            Lifecycle::Draft { .. } => self
+                .record
+                .refusal
+                .clone()
+                .map(Status::Refused)
+                .unwrap_or(Status::Draft),
             Lifecycle::Persisting { .. } => Status::Persisting,
             Lifecycle::Ready { .. } => Status::Ready,
             Lifecycle::InFlight { .. } => Status::Sending,
@@ -453,7 +481,12 @@ pub struct Submission {
 
 impl Submission {
     pub fn draft(&self) -> Option<&Record> {
-        self.draft.as_ref()
+        let draft = self.draft.as_ref()?;
+        Some(
+            self.journal
+                .get(draft.submission_id())
+                .map_or(draft, |entry| &entry.record),
+        )
     }
 
     pub fn status(&self) -> Option<Status> {
@@ -483,6 +516,9 @@ impl Submission {
 
     fn insert(&mut self, record: Record, scope: Option<Scope>) {
         let lifecycle = match scope {
+            _ if record.draft_revision.is_some() => Lifecycle::Draft {
+                persisting: scope.is_some(),
+            },
             Some(scope) => Lifecycle::Persisting { scope: Some(scope) },
             None => Lifecycle::Uncertain {
                 cause: Cause::Unconfirmed {
@@ -492,8 +528,14 @@ impl Submission {
         };
         self.draft = Some(record.clone());
         self.draft_outcome = None;
-        self.journal
-            .insert(record.submission_id.clone(), Entry { record, lifecycle });
+        self.journal.insert(
+            record.submission_id.clone(),
+            Entry {
+                record,
+                lifecycle,
+                transfer: Weak::new(),
+            },
+        );
     }
 
     pub(crate) fn register_send(
@@ -541,6 +583,12 @@ impl Submission {
         let Lifecycle::Settled { outcome } = &entry.lifecycle else {
             return None;
         };
+        if let Outcome::Refused(reason) = outcome
+            && !entry.record.uploads.is_empty()
+        {
+            entry.record.refusal = Some(reason.clone());
+            return Some(entry.persist_draft());
+        }
         if self
             .draft
             .as_ref()
@@ -751,13 +799,19 @@ impl Store {
         }) {
             return Err(Unavailable::Uncertain);
         }
-        let mut entropy = [0; 16];
-        getrandom::fill(&mut entropy).map_err(|_| Unavailable::Entropy)?;
-        let submission_id = format!("{:032x}", u128::from_be_bytes(entropy));
+        if params["attachments"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty())
+        {
+            return Err(Unavailable::AttachmentsNotReady);
+        }
         let record = Record {
-            submission_id,
+            submission_id: upload::random_id()?,
             kind,
             params,
+            uploads: vec![],
+            draft_revision: None,
+            refusal: None,
         };
         s.submission
             .insert(record.clone(), Some((connection, s.confirmed_by)));
@@ -767,6 +821,16 @@ impl Store {
     /// Acknowledge a durable write once. An acknowledgment for a retired
     /// attachment keeps the input uncertain; it does not send on another socket.
     pub fn submission_persisted(&mut self, id: &str) -> Option<Command> {
+        for session in self.sessions.values_mut() {
+            for entry in session.submission.journal.values_mut() {
+                if let Lifecycle::Draft { persisting } = &mut entry.lifecycle
+                    && entry.record.persistence_id() == id
+                {
+                    *persisting = false;
+                    return None;
+                }
+            }
+        }
         let enabled = self.submissions_enabled();
         let (session_id, s) = self
             .sessions
@@ -838,6 +902,13 @@ impl Store {
                         continue;
                     }
                     if matches!(entry.lifecycle, Lifecycle::Ready { .. }) {
+                        if entry
+                            .record
+                            .check_uploads(self.capabilities.as_ref())
+                            .is_err()
+                        {
+                            continue;
+                        }
                         // A dropped retry cannot spend another send allowance on this socket.
                         if !entry.step(Step::RetireOffer(scope)) {
                             let retry = Arc::new(());
@@ -883,13 +954,15 @@ impl Store {
             if id.trim().is_empty()
                 || id.len() > 128
                 || !ids.insert(id)
+                || !record.valid_uploads()
                 || !input(record.method(), record.params.clone())
                     .is_ok_and(|(_, normalized)| normalized == record.params)
             {
                 return Err(Unavailable::InvalidInput);
             }
         }
-        for record in records {
+        for mut record in records {
+            record.reconcile_uploads();
             let s = self.sessions.entry(record.session_id().into()).or_default();
             s.reconnect = true;
             s.submission.insert(record, None);
@@ -900,6 +973,13 @@ impl Store {
     /// Explicit owner consent for this exact persisted submission and no other.
     pub fn resend_input(&mut self, session_id: &str, id: &str) -> Result<Command, Unavailable> {
         let connection = self.connection.ok_or(Unavailable::NotAttached)?;
+        if let Some(entry) = self
+            .sessions
+            .get(session_id)
+            .and_then(|s| s.submission.journal.get(id))
+        {
+            entry.record.check_uploads(self.capabilities.as_ref())?;
+        }
         let s = self.attached_submission(session_id)?;
         let entry = s
             .submission

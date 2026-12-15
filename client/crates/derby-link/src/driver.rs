@@ -206,11 +206,31 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
 
     /// Deliver the host's persistence acknowledgment even during backpressure or EOF.
     pub fn submission_persisted(&mut self, id: &str) {
-        self.pending_persistence.remove(id);
+        self.pending_persistence
+            .retain(|_, (record, _)| record.persistence_id() != id);
+        self.submission_effects.retain(|effect| {
+            !matches!(effect,
+            submission::Effect::PersistSubmission(record) if record.persistence_id() == id)
+        });
         if let Some(command) = self.store.submission_persisted(id) {
             self.enqueue([command], false);
             self.flush();
         }
+    }
+
+    /// Transfer completions are independent of socket availability and backpressure.
+    pub fn upload_reply(
+        &mut self,
+        request: submission::upload::Request,
+        result: Result<submission::upload::Metadata, submission::upload::Failure>,
+    ) {
+        if let Some(effect) = self.store.upload_reply(request, result) {
+            self.enqueue([effect], false);
+        }
+    }
+
+    pub fn next_upload(&mut self, id: &str) -> Option<submission::upload::Request> {
+        self.store.next_upload(id)
     }
 
     fn enqueue(&mut self, commands: impl IntoIterator<Item = Command>, sealed: bool) {

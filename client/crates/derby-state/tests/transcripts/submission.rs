@@ -174,14 +174,14 @@ pub(super) fn submission_id(command: &Command) -> &str {
 }
 
 #[test]
-fn inline_attachment_message_keeps_bytes_on_uncertain_resend() {
+fn attachment_message_keeps_blob_id_on_uncertain_resend() {
     let mut c = open();
-    let attachments = json!([{"data":"iVBORw0KGgo=","media_type":"image/png"}]);
-    let command = prepare(
+    let attachments = json!([{"blob_id":uploads::ID}]);
+    let command = uploads::published(
         &mut c,
         Command::Request {
             method: Method::RunMessage,
-            params: json!({"session_id":"s", "text":"image", "mode":"follow_up", "attachments":attachments}),
+            params: json!({"session_id":"s", "text":"image", "mode":"follow_up"}),
         },
     );
     let id = submission_id(&command);
@@ -314,7 +314,12 @@ fn transient_resend_refusal_does_not_prove_original_refused() {
 
 fn invalid_params_send(params: Value, resend: bool) -> (Client, String, RequestId) {
     let mut c = open();
-    let command = prepare(
+    let prepare_input = if params["text"] == "with image" {
+        uploads::published
+    } else {
+        prepare
+    };
+    let command = prepare_input(
         &mut c,
         Command::Request {
             method: Method::RunPrompt,
@@ -356,7 +361,7 @@ fn invalid_params_lookup(c: &mut Client, id: &str, request: RequestId) -> Reques
 }
 
 fn attachment_params() -> Value {
-    json!({"session_id":"s","text":"with image","attachments":[{"blob_id":"expired"}]})
+    json!({"session_id":"s","text":"with image"})
 }
 
 #[test]

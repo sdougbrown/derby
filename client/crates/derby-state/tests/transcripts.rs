@@ -15,6 +15,8 @@ mod settings;
 mod submission;
 #[path = "transcripts/submission_recovery.rs"]
 mod submission_recovery;
+#[path = "transcripts/uploads.rs"]
+mod uploads;
 
 struct Client {
     store: Store,
@@ -47,7 +49,7 @@ impl Client {
         view: Option<i64>,
         submissions: bool,
     ) -> Vec<Command> {
-        let mut caps = json!({"attach":true,"live_state":live,"input_submissions":submissions,
+        let mut caps = json!({"attach":true,"live_state":live,"input_submissions":submissions,"attachment_refs":true,
             "decider":false,"compaction":false,"feeds":true,"history_origin":true,"jobs":true});
         if let Some(version) = view {
             caps["view"] = json!({"version":version});
