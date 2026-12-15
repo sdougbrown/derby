@@ -179,14 +179,11 @@ impl Composer {
             .and_then(|s| s.submission().draft())
             .filter(|r| j.saved().records.contains_key(r.submission_id()))
             .cloned();
-        #[cfg(target_arch = "wasm32")]
-        if !files.is_empty() || matches!(req, Request::Attachment(_)) {
-            return Err("Image uploads unavailable (NotImplementedOnWeb)");
-        }
-        #[cfg(not(target_arch = "wasm32"))]
         let existing = record.as_ref().map(|r| r.submission_id());
+        #[cfg(target_arch = "wasm32")]
+        let staged = files;
         #[cfg(not(target_arch = "wasm32"))]
-        let mut staged = files
+        let staged = files
             .into_iter()
             .map(|p| stage(j, p))
             .collect::<Result<Vec<_>, _>>()
@@ -208,7 +205,6 @@ impl Composer {
         }
         let discard = matches!(req, Request::Discard(_));
         let command = |s: &mut Store| -> Result<Option<Command>, sub::Unavailable> {
-            #[cfg(not(target_arch = "wasm32"))]
             use draft::AttachmentAction::*;
             let missing = sub::Unavailable::InvalidInput;
             Ok(Some(match req {
@@ -236,9 +232,6 @@ impl Composer {
                 }
                 Request::Resend(sub) => s.resend_input(id, &sub)?,
                 Request::Discard(sub) => s.discard_submission(id, &sub)?,
-                #[cfg(target_arch = "wasm32")]
-                Request::Attachment(_) => return Err(missing),
-                #[cfg(not(target_arch = "wasm32"))]
                 Request::Attachment(Add) => {
                     if !s
                         .capabilities()
@@ -253,11 +246,9 @@ impl Composer {
                         s.draft_input(input(id, "", None), files)?
                     }
                 }
-                #[cfg(not(target_arch = "wasm32"))]
                 Request::Attachment(Remove(local)) => {
                     s.edit_uploads(id, existing.ok_or(missing)?, Some(&local), vec![])?
                 }
-                #[cfg(not(target_arch = "wasm32"))]
                 Request::Attachment(Retry(local) | Reupload(local)) => {
                     let r = record.as_ref().ok_or(missing)?;
                     let u = r
@@ -272,10 +263,19 @@ impl Composer {
                     ) {
                         return Ok(None);
                     }
+                    #[cfg(target_arch = "wasm32")]
+                    let file = j
+                        .blobs
+                        .get(&local)
+                        .cloned()
+                        .ok_or(sub::Unavailable::InvalidInput)?;
                     let cmd = s.reupload(r.submission_id(), &local, u.file.clone())?;
                     let replacement = s.session(id).unwrap().submission().draft().unwrap();
                     let new =
                         &replacement.uploads()[r.uploads().iter().position(|x| x == u).unwrap()];
+                    #[cfg(target_arch = "wasm32")]
+                    j.blobs.insert(new.local_id.clone(), file);
+                    #[cfg(not(target_arch = "wasm32"))]
                     fs::hard_link(blob(j, &local), blob(j, &new.local_id))
                         .map_err(|_| sub::Unavailable::InvalidInput)?;
                     cmd
@@ -294,10 +294,12 @@ impl Composer {
         if discard {
             j.edit().drafts.remove(id);
         }
-        #[cfg(not(target_arch = "wasm32"))]
         if !staged.is_empty() {
             let r = d.store().session(id).unwrap().submission().draft().unwrap();
-            for ((_, temp), u) in staged.drain(..).rev().zip(r.uploads().iter().rev()) {
+            for ((_, temp), u) in staged.into_iter().rev().zip(r.uploads().iter().rev()) {
+                #[cfg(target_arch = "wasm32")]
+                j.blobs.insert(u.local_id.clone(), temp);
+                #[cfg(not(target_arch = "wasm32"))]
                 temp.persist(blob(j, &u.local_id))
                     .map_err(|_| "Cannot keep image")?;
             }
@@ -346,14 +348,14 @@ impl Composer {
                 continue;
             }
             if let Some(req) = d.next_upload(id) {
-                #[cfg(target_arch = "wasm32")]
-                let file = None;
-                #[cfg(not(target_arch = "wasm32"))]
-                let file = if matches!(req.operation(), upload::Operation::Put(_)) {
-                    fs::File::open(blob(j, &req.upload().local_id)).ok()
-                } else {
-                    None
-                };
+                let file = matches!(req.operation(), upload::Operation::Put(_))
+                    .then(|| {
+                        #[cfg(target_arch = "wasm32")]
+                        return j.blobs.get(&req.upload().local_id).cloned();
+                        #[cfg(not(target_arch = "wasm32"))]
+                        fs::File::open(blob(j, &req.upload().local_id)).ok()
+                    })
+                    .flatten();
                 self.pending = Some(t.upload(req, file));
                 break;
             }

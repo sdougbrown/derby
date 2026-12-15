@@ -24,6 +24,8 @@ struct File {
 pub(super) struct Journal {
     #[cfg(not(target_arch = "wasm32"))]
     pub dir: PathBuf,
+    #[cfg(target_arch = "wasm32")]
+    pub blobs: BTreeMap<String, derby_link::UploadFile>,
     file: File,
     pub dirty: bool,
     #[cfg(not(target_arch = "wasm32"))]
@@ -49,6 +51,7 @@ impl Journal {
     #[cfg(target_arch = "wasm32")]
     pub fn memory(endpoint: &str) -> Self {
         Self {
+            blobs: BTreeMap::new(),
             file: File {
                 version: 1,
                 endpoint: key(endpoint),
@@ -136,7 +139,6 @@ impl Journal {
             crate::store::save_json(&self.dir.join("state.json"), &self.file)?;
             self.dirty = false;
             // A crash before the atomic replace must leave the old draft usable.
-            #[cfg(not(target_arch = "wasm32"))]
             for old in replaced.iter().flat_map(Record::uploads) {
                 if !self
                     .saved()
@@ -145,7 +147,10 @@ impl Journal {
                     .flat_map(Record::uploads)
                     .any(|u| u.local_id == old.local_id)
                 {
+                    #[cfg(not(target_arch = "wasm32"))]
                     let _ = fs::remove_file(composer::blob(self, &old.local_id));
+                    #[cfg(target_arch = "wasm32")]
+                    self.blobs.remove(&old.local_id);
                 }
             }
             for id in ack {
