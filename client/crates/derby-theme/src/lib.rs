@@ -13,6 +13,19 @@ pub const FAMILIES: (&str, &str) = ("Inter", "IBM Plex Mono");
 pub const HEADING: TextStyle = TextStyle::new(15.0, 600.0).lh(20.0);
 pub const PROJECT: TextStyle = TextStyle::new(18.0, 600.0).lh(24.0);
 
+/// Derby yellow, the brand fill for the one primary action per view.
+pub const YELLOW: u32 = 0xf4c430;
+/// Ink text that sits on Derby yellow.
+pub const ON_YELLOW: u32 = 0x1b1e22;
+
+pub fn yellow() -> Color {
+    Color::srgb(YELLOW)
+}
+
+pub fn on_yellow() -> Color {
+    Color::srgb(ON_YELLOW)
+}
+
 struct Ink {
     main: u32,
     sidebar: u32,
@@ -117,6 +130,9 @@ fn text_meets_wcag_aa_on_each_surface() {
         let a = c.submit_fg.luminance() + 0.05;
         let b = c.bg_accent.luminance() + 0.05;
         assert!(a.max(b) / a.min(b) >= 4.5);
+        let y = yellow().luminance() + 0.05;
+        let ink = on_yellow().luminance() + 0.05;
+        assert!(y.max(ink) / y.min(ink) >= 4.5, "ink on Derby yellow");
         for bg in [c.bg_base, c.bg_deep, c.layer_01] {
             for fg in [c.text_base, c.text_muted] {
                 let a = bg.luminance() + 0.05;

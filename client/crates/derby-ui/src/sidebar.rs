@@ -174,9 +174,13 @@ pub fn view(s: &State, k: &'static Kit) -> El {
         .center()
         .h(HEIGHT)
         .w_full()
-        .fill(c.bg_accent)
+        .fill(derby_theme::yellow())
         .radius(k.radius.md)
-        .child(text("New session").color(c.submit_fg).font(k.ty.ui_medium))
+        .child(
+            text("New session")
+                .color(derby_theme::on_yellow())
+                .font(k.ty.ui_medium),
+        )
         .on_press(|s: &mut State, tx: &mut Tx| s.perform(Action::New, tx));
     let theme = row()
         .key("appearance")
