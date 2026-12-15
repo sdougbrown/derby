@@ -32,6 +32,43 @@ fn focus(rt: &Runtime<State>, key: &str) {
 }
 
 #[test]
+fn keyboard_menu_returns_focus_or_hands_it_to_the_action() {
+    let mut rt = runtime();
+    click(&mut rt, "session-b");
+    key(&mut rt, Key::Function(6));
+    focus(&rt, "session-actions");
+    key(&mut rt, Key::Enter);
+    focus(&rt, "start-rename");
+    key(&mut rt, Key::Down);
+    focus(&rt, "bind");
+    key(&mut rt, Key::Escape);
+    focus(&rt, "session-actions");
+    key(&mut rt, Key::Enter);
+    key(&mut rt, Key::End);
+    focus(&rt, "delete");
+    key(&mut rt, Key::Enter);
+    assert_eq!(rt.state.model.mode(), Mode::Delete);
+    focus(&rt, "cancel");
+}
+
+#[test]
+fn row_menu_targets_that_session_and_dismisses_outside() {
+    let mut rt = runtime();
+    click(&mut rt, "session-a");
+    let (x, y) = rt.find("session-c").unwrap();
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.3);
+    assert_eq!(rt.state.model.selected().unwrap().id, "c");
+    focus(&rt, "start-rename");
+    rt.pointer_down(750.0, 400.0);
+    rt.pointer_up(750.0, 400.0);
+    rt.frame(0.3);
+    assert!(rt.find("actions-menu").is_none());
+    focus(&rt, "session-c");
+}
+
+#[test]
 fn select_and_move_by_keyboard() {
     let mut rt = runtime();
     click(&mut rt, "session-a");
@@ -49,7 +86,7 @@ fn filter_and_collapse_preserve_the_open_session() {
     assert!(rt.find("session-b").is_none());
     assert_eq!(rt.state.model.selected().unwrap().id, "b");
     key(&mut rt, Key::Function(6));
-    focus(&rt, "start-rename");
+    focus(&rt, "session-actions");
     click(&mut rt, "filter");
     focus(&rt, "input");
     key(&mut rt, Key::Text("SQL".into()));
@@ -100,6 +137,7 @@ fn cancel_then_confirm_delete() {
     key(&mut rt, Key::Escape);
     assert!(rt.state.model.session("b").is_some());
     focus(&rt, "session-b");
+    click(&mut rt, "session-actions");
     click(&mut rt, "delete");
     click(&mut rt, "confirm-delete");
     assert!(rt.state.model.session("b").is_none());
@@ -110,6 +148,7 @@ fn cancel_then_confirm_delete() {
 fn bind_and_fork_unbound_session() {
     let mut rt = runtime();
     click(&mut rt, "session-g");
+    click(&mut rt, "session-actions");
     click(&mut rt, "bind");
     assert_eq!(rt.state.model.mode(), Mode::Bind);
     click(&mut rt, "bind-atlas");
@@ -118,6 +157,7 @@ fn bind_and_fork_unbound_session() {
         Some("atlas")
     );
     focus(&rt, "session-g");
+    click(&mut rt, "session-actions");
     click(&mut rt, "fork");
     let fork = rt.state.model.selected().unwrap();
     assert_ne!(fork.id, "g");

@@ -129,6 +129,14 @@ fn item(s: &State, k: &Kit, i: usize) -> El {
                     true
                 },
             );
+            if !editing {
+                let id = id.clone();
+                let anchor = item.key();
+                built = built.on_secondary_press(move |s: &mut State, _, tx| {
+                    s.model.dispatch(Action::Select(id.clone()));
+                    crate::menu::open(s, anchor.clone(), tx);
+                });
+            }
             if selected {
                 built = built.child(el().absolute(4.0, 6.0).size(2.0, 16.0).fill(c.bg_accent));
             }

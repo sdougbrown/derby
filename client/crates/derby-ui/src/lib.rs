@@ -1,6 +1,8 @@
 //! Derby's Rune client.
 
 mod fixtures;
+mod horse;
+mod menu;
 pub mod model;
 mod sidebar;
 use derby_theme::{FAMILIES, FONTS, HEADING, kit};
@@ -17,6 +19,7 @@ pub struct State {
     pane: PaneState,
     filter: TextEdit,
     rename: TextEdit,
+    menu_anchor: Option<String>,
     dark: Option<bool>,
 }
 
@@ -27,6 +30,7 @@ impl Default for State {
             pane: PaneState::new(288.0).range(220.0, 380.0),
             filter: TextEdit::default(),
             rename: TextEdit::default(),
+            menu_anchor: None,
             dark: None,
         }
     }
@@ -165,7 +169,6 @@ fn main_pane(s: &State, k: &Kit) -> El {
             .color(k.c.text_muted),
         );
     };
-    let id = &session.id;
     let project = s.model.project(session.project_id.as_deref());
     let header = row()
         .h(52.0)
@@ -190,25 +193,7 @@ fn main_pane(s: &State, k: &Kit) -> El {
                 .radius(k.radius.md)
                 .border(1.0, k.c.border_base),
         )
-        .child(button(
-            k,
-            "start-rename",
-            "Rename",
-            Action::Begin(id.clone(), Mode::Rename),
-        ))
-        .child(button(
-            k,
-            "bind",
-            "Bind",
-            Action::Begin(id.clone(), Mode::Bind),
-        ))
-        .child(button(k, "fork", "Fork", Action::Fork(id.clone())).disabled(!session.can_fork))
-        .child(button(
-            k,
-            "delete",
-            "Delete",
-            Action::Begin(id.clone(), Mode::Delete),
-        ));
+        .child(menu::trigger(s, k));
     let transcript = col()
         .key("transcript")
         .role("region")
@@ -250,6 +235,7 @@ fn main_pane(s: &State, k: &Kit) -> El {
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     let k = kit(s.dark.unwrap_or_else(|| cx.system_dark()));
     let mut layer = vec![];
+    layer.extend(menu::session(s, k));
     overlay(s, k, &mut layer);
     let split = SplitView::new(main_pane(s, k))
         .toolbar(Toolbar::new().title("Derby"))
