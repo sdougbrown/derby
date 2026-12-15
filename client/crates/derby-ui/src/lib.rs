@@ -86,6 +86,9 @@ impl State {
     }
 
     fn perform(&mut self, frame: Frame, action: Action, tx: &mut Tx) {
+        if work::source::guard(self, work::source::Confirm::Leave(action.clone()), tx) {
+            return;
+        }
         let reveal = matches!(
             action,
             Action::New
@@ -302,6 +305,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     layer.extend(frame.drawer(s));
     layer.extend(menu::view(s, frame));
     overlay(s, frame, &mut layer);
+    work::source::confirmation(s, frame, &mut layer);
     silks::sheet(s, frame, cx, &mut layer);
     frame.build(s, main_pane(s, frame), layer)
 }

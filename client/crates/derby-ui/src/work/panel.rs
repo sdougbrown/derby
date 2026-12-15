@@ -4,7 +4,7 @@ use derby_theme::{CODE, COLUMN, HEADING, Layout, TranscriptStyle};
 use rune::{Color, Tx};
 use rune_kit_core::{Button, ButtonVariant, Markdown};
 
-fn timestamp(time: DateTime<Utc>) -> String {
+pub(super) fn timestamp(time: DateTime<Utc>) -> String {
     time.format("%-d %b %Y, %H:%M UTC").to_string()
 }
 

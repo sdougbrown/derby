@@ -166,6 +166,11 @@ impl Model {
             .is_some_and(|t| t.streaming() || t.ask().is_some())
     }
     pub fn primary(&self) -> Option<Primary> {
+        if self.work_project().is_some_and(|p| {
+            p.work.tab == crate::work::Tab::Source && p.work.source.editor.is_some()
+        }) {
+            return None;
+        }
         let Some(session) = self.selected() else {
             return Some(Primary::New);
         };

@@ -70,6 +70,11 @@ pub(crate) fn view(s: &State, frame: Frame, project: &Project) -> El {
         .tablist(row().scroll_x().scroll_x_wheel(true).w_full().px(8.0))
         .selected(current as usize)
         .on_select_tx(|s: &mut State, index, _, tx| {
+            if Tab::ALL[index] != Tab::Source
+                && source::guard(s, source::Confirm::Tab(Tab::ALL[index]), tx)
+            {
+                return;
+            }
             if let Some(work) = s.model.work_mut() {
                 work.tab = Tab::ALL[index];
                 tx.scroll_into_view(work.tab.key());
@@ -92,7 +97,7 @@ pub(crate) fn view(s: &State, frame: Frame, project: &Project) -> El {
                     row()
                         .grow(1.0)
                         .center()
-                        .px(12.0)
+                        .px(if frame.compact() { 9.0 } else { 12.0 })
                         .child(text(tab.label()).font(k.ty.ui_medium).color(fg)),
                 );
             if selected {

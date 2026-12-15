@@ -11,4 +11,5 @@ rune.workspace = true
 rune-kit-core = { workspace = true, features = ["ansi-log", "code-editor", "markdown", "syntax"] }
 serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.10"
 tempfile = "3"

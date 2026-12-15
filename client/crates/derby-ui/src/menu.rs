@@ -38,8 +38,7 @@ pub fn row_trigger(s: &State, frame: Frame, id: &str) -> El {
     overflow(s, frame, &anchor)
         .key(format!("actions-{id}"))
         .on_press(move |s: &mut State, tx: &mut Tx| {
-            s.model.dispatch(Action::Select(id.clone()));
-            open(s, anchor.clone(), tx);
+            open_row(s, &id, anchor.clone(), tx);
         })
 }
 
@@ -61,6 +60,15 @@ fn overflow(s: &State, frame: Frame, anchor: &str) -> El {
         .hover(k.c.hover)
         .press(k.c.pressed)
         .children((0..3).map(|_| el().size(3.0, 3.0).radius(1.5).fill(k.c.text_base)))
+}
+
+pub fn open_row(s: &mut State, id: &str, anchor: String, tx: &mut Tx) {
+    use crate::work::source::{Confirm, guard};
+    if guard(s, Confirm::Menu(id.into(), anchor.clone()), tx) {
+        return;
+    }
+    s.model.dispatch(Action::Select(id.into()));
+    open(s, anchor, tx);
 }
 
 pub fn open(s: &mut State, anchor: String, tx: &mut Tx) {

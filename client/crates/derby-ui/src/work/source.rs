@@ -1,8 +1,10 @@
 //! Source paths are relative to the owning project. A blank directory is its root.
+mod editor;
 use super::{Pages, ReadError, Tab};
 use crate::{Frame, State, model::Project};
 use chrono::{DateTime, Utc};
 use derby_theme::{SourceStyle, WorkStyle};
+pub use editor::*;
 use rune::{El, Key, KeyEvent, TextEdit, TextHighlight, Tx, col, el, row, text};
 use rune_kit_core::{Button, ButtonVariant, CodeView, TextInput, syntax::lang_for_path};
 use std::{collections::BTreeMap, time::Duration};
@@ -53,7 +55,9 @@ pub struct Source {
     pub results: Option<Result<SearchResult, ReadError>>,
     pub search_responses: BTreeMap<String, Result<SearchResult, ReadError>>,
     pub read_error: Option<ReadError>,
-    pub preview: Option<SourceRead>,
+    pub editor: Option<Editor>,
+    pub patches: Vec<Patch>,
+    pub responses: std::collections::VecDeque<Result<PatchResult, PatchError>>,
     pub line: Option<usize>,
     due: Option<f64>,
     return_key: String,
@@ -70,7 +74,7 @@ impl Source {
         } else {
             // Literal, project-wide fixture search. Columns are one-based byte offsets.
             let mut result = SearchResult::default();
-            for file in self
+            'files: for file in self
                 .files
                 .values()
                 .filter(|f| f.media_type.starts_with("text/"))
@@ -79,7 +83,7 @@ impl Source {
                     if let Some(offset) = line.find(query) {
                         if result.matches.len() == 100 {
                             result.limit_hit = true;
-                            return self.results = Some(Ok(result));
+                            break 'files;
                         }
                         result.matches.push(SearchMatch {
                             path: file.path.clone(),
@@ -116,14 +120,17 @@ impl Source {
     pub fn open(&mut self, path: &str, line: Option<usize>) {
         self.selected = Some(path.to_owned());
         self.line = line;
-        self.preview = self.files.get(path).cloned();
-        if self.preview.is_none() {
+        self.editor = self
+            .files
+            .get(path)
+            .map(|file| Editor::new(file.clone(), line));
+        if self.editor.is_none() {
             self.read_error = Some(ReadError::NotFound("File unavailable.".into()));
         }
     }
 
     fn back(&mut self, tx: &mut Tx) {
-        self.preview = None;
+        self.editor = None;
         self.read_error = None;
         let key = self.return_key.clone();
         tx.focus_when_shown(key.clone(), true);
@@ -159,7 +166,7 @@ pub(super) fn view(frame: Frame, project: &Project, work: WorkStyle) -> El {
         frame,
         style: SourceStyle::new(frame.k, work),
     };
-    let body = if source.preview.is_some() || source.read_error.is_some() {
+    let body = if source.editor.is_some() || source.read_error.is_some() {
         browser.preview(source)
     } else {
         browser.browse(source)
@@ -170,7 +177,7 @@ pub(super) fn view(frame: Frame, project: &Project, work: WorkStyle) -> El {
                 "source-{}-{}-{}",
                 project.id,
                 source.directory,
-                source.preview.is_some()
+                source.editor.is_some()
             ))
             .scroll(Default::default())
             .w_full()
@@ -220,7 +227,7 @@ impl Browser {
                 .w_full()
                 .center_y()
                 .gap(8.0)
-                .child(self.action("back-source", "Back", Source::back))
+                .child(self.action("back-source", "Back", Source::request_back))
                 .child(
                     text(source.selected.as_deref().unwrap_or_default())
                         .font(self.style.code)
@@ -236,14 +243,8 @@ impl Browser {
                     source.open(&path, source.line);
                 }
             }));
-        } else if let Some(file) = &source.preview {
-            body = body.child(
-                CodeView::new(&file.preview_text)
-                    .language_opt(lang_for_path(&file.path).map(str::to_owned))
-                    .style(self.style.code)
-                    .active_line(source.line.map(|i| i - 1))
-                    .build(&self.style.editor_kit(k)),
-            );
+        } else if let Some(editor) = &source.editor {
+            body = body.child(self.editor(editor));
         }
         body
     }
@@ -402,7 +403,16 @@ impl Browser {
                     } else {
                         source.return_key = key.clone();
                         source.open(&path, number);
-                        tx.focus_when_shown("back-source", true);
+                        if number.is_some()
+                            && source
+                                .editor
+                                .as_ref()
+                                .is_some_and(|editor| editor.baseline.editable())
+                        {
+                            tx.focus_when_shown_in("editor", "input", true);
+                        } else {
+                            tx.focus_when_shown("back-source", true);
+                        }
                     }
                 }
             })

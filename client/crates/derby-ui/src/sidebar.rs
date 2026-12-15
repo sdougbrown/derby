@@ -161,9 +161,8 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                 .height(height)
                 .selected(selected)
                 .depth(1)
-                .on_select(move |s: &mut State, _| {
-                    s.drawer = false;
-                    s.model.dispatch(Action::Select(target.clone()))
+                .on_select(move |s: &mut State, tx| {
+                    s.perform(frame, Action::Select(target.clone()), tx)
                 });
             let target = id.clone();
             let editing = !frame.compact() && selected && s.model.mode() == Mode::Rename;
@@ -243,8 +242,7 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                 let id = id.clone();
                 let anchor = item.key();
                 built = built.on_secondary_press(move |s: &mut State, _, tx| {
-                    s.model.dispatch(Action::Select(id.clone()));
-                    crate::menu::open(s, anchor.clone(), tx);
+                    crate::menu::open_row(s, &id, anchor.clone(), tx);
                 });
             }
             if selected {
