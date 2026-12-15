@@ -79,7 +79,7 @@ func (s *CatalogService) mapUploadRecord(record uploads.Record) uploadView {
 		ExpiresAt: record.ExpiresAt,
 		SHA256:    record.SHA256,
 	}
-	if record.State == uploads.StateClaimable || record.State == uploads.StateClaimed || record.State == uploads.StateConsumed {
+	if record.State == uploads.StateClaimable {
 		mediaID := deterministicMediaID(record.UploadID)
 		view.MediaID = &mediaID
 	}
@@ -287,13 +287,13 @@ func (s *CatalogService) handlePutUploadContent(w http.ResponseWriter, r *http.R
 	expiredReservation := (upload.State == uploads.StateReserved || upload.State == uploads.StateClaimable) && uploadReservationExpired(upload, s.now())
 	if upload.State == uploads.StateExpired || upload.State == uploads.StateSwept || expiredReservation {
 		if upload.State == uploads.StateReserved {
-			outcome, transitionErr := uploads.ApplyTransition(upload.State, uploads.ActionMarkExpired, false)
+			next, transitionErr := uploads.ApplyTransition(upload.State, uploads.ActionMarkExpired)
 			if transitionErr != nil {
 				s.mu.Unlock()
 				WriteError(w, r, serviceUnavailableError(transitionErr))
 				return
 			}
-			upload.State = outcome.ToState
+			upload.State = next
 			snapshot.Uploads[index] = upload
 			if err := s.writeUploadSnapshot(snapshot); err != nil {
 				s.mu.Unlock()
@@ -310,13 +310,13 @@ func (s *CatalogService) handlePutUploadContent(w http.ResponseWriter, r *http.R
 		WriteError(w, r, &APIError{Status: http.StatusConflict, Code: "state_conflict", Message: "upload is not in a writable state"})
 		return
 	}
-	outcome, err := uploads.ApplyTransition(upload.State, uploads.ActionBeginPut, false)
+	next, err := uploads.ApplyTransition(upload.State, uploads.ActionBeginPut)
 	if err != nil {
 		s.mu.Unlock()
 		WriteError(w, r, &APIError{Status: http.StatusConflict, Code: "state_conflict", Message: "upload cannot accept content", Err: err})
 		return
 	}
-	upload.State = outcome.ToState
+	upload.State = next
 	snapshot.Uploads[index] = upload
 	if err := s.writeUploadSnapshot(snapshot); err != nil {
 		s.mu.Unlock()
@@ -385,7 +385,7 @@ func (s *CatalogService) handleGetMedia(w http.ResponseWriter, r *http.Request) 
 		WriteError(w, r, notFoundError("media not found"))
 		return
 	}
-	if upload.State != uploads.StateClaimable && upload.State != uploads.StateClaimed && upload.State != uploads.StateConsumed {
+	if upload.State != uploads.StateClaimable {
 		WriteError(w, r, notFoundError("media not found"))
 		return
 	}
@@ -483,11 +483,11 @@ func (s *CatalogService) executeUploadPUT(r *http.Request, upload uploads.Record
 	if index < 0 || current.State != uploads.StateWriting {
 		return uploads.Record{}, published, serviceUnavailableError(fmt.Errorf("upload publication state changed unexpectedly"))
 	}
-	outcome, err := uploads.ApplyTransition(current.State, uploads.ActionPublishSuccess, false)
+	next, err := uploads.ApplyTransition(current.State, uploads.ActionPublishSuccess)
 	if err != nil {
 		return uploads.Record{}, published, serviceUnavailableError(err)
 	}
-	current.State = outcome.ToState
+	current.State = next
 	current.SHA256 = &digest
 	if err := current.Validate(); err != nil {
 		return uploads.Record{}, published, serviceUnavailableError(err)
@@ -513,11 +513,11 @@ func (s *CatalogService) markUploadWriteFailed(uploadID string) error {
 	if upload.State != uploads.StateWriting {
 		return nil
 	}
-	outcome, err := uploads.ApplyTransition(upload.State, uploads.ActionFailShortWrite, false)
+	next, err := uploads.ApplyTransition(upload.State, uploads.ActionFailShortWrite)
 	if err != nil {
 		return err
 	}
-	upload.State = outcome.ToState
+	upload.State = next
 	snapshot.Uploads[index] = upload
 	return s.writeUploadSnapshot(snapshot)
 }
@@ -787,7 +787,7 @@ func (s *CatalogService) SweepExpiredUploads() error {
 	}
 	for index := range snapshot.Uploads {
 		upload := snapshot.Uploads[index]
-		if upload.State == uploads.StateWriting || upload.State == uploads.StateClaimed || upload.State == uploads.StateConsumed || upload.State == uploads.StateSwept || upload.State == uploads.StateWriteFailed {
+		if upload.State == uploads.StateWriting || upload.State == uploads.StateSwept || upload.State == uploads.StateWriteFailed {
 			continue
 		}
 		now := s.now()
@@ -800,11 +800,11 @@ func (s *CatalogService) SweepExpiredUploads() error {
 			continue
 		}
 		if upload.State != uploads.StateExpired {
-			outcome, err := uploads.ApplyTransition(upload.State, uploads.ActionMarkExpired, false)
+			next, err := uploads.ApplyTransition(upload.State, uploads.ActionMarkExpired)
 			if err != nil {
 				return err
 			}
-			upload.State = outcome.ToState
+			upload.State = next
 			snapshot.Uploads[index] = upload
 			if err := s.writeUploadSnapshot(snapshot); err != nil {
 				return err
@@ -821,11 +821,11 @@ func (s *CatalogService) SweepExpiredUploads() error {
 		} else if !os.IsNotExist(err) {
 			return err
 		}
-		outcome, err := uploads.ApplyTransition(upload.State, uploads.ActionSweepExpired, false)
+		next, err := uploads.ApplyTransition(upload.State, uploads.ActionSweepExpired)
 		if err != nil {
 			return err
 		}
-		upload.State = outcome.ToState
+		upload.State = next
 		snapshot.Uploads[index] = upload
 		if err := s.writeUploadSnapshot(snapshot); err != nil {
 			return err
@@ -923,7 +923,7 @@ func (s *CatalogService) ReconcileInterruptedUploads() error {
 			}
 			snapshot.Uploads[index] = upload
 			changed = true
-		case uploads.StateClaimable, uploads.StateClaimed, uploads.StateConsumed:
+		case uploads.StateClaimable:
 			if !hasContent {
 				return fmt.Errorf("published upload %s has no content", upload.UploadID)
 			}

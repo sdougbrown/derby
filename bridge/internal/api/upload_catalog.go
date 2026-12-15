@@ -1,7 +1,6 @@
 package api
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 
@@ -10,7 +9,7 @@ import (
 )
 
 // The v2 catalog commits reservations and their replay records in a single
-// rename. It does not load or write the v1 work and job catalogs.
+// rename.
 type uploadCatalog struct {
 	Uploads      []uploads.Record    `json:"uploads"`
 	Reservations []idempotencyRecord `json:"reservations"`
@@ -34,9 +33,6 @@ func (s *CatalogService) loadUploadSnapshot() (uploadCatalog, error) {
 		return catalog, err
 	}
 	for _, upload := range catalog.Uploads {
-		if upload.State == uploads.StateClaimed || upload.State == uploads.StateConsumed {
-			return catalog, fmt.Errorf("legacy upload claim in v2 catalog")
-		}
 		if err := upload.Validate(); err != nil {
 			return catalog, err
 		}
