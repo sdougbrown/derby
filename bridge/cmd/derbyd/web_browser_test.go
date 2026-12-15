@@ -194,6 +194,9 @@ func runBrowser(t *testing.T, ctx context.Context, origin, mode string) {
 	cmd := exec.CommandContext(ctx, "node", "../../../scripts/derby-web-smoke.cjs", origin, shot, mode)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	mustReadFixture(t, cmd.Run())
+	if mode == "forbidden" { // A plain error page, not the Rune canvas.
+		return
+	}
 	f, err := os.Open(shot)
 	mustReadFixture(t, err)
 	defer f.Close()

@@ -41,19 +41,7 @@ async function gesture(page, kind) {
     }, { kind, box, bytes: [...png] });
 }
 
-async function uploads(page, origin, frames, errors) {
-    const start = frames.length;
-    const writes = [], checks = [];
-    page.on('request', request => {
-        if (request.url().includes('/api/v1/')) {
-            (request.method() === 'GET' ? checks : writes).push(request);
-        }
-    });
-    const ready = page.getByRole('group', { name: /photo.png, .*Ready/ });
-    await draft(page, 'describe my photo');
-    await choose(page, image);
-    await ready.first().getByRole('status', { name: 'Ready' }).waitFor();
-    await button(page, 'Remove photo.png').waitFor();
+async function rejectedChoices(page, ready) {
     await choose(page, null);
     await ready.first().waitFor();
     for (const [files, reason] of [
@@ -66,6 +54,22 @@ async function uploads(page, origin, frames, errors) {
         await choose(page, files);
         await page.getByText(reason).first().waitFor();
     }
+}
+
+async function uploads(page, origin, frames, errors, mode) {
+    const start = frames.length;
+    const writes = [], checks = [];
+    page.on('request', request => {
+        if (request.url().includes('/api/v1/')) {
+            (request.method() === 'GET' ? checks : writes).push(request);
+        }
+    });
+    const ready = page.getByRole('group', { name: /photo.png, .*Ready/ });
+    await draft(page, 'describe my photo');
+    await choose(page, image);
+    await ready.first().getByRole('status', { name: 'Ready' }).waitFor();
+    await button(page, 'Remove photo.png').waitFor();
+    if (mode === 'fixture') await rejectedChoices(page, ready);
     assert.deepEqual(writes.map(r => r.method()), ['POST', 'PUT']);
     const [post, put] = writes;
     assert.equal(post.url(), origin + '/api/v1/uploads');
@@ -73,7 +77,7 @@ async function uploads(page, origin, frames, errors) {
     assert.equal(await put.headerValue('content-length'), String(png.length));
     const id = put.url().split('/').pop();
     assert.equal(put.url(), `${post.url()}/${id}`);
-    await page.getByRole('button', { name: 'Send', exact: true }).tap({ force: true });
+    await tap(button(page, 'Send'));
     await page.getByText('received image').first().waitFor();
     const prompts = frames.slice(start).filter(f => f.method === 'run/prompt').map(f => f.params);
     assert.equal(prompts.length, 1);
@@ -85,13 +89,14 @@ async function uploads(page, origin, frames, errors) {
     assert.deepEqual(await (await page.request.get(`${origin}/api/v1/media/${data.media_id}`)).body(), png);
     await ready.first().waitFor({ state: 'detached' });
     assert.deepEqual(errors, []);
+    if (mode === 'live') return;
 
     // Retry a lost reservation with the same idempotency key.
     await page.route(post.url(), route => route.abort('failed'), { times: 1 });
     await choose(page, image);
     const retry = page.getByRole('button', { name: 'Retry photo.png' });
     await retry.waitFor();
-    await retry.tap({ force: true });
+    await tap(retry);
     await ready.first().waitFor();
     assert.deepEqual(writes.slice(2).map(r => r.method()), ['POST', 'POST', 'PUT']);
     const key = writes[2].headers()['idempotency-key'];
@@ -106,7 +111,7 @@ async function uploads(page, origin, frames, errors) {
     const reupload = page.getByRole('button', { name: 'Re-upload photo.png' });
     await reupload.waitFor();
     assert.equal(checks.at(-1).url(), writes.at(-1).url());
-    await reupload.tap({ force: true });
+    await tap(reupload);
     await ready.first().waitFor();
     assert.deepEqual(writes.slice(5).map(r => r.method()), ['POST', 'PUT', 'POST', 'PUT']);
     assert.notEqual(writes[6].url(), writes[8].url());
@@ -122,7 +127,12 @@ async function uploads(page, origin, frames, errors) {
 
 // Touch the real canvas at the bounds of Rune's click-through accessibility mirror.
 const button = (page, name) => page.getByRole('button', { name, exact: true });
-const tap = control => control.tap({ force: true });
+async function tap(control) {
+    // Forced taps bypass Playwright's stability check. Wait for the mirror
+    // to stop moving when the previous gesture changed the composer height.
+    await control.scrollIntoViewIfNeeded();
+    await control.tap({ force: true });
+}
 const editor = page => page.getByRole('group', { name: 'Composer' }).getByRole('textbox', { name: 'Message' });
 const transcript = page => page.getByRole('region', { name: 'Transcript' });
 const connected = page => page.getByText('Connected', { exact: true }).first().waitFor();
@@ -136,7 +146,8 @@ async function draft(page, text) {
 
 async function openSession(browser, origin, mode, errors, sessionID) {
     const page = await browser.newPage({
-        ignoreHTTPSErrors: true, isMobile: true, hasTouch: true,
+        ignoreHTTPSErrors: mode === 'fixture' || mode === 'refused',
+        isMobile: true, hasTouch: true,
         viewport: { width: 390, height: 844 },
     });
     const frames = [], asks = [], sockets = [];
@@ -164,6 +175,13 @@ async function openSession(browser, origin, mode, errors, sessionID) {
             }
         };
     });
+    if (mode === 'forbidden') {
+        const response = await page.goto(origin + '/');
+        assert.equal(response.status(), 403);
+        assert.equal(await page.locator('canvas').count(), 0);
+        assert.equal(sockets.length, 0);
+        return { page };
+    }
     const wasm = page.waitForResponse(origin + '/app-webgl_bg.wasm');
     const response = await page.goto(origin + '/?renderer=webgl');
     assert.equal(response.status(), 200);
@@ -270,7 +288,7 @@ async function smoke(origin, shot, mode) {
         const primary = await openSession(browser, origin, mode, errors);
         const { page, frames } = primary;
         await page.screenshot({ path: shot });
-        if (mode === 'refused') return;
+        if (mode === 'refused' || mode === 'forbidden') return;
         const sessionID = frames.find(f => f.method === 'run/prompt').params.session_id;
         assert(sessionID);
         const witness = await openSession(browser, origin, mode, errors, sessionID);
@@ -280,7 +298,7 @@ async function smoke(origin, shot, mode) {
         await tap(button(page, 'Open sessions'));
         await tap(button(page, 'New session'));
         await transcript(page).getByText('Type a message to start').first().waitFor();
-        await uploads(page, origin, frames, errors);
+        await uploads(page, origin, frames, errors, mode);
     } catch (err) {
         for (const context of browser.contexts()) {
             for (const page of context.pages()) console.log(errors, await page.locator('body').ariaSnapshot());

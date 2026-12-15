@@ -158,6 +158,10 @@ func init() {
 			}
 			ctx, cancel := context.WithTimeout(ctx, 8*time.Minute)
 			if *live {
+				// The web harness supplies its own scripted model and session store.
+				if os.Getenv("DERBY_LIVE_TAILNET_WEB") == "1" && opts.settingsPath != "" {
+					return ctx, cancel, nil
+				}
 				path, closeModel, err := liveFixtureModel(*dir)
 				if err != nil {
 					cancel()
