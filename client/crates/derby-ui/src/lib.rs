@@ -1,5 +1,6 @@
 //! Derby's Rune client.
 
+mod conversation;
 mod fixtures;
 mod horse;
 mod menu;
@@ -7,6 +8,7 @@ pub mod model;
 mod sidebar;
 mod silks;
 mod store;
+pub mod transcript;
 use derby_theme::{Appearance, FAMILIES, FONTS, HEADING};
 pub use fixtures::SCENES;
 use model::{Action, Mode, Model};
@@ -19,6 +21,7 @@ pub use store::AppearanceStore;
 
 pub struct State {
     pub model: Model,
+    pub previews: std::collections::BTreeMap<String, rune::Pixels>,
     pane: PaneState,
     filter: TextEdit,
     rename: TextEdit,
@@ -33,6 +36,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             model: fixtures::projects(),
+            previews: Default::default(),
             pane: PaneState::new(288.0).range(220.0, 380.0),
             filter: TextEdit::default(),
             rename: TextEdit::default(),
@@ -215,25 +219,7 @@ fn main_pane(s: &State, k: &Kit) -> El {
                 .border(1.0, k.c.border_base),
         )
         .child(menu::trigger(s, k));
-    let transcript = col()
-        .key("transcript")
-        .role("region")
-        .label("Transcript")
-        .grow(1.0)
-        .w_full()
-        .center()
-        .gap(8.0)
-        .child(
-            text(project.map_or("Unbound", |p| &p.path))
-                .font(k.ty.mono)
-                .color(k.c.text_muted)
-                .truncate(),
-        )
-        .child(
-            text("No messages yet")
-                .font(k.ty.body)
-                .color(k.c.text_muted),
-        );
+    let transcript = conversation::view(s, k, &session.id, project.map_or("Unbound", |p| &p.path));
     let composer = row()
         .key("composer")
         .role("group")
@@ -250,7 +236,7 @@ fn main_pane(s: &State, k: &Kit) -> El {
             col()
                 .h_full()
                 .w_full()
-                .max_w(760.0)
+                .max_w(derby_theme::COLUMN)
                 .child(transcript)
                 .child(composer),
         ),

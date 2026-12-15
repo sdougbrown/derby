@@ -4,7 +4,7 @@ use crate::{
 };
 use rune::{El, Key, KeyEvent, Tx, col, el, icon, row, text};
 use rune_kit_core::{
-    Kit, TextInput,
+    Kit, Spinner, TextInput,
     shell::{Sidebar, SidebarRow},
 };
 
@@ -109,6 +109,19 @@ fn item(s: &State, k: &Kit, i: usize) -> El {
                 });
             let target = id.clone();
             let editing = selected && s.model.mode() == Mode::Rename;
+            if let Some(t) = s.model.transcript(id) {
+                if t.ask().is_some() {
+                    r = r.trailing(text("Waiting").font(k.ty.ui).color(c.warning.fg));
+                } else if t.streaming() {
+                    r = r.trailing(
+                        Spinner::new()
+                            .size(14.0)
+                            .color(c.text_muted)
+                            .build(k)
+                            .label("Working"),
+                    );
+                }
+            }
             if editing {
                 r = r.renaming(
                     &s.rename,
@@ -181,6 +194,7 @@ pub fn view(s: &State, k: &'static Kit) -> El {
         })
         .build(k)
         .key("filter");
+    let quiet = s.model.awaiting();
     let new = row()
         .key("new")
         .role("button")
@@ -190,11 +204,19 @@ pub fn view(s: &State, k: &'static Kit) -> El {
         .center()
         .h(height)
         .w_full()
-        .fill(derby_theme::yellow())
+        .fill(if quiet {
+            c.layer_01
+        } else {
+            derby_theme::yellow()
+        })
         .radius(k.radius.md)
         .child(
             text("New session")
-                .color(derby_theme::on_yellow())
+                .color(if quiet {
+                    c.text_base
+                } else {
+                    derby_theme::on_yellow()
+                })
                 .font(k.ty.ui_medium),
         )
         .on_press(|s: &mut State, tx: &mut Tx| s.perform(Action::New, tx));

@@ -1,0 +1,232 @@
+//! Session-local presentation of ordered history, events and the current native ask.
+use rune_kit_core::markdown::AppendableSource;
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+#[derive(Default)]
+pub struct Transcript {
+    pub entries: Vec<Entry>,
+    // Present one live server request at a time. History has no authority.
+    asks: VecDeque<Ask>,
+    answer: Option<Answer>,
+    pub(crate) above_tail: bool,
+}
+
+pub enum Entry {
+    User(String),
+    Message {
+        source: AppendableSource,
+        streaming: bool,
+    },
+    Attachment(AttachmentMetadata),
+    Tool(ToolCall),
+    Retired {
+        tool: String,
+        resolution: Resolution,
+    },
+    Child {
+        label: String,
+        backend: String,
+        status: String,
+        waiting: bool,
+    },
+    Counts {
+        running: usize,
+        waiting: usize,
+    },
+    Compaction(Notice),
+    Handoff(Notice),
+    Generated(SavedOutput),
+    Unknown(String),
+}
+
+pub struct SavedOutput(pub(crate) String);
+
+impl From<&str> for SavedOutput {
+    fn from(raw: &str) -> Self {
+        Self(bounded(raw, false).0)
+    }
+}
+
+pub(crate) fn bounded(raw: &str, more: bool) -> (String, bool) {
+    let (bytes, lines) = if more { (8192, 64) } else { (640, 6) };
+    let prefix = &raw[..raw.floor_char_boundary(bytes.min(raw.len()))];
+    let len = prefix
+        .split_inclusive('\n')
+        .take(lines)
+        .map(str::len)
+        .sum::<usize>();
+    let mut plain = rune_kit_core::AnsiLog::parse(&prefix[..len]).plain_text();
+    if len < raw.len() {
+        plain.push('…');
+    }
+    (plain, len < raw.len())
+}
+
+pub enum AttachmentMetadata {
+    Pending,
+    Complete {
+        hash: String,
+        media_type: String,
+        size: u64,
+    },
+    Expired,
+}
+
+#[derive(Default)]
+pub struct Disclosure {
+    pub expanded: bool,
+    pub more: bool,
+}
+
+pub struct Notice {
+    pub summary: String,
+    pub detail: String,
+    pub disclosure: Disclosure,
+}
+
+pub struct ToolCall {
+    pub run_id: String,
+    pub handle: String,
+    pub tool: String,
+    pub summary: String,
+    pub arguments: String,
+    pub result: Option<Result<String, String>>,
+    pub disclosure: Disclosure,
+}
+
+pub struct Ask {
+    pub ask_id: String,
+    pub run_id: String,
+    pub tool: String,
+    pub summary: String,
+    /// Only set when the source explicitly identifies this ask's call, never by proximity.
+    pub related_handle: Option<String>,
+    pub disclosure: Disclosure,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Decision {
+    Allow,
+    Deny,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answer {
+    pub session_id: String,
+    pub ask_id: String,
+    pub decision: Decision,
+}
+
+pub enum Resolution {
+    Allowed,
+    AllowedElsewhere,
+    Denied,
+    DeniedElsewhere,
+    Expired,
+}
+
+impl Transcript {
+    pub fn append(&mut self, delta: &str) {
+        if let Some(Entry::Message {
+            source,
+            streaming: true,
+        }) = self.entries.last_mut()
+        {
+            source.append(delta);
+        } else {
+            // Rune's append proof needs a fresh identity across sessions and reloads.
+            static NEXT: AtomicU64 = AtomicU64::new(1);
+            self.entries.push(Entry::Message {
+                source: AppendableSource::with_text(NEXT.fetch_add(1, Ordering::Relaxed), delta),
+                streaming: true,
+            });
+        }
+    }
+
+    pub fn finish(&mut self) {
+        if let Some(Entry::Message { streaming, .. }) = self.entries.last_mut() {
+            *streaming = false;
+        }
+    }
+
+    pub fn streaming(&self) -> bool {
+        matches!(
+            self.entries.last(),
+            Some(Entry::Message {
+                streaming: true,
+                ..
+            })
+        )
+    }
+
+    pub fn open(&mut self, ask: Ask) {
+        if !self.asks.iter().any(|a| a.ask_id == ask.ask_id) {
+            self.asks.push_back(ask);
+        }
+    }
+
+    pub fn ask(&self) -> Option<&Ask> {
+        self.asks.front()
+    }
+    pub fn answer(&self) -> Option<&Answer> {
+        self.answer.as_ref()
+    }
+
+    pub(crate) fn dispatch(&mut self, answer: Answer) {
+        if self.answer.is_none() && self.ask().is_some_and(|a| a.ask_id == answer.ask_id) {
+            self.answer = Some(answer);
+        }
+    }
+
+    pub fn retire(&mut self, ask_id: &str, resolution: Resolution) {
+        if let Some(index) = self.asks.iter().position(|ask| ask.ask_id == ask_id) {
+            let ask = self.asks.remove(index).unwrap();
+            if index == 0 {
+                self.answer = None;
+            }
+            self.entries.push(Entry::Retired {
+                tool: ask.tool,
+                resolution,
+            });
+        }
+    }
+
+    pub fn run_ended(&mut self, run_id: &str) {
+        self.finish();
+        while let Some(ask) = self.asks.iter().find(|a| a.run_id == run_id) {
+            self.retire(&ask.ask_id.clone(), Resolution::Expired);
+        }
+    }
+
+    pub(crate) fn related_call(&self, ask: &Ask) -> Option<(usize, &str)> {
+        let handle = ask.related_handle.as_ref()?;
+        let mut calls = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter_map(|(i, entry)| match entry {
+                Entry::Tool(call)
+                    if call.run_id == ask.run_id
+                        && &call.handle == handle
+                        && call.tool == ask.tool =>
+                {
+                    Some((i, call.arguments.as_str()))
+                }
+                _ => None,
+            });
+        let arguments = calls.next()?;
+        calls.next().is_none().then_some(arguments)
+    }
+
+    pub(crate) fn disclosure(&mut self, index: usize) -> Option<&mut Disclosure> {
+        if index == self.entries.len() {
+            return self.asks.front_mut().map(|ask| &mut ask.disclosure);
+        }
+        match self.entries.get_mut(index)? {
+            Entry::Tool(call) => Some(&mut call.disclosure),
+            Entry::Compaction(n) | Entry::Handoff(n) => Some(&mut n.disclosure),
+            _ => None,
+        }
+    }
+}

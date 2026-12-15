@@ -1,5 +1,6 @@
 //! Session list projection. The fixture reducer stands in for the service; the
 //! view sends stable session/project IDs, never virtual row positions.
+use crate::transcript::{Answer, Transcript};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug)]
@@ -37,6 +38,7 @@ pub enum Action {
     New,
     Toggle(Option<String>),
     Filter(String),
+    Answer(Answer),
 }
 
 pub(crate) enum Row {
@@ -65,6 +67,7 @@ impl Row {
 pub struct Model {
     projects: BTreeMap<String, Project>,
     sessions: BTreeMap<String, Session>,
+    transcripts: BTreeMap<String, Transcript>,
     hidden: BTreeSet<String>,
     collapsed: BTreeSet<Option<String>>,
     filter: String,
@@ -79,6 +82,7 @@ impl Model {
         let mut model = Self {
             projects: projects.into_iter().map(|p| (p.id.clone(), p)).collect(),
             sessions: BTreeMap::new(),
+            transcripts: BTreeMap::new(),
             hidden,
             collapsed: BTreeSet::new(),
             filter: String::new(),
@@ -110,6 +114,18 @@ impl Model {
     }
     pub fn selected(&self) -> Option<&Session> {
         self.session(self.selected.as_deref()?)
+    }
+    pub fn transcript(&self, id: &str) -> Option<&Transcript> {
+        self.transcripts.get(id)
+    }
+    pub fn transcript_mut(&mut self, id: &str) -> Option<&mut Transcript> {
+        self.session(id)?;
+        Some(self.transcripts.entry(id.into()).or_default())
+    }
+    pub fn awaiting(&self) -> bool {
+        self.selected()
+            .and_then(|s| self.transcript(&s.id))
+            .is_some_and(|t| t.ask().is_some() && t.answer().is_none())
     }
     pub(crate) fn selected_row(&self) -> Option<usize> {
         let selected = self.selected.as_ref()?;
@@ -185,6 +201,12 @@ impl Model {
     pub fn dispatch(&mut self, action: Action) {
         use Action::*;
         match action {
+            Answer(answer) if self.active(&answer.session_id, Mode::Browse) => {
+                if let Some(t) = self.transcripts.get_mut(&answer.session_id) {
+                    t.dispatch(answer);
+                }
+                return;
+            }
             Select(id) if self.sessions.contains_key(&id) => {
                 self.selected = Some(id);
                 self.mode = Mode::Browse;
@@ -216,6 +238,7 @@ impl Model {
             ConfirmDelete(id) if self.active(&id, Mode::Delete) => {
                 self.hidden.insert(id.clone());
                 self.sessions.remove(&id);
+                self.transcripts.remove(&id);
                 self.selected = None;
             }
             Fork(id) if self.active(&id, Mode::Browse) && self.sessions[&id].can_fork => {
