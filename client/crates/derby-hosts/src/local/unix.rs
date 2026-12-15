@@ -37,7 +37,9 @@ fn socket_path(
     home: Option<PathBuf>,
     uid: u32,
 ) -> Result<PathBuf, HostError> {
-    let runtime = runtime.filter(|p| p.is_absolute());
+    let runtime = runtime
+        .filter(|p| p.is_absolute())
+        .map(|p| fs::canonicalize(&p).unwrap_or(p));
     let dir = if mac {
         runtime.map(|p| p.join(format!("derby-{uid}")))
     } else {
@@ -269,6 +271,22 @@ mod tests {
             Path::new("/tmp/derby-42/derbyd.sock")
         );
         assert!(socket_path(false, None, None, 42).is_err());
+    }
+
+    #[test]
+    fn mac_socket_path_uses_the_canonical_runtime_directory() {
+        let base = tempfile::tempdir().unwrap();
+        let real = base.path().join("real");
+        fs::create_dir(&real).unwrap();
+        let link = base.path().join("link");
+        symlink(&real, &link).unwrap();
+        let expected = fs::canonicalize(&real)
+            .unwrap()
+            .join("derby-42/derbyd.sock");
+        assert_eq!(
+            socket_path(true, Some(link), Some("/home/me".into()), 42).unwrap(),
+            expected
+        );
     }
 
     #[test]
