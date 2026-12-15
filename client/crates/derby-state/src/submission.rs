@@ -29,8 +29,10 @@ pub struct Record {
     params: Value,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     uploads: Vec<upload::Upload>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    draft_revision: Option<u64>,
+    #[serde(default)]
+    revision: u64,
+    #[serde(default)]
+    draft: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     refusal: Option<Refusal>,
 }
@@ -44,6 +46,9 @@ impl Record {
     }
     pub fn params(&self) -> &Value {
         &self.params
+    }
+    pub fn refusal(&self) -> Option<&Refusal> {
+        self.refusal.as_ref()
     }
     pub fn method(&self) -> Method {
         match self.kind {
@@ -366,12 +371,15 @@ impl Entry {
                     cause: Unconfirmed { original_request },
                 },
                 Step::Unknown,
-            ) => Uncertain {
-                cause: Unknown {
-                    original_request: *original_request,
-                    consent: None,
-                },
-            },
+            ) => {
+                self.record.reconcile_uploads();
+                Uncertain {
+                    cause: Unknown {
+                        original_request: *original_request,
+                        consent: None,
+                    },
+                }
+            }
             (InFlight { .. } | Uncertain { .. }, Step::Resolve(outcome)) => Settled { outcome },
             (Uncertain { cause }, Step::Missing) => Uncertain {
                 cause: Cause::SessionMissing {
@@ -412,6 +420,11 @@ impl Entry {
     fn status(&self) -> Option<Status> {
         Some(match &self.lifecycle {
             Lifecycle::Draft { persisting: true } => Status::Persisting,
+            Lifecycle::Draft { .. }
+                if self.record.refusal == Some(Refusal::UnsupportedAttachment) =>
+            {
+                Status::Ready
+            }
             Lifecycle::Draft { .. } => self
                 .record
                 .refusal
@@ -516,7 +529,7 @@ impl Submission {
 
     fn insert(&mut self, record: Record, scope: Option<Scope>) {
         let lifecycle = match scope {
-            _ if record.draft_revision.is_some() => Lifecycle::Draft {
+            _ if record.draft => Lifecycle::Draft {
                 persisting: scope.is_some(),
             },
             Some(scope) => Lifecycle::Persisting { scope: Some(scope) },
@@ -662,6 +675,19 @@ impl Submission {
                 id,
                 Step::Resolve(Outcome::Refused(Refusal::SubmissionConflict)),
             ),
+            // The model rejected this attempt before admission. Poo does not
+            // retain this outcome; only an explicit send may spend the ID again.
+            Err(e) if server_code(&e) == Some("unsupported_attachment") => {
+                let entry = self.journal.get_mut(id)?;
+                if !matches!(entry.lifecycle, Lifecycle::InFlight { connection, request } if (connection,request)==call)
+                {
+                    return None;
+                }
+                self.advance(
+                    id,
+                    Step::Resolve(Outcome::Refused(Refusal::UnsupportedAttachment)),
+                )
+            }
             // Poo exposes terminality through lookup, not the direct error.
             _ => self.advance(id, Step::Unconfirmed(call)),
         }
@@ -810,7 +836,8 @@ impl Store {
             kind,
             params,
             uploads: vec![],
-            draft_revision: None,
+            revision: 0,
+            draft: false,
             refusal: None,
         };
         s.submission
@@ -821,26 +848,26 @@ impl Store {
     /// Acknowledge a durable write once. An acknowledgment for a retired
     /// attachment keeps the input uncertain; it does not send on another socket.
     pub fn submission_persisted(&mut self, id: &str) -> Option<Command> {
-        for session in self.sessions.values_mut() {
-            for entry in session.submission.journal.values_mut() {
-                if let Lifecycle::Draft { persisting } = &mut entry.lifecycle
-                    && entry.record.persistence_id() == id
-                {
-                    *persisting = false;
-                    return None;
-                }
-            }
-        }
         let enabled = self.submissions_enabled();
-        let (session_id, s) = self
-            .sessions
-            .iter_mut()
-            .find(|(_, s)| s.submission.journal.contains_key(id))?;
+        let (session_id, s) = self.sessions.iter_mut().find(|(_, s)| {
+            s.submission
+                .journal
+                .values()
+                .any(|e| e.record.persistence_id() == id)
+        })?;
         let scope = self
             .connection
             .filter(|_| enabled && s.subscribed())
             .map(|connection| (connection, s.confirmed_by));
-        let entry = s.submission.journal.get_mut(id)?;
+        let entry = s
+            .submission
+            .journal
+            .values_mut()
+            .find(|e| e.record.persistence_id() == id)?;
+        if let Lifecycle::Draft { persisting } = &mut entry.lifecycle {
+            *persisting = false;
+            return None;
+        }
         if !entry.step(Step::Persisted(scope)) {
             return None;
         }
@@ -848,7 +875,8 @@ impl Store {
             return Some(entry.send(scope.expect("live persistence scope"), Permit::Ready, None));
         }
         let session_id = session_id.clone();
-        self.resolve_submissions(Some(&session_id), Some(id)).pop()
+        let id = entry.record.submission_id.clone();
+        self.resolve_submissions(Some(&session_id), Some(&id)).pop()
     }
 
     /// Forget an unbound record without clearing its draft or replaying its input.

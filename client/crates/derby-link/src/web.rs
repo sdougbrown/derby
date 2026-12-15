@@ -1,7 +1,32 @@
 use crate::{Failure, Inbound, Inbox, Link, Outbound, Refusal, close_reason};
+use crate::{Transfer, TransferResult, TransferTicket, upload};
 use std::{cell::Cell, num::NonZeroUsize, rc::Rc};
 use wasm_bindgen::{JsCast, closure::Closure};
 use web_sys::{CloseEvent, Event, MessageEvent, Url, WebSocket};
+
+pub struct WebTransfer;
+
+fn immediate<T>(value: T) -> std::sync::mpsc::Receiver<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _ = tx.send(value);
+    rx
+}
+
+impl Transfer for WebTransfer {
+    fn upload(
+        &self,
+        request: upload::Request,
+        _: Option<std::fs::File>,
+    ) -> std::sync::mpsc::Receiver<(upload::Request, TransferResult<upload::Metadata>)> {
+        immediate((request, Err(upload::Failure::NotImplementedOnWeb)))
+    }
+    fn status(&self, _: &str) -> TransferTicket<upload::Metadata> {
+        immediate(Err(upload::Failure::NotImplementedOnWeb))
+    }
+    fn media(&self, _: &str) -> TransferTicket<Vec<u8>> {
+        immediate(Err(upload::Failure::NotImplementedOnWeb))
+    }
+}
 
 type Callback = Closure<dyn FnMut(Event)>;
 

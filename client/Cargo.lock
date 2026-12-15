@@ -148,6 +148,7 @@ version = "0.1.0"
 dependencies = [
  "derby-state",
  "derby-wire",
+ "httparse",
  "rune-core",
  "rustls",
  "serde_json",
@@ -156,6 +157,7 @@ dependencies = [
  "url",
  "wasm-bindgen",
  "web-sys",
+ "webpki-roots 0.26.11",
 ]
 
 [[package]]

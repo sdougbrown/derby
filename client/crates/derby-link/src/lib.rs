@@ -11,9 +11,25 @@ mod web;
 pub use driver::{CallError, Driver, SubmitError, Ticket};
 pub use machine::{Keepalive, State, Timer};
 #[cfg(not(target_arch = "wasm32"))]
-pub use native::NativeLink;
+pub use native::{NativeLink, NativeTransfer};
 #[cfg(target_arch = "wasm32")]
-pub use web::WebLink;
+pub use web::{WebLink, WebTransfer};
+
+use derby_state::submission::upload;
+pub type TransferResult<T> = Result<T, upload::Failure>;
+pub type TransferTicket<T> = std::sync::mpsc::Receiver<TransferResult<T>>;
+
+/// Submit without waiting for the server. The host must return the request
+/// and its result to the driver; dropping the request signals interruption.
+pub trait Transfer {
+    fn upload(
+        &self,
+        request: upload::Request,
+        file: Option<std::fs::File>,
+    ) -> std::sync::mpsc::Receiver<(upload::Request, TransferResult<upload::Metadata>)>;
+    fn status(&self, id: &str) -> TransferTicket<upload::Metadata>;
+    fn media(&self, id: &str) -> TransferTicket<Vec<u8>>;
+}
 
 use std::{
     collections::VecDeque,

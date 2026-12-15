@@ -47,7 +47,24 @@ pub(super) fn published(c: &mut Client, input: Command) -> Command {
     complete(c, put, Remote::Published);
     let record = persistence(c.store.send_draft("s", id).unwrap());
     assert_eq!(record.submission_id(), id);
-    c.store.submission_persisted(id).unwrap()
+    c.store
+        .submission_persisted(&record.persistence_id())
+        .unwrap()
+}
+
+pub(super) fn verify_after_unknown(c: &mut Client, id: &str) {
+    assert_eq!(
+        c.store.resend_input("s", id).unwrap_err(),
+        Unavailable::AttachmentsNotReady
+    );
+    let status = c.store.next_upload(id).unwrap();
+    assert_eq!(status.operation(), &Operation::Status(ID.into()));
+    assert!(
+        c.store
+            .upload_reply(status, Ok(metadata(Remote::Retained)))
+            .is_none()
+    );
+    assert!(c.store.retry_due(c.connection).is_empty());
 }
 
 #[test]
@@ -56,28 +73,23 @@ fn unsupported_model_refusal_survives_restart_with_the_image() {
     let command = published(&mut c, input(Method::RunPrompt, "look"));
     let id = submission_id(&command);
     let send = c.dispatch(&command);
-    let commands = c.error(send, "unsupported_attachment");
-    let lookup = c.expect(
-        commands,
-        Method::SessionSubmission,
-        json!({"session_id":"s","submission_id":id}),
-    );
-    let mut commands = c.result(
-        lookup,
-        json!({"status":"refused","error_code":"unsupported_attachment"}),
-    );
-    let record = persist(&mut c, commands.pop().unwrap());
-    for mut client in [c, restart(record)] {
+    let [effect]: [_; 1] = c.error(send, "unsupported_attachment").try_into().unwrap();
+    let record = persist(&mut c, effect);
+    for client in [&c, &restart(record)] {
         let submission = client.session().submission();
-        assert_eq!(
-            submission.status(),
-            Some(Status::Refused(Refusal::UnsupportedAttachment))
-        );
+        assert_eq!(submission.status(), Some(Status::Ready));
         let draft = submission.draft().unwrap();
+        assert_eq!(draft.refusal(), Some(&Refusal::UnsupportedAttachment));
         assert_eq!(draft.submission_id(), id);
         assert_eq!(draft.uploads()[0].upload_id.as_deref(), Some(ID));
-        assert!(client.store.next_upload(id).is_none());
     }
+    assert!(c.store.retry_due(c.connection).is_empty());
+    let retry = persistence(c.store.send_draft("s", id).unwrap());
+    let send = c
+        .store
+        .submission_persisted(&retry.persistence_id())
+        .unwrap();
+    assert_eq!(send.request_parts(), command.request_parts());
 }
 
 #[test]

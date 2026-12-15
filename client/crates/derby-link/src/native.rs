@@ -24,6 +24,9 @@ use tungstenite::{
 };
 use url::{Host, Url};
 
+mod transfer;
+pub use transfer::NativeTransfer;
+
 type Socket<'a> = WebSocket<MaybeTlsStream<BudgetedRead<'a, TcpStream>>>;
 const DIAL: Duration = Duration::from_secs(10);
 const IO_IDLE: Duration = Duration::from_millis(2);

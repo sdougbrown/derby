@@ -167,9 +167,9 @@ impl Upload {
 impl Record {
     /// Acknowledge this write, not an earlier revision of the same draft.
     pub fn persistence_id(&self) -> String {
-        match self.draft_revision {
-            Some(rev) => format!("{}:{rev}", self.submission_id),
-            None => self.submission_id.clone(),
+        match self.revision {
+            0 => self.submission_id.clone(),
+            rev => format!("{}:{rev}", self.submission_id),
         }
     }
 
@@ -189,7 +189,7 @@ impl Record {
     pub(super) fn valid_uploads(&self) -> bool {
         let items = &self.params["attachments"];
         if self.uploads.is_empty() {
-            return self.draft_revision.is_none() && self.refusal.is_none();
+            return !self.draft && self.refusal.is_none();
         }
         self.uploads.iter().all(|u| {
             u.local_id.len() == 32
@@ -203,7 +203,7 @@ impl Record {
                             | State::Refused(_)
                             | State::NeedsReupload
                     ))
-        }) && if self.draft_revision.is_some() && self.refusal.is_none() {
+        }) && if self.draft && self.refusal.is_none() {
             items.is_null()
         } else {
             self.uploads.iter().all(|u| u.upload_id.is_some()) && *items == self.references()
@@ -251,11 +251,8 @@ impl Record {
 impl Entry {
     pub(super) fn persist_draft(&mut self) -> Command {
         self.lifecycle = Lifecycle::Draft { persisting: true };
-        self.record.draft_revision = Some(
-            self.record
-                .draft_revision
-                .map_or(0, |r| r.checked_add(1).expect("draft revisions exhausted")),
-        );
+        self.record.draft = true;
+        self.record.revision += 1;
         Command::SubmissionEffect(Effect::PersistSubmission(self.record.clone()))
     }
 }
@@ -287,7 +284,8 @@ impl Store {
                 .into_iter()
                 .map(Upload::local)
                 .collect::<Result<_, _>>()?,
-            draft_revision: Some(1),
+            revision: 1,
+            draft: true,
             refusal: None,
         };
         s.submission
@@ -313,7 +311,11 @@ impl Store {
                         cause: Cause::Unknown { .. }
                     }
             )
-            || entry.record.refusal.is_some()
+            || entry
+                .record
+                .refusal
+                .as_ref()
+                .is_some_and(|r| *r != Refusal::UnsupportedAttachment)
         {
             return None;
         }
@@ -392,11 +394,15 @@ impl Store {
         if !matches!(entry.lifecycle, Lifecycle::Draft { persisting: false }) {
             return Err(Unavailable::AttachmentsNotReady);
         }
-        entry.record.check_uploads(self.capabilities.as_ref())?;
+        let mut record = entry.record.clone();
+        if record.refusal == Some(Refusal::UnsupportedAttachment) {
+            record.refusal = None;
+        }
+        record.check_uploads(self.capabilities.as_ref())?;
         let s = self.attached_submission(session_id)?;
-        let mut record = s.submission.journal[id].record.clone();
         record.params["attachments"] = record.references();
-        record.draft_revision = None;
+        record.draft = false;
+        record.revision += 1;
         s.submission
             .insert(record.clone(), Some((connection, s.confirmed_by)));
         Ok(Command::SubmissionEffect(Effect::PersistSubmission(record)))

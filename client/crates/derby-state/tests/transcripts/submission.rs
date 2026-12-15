@@ -200,6 +200,7 @@ fn attachment_message_keeps_blob_id_on_uncertain_resend() {
         c.session().submission().draft().unwrap().params()["attachments"],
         attachments
     );
+    uploads::verify_after_unknown(&mut c, id);
     let resent = c.store.resend_input("s", id).unwrap();
     assert_eq!(resent.request_parts(), command.request_parts());
     let call = c.dispatch(&resent);
@@ -314,11 +315,8 @@ fn transient_resend_refusal_does_not_prove_original_refused() {
 
 fn invalid_params_send(params: Value, resend: bool) -> (Client, String, RequestId) {
     let mut c = open();
-    let prepare_input = if params["text"] == "with image" {
-        uploads::published
-    } else {
-        prepare
-    };
+    let image = params["text"] == "with image";
+    let prepare_input = if image { uploads::published } else { prepare };
     let command = prepare_input(
         &mut c,
         Command::Request {
@@ -336,6 +334,9 @@ fn invalid_params_send(params: Value, resend: bool) -> (Client, String, RequestI
     let commands = c.result(attach, attached(2, 0));
     let lookup = c.dispatch(find_lookup(&commands, &id));
     assert!(c.result(lookup, json!({"status":"unknown"})).is_empty());
+    if image {
+        uploads::verify_after_unknown(&mut c, &id);
+    }
     let resend = c.store.resend_input("s", &id).unwrap();
     let retry = c.dispatch(&resend);
     (c, id, retry)
@@ -399,6 +400,7 @@ fn non_terminal_invalid_params_does_not_settle_an_attachment_resend() {
         c.session().submission().unresolved(&id),
         Some(Status::Uncertain(u)) if u.resolution == Resolution::Unknown
     ));
+    uploads::verify_after_unknown(&mut c, &id);
     assert_eq!(submission_id(&c.store.resend_input("s", &id).unwrap()), id);
     assert_eq!(
         c.session().submission().draft().unwrap().submission_id(),

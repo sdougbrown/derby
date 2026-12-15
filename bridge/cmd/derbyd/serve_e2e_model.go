@@ -71,14 +71,21 @@ func fixtureModel(ctx context.Context, dir string, c *control) (string, func(), 
 		close()
 		return "", nil, os.ErrExist
 	}
-	if err := model.WriteSettings(path, "fixture", 32768, map[string]any{
+	settings := map[string]any{
 		"profile": "fixture",
 		"profiles": map[string]any{"fixture": map[string]any{
 			"base": "code", "permission": map[string]string{"unmatched": "ask"},
 		}},
 		"session":   map[string]string{"dir": filepath.Join(dir, "poo")},
 		"endpoints": map[string]any{"fake": map[string]string{"endpoint": gate.URL + "/v1"}},
-	}); err != nil {
+	}
+	if os.Getenv("DERBY_E2E_IMAGE_INPUT") == "1" {
+		settings["models"] = map[string]any{"fixture": map[string]any{
+			"endpoint": "fake", "model_id": "fixture", "api": "chat_completions", "tools_mode": "native",
+			"ops": []string{"chat"}, "context_limit": 32768, "inputs": []string{"text", "image"},
+		}}
+	}
+	if err := model.WriteSettings(path, "fixture", 32768, settings); err != nil {
 		close()
 		return "", nil, err
 	}

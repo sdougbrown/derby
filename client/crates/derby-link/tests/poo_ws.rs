@@ -340,8 +340,18 @@ fn settled(store: &Store, session: &str, run: &str) -> Option<i64> {
     })
 }
 
-#[test]
-fn derbyd_replays_run_after_drop_and_never_retries_403() {
+#[path = "poo_ws/attachments.rs"]
+mod attachments;
+
+struct Loopback {
+    _host: Process,
+    root: tempfile::TempDir,
+    addr: String,
+    wait: Wait,
+    signal: SyncSender<()>,
+}
+
+fn loopback(images: bool) -> Option<Loopback> {
     let (signal, wake) = mpsc::sync_channel(1);
     let wait = Wait {
         end: Instant::now() + BUDGET,
@@ -362,9 +372,7 @@ fn derbyd_replays_run_after_drop_and_never_retries_403() {
     } else {
         "derbyd"
     });
-    let Some(status) = build_derbyd(&wait, &repo, &binary) else {
-        return;
-    };
+    let status = build_derbyd(&wait, &repo, &binary)?;
     assert!(status.success(), "Go host build: {status}");
     let data = root.path().join("data");
     let mut host = Process::start(
@@ -378,6 +386,7 @@ fn derbyd_replays_run_after_drop_and_never_retries_403() {
                 "--e2e-fixture-dir",
             ])
             .arg(root.path())
+            .env("DERBY_E2E_IMAGE_INPUT", if images { "1" } else { "0" })
             .env("DERBY_STATE_ROOT", &data)
             .env("HOME", root.path())
             .env("XDG_CONFIG_HOME", root.path()),
@@ -395,6 +404,27 @@ fn derbyd_replays_run_after_drop_and_never_retries_403() {
                 .map_err(io::Error::other)
         })
         .to_string();
+    Some(Loopback {
+        _host: host,
+        root,
+        addr,
+        wait,
+        signal,
+    })
+}
+
+#[test]
+fn derbyd_replays_run_after_drop_and_never_retries_403() {
+    let Some(Loopback {
+        _host,
+        root,
+        addr,
+        wait,
+        signal,
+    }) = loopback(false)
+    else {
+        return;
+    };
     let control = |method, path| control(&wait, &addr, method, path);
     let now = Cell::new(Duration::ZERO);
     let mut main = client(&addr, Some("fixture"), &now, &signal);

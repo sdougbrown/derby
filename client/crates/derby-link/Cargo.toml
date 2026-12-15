@@ -11,6 +11,8 @@ rune-core = { git = "https://github.com/anomalyco/rune", rev = "e1d68b5b3cc52b1a
 serde_json.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+httparse = "1.10"
+webpki-roots = "0.26"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots"] }
 url = "2.5"
