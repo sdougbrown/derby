@@ -12,6 +12,7 @@ pub struct Work {
     pub date: Option<NaiveDate>,
     pub tasks: Pages<Task>,
     pub automations: Pages<Automation>,
+    pub source: super::source::Source,
 }
 
 #[derive(Clone, Debug)]
@@ -78,6 +79,26 @@ pub enum ReadError {
     InvalidPagination(String),
     ServiceUnavailable(String),
     PathNotAllowed(String),
+    InvalidRequest(String),
+    InvalidSearchPattern(String),
+    RequestTooLarge(String),
+    ContentTooLarge(String),
+}
+
+impl ReadError {
+    pub(super) fn message(&self) -> String {
+        let (reason, message) = match self {
+            Self::ServiceUnavailable(m) => ("Service unavailable", m),
+            Self::NotFound(m) => ("Not found", m),
+            Self::InvalidPagination(m) => ("Page unavailable", m),
+            Self::PathNotAllowed(m) => ("Path not allowed", m),
+            Self::InvalidRequest(m) => ("Invalid request", m),
+            Self::InvalidSearchPattern(m) => ("Invalid search pattern", m),
+            Self::RequestTooLarge(m) => ("Request too large", m),
+            Self::ContentTooLarge(m) => ("Content too large", m),
+        };
+        format!("{reason}. {message}")
+    }
 }
 
 #[derive(Clone, Debug)]

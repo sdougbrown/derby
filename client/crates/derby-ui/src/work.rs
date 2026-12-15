@@ -1,5 +1,6 @@
 mod data;
 mod panel;
+pub mod source;
 use crate::{
     Frame, State,
     model::{Action, Project},
@@ -16,16 +17,24 @@ pub enum Tab {
     Ledger,
     Tasks,
     Automations,
+    Source,
 }
 
 impl Tab {
-    const ALL: [Self; 4] = [Self::Overview, Self::Ledger, Self::Tasks, Self::Automations];
+    const ALL: [Self; 5] = [
+        Self::Overview,
+        Self::Ledger,
+        Self::Tasks,
+        Self::Automations,
+        Self::Source,
+    ];
     fn label(self) -> &'static str {
         match self {
             Self::Overview => "Overview",
             Self::Ledger => "Ledger",
             Self::Tasks => "Tasks",
             Self::Automations => "Automations",
+            Self::Source => "Source",
         }
     }
     pub(crate) fn key(self) -> String {

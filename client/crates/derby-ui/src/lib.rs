@@ -311,6 +311,7 @@ pub fn app() -> App<State> {
         fonts: FONTS,
         families: FAMILIES,
         scenes: SCENES,
+        poll: Some(work::source::poll),
         ..AppSpec::new("Derby", (1280.0, 800.0), State::default, view)
     })
 }

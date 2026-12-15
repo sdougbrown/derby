@@ -13,6 +13,7 @@ pub(super) fn view(s: &State, frame: Frame, project: &Project, style: WorkStyle)
     let panel = Panel { frame, style };
     let detail = work.tab == Tab::Ledger && work.date.is_some();
     let body = match work.tab {
+        Tab::Source => return super::source::view(frame, project, style),
         Tab::Overview => panel.overview(project),
         Tab::Ledger => match work.date {
             Some(date) => panel.entry(s, work, date),
@@ -155,7 +156,7 @@ impl Panel {
                         &[("State", 108.0), ("Priority", 76.0), ("Updated", 184.0)],
                     ),
                     Tab::Automations => ("Automation", &[("Mode", 124.0), ("Status", 184.0)]),
-                    Tab::Overview => unreachable!(),
+                    Tab::Overview | Tab::Source => unreachable!(),
                 };
                 list = list
                     .child(
@@ -190,7 +191,7 @@ impl Panel {
                                     Tab::Ledger => work.ledger.load(&token),
                                     Tab::Tasks => work.tasks.load(&token),
                                     Tab::Automations => work.automations.load(&token),
-                                    Tab::Overview => unreachable!(),
+                                    Tab::Overview | Tab::Source => unreachable!(),
                                 }
                             }
                         })
@@ -203,13 +204,7 @@ impl Panel {
         list
     }
     fn failure(&self, error: &ReadError) -> El {
-        let (reason, message) = match error {
-            ReadError::ServiceUnavailable(m) => ("Service unavailable", m),
-            ReadError::NotFound(m) => ("Not found", m),
-            ReadError::InvalidPagination(m) => ("Page unavailable", m),
-            ReadError::PathNotAllowed(m) => ("Path not allowed", m),
-        };
-        text(format!("{reason}. {message}"))
+        text(error.message())
             .role("alert")
             .pt(12.0)
             .color(self.style.failed)

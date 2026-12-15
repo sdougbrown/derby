@@ -8,7 +8,7 @@ publish = false
 chrono.workspace = true
 derby-theme = { path = "../derby-theme" }
 rune.workspace = true
-rune-kit-core = { workspace = true, features = ["ansi-log", "markdown", "syntax"] }
+rune-kit-core = { workspace = true, features = ["ansi-log", "code-editor", "markdown", "syntax"] }
 serde.workspace = true
 serde_json.workspace = true
 tempfile = "3"
