@@ -105,7 +105,7 @@ func (s *CatalogService) Project(ctx context.Context, id string) (projectView, *
 	}
 	gitState, err := snapshotGitState(ctx, project.RootPath, s.config.Validation.Project.ForbiddenPathSegments, s.config.Validation.Project.ForbiddenPathPrefixes)
 	if err != nil {
-		return projectView{}, serviceUnavailableError(err)
+		return projectView{}, gitServiceUnavailableError(err)
 	}
 	view.GitHeadSHA = gitState.HeadSHA
 	return view, nil

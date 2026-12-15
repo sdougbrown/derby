@@ -45,7 +45,7 @@ impl LiveHost {
 }
 
 enum Failure {
-    Server(String),
+    Server { code: String, detail: String },
     Unavailable,
     Unconfirmed,
 }
@@ -57,7 +57,10 @@ impl Pending {
                 Ok(Ok(ticket)) => *self = Self::Sent(ticket),
                 Err(TryRecvError::Empty) => return None,
                 Ok(Err(SubmitError::FrameTooLarge)) => {
-                    return Some(Err(Failure::Server("request_too_large".into())));
+                    return Some(Err(Failure::Server {
+                        code: "request_too_large".into(),
+                        detail: String::new(),
+                    }));
                 }
                 _ => return Some(Err(Failure::Unavailable)),
             }
@@ -68,9 +71,10 @@ impl Pending {
         Some(match ticket.result.try_recv() {
             Err(TryRecvError::Empty) => return None,
             Ok(Ok(result)) => Ok(result),
-            Ok(Err(CallError::Server(error))) => Err(Failure::Server(
-                error.data.map(|d| d.code).unwrap_or_default(),
-            )),
+            Ok(Err(CallError::Server(error))) => Err(Failure::Server {
+                code: error.data.map(|d| d.code).unwrap_or_default(),
+                detail: error.message,
+            }),
             _ => Err(Failure::Unconfirmed),
         })
     }
@@ -254,15 +258,29 @@ fn page<T>(pages: &mut Pages<T>, append: bool, data: wire::Page, items: impl Ite
 impl Failure {
     fn read(self) -> ReadError {
         use ReadError::*;
-        let Self::Server(code) = self else {
+        let Self::Server { code, detail } = self else {
             return ServiceUnavailable("Check the connection and try again.".into());
+        };
+        let detail = detail.trim().to_string();
+        let message = |fallback: &str| {
+            if detail.is_empty()
+                || detail == fallback
+                || matches!(
+                    detail.as_str(),
+                    "Service unavailable" | "Capability unavailable"
+                )
+            {
+                fallback.to_string()
+            } else {
+                detail.clone()
+            }
         };
         match code.as_str() {
             "not_found" => NotFound("Check the project or path.".into()),
             "invalid_pagination" => InvalidPagination("Reload from the first page.".into()),
             "path_not_allowed" => PathNotAllowed("Choose another path.".into()),
             "capability_unavailable" => {
-                CapabilityUnavailable("Check the host configuration.".into())
+                CapabilityUnavailable(message("Check the host configuration."))
             }
             "invalid_search_pattern" => {
                 InvalidSearchPattern("Check the query and file glob.".into())
@@ -270,7 +288,7 @@ impl Failure {
             "invalid_request" => InvalidRequest("Check the request and try again.".into()),
             "request_too_large" => RequestTooLarge("Shorten the request.".into()),
             "content_too_large" => ContentTooLarge("Choose a smaller file.".into()),
-            _ => ServiceUnavailable("Try again in a moment.".into()),
+            _ => ServiceUnavailable(message("Try again in a moment.")),
         }
     }
 }

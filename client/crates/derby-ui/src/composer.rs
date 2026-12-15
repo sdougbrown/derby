@@ -380,17 +380,22 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
                 .child(crate::settings::chips(s, frame)),
         );
     }
+    let mut picker = None;
     if let Some(mode) = mode
         && draft.editable()
     {
-        let picker = modes(k, id.into(), mode, style.target, stacked);
+        let built = modes(k, id.into(), mode, style.target, stacked);
         if stacked {
-            panel = panel.child(row().w_full().px(8.0).pb(8.0).child(picker));
+            panel = panel.child(row().w_full().px(8.0).pb(8.0).child(built));
         } else {
-            actions = actions.child(picker);
+            picker = Some(built);
         }
     }
-    let composer = composer.child(panel.child(actions.child(el().grow(1.0)).child(button)));
+    let mut tail = actions.child(el().grow(1.0));
+    if let Some(picker) = picker {
+        tail = tail.child(picker);
+    }
+    let composer = composer.child(panel.child(tail.child(button)));
     #[cfg(target_arch = "wasm32")]
     if s.model.status.is_some() && draft.editable() && !id.is_empty() {
         let id = id.to_owned();

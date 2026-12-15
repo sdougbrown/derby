@@ -90,7 +90,24 @@ func newRunner(hooks string, forbiddenSegments, forbiddenPrefixes []string) (*Ru
 func (r *Runner) Status(ctx context.Context, root string) (Status, error) {
 	var result Status
 	err := r.withProjectContext(ctx, root, func() error {
-		output, err := r.run(ctx, root, 5*time.Second, maxGitOutput, false, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--ignore-submodules=all")
+		status := func(mode string) (commandOutput, error) {
+			return r.run(ctx, root, 5*time.Second, maxGitOutput, false, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files="+mode, "--ignore-submodules=all")
+		}
+		output, err := status("all")
+		if err == nil {
+			parsed, parseErr := r.parseStatus(output.stdout, false)
+			if parseErr == nil {
+				result = parsed
+				return nil
+			}
+			if !errors.Is(parseErr, ErrOutputLimit) {
+				return parseErr
+			}
+		}
+		// A generated directory can contain thousands of untracked files. Collapse
+		// untracked directories rather than refusing the whole status; this is also
+		// much faster when listing every file exceeds the command budget.
+		output, err = status("normal")
 		if err != nil {
 			return err
 		}
@@ -109,11 +126,14 @@ func (r *Runner) Status(ctx context.Context, root string) (Status, error) {
 func (r *Runner) Snapshot(ctx context.Context, root string) (Head, error) {
 	var result Head
 	err := r.withProjectContext(ctx, root, func() error {
-		output, err := r.run(ctx, root, 5*time.Second, maxGitOutput, false, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--ignore-submodules=all")
+		output, err := r.run(ctx, root, 5*time.Second, maxGitOutput, false, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal", "--ignore-submodules=all")
 		if err != nil {
-			return err
+			output, err = r.run(ctx, root, 5*time.Second, maxGitOutput, false, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=no", "--ignore-submodules=all")
+			if err != nil {
+				return err
+			}
 		}
-		status, err := r.parseStatus(output.stdout, true)
+		status, err := r.parseStatusMode(output.stdout, true, false)
 		if err != nil {
 			return err
 		}
@@ -339,6 +359,10 @@ func (r *Runner) runAdvanced(parent context.Context, root string, timeout time.D
 }
 
 func (r *Runner) parseStatus(output []byte, allowInitial bool) (Status, error) {
+	return r.parseStatusMode(output, allowInitial, true)
+}
+
+func (r *Runner) parseStatusMode(output []byte, allowInitial, collect bool) (Status, error) {
 	var result Status
 	rawDirty := false
 	records := bytes.Split(output, []byte{0})
@@ -367,9 +391,8 @@ func (r *Runner) parseStatus(output []byte, allowInitial bool) (Status, error) {
 				return Status{}, ErrCommand
 			}
 			result.Head.Branch = branch
-		case strings.HasPrefix(record, "# branch.upstream "),
-			strings.HasPrefix(record, "# branch.ab "):
-			// Upstream tracking headers accompany --branch on branches with a remote;
+		case strings.HasPrefix(record, "# "):
+			// Upstream tracking and other branch headers accompany --branch;
 			// the session view only needs the local branch and HEAD.
 		case strings.HasPrefix(record, "1 "):
 			rawDirty = true
@@ -377,14 +400,18 @@ func (r *Runner) parseStatus(output []byte, allowInitial bool) (Status, error) {
 			if len(fields) != 9 {
 				return Status{}, ErrCommand
 			}
-			r.addStatus(fields[1], fields[8], &result)
+			if collect {
+				r.addStatus(fields[1], fields[8], &result)
+			}
 		case strings.HasPrefix(record, "2 "):
 			rawDirty = true
 			fields := strings.SplitN(record, " ", 10)
 			if len(fields) != 10 || index+1 >= len(records) {
 				return Status{}, ErrCommand
 			}
-			r.addStatus(fields[1], fields[9], &result)
+			if collect {
+				r.addStatus(fields[1], fields[9], &result)
+			}
 			index++
 		case strings.HasPrefix(record, "u "):
 			rawDirty = true
@@ -392,18 +419,20 @@ func (r *Runner) parseStatus(output []byte, allowInitial bool) (Status, error) {
 			if len(fields) != 11 {
 				return Status{}, ErrCommand
 			}
-			r.addStatus(fields[1], fields[10], &result)
+			if collect {
+				r.addStatus(fields[1], fields[10], &result)
+			}
 		case strings.HasPrefix(record, "? "):
 			rawDirty = true
-			value := strings.TrimPrefix(record, "? ")
-			if r.validatePath(value) == nil {
+			value := strings.TrimSuffix(strings.TrimPrefix(record, "? "), "/")
+			if collect && r.validatePath(value) == nil {
 				result.Untracked = append(result.Untracked, value)
 			}
 		case strings.HasPrefix(record, "! "):
 		default:
 			return Status{}, ErrCommand
 		}
-		if len(result.Staged)+len(result.Unstaged)+len(result.Untracked) > maxStatusPaths {
+		if collect && len(result.Staged)+len(result.Unstaged)+len(result.Untracked) > maxStatusPaths {
 			return Status{}, ErrOutputLimit
 		}
 	}

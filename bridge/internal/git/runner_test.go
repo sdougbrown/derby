@@ -3,6 +3,7 @@ package git
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -57,6 +58,43 @@ func TestRunnerStatusIgnoresUpstreamTrackingHeaders(t *testing.T) {
 	}
 	if status.Head.Branch != "main" || status.Head.CommitSHA != head || status.Head.Dirty {
 		t.Fatalf("status=%+v", status)
+	}
+}
+
+func TestRunnerStatusCollapsesLargeUntrackedTreesAndSnapshotStaysBounded(t *testing.T) {
+	root, runner := gitRepository(t)
+	generated := filepath.Join(root, "gen")
+	if err := os.Mkdir(generated, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < maxStatusPaths+1; i++ {
+		if err := os.WriteFile(filepath.Join(generated, fmt.Sprintf("f%05d", i)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot, err := runner.Snapshot(context.Background(), root)
+	if err != nil || !snapshot.Dirty || snapshot.Branch != "main" || len(snapshot.CommitSHA) != 40 {
+		t.Fatalf("snapshot=%+v err=%v", snapshot, err)
+	}
+	status, err := runner.Status(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !status.Head.Dirty || len(status.Untracked) != 1 || status.Untracked[0] != "gen" {
+		t.Fatalf("status=%+v", status)
+	}
+}
+
+func TestRunnerStatusIgnoresUnknownBranchHeaders(t *testing.T) {
+	state := t.TempDir()
+	runner, err := NewRunner(state, forbiddenSegments, []string{".env."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := []byte("# branch.oid " + strings.Repeat("a", 40) + "\x00# branch.head main\x00# branch.future value\x00")
+	status, err := runner.parseStatus(output, false)
+	if err != nil || status.Head.Branch != "main" || len(status.Head.CommitSHA) != 40 {
+		t.Fatalf("status=%+v err=%v", status, err)
 	}
 }
 

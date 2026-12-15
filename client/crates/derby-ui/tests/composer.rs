@@ -339,3 +339,15 @@ fn touch_targets_and_safe_area_keep_the_tray_and_editor_reachable() {
     assert!(rt.scroll_offset_f64("tray-b").unwrap().0 > 0.0);
     assert!(rt.state.model.requests.is_empty());
 }
+
+#[test]
+fn run_mode_control_is_right_aligned_beside_send() {
+    let rt = scene("composer-working", 1280.0);
+    let mode = element(&rt, "message-mode").rect;
+    let send = element(&rt, "send").rect;
+    assert!(mode[0] + mode[2] <= send[0], "{mode:?} {send:?}");
+    assert!(send[0] - (mode[0] + mode[2]) <= 16.0, "{mode:?} {send:?}");
+    let mode_mid = mode[1] + mode[3] / 2.0;
+    let send_mid = send[1] + send[3] / 2.0;
+    assert!((mode_mid - send_mid).abs() < 1.0, "{mode:?} {send:?}");
+}

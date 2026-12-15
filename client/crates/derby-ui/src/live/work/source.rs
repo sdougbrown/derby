@@ -109,7 +109,7 @@ pub(super) fn start(
 fn refusal(error: Failure) -> PatchError {
     use PatchError::*;
     let code = match error {
-        Failure::Server(code) => code,
+        Failure::Server { code, .. } => code,
         Failure::Unconfirmed => return ExecutionUncertain,
         Failure::Unavailable => return ServiceUnavailable,
     };

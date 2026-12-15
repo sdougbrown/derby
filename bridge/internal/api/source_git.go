@@ -400,9 +400,26 @@ func mapGitError(err error, capability bool) *APIError {
 		return &APIError{Status: http.StatusUnprocessableEntity, Code: "path_not_allowed", Message: "Git path is not allowed"}
 	}
 	if capability {
-		return &APIError{Status: http.StatusUnprocessableEntity, Code: "capability_unavailable", Message: "Git data is unavailable"}
+		return &APIError{Status: http.StatusUnprocessableEntity, Code: "capability_unavailable", Message: gitFailureMessage(err)}
 	}
 	return notFoundError("Git data not found")
+}
+
+func gitFailureMessage(err error) string {
+	switch {
+	case errors.Is(err, derbygit.ErrRepositoryUnavailable):
+		return "This folder isn't a readable Git repository."
+	case errors.Is(err, derbygit.ErrOutputLimit):
+		return "This repository has too much Git output to display."
+	case errors.Is(err, derbygit.ErrCommand):
+		return "Git couldn't read this repository."
+	default:
+		return "Git data is unavailable."
+	}
+}
+
+func gitServiceUnavailableError(err error) *APIError {
+	return &APIError{Status: http.StatusServiceUnavailable, Code: "service_unavailable", Message: gitFailureMessage(err), Err: err}
 }
 func sourceInvalidRequest(message string) *APIError {
 	return &APIError{Status: http.StatusBadRequest, Code: "invalid_request", Message: message}
