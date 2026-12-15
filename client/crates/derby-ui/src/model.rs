@@ -303,8 +303,7 @@ impl Model {
             live.host().edit(session.id.clone(), d.edit.text.clone())
         }
     }
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn attach(&self, id: String, files: Vec<std::path::PathBuf>) {
+    pub(crate) fn attach(&self, id: String, files: Vec<crate::live::PickedFile>) {
         if let Some(live) = &self.live
             && self.active(&id, Mode::Browse)
             && !files.is_empty()

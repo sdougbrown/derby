@@ -171,7 +171,7 @@ impl Composer {
         j: &mut Journal,
         id: &str,
         req: Request,
-        files: Vec<PathBuf>,
+        files: Vec<PickedFile>,
     ) -> Result<(), &'static str> {
         let record = d
             .store()

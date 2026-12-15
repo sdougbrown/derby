@@ -21,12 +21,22 @@ use rune::time::Instant;
 use std::{
     collections::BTreeMap,
     num::NonZeroUsize,
-    path::PathBuf,
     sync::{Arc, mpsc},
     time::Duration,
 };
 #[cfg(not(target_arch = "wasm32"))]
-use {derby_link::NativeLink, std::sync::Mutex};
+use {
+    derby_link::NativeLink,
+    std::{path::PathBuf, sync::Mutex},
+};
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type PickedFile = PathBuf;
+#[cfg(target_arch = "wasm32")]
+pub(crate) type PickedFile = (
+    derby_state::submission::upload::File,
+    derby_link::UploadFile,
+);
 
 pub use derby_hosts::{HostDescriptor, HostId, HostKind};
 const CAPACITY: NonZeroUsize = NonZeroUsize::new(128).unwrap();
@@ -90,7 +100,7 @@ enum Input {
     Work(work::Request),
     Settings(crate::settings::Request),
     Edit(String, String),
-    Compose(String, crate::draft::Request, Vec<PathBuf>),
+    Compose(String, crate::draft::Request, Vec<PickedFile>),
     Answer(
         crate::transcript::Answer,
         derby_state::Connection,
@@ -200,7 +210,7 @@ impl LiveHost {
     pub(crate) fn edit(&self, id: String, text: String) {
         self.send(Input::Edit(id, text))
     }
-    pub(crate) fn compose(&self, id: String, req: crate::draft::Request, files: Vec<PathBuf>) {
+    pub(crate) fn compose(&self, id: String, req: crate::draft::Request, files: Vec<PickedFile>) {
         self.send(Input::Compose(id, req, files))
     }
     pub(crate) fn answer(&self, a: crate::transcript::Answer, s: &Snapshot) {

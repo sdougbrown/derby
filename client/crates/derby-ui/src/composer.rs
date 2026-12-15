@@ -7,6 +7,9 @@ use derby_theme::ComposerStyle;
 use rune::{El, Key, Tx, col, el, row, text};
 use rune_kit_core::{Kit, SegmentedControl, TextArea};
 
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod web;
+
 impl MessageMode {
     const MODES: [Self; 3] = [Self::Steer, Self::FollowUp, Self::Interrupt];
 
@@ -72,13 +75,15 @@ pub(super) fn control(
         .hover_fill(k.c.hover)
         .border(1.0, style.border)
         .child(text(label).font(k.ty.ui_medium).color(k.c.text_base))
-        .on_press(move |s: &mut State, _tx: &mut Tx| {
-            #[cfg(not(target_arch = "wasm32"))]
+        .on_press(move |s: &mut State, tx: &mut Tx| {
             if let Action::Attachment(id, AttachmentAction::Add) = &action
                 && s.model.status.is_some()
             {
                 let id = id.clone();
-                return _tx.open_files(Default::default(), move |s: &mut State, result, _| {
+                #[cfg(target_arch = "wasm32")]
+                return web::pick(tx, id);
+                #[cfg(not(target_arch = "wasm32"))]
+                return tx.open_files(Default::default(), move |s: &mut State, result, _| {
                     match result {
                         Ok(Some(files)) => s.model.attach(id, files),
                         Err(_) => s.model.notice = Some("Cannot open file picker".into()),
@@ -148,10 +153,15 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
                 .map(|draft| &mut draft.edit)
         })
         .on_change(|s: &mut State, _| s.model.edit())
-        .on_submit(move |s: &mut State, _| s.model.dispatch(submit.clone()))
-        .build(&field_kit)
-        .min_h(style.target)
-        .key("message");
+        .on_submit(move |s: &mut State, _| s.model.dispatch(submit.clone()));
+    #[cfg(target_arch = "wasm32")]
+    let field = if s.model.status.is_some() {
+        let id = id.to_owned();
+        field.on_input_paste(move |s: &mut State, content, _| web::paste(s, &id, content))
+    } else {
+        field
+    };
+    let field = field.build(&field_kit).min_h(style.target).key("message");
     let mode = s.model.working().then_some(draft.mode);
     let primary = s.model.primary() == Some(Primary::Send);
     let label = mode.map_or("Send", MessageMode::label);
@@ -269,6 +279,10 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
     if let Status::Refused(reason) = draft.status() {
         panel = panel.child(banner(&refusal(reason), style.refusal));
     }
+    #[cfg(target_arch = "wasm32")]
+    if let Some(reason) = &draft.attachment_refusal {
+        panel = panel.child(banner(reason.message(), style.refusal));
+    }
     if let Some(reason) = &draft.disabled
         && !reason.is_empty()
         && s.model.blocked.is_none()
@@ -307,5 +321,12 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
             actions = actions.child(picker);
         }
     }
-    composer.child(panel.child(actions.child(el().grow(1.0)).child(button)))
+    let composer = composer.child(panel.child(actions.child(el().grow(1.0)).child(button)));
+    #[cfg(target_arch = "wasm32")]
+    if s.model.status.is_some() && draft.editable() && !id.is_empty() {
+        let id = id.to_owned();
+        return composer
+            .on_drop_file_handles(move |s: &mut State, files, _| web::attach(s, &id, files));
+    }
+    composer
 }

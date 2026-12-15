@@ -88,6 +88,8 @@ pub struct Draft {
     pub edit: TextEdit,
     pub mode: MessageMode,
     pub attachments: Vec<Attachment>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) attachment_refusal: Option<crate::composer::web::Refusal>,
     status: Status,
     pub(crate) confirming: bool,
     pub(crate) disabled: Option<String>,
@@ -134,6 +136,10 @@ impl Draft {
             return None;
         }
         self.update(Status::Sending);
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.attachment_refusal = None;
+        }
         Some(Request::Send {
             mode: working.then_some(self.mode),
             text: self.edit.text.clone(),
