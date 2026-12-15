@@ -60,7 +60,7 @@ func testFactory(t *testing.T) (*sessionFactory, *server.Server, string, string)
 		t.Fatal(err)
 	}
 	lock, err := openV2(cfg, func() error {
-		catalog, err := openV2Catalog(cfg, "test", true)
+		catalog, err := openV2Catalog(cfg, true)
 		if err != nil {
 			return err
 		}

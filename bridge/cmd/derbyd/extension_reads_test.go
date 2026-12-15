@@ -341,7 +341,7 @@ func readFixtureConfig(t *testing.T, root string) config.Config {
 func seedReadCatalog(t *testing.T, cfg config.Config, root string) *api.CatalogService {
 	t.Helper()
 	mustReadFixture(t, store.PrepareV2Root(cfg.Roots.StateRoot))
-	catalog, err := api.NewCatalogService(api.CatalogOptions{Config: cfg, Version: "test", Now: func() time.Time { return readFixtureTime(t) }})
+	catalog, err := api.NewCatalogService(api.CatalogOptions{Config: cfg, Now: func() time.Time { return readFixtureTime(t) }})
 	mustReadFixture(t, err)
 	_, err = catalog.RegisterProject(projectReadID, root, "Derby")
 	mustReadFixture(t, err)

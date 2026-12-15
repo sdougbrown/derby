@@ -87,7 +87,7 @@ func TestRunTokenRotatePersistsOnlyDigestAndRestartsManagedService(t *testing.T)
 	defer func() { resolveFixedServiceCommand = previousResolveFixed }()
 	var stdout terminalBuffer
 	var stderr bytes.Buffer
-	code := runToken(context.Background(), cfg, "test", home, []string{"rotate"}, &stdout, &stderr, fakeRunner{run: state.run})
+	code := runToken(context.Background(), cfg, home, []string{"rotate"}, &stdout, &stderr, fakeRunner{run: state.run})
 	if code != 0 {
 		t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
 	}
@@ -111,7 +111,7 @@ func TestRunTokenRotatePersistsOnlyDigestAndRestartsManagedService(t *testing.T)
 
 	stdout.Reset()
 	stderr.Reset()
-	code = runToken(context.Background(), cfg, "test", home, []string{"rotate"}, &stdout, &stderr, fakeRunner{run: state.run})
+	code = runToken(context.Background(), cfg, home, []string{"rotate"}, &stdout, &stderr, fakeRunner{run: state.run})
 	if code != 0 {
 		t.Fatalf("second rotate code=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
 	}
@@ -125,7 +125,7 @@ func TestRunTokenRotatePersistsOnlyDigestAndRestartsManagedService(t *testing.T)
 
 	stdout.Reset()
 	stderr.Reset()
-	code = runToken(context.Background(), cfg, "test", home, []string{"rollback"}, &stdout, &stderr, fakeRunner{run: state.run})
+	code = runToken(context.Background(), cfg, home, []string{"rollback"}, &stdout, &stderr, fakeRunner{run: state.run})
 	if code != 0 {
 		t.Fatalf("rollback code=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
 	}
@@ -142,7 +142,7 @@ func TestRunTokenRotateStopsFailedRestartBeforeCredentialRollback(t *testing.T) 
 	cfg := ownerCLIConfig(t)
 	cfg.Network.TailnetHostname = "laptop.example.ts.net"
 	home := filepath.Dir(filepath.Dir(cfg.Roots.ConfigRoot))
-	service, lock, err := openCredentialService(cfg, "test")
+	service, lock, err := openCredentialService(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func TestRunTokenRotateStopsFailedRestartBeforeCredentialRollback(t *testing.T) 
 	defer func() { resolveFixedServiceCommand = previous }()
 	var stdout terminalBuffer
 	var stderr bytes.Buffer
-	code := runToken(context.Background(), cfg, "test", home, []string{"rotate"}, &stdout, &stderr, runner)
+	code := runToken(context.Background(), cfg, home, []string{"rotate"}, &stdout, &stderr, runner)
 	if code == 0 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "rollback completed") {
 		t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
 	}
@@ -248,7 +248,7 @@ func TestRunTokenRotateRestoresServiceWhenStopFailsBeforeMutation(t *testing.T) 
 
 	var stdout terminalBuffer
 	var stderr bytes.Buffer
-	code := runToken(context.Background(), cfg, "test", home, []string{"rotate"}, &stdout, &stderr, runner)
+	code := runToken(context.Background(), cfg, home, []string{"rotate"}, &stdout, &stderr, runner)
 	if code == 0 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "stop service") {
 		t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
 	}
@@ -270,7 +270,7 @@ func TestRunTokenRotateRefusesNonTerminalFileBeforeMutation(t *testing.T) {
 	}
 	defer output.Close()
 	var stderr bytes.Buffer
-	code := runToken(context.Background(), cfg, "test", home, []string{"rotate"}, output, &stderr, fakeRunner{})
+	code := runToken(context.Background(), cfg, home, []string{"rotate"}, output, &stderr, fakeRunner{})
 	if code == 0 || !strings.Contains(stderr.String(), "non-terminal") {
 		t.Fatalf("code=%d stderr=%s", code, stderr.String())
 	}

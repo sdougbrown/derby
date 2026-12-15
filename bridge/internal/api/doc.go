@@ -1,2 +1,2 @@
-// Package api provides Derby HTTP server foundations and envelopes.
+// Package api provides Derby catalog operations and HTTP blob transfers.
 package api

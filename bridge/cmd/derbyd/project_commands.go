@@ -15,11 +15,11 @@ type localCatalog struct {
 	lock    *store.StateRootLock
 }
 
-func openLocalCatalog(cfg config.Config, version string, validateProjects ...bool) (*localCatalog, error) {
+func openLocalCatalog(cfg config.Config, validateProjects ...bool) (*localCatalog, error) {
 	var service *api.CatalogService
 	lock, err := openV2(cfg, func() error {
 		var err error
-		service, err = openV2Catalog(cfg, version, len(validateProjects) == 0 || validateProjects[0])
+		service, err = openV2Catalog(cfg, len(validateProjects) == 0 || validateProjects[0])
 		return err
 	})
 	if err != nil {
@@ -34,13 +34,13 @@ func (c *localCatalog) Close() {
 	}
 }
 
-func runProjects(cfg config.Config, version string, args []string, stdout, stderr io.Writer) int {
+func runProjects(cfg config.Config, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		printProjectUsage(stderr)
 		return 2
 	}
 	validateProjects := args[0] != "add" && args[0] != "remove"
-	local, err := openLocalCatalog(cfg, version, validateProjects)
+	local, err := openLocalCatalog(cfg, validateProjects)
 	if err != nil {
 		fmt.Fprintf(stderr, "open project catalog: %v\n", err)
 		return 1
@@ -92,7 +92,7 @@ func runProjects(cfg config.Config, version string, args []string, stdout, stder
 	}
 }
 
-func runLedger(cfg config.Config, version string, args []string, stdout, stderr io.Writer) int {
+func runLedger(cfg config.Config, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		printLedgerUsage(stderr)
 		return 2
@@ -106,7 +106,7 @@ func runLedger(cfg config.Config, version string, args []string, stdout, stderr 
 		}
 	}
 	validateProjects := args[0] != "reindex"
-	local, err := openLocalCatalog(cfg, version, validateProjects)
+	local, err := openLocalCatalog(cfg, validateProjects)
 	if err != nil {
 		fmt.Fprintf(stderr, "open ledger: %v\n", err)
 		return 1
@@ -187,7 +187,7 @@ func runLedger(cfg config.Config, version string, args []string, stdout, stderr 
 	}
 }
 
-func runTasks(cfg config.Config, version string, args []string, stdout, stderr io.Writer) int {
+func runTasks(cfg config.Config, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		printTaskUsage(stderr)
 		return 2
@@ -195,7 +195,7 @@ func runTasks(cfg config.Config, version string, args []string, stdout, stderr i
 	if len(args) == 2 && args[0] == "put" && args[1] == "--template" {
 		return writeJSON(stdout, api.TaskTemplate())
 	}
-	local, err := openLocalCatalog(cfg, version)
+	local, err := openLocalCatalog(cfg)
 	if err != nil {
 		fmt.Fprintf(stderr, "open tasks: %v\n", err)
 		return 1

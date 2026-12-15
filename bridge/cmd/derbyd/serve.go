@@ -162,7 +162,7 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 		if err != nil {
 			return err
 		}
-		catalog, err = openV2Catalog(cfg, version, true)
+		catalog, err = openV2Catalog(cfg, true)
 		if err != nil {
 			return err
 		}

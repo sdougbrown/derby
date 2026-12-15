@@ -155,9 +155,9 @@ func TestProjectAdminExplicitlyRecoversInterruptedAddAndRemove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog := mustReadJSON[store.ProjectCatalog](t, service.Paths().Projects)
+	catalog := mustReadJSON[store.ProjectCatalog](t, service.paths.Projects)
 	catalog.Projects = []projects.ProjectRecord{}
-	mustWriteJSON(t, service.Paths().Projects, catalog)
+	mustWriteJSON(t, service.paths.Projects, catalog)
 	if _, err := service.RemoveRegisteredProject(record.ProjectID); err != nil {
 		t.Fatal(err)
 	}

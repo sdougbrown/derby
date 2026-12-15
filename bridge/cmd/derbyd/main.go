@@ -52,15 +52,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, lookupEnv
 	case "serve":
 		return runServe(ctx, cfg, *version, remaining[1:], stdout, stderr)
 	case "projects":
-		return runProjects(cfg, *version, remaining[1:], stdout, stderr)
+		return runProjects(cfg, remaining[1:], stdout, stderr)
 	case "ledger":
-		return runLedger(cfg, *version, remaining[1:], stdout, stderr)
+		return runLedger(cfg, remaining[1:], stdout, stderr)
 	case "tasks":
-		return runTasks(cfg, *version, remaining[1:], stdout, stderr)
+		return runTasks(cfg, remaining[1:], stdout, stderr)
 	case "service":
 		return runService(ctx, cfg, *home, remaining[1:], stdout, stderr, execCommandRunner{})
 	case "token":
-		return runToken(ctx, cfg, *version, *home, remaining[1:], stdout, stderr, execCommandRunner{})
+		return runToken(ctx, cfg, *home, remaining[1:], stdout, stderr, execCommandRunner{})
 	case "repair-permissions":
 		return runRepairPermissions(cfg, remaining[1:], stdout, stderr)
 	default:
@@ -132,7 +132,6 @@ func runRepairPermissions(cfg config.Config, args []string, stdout, stderr io.Wr
 	fs.SetOutput(stderr)
 	dryRun := fs.Bool("dry-run", false, "inspect permission drift without mutating state")
 	apply := fs.Bool("apply", false, "create a verified snapshot and repair managed state permissions")
-	timeout := fs.Duration("timeout", 30*time.Second, "maximum drain wait before aborting")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -155,7 +154,7 @@ func runRepairPermissions(cfg config.Config, args []string, stdout, stderr io.Wr
 		}
 		return 0
 	}
-	report, err := store.RepairPermissions(store.PermissionRepairOptions{StateRoot: cfg.Roots.StateRoot, BackupRoot: cfg.Roots.BackupRoot, Timeout: *timeout})
+	report, err := store.RepairPermissions(store.PermissionRepairOptions{StateRoot: cfg.Roots.StateRoot, BackupRoot: cfg.Roots.BackupRoot})
 	if err != nil {
 		fmt.Fprintf(stderr, "repair permissions: %v\n", err)
 		return 1

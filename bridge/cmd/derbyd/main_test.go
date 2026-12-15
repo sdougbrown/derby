@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/sdougbrown/derby/bridge/internal/config"
 	"github.com/sdougbrown/derby/bridge/internal/store"
@@ -40,7 +39,7 @@ func TestRunRepairPermissionsDryRunDoesNotMutate(t *testing.T) {
 
 	cfg := config.Config{Roots: config.RootsConfig{StateRoot: stateRoot, BackupRoot: backupRoot}}
 	var stdout, stderr bytes.Buffer
-	code := runRepairPermissions(cfg, []string{"--dry-run", "--timeout", (50 * time.Millisecond).String()}, &stdout, &stderr)
+	code := runRepairPermissions(cfg, []string{"--dry-run"}, &stdout, &stderr)
 	if code != 1 {
 		t.Fatalf("code = %d stderr=%s", code, stderr.String())
 	}

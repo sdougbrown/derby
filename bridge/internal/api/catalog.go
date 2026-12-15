@@ -31,14 +31,12 @@ const (
 var idempotencyKeyPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$`)
 
 type CatalogOptions struct {
-	Config  config.Config
-	Version string
-	Now     func() time.Time
+	Config config.Config
+	Now    func() time.Time
 }
 
 type CatalogService struct {
 	config            config.Config
-	version           string
 	now               func() time.Time
 	paths             statePaths
 	mu                sync.RWMutex
@@ -97,18 +95,13 @@ func NewCatalogService(opts CatalogOptions) (*CatalogService, error) {
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
 	}
-	version := opts.Version
-	if version == "" {
-		version = "dev"
-	}
 	root := strings.TrimSpace(opts.Config.Roots.StateRoot)
 	if root == "" {
 		return nil, fmt.Errorf("config roots.state_root is required")
 	}
 	return &CatalogService{
-		config:  opts.Config,
-		version: version,
-		now:     now,
+		config: opts.Config,
+		now:    now,
 		paths: statePaths{
 			Version:         filepath.Join(root, "version.json"),
 			Idempotency:     filepath.Join(root, "idempotency.json"),
@@ -119,10 +112,6 @@ func NewCatalogService(opts CatalogOptions) (*CatalogService, error) {
 			Transaction:     filepath.Join(root, "catalog-transaction.json"),
 		},
 	}, nil
-}
-
-func (s *CatalogService) Paths() statePaths {
-	return s.paths
 }
 
 func (s *CatalogService) RecoverPendingCatalogTransaction() error {

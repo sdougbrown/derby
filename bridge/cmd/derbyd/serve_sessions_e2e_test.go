@@ -172,7 +172,7 @@ func TestLoopbackSharesPooSessions(t *testing.T) {
 	project := filepath.Join(filepath.Dir(root), "project")
 	mustReadFixture(t, os.Mkdir(project, 0o700))
 	lock, err := openV2(cfg, func() error {
-		catalog, err := openV2Catalog(cfg, "test", true)
+		catalog, err := openV2Catalog(cfg, true)
 		if err != nil {
 			return err
 		}

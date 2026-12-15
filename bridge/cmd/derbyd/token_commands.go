@@ -23,7 +23,7 @@ type tokenOperationResult struct {
 	Instruction   string `json:"instruction"`
 }
 
-func runToken(ctx context.Context, cfg config.Config, version, home string, args []string, stdout, stderr io.Writer, runner commandRunner) int {
+func runToken(ctx context.Context, cfg config.Config, home string, args []string, stdout, stderr io.Writer, runner commandRunner) int {
 	if len(args) != 1 || (args[0] != "rotate" && args[0] != "rollback") {
 		fmt.Fprintln(stderr, "usage: derbyd token <rotate|rollback>")
 		return 2
@@ -70,7 +70,7 @@ func runToken(ctx context.Context, cfg config.Config, version, home string, args
 		fmt.Fprintf(stderr, "stop service for token %s: %v\n", operation, errors.Join(stopErr, reactivate()))
 		return 1
 	}
-	service, lock, err := openCredentialService(cfg, version)
+	service, lock, err := openCredentialService(cfg)
 	if err != nil {
 		startErr := reactivate()
 		fmt.Fprintf(stderr, "token %s: %v\n", operation, errors.Join(err, startErr))
@@ -94,7 +94,7 @@ func runToken(ctx context.Context, cfg config.Config, version, home string, args
 	}
 	if restartErr := reactivate(); restartErr != nil {
 		_, stopErr := stopManagedService(ctx, runner, spec)
-		rollbackService, rollbackLock, openErr := openCredentialService(cfg, version)
+		rollbackService, rollbackLock, openErr := openCredentialService(cfg)
 		var rollbackErr error
 		if openErr == nil {
 			_, rollbackErr = rollbackService.RollbackOwnerCredential()
@@ -140,7 +140,7 @@ func isTerminalOutput(output io.Writer) bool {
 	return ok && isTerminalFile(file)
 }
 
-func openCredentialService(cfg config.Config, version string) (*api.CatalogService, *store.StateRootLock, error) {
+func openCredentialService(cfg config.Config) (*api.CatalogService, *store.StateRootLock, error) {
 	lock, err := store.AcquireStateRootLock(cfg.Roots.StateRoot)
 	if err != nil {
 		return nil, nil, err
@@ -159,7 +159,7 @@ func openCredentialService(cfg config.Config, version string) (*api.CatalogServi
 	if err := store.PrepareV2Root(cfg.Roots.StateRoot); err != nil {
 		return fail(err)
 	}
-	service, err := api.NewCatalogService(api.CatalogOptions{Config: cfg, Version: version})
+	service, err := api.NewCatalogService(api.CatalogOptions{Config: cfg})
 	if err != nil {
 		return fail(err)
 	}

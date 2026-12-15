@@ -8,88 +8,21 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
-func snapshotForRepair(opts SnapshotOptions) (SnapshotResult, error) {
+func snapshotForRepair(opts PermissionRepairOptions) (SnapshotResult, error) {
 	lock, err := AcquireStateRootLock(opts.StateRoot)
 	if err != nil {
 		return SnapshotResult{}, err
 	}
 	defer lock.Close()
-	return snapshotStateLocked(opts.Coordinator, lock, opts)
+	return snapshotStateLocked(lock, opts)
 }
-func TestStateCoordinatorSnapshotUsesExactLockOrderWithoutDeadlock(t *testing.T) {
-	t.Parallel()
-
-	stateRoot, backupRoot := seedManagedState(t)
-	coordinator := NewStateCoordinator()
-	lease, err := coordinator.Begin(ActivityCatalogMutation)
-	if err != nil {
-		t.Fatalf("Begin returned error: %v", err)
-	}
-	defer lease.Close()
-
-	locked := []string{}
-	coordinator.lockHook = func(name string) {
-		locked = append(locked, name)
-	}
-	go func() {
-		time.Sleep(25 * time.Millisecond)
-		_ = lease.Close()
-	}()
-
-	_, err = snapshotForRepair(SnapshotOptions{
-		StateRoot:   stateRoot,
-		BackupRoot:  backupRoot,
-		Coordinator: coordinator,
-		Timeout:     time.Second,
-	})
-	if err != nil {
-		t.Fatalf("SnapshotState returned error: %v", err)
-	}
-	want := []string{"admission", "jobs/uploads", "catalogs", "journals/artifacts"}
-	if !reflect.DeepEqual(locked, want) {
-		t.Fatalf("lock order = %#v, want %#v", locked, want)
-	}
-	if !coordinator.Admitting() {
-		t.Fatal("expected admission to resume after snapshot")
-	}
-}
-
-func TestStateCoordinatorSnapshotTimeoutAbortsAndResumesAdmission(t *testing.T) {
-	t.Parallel()
-
-	stateRoot, backupRoot := seedManagedState(t)
-	coordinator := NewStateCoordinator()
-	lease, err := coordinator.Begin(ActivityJob)
-	if err != nil {
-		t.Fatalf("Begin returned error: %v", err)
-	}
-	defer lease.Close()
-
-	_, err = snapshotForRepair(SnapshotOptions{
-		StateRoot:   stateRoot,
-		BackupRoot:  backupRoot,
-		Coordinator: coordinator,
-		Timeout:     20 * time.Millisecond,
-	})
-	if !errors.Is(err, ErrDrainTimeout) {
-		t.Fatalf("err = %v, want %v", err, ErrDrainTimeout)
-	}
-	if !coordinator.Admitting() {
-		t.Fatal("expected admission to resume after timeout")
-	}
-	if _, err := coordinator.Begin(ActivityUploadPUT); err != nil {
-		t.Fatalf("Begin after timeout returned error: %v", err)
-	}
-}
-
 func TestSnapshotStateWritesVerifiedManifest(t *testing.T) {
 	t.Parallel()
 
 	stateRoot, backupRoot := seedManagedState(t)
-	result, err := snapshotForRepair(SnapshotOptions{StateRoot: stateRoot, BackupRoot: backupRoot, Timeout: time.Second})
+	result, err := snapshotForRepair(PermissionRepairOptions{StateRoot: stateRoot, BackupRoot: backupRoot})
 	if err != nil {
 		t.Fatalf("SnapshotState returned error: %v", err)
 	}
@@ -118,44 +51,11 @@ func TestSnapshotStateWritesVerifiedManifest(t *testing.T) {
 	}
 }
 
-func TestSnapshotStateFlushesBeforeScanningAndReadingVersion(t *testing.T) {
-	t.Parallel()
-
-	stateRoot, backupRoot := seedManagedState(t)
-	result, err := snapshotForRepair(SnapshotOptions{
-		StateRoot:  stateRoot,
-		BackupRoot: backupRoot,
-		Timeout:    time.Second,
-		Flush: func() error {
-			version := mustReadJSON[VersionStore](t, filepath.Join(stateRoot, "version.json"))
-			version.ActivationEpoch = 2
-			version.ActivatedAt = "2026-07-13T00:01:00Z"
-			if err := WriteJSONAtomic(filepath.Join(stateRoot, "version.json"), version); err != nil {
-				return err
-			}
-			return os.WriteFile(filepath.Join(stateRoot, "ledger", "flushed.ndjson"), []byte("{\"type\":\"flushed\"}\n"), 0o600)
-		},
-	})
-	if err != nil {
-		t.Fatalf("SnapshotState returned error: %v", err)
-	}
-	if result.Manifest.ActivationEpoch != 2 {
-		t.Fatalf("manifest activation epoch = %d, want 2", result.Manifest.ActivationEpoch)
-	}
-	paths := make([]string, 0, len(result.Manifest.Files))
-	for _, file := range result.Manifest.Files {
-		paths = append(paths, file.Path)
-	}
-	if !slices.Contains(paths, "ledger/flushed.ndjson") {
-		t.Fatalf("flush-created file missing from snapshot: %#v", paths)
-	}
-}
-
 func TestVerifySnapshotFailsOnTamperedFileAndManifest(t *testing.T) {
 	t.Parallel()
 
 	stateRoot, backupRoot := seedManagedState(t)
-	result, err := snapshotForRepair(SnapshotOptions{StateRoot: stateRoot, BackupRoot: backupRoot, Timeout: time.Second})
+	result, err := snapshotForRepair(PermissionRepairOptions{StateRoot: stateRoot, BackupRoot: backupRoot})
 	if err != nil {
 		t.Fatalf("SnapshotState returned error: %v", err)
 	}
@@ -173,7 +73,7 @@ func TestVerifySnapshotFailsOnTamperedFileAndManifest(t *testing.T) {
 
 	t.Run("tampered manifest", func(t *testing.T) {
 		stateRoot2, backupRoot2 := seedManagedState(t)
-		result2, err := snapshotForRepair(SnapshotOptions{StateRoot: stateRoot2, BackupRoot: backupRoot2, Timeout: time.Second})
+		result2, err := snapshotForRepair(PermissionRepairOptions{StateRoot: stateRoot2, BackupRoot: backupRoot2})
 		if err != nil {
 			t.Fatalf("SnapshotState returned error: %v", err)
 		}
@@ -190,7 +90,7 @@ func TestVerifySnapshotFailsOnTamperedFileAndManifest(t *testing.T) {
 
 	t.Run("manifest identity mismatch", func(t *testing.T) {
 		stateRoot2, backupRoot2 := seedManagedState(t)
-		result2, err := snapshotForRepair(SnapshotOptions{StateRoot: stateRoot2, BackupRoot: backupRoot2, Timeout: time.Second})
+		result2, err := snapshotForRepair(PermissionRepairOptions{StateRoot: stateRoot2, BackupRoot: backupRoot2})
 		if err != nil {
 			t.Fatalf("SnapshotState returned error: %v", err)
 		}
@@ -207,7 +107,7 @@ func TestVerifySnapshotFailsOnTamperedFileAndManifest(t *testing.T) {
 
 	t.Run("extra snapshot entry", func(t *testing.T) {
 		stateRoot2, backupRoot2 := seedManagedState(t)
-		result2, err := snapshotForRepair(SnapshotOptions{StateRoot: stateRoot2, BackupRoot: backupRoot2, Timeout: time.Second})
+		result2, err := snapshotForRepair(PermissionRepairOptions{StateRoot: stateRoot2, BackupRoot: backupRoot2})
 		if err != nil {
 			t.Fatalf("SnapshotState returned error: %v", err)
 		}
@@ -233,11 +133,11 @@ func TestSnapshotStateSupportsManagedNestedBackupRootWithoutRecursion(t *testing
 	if err := os.WriteFile(filepath.Join(logRoot, "derby.log"), []byte("not durable state\n"), 0o600); err != nil {
 		t.Fatalf("write log: %v", err)
 	}
-	first, err := snapshotForRepair(SnapshotOptions{StateRoot: stateRoot, BackupRoot: backupRoot, Timeout: time.Second})
+	first, err := snapshotForRepair(PermissionRepairOptions{StateRoot: stateRoot, BackupRoot: backupRoot})
 	if err != nil {
 		t.Fatalf("first SnapshotState returned error: %v", err)
 	}
-	second, err := snapshotForRepair(SnapshotOptions{StateRoot: stateRoot, BackupRoot: backupRoot, Timeout: time.Second})
+	second, err := snapshotForRepair(PermissionRepairOptions{StateRoot: stateRoot, BackupRoot: backupRoot})
 	if err != nil {
 		t.Fatalf("second SnapshotState returned error: %v", err)
 	}
@@ -264,7 +164,7 @@ func TestSnapshotStateRejectsPublicBackupAndSnapshotRoots(t *testing.T) {
 	if err := os.Chmod(publicBackup, 0o755); err != nil {
 		t.Fatalf("Chmod public backup: %v", err)
 	}
-	if _, err := snapshotForRepair(SnapshotOptions{StateRoot: stateRoot, BackupRoot: publicBackup, Timeout: time.Second}); !errors.Is(err, ErrInvalidSnapshot) {
+	if _, err := snapshotForRepair(PermissionRepairOptions{StateRoot: stateRoot, BackupRoot: publicBackup}); !errors.Is(err, ErrInvalidSnapshot) {
 		t.Fatalf("public backup err = %v, want %v", err, ErrInvalidSnapshot)
 	}
 
@@ -273,7 +173,7 @@ func TestSnapshotStateRejectsPublicBackupAndSnapshotRoots(t *testing.T) {
 	if err := os.Symlink(realParent, symlinkParent); err != nil {
 		t.Fatalf("Symlink backup parent: %v", err)
 	}
-	if _, err := snapshotForRepair(SnapshotOptions{StateRoot: stateRoot, BackupRoot: symlinkParent, Timeout: time.Second}); !errors.Is(err, ErrSymlinkEncountered) {
+	if _, err := snapshotForRepair(PermissionRepairOptions{StateRoot: stateRoot, BackupRoot: symlinkParent}); !errors.Is(err, ErrSymlinkEncountered) {
 		t.Fatalf("symlinked backup err = %v, want %v", err, ErrSymlinkEncountered)
 	}
 
@@ -284,7 +184,7 @@ func TestSnapshotStateRejectsPublicBackupAndSnapshotRoots(t *testing.T) {
 	if err := os.Chmod(publicSnapshot, 0o755); err != nil {
 		t.Fatalf("Chmod public snapshot: %v", err)
 	}
-	if _, err := snapshotForRepair(SnapshotOptions{StateRoot: stateRoot, SnapshotRoot: publicSnapshot, Timeout: time.Second}); !errors.Is(err, ErrInvalidSnapshot) {
+	if _, err := snapshotForRepair(PermissionRepairOptions{StateRoot: stateRoot, SnapshotRoot: publicSnapshot}); !errors.Is(err, ErrInvalidSnapshot) {
 		t.Fatalf("public snapshot err = %v, want %v", err, ErrInvalidSnapshot)
 	}
 }
@@ -306,7 +206,7 @@ func TestRepairPermissionsDryRunApplyAndIdempotence(t *testing.T) {
 		t.Fatalf("dry-run mutated uploads.json mode to %04o", mode)
 	}
 
-	applied, err := RepairPermissions(PermissionRepairOptions{StateRoot: stateRoot, BackupRoot: backupRoot, Timeout: time.Second})
+	applied, err := RepairPermissions(PermissionRepairOptions{StateRoot: stateRoot, BackupRoot: backupRoot})
 	if err != nil {
 		t.Fatalf("RepairPermissions returned error: %v", err)
 	}
@@ -330,7 +230,7 @@ func TestRepairPermissionsDryRunApplyAndIdempotence(t *testing.T) {
 		t.Fatal("expected snapshot root in applied report")
 	}
 
-	again, err := RepairPermissions(PermissionRepairOptions{StateRoot: stateRoot, BackupRoot: backupRoot, Timeout: time.Second})
+	again, err := RepairPermissions(PermissionRepairOptions{StateRoot: stateRoot, BackupRoot: backupRoot})
 	if err != nil {
 		t.Fatalf("second RepairPermissions returned error: %v", err)
 	}
@@ -358,7 +258,7 @@ func TestRepairPermissionsFailsClosedOnUnknownEntries(t *testing.T) {
 		if _, err := InspectPermissions(stateRoot); err == nil {
 			t.Fatal("expected InspectPermissions to reject unknown directory")
 		}
-		if _, err := RepairPermissions(PermissionRepairOptions{StateRoot: stateRoot, BackupRoot: backupRoot, Timeout: time.Second}); err == nil {
+		if _, err := RepairPermissions(PermissionRepairOptions{StateRoot: stateRoot, BackupRoot: backupRoot}); err == nil {
 			t.Fatal("expected RepairPermissions to reject unknown directory")
 		}
 	})

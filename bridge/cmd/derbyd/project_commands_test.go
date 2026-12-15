@@ -35,18 +35,18 @@ func TestProjectLedgerAndTaskCLICommands(t *testing.T) {
 		}
 	}
 	runCommand("add", func(out, errOut *bytes.Buffer) int {
-		return runProjects(cfg, "test", []string{"add", "--name", "Demo", "demo-app", source}, out, errOut)
+		return runProjects(cfg, []string{"add", "--name", "Demo", "demo-app", source}, out, errOut)
 	})
-	runCommand("list", func(out, errOut *bytes.Buffer) int { return runProjects(cfg, "test", []string{"list"}, out, errOut) })
+	runCommand("list", func(out, errOut *bytes.Buffer) int { return runProjects(cfg, []string{"list"}, out, errOut) })
 	statusPath := filepath.Join(t.TempDir(), "status.json")
 	writeJSONFile(t, statusPath, map[string]any{"schema_version": "derby.project-status-input.v1", "state": "working", "priority": "high", "focus": "CLI flow", "next_actions": []string{}, "risks": []string{}, "blockers": []string{}, "updated_at": "2026-07-12T23:00:00Z"})
 	runCommand("status", func(out, errOut *bytes.Buffer) int {
-		return runLedger(cfg, "test", []string{"status", "--file", statusPath, "demo-app"}, out, errOut)
+		return runLedger(cfg, []string{"status", "--file", statusPath, "demo-app"}, out, errOut)
 	})
 	entryPath := filepath.Join(t.TempDir(), "entry.json")
 	writeJSONFile(t, entryPath, map[string]any{"schema_version": "derby.ledger-append-input.v1", "occurred_at": "2026-07-12T23:01:00Z", "objective": "Exercise CLI"})
 	runCommand("append", func(out, errOut *bytes.Buffer) int {
-		return runLedger(cfg, "test", []string{"append", "--file", entryPath, "demo-app"}, out, errOut)
+		return runLedger(cfg, []string{"append", "--file", entryPath, "demo-app"}, out, errOut)
 	})
 	projectLedger, err := ledger.New(cfg.Roots.StateRoot, "demo-app")
 	if err != nil {
@@ -67,22 +67,22 @@ func TestProjectLedgerAndTaskCLICommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	runCommand("reindex", func(out, errOut *bytes.Buffer) int {
-		return runLedger(cfg, "test", []string{"reindex", "demo-app"}, out, errOut)
+		return runLedger(cfg, []string{"reindex", "demo-app"}, out, errOut)
 	})
 	taskPath := filepath.Join(t.TempDir(), "task.json")
 	writeJSONFile(t, taskPath, map[string]any{"schema_version": "derby.task-input.v1", "task_id": "task_20260712aa01bb01", "project_id": "demo-app", "title": "CLI task", "state": "open", "priority": "high", "created_at": "2026-07-12T23:02:00Z", "updated_at": "2026-07-12T23:02:00Z"})
 	runCommand("task put", func(out, errOut *bytes.Buffer) int {
-		return runTasks(cfg, "test", []string{"put", "--file", taskPath}, out, errOut)
+		return runTasks(cfg, []string{"put", "--file", taskPath}, out, errOut)
 	})
 	var taskListOut, taskListErr bytes.Buffer
-	if code := runTasks(cfg, "test", []string{"list"}, &taskListOut, &taskListErr); code != 0 || !strings.Contains(taskListOut.String(), "CLI task") {
+	if code := runTasks(cfg, []string{"list"}, &taskListOut, &taskListErr); code != 0 || !strings.Contains(taskListOut.String(), "CLI task") {
 		t.Fatalf("task list code=%d out=%s err=%s", code, taskListOut.String(), taskListErr.String())
 	}
 	runCommand("task remove", func(out, errOut *bytes.Buffer) int {
-		return runTasks(cfg, "test", []string{"remove", "task_20260712aa01bb01"}, out, errOut)
+		return runTasks(cfg, []string{"remove", "task_20260712aa01bb01"}, out, errOut)
 	})
 	runCommand("project remove", func(out, errOut *bytes.Buffer) int {
-		return runProjects(cfg, "test", []string{"remove", "demo-app"}, out, errOut)
+		return runProjects(cfg, []string{"remove", "demo-app"}, out, errOut)
 	})
 	if data, err := os.ReadFile(marker); err != nil || string(data) != "yes" {
 		t.Fatalf("source changed data=%q err=%v", data, err)
@@ -98,13 +98,13 @@ func TestStage6CLITemplatesDoNotRequireState(t *testing.T) {
 		schema string
 	}{
 		{name: "status", call: func(out, errOut *bytes.Buffer) int {
-			return runLedger(cfg, "test", []string{"status", "--template"}, out, errOut)
+			return runLedger(cfg, []string{"status", "--template"}, out, errOut)
 		}, schema: "derby.project-status-input.v1"},
 		{name: "append", call: func(out, errOut *bytes.Buffer) int {
-			return runLedger(cfg, "test", []string{"append", "--template"}, out, errOut)
+			return runLedger(cfg, []string{"append", "--template"}, out, errOut)
 		}, schema: "derby.ledger-append-input.v1"},
 		{name: "task", call: func(out, errOut *bytes.Buffer) int {
-			return runTasks(cfg, "test", []string{"put", "--template"}, out, errOut)
+			return runTasks(cfg, []string{"put", "--template"}, out, errOut)
 		}, schema: "derby.task-input.v1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -134,7 +134,7 @@ func TestProjectCLIHonorsExclusiveStateLock(t *testing.T) {
 	}
 	defer lock.Close()
 	var out, errOut bytes.Buffer
-	if code := runProjects(cfg, "test", []string{"list"}, &out, &errOut); code == 0 || !strings.Contains(errOut.String(), "state root lock") {
+	if code := runProjects(cfg, []string{"list"}, &out, &errOut); code == 0 || !strings.Contains(errOut.String(), "state root lock") {
 		t.Fatalf("code=%d err=%s", code, errOut.String())
 	}
 }

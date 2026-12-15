@@ -12,9 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"syscall"
-	"time"
 
 	"github.com/sdougbrown/derby/bridge/internal/platform"
 )
@@ -22,49 +20,15 @@ import (
 const (
 	SnapshotManifestSchema     = "derby.snapshot-manifest.v1"
 	PermissionReportSchema     = "derby.permission-repair-report.v1"
-	messagesCatalogSchema      = "derby.messages.v1"
-	idempotencyCatalogSchema   = "derby.idempotency.v1"
-	approvalPayloadSchema      = "derby.approval-payloads.v1"
-	ownerCredentialSchema      = "derby.owner-credential.v1"
 	pendingCatalogTxnErrorText = "pending catalog transaction requires recovery"
 )
 
 var (
-	ErrAdmissionClosed    = fmt.Errorf("state coordinator is not admitting new work")
-	ErrDrainTimeout       = fmt.Errorf("timed out waiting for active work to drain")
 	ErrStateActive        = fmt.Errorf("state root is active")
 	ErrSymlinkEncountered = fmt.Errorf("managed state contains a symlink")
 	ErrHashMismatch       = fmt.Errorf("hash verification failed")
 	ErrInvalidSnapshot    = fmt.Errorf("snapshot manifest is invalid")
-	ErrQuiesceInProgress  = fmt.Errorf("state coordinator quiesce already in progress")
 )
-
-type ActivityKind string
-
-const (
-	ActivityJob             ActivityKind = "job"
-	ActivityUploadPUT       ActivityKind = "upload_put"
-	ActivityCatalogMutation ActivityKind = "catalog_mutation"
-	ActivityDrain           ActivityKind = "drain"
-	ActivityArtifactWriter  ActivityKind = "artifact_writer"
-)
-
-type ActivityLease struct {
-	once    sync.Once
-	release func()
-}
-
-func (l *ActivityLease) Close() error {
-	if l == nil {
-		return nil
-	}
-	l.once.Do(func() {
-		if l.release != nil {
-			l.release()
-		}
-	})
-	return nil
-}
 
 type SnapshotDirectory struct {
 	Path string `json:"path"`
@@ -81,21 +45,6 @@ type SnapshotManifest struct {
 	ActivationEpoch int                 `json:"activation_epoch"`
 	Directories     []SnapshotDirectory `json:"directories,omitempty"`
 	Files           []SnapshotFile      `json:"files"`
-}
-
-type SnapshotOptions struct {
-	StateRoot        string
-	BackupRoot       string
-	SnapshotRoot     string
-	Timeout          time.Duration
-	Flush            func() error
-	Coordinator      *StateCoordinator
-	MaxFiles         int
-	MaxBytes         int64
-	MaxFileBytes     int64
-	MaxManifestBytes int64
-	MaxJSONBytes     int64
-	FailureInjector  func(string) error
 }
 
 type SnapshotResult struct {
@@ -122,31 +71,6 @@ type PermissionRepairOptions struct {
 	StateRoot    string
 	BackupRoot   string
 	SnapshotRoot string
-	Timeout      time.Duration
-	Coordinator  *StateCoordinator
-}
-
-type StateCoordinator struct {
-	admissionMu sync.Mutex
-	workMu      sync.Mutex
-	catalogMu   sync.Mutex
-	journalMu   sync.Mutex
-
-	stateMu   sync.Mutex
-	stateCond *sync.Cond
-	admitting bool
-	quiescing bool
-	counts    activityCounts
-
-	lockHook func(string)
-}
-
-type activityCounts struct {
-	jobs             int
-	uploadPUTs       int
-	catalogMutations int
-	drains           int
-	artifactWriters  int
 }
 
 type managedEntry struct {
@@ -155,45 +79,6 @@ type managedEntry struct {
 	mode     fs.FileMode
 	isDir    bool
 	snapshot bool
-}
-
-type quiesceLease struct {
-	coordinator *StateCoordinator
-}
-
-func NewStateCoordinator() *StateCoordinator {
-	c := &StateCoordinator{admitting: true}
-	c.stateCond = sync.NewCond(&c.stateMu)
-	return c
-}
-
-func (c *StateCoordinator) Begin(kind ActivityKind) (*ActivityLease, error) {
-	if c == nil {
-		return &ActivityLease{}, nil
-	}
-	c.admissionMu.Lock()
-	defer c.admissionMu.Unlock()
-	if !c.admitting {
-		return nil, ErrAdmissionClosed
-	}
-	c.stateMu.Lock()
-	incrementActivity(&c.counts, kind)
-	c.stateMu.Unlock()
-	return &ActivityLease{release: func() {
-		c.stateMu.Lock()
-		decrementActivity(&c.counts, kind)
-		c.stateCond.Broadcast()
-		c.stateMu.Unlock()
-	}}, nil
-}
-
-func (c *StateCoordinator) Admitting() bool {
-	if c == nil {
-		return true
-	}
-	c.admissionMu.Lock()
-	defer c.admissionMu.Unlock()
-	return c.admitting
 }
 
 func (m SnapshotManifest) Validate() error {
@@ -307,12 +192,7 @@ func RepairPermissions(opts PermissionRepairOptions) (PermissionReport, error) {
 		return PermissionReport{}, err
 	}
 	defer lock.Close()
-	result, err := snapshotStateLocked(opts.Coordinator, lock, SnapshotOptions{
-		StateRoot:    root,
-		BackupRoot:   opts.BackupRoot,
-		SnapshotRoot: opts.SnapshotRoot,
-		Timeout:      opts.Timeout,
-	})
+	result, err := snapshotStateLocked(lock, opts)
 	if err != nil {
 		return PermissionReport{}, err
 	}
@@ -335,7 +215,7 @@ func RepairPermissions(opts PermissionRepairOptions) (PermissionReport, error) {
 	return verified, nil
 }
 
-func snapshotStateLocked(coordinator *StateCoordinator, lock *StateRootLock, opts SnapshotOptions) (SnapshotResult, error) {
+func snapshotStateLocked(lock *StateRootLock, opts PermissionRepairOptions) (SnapshotResult, error) {
 	if lock == nil {
 		return SnapshotResult{}, fmt.Errorf("state root lock is required")
 	}
@@ -346,16 +226,6 @@ func snapshotStateLocked(coordinator *StateCoordinator, lock *StateRootLock, opt
 	backupRoot := cleanPath(opts.BackupRoot)
 	if strings.TrimSpace(opts.SnapshotRoot) == "" && backupRoot == "" {
 		return SnapshotResult{}, fmt.Errorf("backup root is required")
-	}
-	lease, err := quiesceCoordinator(coordinator, opts.Timeout)
-	if err != nil {
-		return SnapshotResult{}, err
-	}
-	defer lease.Close()
-	if opts.Flush != nil {
-		if err := opts.Flush(); err != nil {
-			return SnapshotResult{}, err
-		}
 	}
 	entries, err := scanManagedState(root)
 	if err != nil {
@@ -420,136 +290,6 @@ func snapshotStateLocked(coordinator *StateCoordinator, lock *StateRootLock, opt
 		return SnapshotResult{}, err
 	}
 	return SnapshotResult{Root: snapshotRoot, ManifestPath: manifestPath, Manifest: verified}, nil
-}
-
-func quiesceCoordinator(c *StateCoordinator, timeout time.Duration) (*quiesceLease, error) {
-	if c == nil {
-		return &quiesceLease{}, nil
-	}
-	if timeout <= 0 {
-		timeout = 30 * time.Second
-	}
-	c.admissionMu.Lock()
-	if c.quiescing {
-		c.admissionMu.Unlock()
-		return nil, ErrQuiesceInProgress
-	}
-	c.quiescing = true
-	c.admitting = false
-	c.admissionMu.Unlock()
-	if err := c.waitForIdle(timeout); err != nil {
-		c.admissionMu.Lock()
-		c.admitting = true
-		c.quiescing = false
-		c.admissionMu.Unlock()
-		return nil, err
-	}
-	c.acquireOrderedLocks()
-	return &quiesceLease{coordinator: c}, nil
-}
-
-func (l *quiesceLease) Close() error {
-	if l == nil || l.coordinator == nil {
-		return nil
-	}
-	c := l.coordinator
-	c.journalMu.Unlock()
-	c.catalogMu.Unlock()
-	c.workMu.Unlock()
-	c.admitting = true
-	c.quiescing = false
-	c.admissionMu.Unlock()
-	c.stateMu.Lock()
-	c.stateCond.Broadcast()
-	c.stateMu.Unlock()
-	l.coordinator = nil
-	return nil
-}
-
-func (c *StateCoordinator) waitForIdle(timeout time.Duration) error {
-	deadline := time.Now().Add(timeout)
-	timer := time.AfterFunc(timeout, func() {
-		c.stateMu.Lock()
-		c.stateCond.Broadcast()
-		c.stateMu.Unlock()
-	})
-	defer timer.Stop()
-	c.stateMu.Lock()
-	defer c.stateMu.Unlock()
-	for c.counts.total() > 0 {
-		if time.Now().After(deadline) {
-			return ErrDrainTimeout
-		}
-		c.stateCond.Wait()
-	}
-	return nil
-}
-
-func (c *StateCoordinator) acquireOrderedLocks() {
-	c.admissionMu.Lock()
-	c.locked("admission")
-	c.workMu.Lock()
-	c.locked("jobs/uploads")
-	c.catalogMu.Lock()
-	c.locked("catalogs")
-	c.journalMu.Lock()
-	c.locked("journals/artifacts")
-}
-
-func (c *StateCoordinator) locked(name string) {
-	if c != nil && c.lockHook != nil {
-		c.lockHook(name)
-	}
-}
-
-func incrementActivity(counts *activityCounts, kind ActivityKind) {
-	switch kind {
-	case ActivityJob:
-		counts.jobs++
-	case ActivityUploadPUT:
-		counts.uploadPUTs++
-	case ActivityCatalogMutation:
-		counts.catalogMutations++
-	case ActivityDrain:
-		counts.drains++
-	case ActivityArtifactWriter:
-		counts.artifactWriters++
-	default:
-		counts.catalogMutations++
-	}
-}
-
-func decrementActivity(counts *activityCounts, kind ActivityKind) {
-	switch kind {
-	case ActivityJob:
-		if counts.jobs > 0 {
-			counts.jobs--
-		}
-	case ActivityUploadPUT:
-		if counts.uploadPUTs > 0 {
-			counts.uploadPUTs--
-		}
-	case ActivityCatalogMutation:
-		if counts.catalogMutations > 0 {
-			counts.catalogMutations--
-		}
-	case ActivityDrain:
-		if counts.drains > 0 {
-			counts.drains--
-		}
-	case ActivityArtifactWriter:
-		if counts.artifactWriters > 0 {
-			counts.artifactWriters--
-		}
-	default:
-		if counts.catalogMutations > 0 {
-			counts.catalogMutations--
-		}
-	}
-}
-
-func (c activityCounts) total() int {
-	return c.jobs + c.uploadPUTs + c.catalogMutations + c.drains + c.artifactWriters
 }
 
 func validateManifestPath(path string) error {
@@ -929,33 +669,6 @@ func verifyPrivateRegularFile(path, name string) error {
 	}
 	if got := info.Mode().Perm(); got != 0o600 {
 		return fmt.Errorf("%w: %s mode %04o, want 0600", ErrInvalidSnapshot, name, got)
-	}
-	return nil
-}
-
-func ensureRestoreTargetEmpty(root string) error {
-	info, err := os.Lstat(root)
-	if err != nil {
-		return err
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("%w: %s", ErrSymlinkEncountered, root)
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("target root is not a directory: %s", root)
-	}
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		if entry.Name() == ".derby.lock" {
-			if err := verifyPrivateRegularFile(filepath.Join(root, entry.Name()), "target lock"); err != nil {
-				return err
-			}
-			continue
-		}
-		return fmt.Errorf("restore target must be empty: %s", root)
 	}
 	return nil
 }

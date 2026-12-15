@@ -75,7 +75,7 @@ func TestWebBrowser(t *testing.T) {
 	cfg := readFixtureConfig(t, project)
 	root := cfg.Roots.StateRoot
 	mustReadFixture(t, store.PrepareV2Root(root))
-	catalog, err := openV2Catalog(cfg, "test", true)
+	catalog, err := openV2Catalog(cfg, true)
 	mustReadFixture(t, err)
 	_, err = catalog.RegisterProject("demo", project, "Demo")
 	mustReadFixture(t, err)
