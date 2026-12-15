@@ -11,6 +11,7 @@ pub struct Project {
     pub id: String,
     pub name: String,
     pub path: String,
+    pub work: crate::work::Work,
 }
 
 #[derive(Clone, Debug)]
@@ -31,6 +32,9 @@ pub enum Mode {
 
 #[derive(Clone, Debug)]
 pub enum Action {
+    OpenWork(String),
+    BackToSessions,
+    NewIn(String),
     Select(String),
     Begin(String, Mode),
     Cancel,
@@ -68,7 +72,7 @@ impl Row {
             Self::Heading {
                 project_id: Some(id),
                 ..
-            } => format!("project-{id}"),
+            } => format!("group-{id}"),
             Self::Heading {
                 project_id: None, ..
             } => "unbound".into(),
@@ -87,6 +91,7 @@ pub struct Model {
     collapsed: BTreeSet<Option<String>>,
     filter: String,
     selected: Option<String>,
+    work_id: Option<String>,
     mode: Mode,
     pub(crate) rows: Vec<Row>,
 }
@@ -104,6 +109,7 @@ impl Model {
             collapsed: BTreeSet::new(),
             filter: String::new(),
             selected: None,
+            work_id: None,
             mode: Mode::Browse,
             rows: vec![],
         };
@@ -129,7 +135,16 @@ impl Model {
     pub fn project(&self, id: Option<&str>) -> Option<&Project> {
         self.projects.get(id?)
     }
+    pub fn work_project(&self) -> Option<&Project> {
+        self.project(self.work_id.as_deref())
+    }
+    pub fn work_mut(&mut self) -> Option<&mut crate::work::Work> {
+        Some(&mut self.projects.get_mut(self.work_id.as_ref()?)?.work)
+    }
     pub fn selected(&self) -> Option<&Session> {
+        if self.work_id.is_some() {
+            return None;
+        }
         self.session(self.selected.as_deref()?)
     }
     pub fn transcript(&self, id: &str) -> Option<&Transcript> {
@@ -140,7 +155,7 @@ impl Model {
         Some(self.transcripts.entry(id.into()).or_default())
     }
     pub fn draft(&self) -> Option<&Draft> {
-        self.drafts.get(self.selected.as_ref()?)
+        self.drafts.get(&self.selected()?.id)
     }
     pub fn draft_mut(&mut self, id: &str) -> Option<&mut Draft> {
         self.drafts.get_mut(id)
@@ -165,12 +180,13 @@ impl Model {
             .then_some(Primary::Send)
     }
     fn select(&mut self, id: String) {
+        self.work_id = None;
         self.drafts.entry(id.clone()).or_default();
         self.selected = Some(id);
         self.mode = Mode::Browse;
     }
     pub(crate) fn selected_row(&self) -> Option<usize> {
-        let selected = self.selected.as_ref()?;
+        let selected = &self.selected()?.id;
         self.rows
             .iter()
             .position(|row| matches!(row, Row::Session(id) if id == selected))
@@ -190,10 +206,15 @@ impl Model {
 
     fn group(&mut self) {
         let mut groups = BTreeMap::<_, Vec<_>>::new();
+        if self.filter.is_empty() {
+            for id in self.projects.keys() {
+                groups.insert(Some(id.clone()), vec![]);
+            }
+        }
         for session in self.sessions.values() {
             if self.filter.is_empty() || session.title.to_lowercase().contains(&self.filter) {
                 groups
-                    .entry(&session.project_id)
+                    .entry(session.project_id.clone())
                     .or_default()
                     .push(&session.id);
             }
@@ -216,7 +237,7 @@ impl Model {
     }
 
     fn active(&self, id: &str, mode: Mode) -> bool {
-        self.mode == mode && self.selected.as_deref() == Some(id)
+        self.mode == mode && self.selected().is_some_and(|s| s.id == id)
     }
 
     fn create(&mut self, title: String, project_id: Option<String>) {
@@ -243,6 +264,23 @@ impl Model {
     pub fn dispatch(&mut self, action: Action) {
         use Action::*;
         match action {
+            OpenWork(id) if self.projects.contains_key(&id) => {
+                self.mode = Mode::Browse;
+                self.work_id = Some(id);
+                return;
+            }
+            BackToSessions if self.work_id.is_some() => {
+                let project = self.work_id.take();
+                self.collapsed.remove(&project);
+                self.filter.clear();
+                if !self.selected().is_some_and(|s| s.project_id == project) {
+                    self.selected = None;
+                    if let Some(session) = self.sessions.values().find(|s| s.project_id == project)
+                    {
+                        self.select(session.id.clone());
+                    }
+                }
+            }
             Answer(answer) if self.active(&answer.session_id, Mode::Browse) => {
                 if let Some(t) = self.transcripts.get_mut(&answer.session_id) {
                     t.dispatch(answer);
@@ -292,11 +330,17 @@ impl Model {
                     source.project_id.clone(),
                 );
             }
+            NewIn(id) if self.projects.contains_key(&id) => {
+                self.filter.clear();
+                self.create("New session".into(), Some(id));
+            }
             New => {
                 self.filter.clear();
                 self.create(
                     "New session".into(),
-                    self.selected().and_then(|s| s.project_id.clone()),
+                    self.work_id
+                        .clone()
+                        .or_else(|| self.selected().and_then(|s| s.project_id.clone())),
                 );
             }
             Toggle(id) => {

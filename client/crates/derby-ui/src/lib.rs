@@ -13,6 +13,7 @@ mod silks;
 mod store;
 pub mod transcript;
 mod tray;
+pub mod work;
 use derby_theme::{Appearance, FAMILIES, FONTS, HEADING};
 pub use fixtures::SCENES;
 use frame::Frame;
@@ -87,17 +88,28 @@ impl State {
     fn perform(&mut self, frame: Frame, action: Action, tx: &mut Tx) {
         let reveal = matches!(
             action,
-            Action::New | Action::Bind(..) | Action::Fork(_) | Action::Begin(_, Mode::Rename)
+            Action::New
+                | Action::NewIn(_)
+                | Action::BackToSessions
+                | Action::Bind(..)
+                | Action::Fork(_)
+                | Action::Begin(_, Mode::Rename)
         );
         match action {
             Action::Begin(ref id, mode) => self.begin(id, mode),
-            Action::New => {
+            Action::New | Action::NewIn(_) | Action::BackToSessions => {
                 self.filter = TextEdit::default();
                 self.model.dispatch(action);
             }
             _ => self.model.dispatch(action),
         }
         self.drawer = false;
+        if let Some(project) = self.model.work_project() {
+            let key = project.work.tab.key();
+            tx.focus_when_shown(key.clone(), true);
+            tx.scroll_into_view(key);
+            return;
+        }
         if reveal
             && !frame.compact()
             && let Some(i) = self.model.selected_row()
@@ -192,6 +204,9 @@ fn overlay(s: &State, frame: Frame, layer: &mut Vec<El>) {
 }
 
 fn main_pane(s: &State, frame: Frame) -> El {
+    if let Some(project) = s.model.work_project() {
+        return work::view(s, frame, project);
+    }
     let k = frame.k;
     let gutter = frame.layout.gutter();
     let main = col()
@@ -285,7 +300,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let frame = Frame::new(s, cx);
     let mut layer = vec![];
     layer.extend(frame.drawer(s));
-    layer.extend(menu::session(s, frame));
+    layer.extend(menu::view(s, frame));
     overlay(s, frame, &mut layer);
     silks::sheet(s, frame, cx, &mut layer);
     frame.build(s, main_pane(s, frame), layer)

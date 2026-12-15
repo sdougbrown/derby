@@ -65,14 +65,13 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                 .map_or("Unbound", |p| &p.name);
             let collapsed = s.model.collapsed(project_id);
             let project = project_id.clone();
-            row()
+            let toggle = row()
                 .role("button")
                 .label(format!("{name}, {count}"))
                 .expanded(!collapsed)
                 .focusable(true)
                 .press_on_return()
                 .center_y()
-                .w_full()
                 .h(height)
                 .gap(8.0)
                 .px(8.0)
@@ -89,15 +88,68 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                     )
                     .color(c.icon_muted),
                 )
-                .child(
-                    text(name)
-                        .font(k.ty.ui_medium)
-                        .color(c.text_muted)
-                        .grow(1.0)
-                        .truncate(),
-                )
-                .child(text(count.to_string()).font(k.ty.ui).color(c.text_muted))
-                .on_press(move |s: &mut State| s.model.dispatch(Action::Toggle(project.clone())))
+                .on_press(move |s: &mut State| s.model.dispatch(Action::Toggle(project.clone())));
+            if let Some(p) = s.model.project(project_id.as_deref()) {
+                let id = p.id.clone();
+                let active = s.model.work_project().is_some_and(|p| p.id == id);
+                row()
+                    .w_full()
+                    .h(height)
+                    .center_y()
+                    .radius(k.radius.md)
+                    .fill(if active {
+                        c.pressed
+                    } else {
+                        rune::Color::TRANSPARENT
+                    })
+                    .child(
+                        toggle
+                            .key(format!("project-{id}"))
+                            .w(frame.layout.target(28.0))
+                            .center()
+                            .label(format!("{name} sessions, {count}")),
+                    )
+                    .child(
+                        row()
+                            .key(format!("work-{id}"))
+                            .role("button")
+                            .label(format!("Open work for {name}"))
+                            .focusable(true)
+                            .press_on_return()
+                            .focus_ring(1.0, -1.0, c.bg_accent)
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .shrink()
+                            .h(height)
+                            .center_y()
+                            .gap(4.0)
+                            .hover_fill(c.hover)
+                            .child(
+                                text(name)
+                                    .font(k.ty.ui_medium)
+                                    .color(if active { c.bg_accent } else { c.text_muted })
+                                    .grow(1.0)
+                                    .min_w(0.0)
+                                    .truncate(),
+                            )
+                            .child(text(count.to_string()).font(k.ty.ui).color(c.text_muted))
+                            .on_press(move |s: &mut State, tx: &mut Tx| {
+                                s.perform(frame, Action::OpenWork(id.clone()), tx)
+                            }),
+                    )
+                    .child(crate::menu::project_trigger(s, frame, &p.id))
+            } else {
+                toggle
+                    .w_full()
+                    .child(
+                        text(name)
+                            .font(k.ty.ui_medium)
+                            .color(c.text_muted)
+                            .grow(1.0)
+                            .truncate(),
+                    )
+                    .child(text(count.to_string()).font(k.ty.ui).color(c.text_muted))
+            }
         }
         Row::Session(id) => {
             let session = s.model.session(id).unwrap();
@@ -210,7 +262,7 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
     )
 }
 
-pub fn header(s: &State, frame: Frame) -> El {
+pub fn compact_header(s: &State, frame: Frame) -> El {
     let k = frame.k;
     let open = col()
         .key("open-sessions")
@@ -227,13 +279,18 @@ pub fn header(s: &State, frame: Frame) -> El {
             s.drawer = true;
             tx.focus_when_shown("close-sessions", true);
         });
-    let header = row()
+    row()
         .w_full()
         .h(52.0)
         .px(8.0)
         .center_y()
         .gap(4.0)
-        .child(open);
+        .child(open)
+}
+
+pub fn header(s: &State, frame: Frame) -> El {
+    let k = frame.k;
+    let header = compact_header(s, frame);
     let Some(session) = s.model.selected() else {
         return header.child(text("Derby").font(k.text(HEADING)).color(k.c.text_base));
     };

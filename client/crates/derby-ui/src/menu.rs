@@ -3,10 +3,30 @@ use crate::{
     model::{Action, Mode},
 };
 use rune::{Align, Color, El, HasPopup, Side, Tx, col, el, row, text};
-use rune_kit_core::Kit;
 
 const TRIGGER: &str = "session-actions";
 const LABEL: &str = "Session actions";
+const PROJECT: &str = "project-actions-";
+
+pub fn project_trigger(s: &State, frame: Frame, id: &str) -> El {
+    let anchor = format!("{PROJECT}{id}");
+    overflow(s, frame, &anchor)
+        .label("Project actions")
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            s.drawer = false;
+            s.menu_anchor = Some(anchor.clone());
+            tx.focus_when_shown("open-work", true);
+        })
+}
+
+fn dismiss(s: &mut State, frame: Frame, tx: &mut Tx) {
+    if let Some(anchor) = s.menu_anchor.take()
+        && anchor.starts_with(PROJECT)
+    {
+        s.drawer = frame.compact();
+        tx.focus_when_shown(anchor, true);
+    }
+}
 
 pub fn trigger(s: &State, frame: Frame) -> El {
     overflow(s, frame, TRIGGER).on_press(|s: &mut State, tx: &mut Tx| open(s, TRIGGER.into(), tx))
@@ -49,13 +69,14 @@ pub fn open(s: &mut State, anchor: String, tx: &mut Tx) {
     tx.focus_when_shown("start-rename", true);
 }
 
-fn card(k: &Kit, anchor: &str, label: &str, items: impl IntoIterator<Item = El>) -> El {
+fn card(frame: Frame, anchor: &str, label: &str, items: impl IntoIterator<Item = El>) -> El {
+    let k = frame.k;
     let c = &k.c;
     col()
         .key("actions-menu")
         .role("menu")
         .label(label)
-        .modal_tx(true, |s: &mut State, _| s.menu_anchor = None)
+        .modal_tx(true, move |s: &mut State, tx| dismiss(s, frame, tx))
         .focus_return(anchor)
         .focus_group()
         .w(204.0)
@@ -121,37 +142,70 @@ fn item(frame: Frame, key: &str, label: &str, action: Action) -> El {
         .press_offset(0.0, 1.0)
         .child(text(label).font(k.ty.ui).color(fg))
         .on_press(move |s: &mut State, tx: &mut Tx| {
-            s.menu_anchor = None;
-            s.perform(frame, action.clone(), tx);
+            if matches!(action, Action::Toggle(_)) {
+                s.model.dispatch(action.clone());
+                dismiss(s, frame, tx);
+            } else {
+                s.menu_anchor = None;
+                s.perform(frame, action.clone(), tx);
+            }
         })
 }
 
-pub fn session(s: &State, frame: Frame) -> Option<El> {
+pub fn view(s: &State, frame: Frame) -> Option<El> {
     let anchor = s.menu_anchor.as_deref()?;
-    let session = s.model.selected()?;
-    let id = &session.id;
-    let anchor = if frame.compact() { TRIGGER } else { anchor };
-    let card = card(
-        frame.k,
-        anchor,
-        LABEL,
-        [
-            item(
+    let (anchor, card) = if let Some(id) = anchor.strip_prefix(PROJECT) {
+        let project = Some(id.to_owned());
+        let label = if s.model.collapsed(&project) {
+            "Expand"
+        } else {
+            "Collapse"
+        };
+        (
+            anchor,
+            card(
                 frame,
-                "start-rename",
-                "Rename",
-                Action::Begin(id.clone(), Mode::Rename),
+                anchor,
+                "Project actions",
+                [
+                    item(frame, "open-work", "Open work", Action::OpenWork(id.into())),
+                    item(frame, "toggle-project", label, Action::Toggle(project)),
+                    item(
+                        frame,
+                        "new-in-project",
+                        "New session",
+                        Action::NewIn(id.into()),
+                    ),
+                ],
             ),
-            item(frame, "bind", "Bind", Action::Begin(id.clone(), Mode::Bind)),
-            item(frame, "fork", "Fork", Action::Fork(id.clone())).disabled(!session.can_fork),
-            item(
-                frame,
-                "delete",
-                "Delete",
-                Action::Begin(id.clone(), Mode::Delete),
-            ),
-        ],
-    );
+        )
+    } else {
+        let session = s.model.selected()?;
+        let id = &session.id;
+        let anchor = if frame.compact() { TRIGGER } else { anchor };
+        let card = card(
+            frame,
+            anchor,
+            LABEL,
+            [
+                item(
+                    frame,
+                    "start-rename",
+                    "Rename",
+                    Action::Begin(id.clone(), Mode::Rename),
+                ),
+                item(frame, "bind", "Bind", Action::Begin(id.clone(), Mode::Bind)),
+                item(frame, "fork", "Fork", Action::Fork(id.clone())).disabled(!session.can_fork),
+                item(
+                    frame,
+                    "delete",
+                    "Delete",
+                    Action::Begin(id.clone(), Mode::Delete),
+                ),
+            ],
+        );
+        (anchor, card)
+    };
     Some(if frame.compact() {
         frame.scrim().justify_end().child(
             col().padding(12.0).w_full().child(

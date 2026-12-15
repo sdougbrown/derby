@@ -19,6 +19,7 @@ pub fn projects() -> Model {
         id: name.into(),
         name: name.into(),
         path: format!("~/Code/{name}"),
+        work: Default::default(),
     });
     let sessions = vec![
         session("a", "Index the route table", Some("atlas")),
@@ -333,6 +334,7 @@ pub const SCENES: &[Scene] = &[
                 id: "tide".into(),
                 name: name.into(),
                 path: format!("~/Code/{name}"),
+                work: Default::default(),
             }],
             vec![session(
                 "b",

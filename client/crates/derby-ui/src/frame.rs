@@ -85,8 +85,8 @@ impl Frame {
         };
         let path = s
             .model
-            .selected()
-            .and_then(|session| s.model.project(session.project_id.as_deref()))
+            .work_project()
+            .or_else(|| s.model.project(s.model.selected()?.project_id.as_deref()))
             .map_or("", |p| &p.path);
         let status = row()
             .role("status")
