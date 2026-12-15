@@ -146,6 +146,7 @@ fn service(
         );
     }
     prepare(home, config, socket).map_err(|e| format!("{}: {e}", config.display()))?;
+    let installed = managed_installed(config);
     let runtime = home.join(".run");
     if socket.starts_with(&runtime) && !runtime.exists() {
         private_dir(&runtime).map_err(|e| format!("{}: {e}", runtime.display()))?;
@@ -157,7 +158,11 @@ fn service(
         .arg(config)
         .arg("service");
     if task == Task::Install {
-        cmd.args(["install", "--binary"]).arg(bin);
+        if installed {
+            cmd.args(["update", "--binary"]).arg(bin);
+        } else {
+            cmd.args(["install", "--binary"]).arg(bin);
+        }
     } else {
         cmd.arg("restart");
     }
@@ -182,6 +187,14 @@ fn private_dir(dir: &Path) -> io::Result<()> {
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
     }
     Ok(())
+}
+
+fn managed_installed(config: &Path) -> bool {
+    fs::read(config)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|config| config["roots"]["config_root"].as_str().map(PathBuf::from))
+        .is_some_and(|root| root.join("service-v2/derbyd").is_file())
 }
 
 fn local_roots(home: &Path) -> Value {
