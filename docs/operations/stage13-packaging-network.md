@@ -1,5 +1,7 @@
 # Stage 13 packaging and private-network operations
 
+> **Legacy v1 only.** Use the v1 binary with these instructions. For v2, [install the user service](../../README.md#install-the-v2-user-service) on its own tsnet node. Do not configure Tailscale Serve for v2.
+
 Stage 13 adds Derby-owned packaging files, per-user service definitions, safe loopback and Tailscale Serve inspection, owner-token rotation, and operator checks for macOS and Linux. It does **not** claim a complete live service lifecycle proof on either host type.
 
 ## Frozen service shape

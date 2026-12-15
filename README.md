@@ -1,6 +1,6 @@
 # Derby
 
-Derby is a private AI engineering system with a Go bridge, frozen wire contracts, and a native SwiftUI client. The repository implements the Stage 2 bridge foundation, Stage 3 durable Avenor runtime, Stage 4 reconnectable event transport, the implementable Stage 5 content boundary, Stage 6 project memory, Stage 7 confined source inspection plus sanitized read-only Git, and Stage 8 optimistic source edits and approval-gated Git mutations. Installed Avenor attachment/artifact relay remains explicitly blocked pending a versioned upstream contract. The native Stage 11 client now adds attachment staging/uploads plus authenticated media and artifact retrieval on top of the Stage 10 conversation UI, while Stage 12 implements native iOS Work, approval review, and inert generated UI. Stage 13 adds digest-backed owner-token rotation, per-user launchd/systemd packaging, atomic update rollback, and fail-closed Tailscale Serve inspection. Stage 14 adds bounded quiesced snapshots, verified atomic restore activation, epoch fencing, approval/process-ownership invalidation, and failure-injection coverage.
+Derby is a private AI engineering system with a Go bridge, frozen wire contracts, and a native SwiftUI client. The repository implements the Stage 2 bridge foundation, Stage 3 durable Avenor runtime, Stage 4 reconnectable event transport, the implementable Stage 5 content boundary, Stage 6 project memory, Stage 7 confined source inspection plus sanitized read-only Git, and Stage 8 optimistic source edits and approval-gated Git mutations. Installed Avenor attachment/artifact relay remains explicitly blocked pending a versioned upstream contract. The native Stage 11 client now adds attachment staging/uploads plus authenticated media and artifact retrieval on top of the Stage 10 conversation UI, while Stage 12 implements native iOS Work, approval review, and inert generated UI. For the current service, see [Install the v2 user service](#install-the-v2-user-service). Stage 14 adds bounded quiesced snapshots, verified atomic restore activation, epoch fencing, approval/process-ownership invalidation, and failure-injection coverage.
 
 ## Repository layout
 
@@ -15,33 +15,75 @@ Derby is a private AI engineering system with a Go bridge, frozen wire contracts
 
 All global flags precede the command. `--config` accepts a strict JSON config matching `contracts/config.schema.json`; `DERBY_*` values can override its root, limit, pagination, and validation settings (network settings are for legacy commands and loopback tests).
 
-`derbyd serve` serves the poo v0.27.3 wire on `/ws` and owner-only `/health`. It initializes a separate private v2 state root and refuses a v1 root; it does not migrate legacy state or serve the v1 REST/SSE API. Run one instance per Linux user with a dedicated tsnet node. Enable MagicDNS and HTTPS certificates, and restrict access to the node to its owner in the tailnet policy. Derby checks the actual peer's tailnet login on every request. There is no loopback, LAN, or host-IP app listener, and no token or forwarding-header bypass.
+### Install the v2 user service
+
+Run one Derby instance per user. Give it a new private state root and its own tsnet node. Enable MagicDNS and HTTPS certificates, and restrict node access to the owner in your tailnet policy. Run the commands from a host signed in to Tailscale as that owner, not a tagged machine. `derbyd serve` checks the actual peer login on every request, including `/ws` and `GET /health`. It opens no loopback, LAN or host-IP app listener. No token or forwarding header can bypass the owner check.
+
+From the repository root, build a release and start with the complete config template. Use a fresh directory. The build tag removes the extra PeerAPI listener. Install and update probe the staged binary and refuse it unless `has_peer_api_server` is false.
 
 ```sh
-DERBY_STATE_ROOT=/absolute/path/to/new-v2-state \
-  derbyd serve \
-  --tailnet-hostname derby-owner --owner-login owner@example.com \
-  --auth-key-file /absolute/path/to/private-key-file \
-  --tsnet-state-dir /absolute/path/to/private-node-state
+umask 077
+base="$HOME/.derby-v2"
+mkdir -m 700 "$base"
+cfg="$base/derby.json"
+cp contracts/fixtures/config/valid/defaults.json "$cfg"
+export GOTOOLCHAIN=auto
+go build -tags ts_omit_peerapiserver -o "$base/derbyd" ./bridge/cmd/derbyd
+"$base/derbyd" version
 ```
 
-Keep the auth-key file private (mode `0600`) and the node state directory at mode `0700`, outside the Derby state and backup roots. Do not include node identity in portable backups. Use the HTTPS address printed at startup; the assigned certificate domain is authoritative for the browser's Origin. The legacy `service` and backup/restore commands below are not v2 deployment instructions.
-
-Derby uses poo's settings discovery (`POO_SETTINGS`, project `.poo`, then the user config) and the store those settings select. Use `--poo-settings` to override discovery explicitly. This build links only the base read/grep tool set; an owner profile that needs more tools or executors cannot run until poo exports its standard `serve` composition. The supported shared store is poo's JSONL file store. A CLI session appears in Derby without a project binding. Use native `session/load` to open it; `session/attach` joins a session already open in this server. For logged sessions another process that holds the session causes `session_locked` rather than a second writer.
-
-To choose a profile for new Derby sessions, add this block to Derby's JSON config (not to poo's settings):
+Provision the Tailscale auth key in a private regular file (`0600`). Never put the key in the config, shell command or service definition. Add the following top-level fields to the template, keeping its schema version, limits, pagination and validation. Replace the example paths with absolute paths, choose a single lowercase DNS label, and use the exact owner login. Set `poo_settings` to your existing poo settings file, or omit it for normal settings discovery in the service environment.
 
 ```json
 {
-  "sessions": {
-    "profile": "interactive"
-  }
+  "roots": {
+    "config_root": "/home/alex/.derby-v2/config",
+    "state_root": "/home/alex/.derby-v2/state",
+    "backup_root": "/home/alex/.derby-v2/backups",
+    "log_root": "/home/alex/.derby-v2/log"
+  },
+  "service": {
+    "tailnet_hostname": "derby-alex",
+    "owner_login": "alex@example.com",
+    "auth_key_file": "/home/alex/private/derby-auth-key",
+    "tsnet_state_dir": "/home/alex/.derby-v2/node",
+    "poo_settings": "/home/alex/.config/poo/settings.json"
+  },
+  "sessions": {"profile": "interactive"}
 }
 ```
 
-An explicit client `profile` wins. If `sessions.profile` is omitted or empty, Derby uses poo serve's default, not poo's `repl_profile` or `tui_profile`. Forks inherit the source session's profile; loads use the stored profile. Derby refuses to start if the configured name is neither in the loaded poo settings nor a built-in profile available to Derby. It checks the name at startup, but does not try to build that profile until a session uses it.
+On Linux, Derby requires lingering so the user service starts at boot and survives logout. Check with `loginctl show-user "$USER" -p Linger`. If it says `no` and you want this behavior, run `loginctl enable-linger "$USER"` before installing. Derby prints the command but never enables it. On macOS, install from your GUI login session.
 
-Back up poo's session directory separately; poo owns those records, not Derby. A future v2 Derby backup covers only Derby's state root: bindings, delete tombstones, uploads and their retention, and catalog data. Do not use the v1 backup or restore commands on v2 state.
+```sh
+derby() { "$base/derbyd" --config "$cfg" service "$@"; }
+derby install --binary "$base/derbyd"
+derby check
+derby logs --lines 100
+derby restart
+```
+
+Use the HTTPS URL in `checks.endpoint`, not a URL guessed from the requested label. The first certificate can take several minutes. A healthy check verifies the definition, manager and owner-only HTTPS response (`204`). The service manager restarts Derby on failure.
+
+Build a candidate separately so you can still use the known-good CLI:
+
+```sh
+go build -tags ts_omit_peerapiserver -o "$base/candidate" ./bridge/cmd/derbyd
+derby update --binary "$base/candidate"
+derby check
+```
+
+Update preserves the previous binary and config as `derbyd.rollback` and `config.json.rollback`. If the candidate fails to start or pass health within eight minutes, Derby restores the previous bundle, restarts it and checks health again. Update exits nonzero even after a successful rollback. If rollback fails, Derby stops the service. Inspect `derby logs` and correct the problem before restarting. Keep the original service settings for every command: Derby refuses definition drift, unsafe modes and symlinks. To change the node flags, uninstall with the original config first.
+
+Run `derby uninstall` to remove the definition and managed bundle. It keeps your data, original config, key and private node identity. Keep the node directory (`0700`) outside the state and backup roots and out of portable backups. Back up the state root and poo session directory separately. Do not use v1 backup or restore on v2 data.
+
+This CLI manages only `derby-v2.service` on Linux or `com.sdougbrown.derby.v2` on macOS and the `service-v2/` bundle under the config root. Use the v1 binary for an existing v1 installation. V2 neither migrates v1 data nor changes Tailscale Serve.
+
+### Sessions and development
+
+Derby uses poo's settings discovery (`POO_SETTINGS`, project `.poo`, then the user config) and the store those settings select. Use `--poo-settings` with foreground `derbyd serve` to override discovery. The supported shared store is poo's JSONL file store. A CLI session appears in Derby without a project binding. Use native `session/load` to open it; `session/attach` joins a session already open in this server. For logged sessions another process that holds the session causes `session_locked` rather than a second writer.
+
+An explicit client `profile` wins. If `sessions.profile` is omitted or empty, Derby uses poo serve's default, not poo's `repl_profile` or `tui_profile`. Forks inherit the source session's profile; loads use the stored profile. Derby refuses to start if the configured name is neither in the loaded poo settings nor a built-in profile available to Derby. It checks the name at startup, but does not try to build that profile until a session uses it.
 
 Related mutable catalogs and their idempotency record are committed through a private write-ahead log. After an interruption, Derby rolls a complete pending transaction forward under the exclusive state-root lock before validating catalogs or serving requests.
 
@@ -52,6 +94,8 @@ DERBY_STATE_ROOT=/absolute/path/to/new-v2-state \
 ```
 
 Run the loopback WebSocket integration from `client/` with `DERBY_REQUIRE_GO=1 cargo test --locked -p derby-link --test poo_ws -- --nocapture`. The `derby_e2e` tag enables the loopback test owner check, fake model, and socket controls; never deploy that build. The live tailnet test skips outside the `DERBY_LIVE_TAILNET=1` opt-in and never runs in CI. On `grace`, run `DERBY_LIVE_TAILNET=1 cargo test --locked -p derby-link --test poo_ws derbyd_live_tailnet_owner_and_browser_origin -- --nocapture`.
+
+From the repository root on `grace`, run `DERBY_LIVE_SERVICE=1 go test ./bridge/cmd/derbyd -run '^TestLiveService$' -count=1 -timeout 30m -v` to test a temporary systemd unit and ephemeral node outside CI. It uses `~/private/tailnet-authkey` for enrollment. Never deploy a `derby_live_service` build.
 
 Run presets are legacy v1 local-owner configuration. Print the versioned input template before creating a preset file, then manage presets under the same exclusive state-root lock used by the server:
 
@@ -81,8 +125,6 @@ See `docs/operations/stage6-projects.md` for complete syntax, storage, recovery,
 
 Permission repair is deliberately two-step. Dry-run does not mutate state and exits nonzero when it finds changes. Apply first creates and verifies a quiesced snapshot, then repairs managed directories to `0700` and files to `0600`.
 
-Service packaging writes a Derby-managed binary/config bundle plus a per-user launchd or `systemd --user` definition, checks Tailscale Serve against the fixed `127.0.0.1:47821` loopback target, resets Serve back to verified empty state when install/update must roll back from empty config, clears only the exact Derby-owned mapping on uninstall, and preserves rollback copies (`derbyd.rollback`, `config.json.rollback`) of the last working binary/config. Install, update, restart, and uninstall all validate the service definition against the rendered Derby expectation, refuse drift and symlinks, and verify file modes (`0700` for binaries, `0600` for configs and definitions). On restart failure, token operations auto-rollback the credential digest; see `docs/operations/stage13-packaging-network.md` for enrollment order and negative probe guidance.
-
 ```sh
 go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json repair-permissions --dry-run
 go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json repair-permissions --apply
@@ -106,15 +148,6 @@ go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json restore \
 
 Restore verifies modes, schemas, complete NDJSON, bounded hashes, and the absence of a pending catalog transaction before target mutation. Activation increments `activation_epoch`, invalidates unconsumed approvals, removes source process-ownership records, and atomically renames a verified locked sibling root into place. See `docs/operations/stage14-backup-restore.md` for limits, report fields, rollback behavior, and evidence boundaries.
 
-```sh
-go build -tags ts_omit_peerapiserver -o /absolute/path/to/derbyd ./bridge/cmd/derbyd
-go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json service install --binary /absolute/path/to/derbyd
-go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json service update --binary /absolute/path/to/derbyd
-go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json service restart
-go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json service logs --lines 200
-go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json service check
-go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json service uninstall
-```
 
 Token rotation and rollback manage the durable owner-credential digest. `token rotate` generates a fresh token from the OS CSPRNG, prints it once to the terminal, increments the credential generation, invalidates all pending approvals, stops a running service, persists the new digest, and restarts the service — auto-rolling back the digest if restart fails. `token rollback` swaps the current digest to the immediately previous one. `token rotate` refuses to print its plaintext token to non-terminal stdout; both commands require clean state-root permissions:
 
@@ -123,7 +156,7 @@ go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json token rotate
 go run ./bridge/cmd/derbyd --config /absolute/path/to/config.json token rollback
 ```
 
-See `docs/operations/stage13-packaging-network.md` for the required initial enrollment order (seed valid catalogs, `token rotate`, `service install`), launchd `gui/$UID` and systemd `--user`+lingering prerequisites, Tailscale Serve HTTPS transport expectations, and fail-closed drift/symlink/mode behavior.
+The [Stage 13 operations guide](docs/operations/stage13-packaging-network.md) describes v1 only. V2 tokens are for local maintenance, not network access.
 
 ## Durable runtime (Stage 3)
 
