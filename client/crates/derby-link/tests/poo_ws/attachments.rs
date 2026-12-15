@@ -259,3 +259,112 @@ fn derbyd_lock_requires_explicit_load_even_after_release() {
         d.store().session(&id).unwrap().subscribed().then_some(())
     });
 }
+
+#[cfg(unix)]
+#[test]
+fn derbyd_local_initializes_and_publishes_over_one_unix_endpoint() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (signal, wake) = mpsc::sync_channel(1);
+    let wait = Wait {
+        end: Instant::now() + BUDGET,
+        wake,
+    };
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../..")
+        .canonicalize()
+        .unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().canonicalize().unwrap();
+    fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();
+    let binary = home.join("derbyd");
+    let Some(status) = build_derbyd(&wait, &repo, &binary) else {
+        return;
+    };
+    assert!(status.success(), "Go host build: {status}");
+    let socket = home.join("s");
+    let mut host = Process::start(
+        Command::new(binary)
+            .arg("--home")
+            .arg(&home)
+            .args(["serve", "--local-socket"])
+            .arg(&socket)
+            .arg("--poo-settings")
+            .arg(repo.join("bridge/cmd/derbyd/testdata/local.json"))
+            .env("DERBY_STATE_ROOT", home.join("data"))
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", &home),
+    )
+    .unwrap();
+    let endpoint = format!("unix:{}", socket.display());
+    let ready = host.output(&wait, "local readiness", |stdout| {
+        let mut line = String::new();
+        BufReader::new(stdout).read_line(&mut line)?;
+        Ok(line)
+    });
+    assert_eq!(ready, format!("listening on {endpoint}\n"));
+    let link = NativeLink::new(&endpoint, CAPACITY).unwrap();
+    let transfer = link.transfer().unwrap();
+    let now = Cell::new(Duration::ZERO);
+    let mut d = driver(link, &now, &signal);
+    wait.until("local initialize", || {
+        d.pump();
+        attached(d.state()).then_some(())
+    });
+    let CallResult::SessionCreate(info) = call(
+        &wait,
+        &mut d,
+        Method::SessionCreate,
+        json!({"working_dir":"-"}),
+    ) else {
+        panic!()
+    };
+    d.dispatch(|store, _| {
+        let draft = store
+            .draft_input(
+                StoreCommand::Request {
+                    method: Method::RunPrompt,
+                    params: json!({"session_id":info.session_id,"text":"look"}),
+                },
+                vec![File {
+                    filename: "test.png".into(),
+                    media_type: "image/png".into(),
+                    size_bytes: PNG.len() as u64,
+                }],
+            )
+            .unwrap();
+        ((), vec![draft])
+    })
+    .unwrap();
+    let record = persist(&mut d, &home);
+    let id = record.submission_id();
+    let reserve = d.next_upload(id).unwrap();
+    let (request, result) = transfer
+        .upload(reserve, None)
+        .recv_timeout(wait.remaining("local reserve"))
+        .unwrap();
+    let blob = result.as_ref().unwrap().id.clone();
+    d.upload_reply(request, result);
+    persist(&mut d, &home);
+    let mut file = tempfile::tempfile().unwrap();
+    file.write_all(PNG).unwrap();
+    let put = d.next_upload(id).unwrap();
+    assert_eq!(put.operation(), &Operation::Put(blob.clone()));
+    let (_, published) = transfer
+        .upload(put, Some(file))
+        .recv_timeout(wait.remaining("local PUT"))
+        .unwrap();
+    assert_eq!(published.unwrap().state, Remote::Published);
+    let status = transfer
+        .status(&blob)
+        .recv_timeout(wait.remaining("local GET"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(status.state, Remote::Published);
+    let bytes = transfer
+        .media(&status.media_id.unwrap())
+        .recv_timeout(wait.remaining("local media"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(bytes, PNG);
+}

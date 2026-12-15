@@ -1,6 +1,6 @@
 //! One worker and bounded queue, independent of the WebSocket owner. One
 //! HTTP/1.1 exchange per connection: no retries, redirects, proxies or cookies.
-use super::{Control, DIAL, NativeLink, connect, dial};
+use super::{Control, DIAL, Endpoint, Mode, NativeLink, Stream, dial};
 use crate::{
     Transfer, TransferResult, TransferTicket,
     upload::{Failure, Metadata, Operation, Request},
@@ -16,7 +16,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use url::{Position, Url};
+use url::Position;
 
 const MAX_JSON: usize = 64 * 1024;
 const MAX_MEDIA: usize = 25 * 1024 * 1024;
@@ -25,7 +25,7 @@ const MAX_HEAD: usize = 16 * 1024;
 type Task = Box<dyn FnOnce(Option<&Origin>) + Send>;
 pub struct NativeTransfer(SyncSender<Task>);
 struct Origin {
-    url: Url,
+    endpoint: Endpoint,
     test_owner: Option<String>,
     busy: Arc<AtomicBool>,
 }
@@ -33,7 +33,7 @@ struct Origin {
 impl NativeLink {
     pub fn transfer(&self) -> io::Result<NativeTransfer> {
         let origin = Origin {
-            url: self.endpoint.clone(),
+            endpoint: self.endpoint.clone(),
             test_owner: self
                 .test_owner
                 .as_ref()
@@ -118,8 +118,6 @@ enum Body<'a> {
     Reserve(&'a str, Vec<u8>),
     Put(File, u64),
 }
-trait Stream: Read + Write {}
-impl<S: Read + Write> Stream for S {}
 
 impl Origin {
     fn status(&self, id: &str) -> TransferResult<Metadata> {
@@ -149,20 +147,24 @@ impl Origin {
         metadata(&bytes)
     }
     fn stream(&self) -> TransferResult<Box<dyn Stream>> {
-        let url = self.url.clone();
-        let tcp = dial(
+        let endpoint = self.endpoint.clone();
+        let stream = dial(
             &Control::default(),
             self.busy.clone(),
             Instant::now() + DIAL,
-            move |deadline| connect(&url, &Control::default(), deadline),
+            move |deadline| {
+                endpoint.connect(
+                    &Control::default(),
+                    deadline,
+                    Mode::Transfer(Duration::from_secs(60)),
+                )
+            },
         )
         .map_err(interrupted)?;
-        let timeout = Some(Duration::from_secs(60));
-        tcp.set_read_timeout(timeout).map_err(interrupted)?;
-        tcp.set_write_timeout(timeout).map_err(interrupted)?;
-        if self.url.scheme() == "ws" {
-            return Ok(Box::new(tcp));
-        }
+        let url = match &self.endpoint {
+            Endpoint::Tcp(url) if url.scheme() == "wss" => url,
+            _ => return Ok(stream),
+        };
         let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         // Tungstenite initializes the process provider during the WSS upgrade.
         let provider = rustls::crypto::CryptoProvider::get_default().ok_or(Failure::Interrupted)?;
@@ -171,15 +173,10 @@ impl Origin {
             .map_err(interrupted)?
             .with_root_certificates(roots)
             .with_no_client_auth();
-        let host = self
-            .url
-            .host_str()
-            .unwrap()
-            .trim_matches(['[', ']'])
-            .to_owned();
+        let host = url.host_str().unwrap().trim_matches(['[', ']']).to_owned();
         let name = ServerName::try_from(host).map_err(interrupted)?;
         let client = ClientConnection::new(Arc::new(config), name).map_err(interrupted)?;
-        Ok(Box::new(StreamOwned::new(client, tcp)))
+        Ok(Box::new(StreamOwned::new(client, stream)))
     }
     fn exchange(&self, path: &str, body: Body<'_>, limit: usize) -> TransferResult<Vec<u8>> {
         let (method, headers) = match &body {
@@ -196,7 +193,11 @@ impl Origin {
                 format!("Content-Type: application/octet-stream\r\nContent-Length: {n}\r\n"),
             ),
         };
-        let authority = &self.url[Position::BeforeHost..Position::AfterPort];
+        let authority = match &self.endpoint {
+            Endpoint::Tcp(url) => &url[Position::BeforeHost..Position::AfterPort],
+            #[cfg(unix)]
+            Endpoint::Unix(_) => "localhost",
+        };
         let owner = self
             .test_owner
             .as_ref()

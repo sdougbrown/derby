@@ -27,7 +27,10 @@ use url::{Host, Url};
 mod transfer;
 pub use transfer::NativeTransfer;
 
-type Socket<'a> = WebSocket<MaybeTlsStream<BudgetedRead<'a, TcpStream>>>;
+trait Stream: Read + Write + Send {}
+impl<S: Read + Write + Send> Stream for S {}
+
+type Socket<'a> = WebSocket<MaybeTlsStream<BudgetedRead<'a, Box<dyn Stream>>>>;
 const DIAL: Duration = Duration::from_secs(10);
 const IO_IDLE: Duration = Duration::from_millis(2);
 const IO_BATCH: usize = 16;
@@ -61,8 +64,102 @@ impl<S: Write> Write for BudgetedRead<'_, S> {
     }
 }
 
+#[derive(Clone)]
+enum Endpoint {
+    Tcp(Url),
+    #[cfg(unix)]
+    Unix(std::path::PathBuf),
+}
+
+impl Endpoint {
+    fn parse(address: &str, test: bool) -> Result<Self, Failure> {
+        #[cfg(unix)]
+        if !test && let Some(path) = address.strip_prefix("unix:") {
+            // This is a literal filesystem path. URL parsing would normalize
+            // dot segments and escape spaces, potentially dialing another file.
+            if !path.starts_with('/')
+                || path[1..].split('/').any(|s| matches!(s, "" | "." | ".."))
+                || path.contains(['?', '#'])
+                || path.contains(char::is_control)
+            {
+                return Err(protocol("expected unix:/absolute/path"));
+            }
+            return Ok(Self::Unix(path.into()));
+        }
+        let endpoint = Url::parse(address).map_err(protocol)?;
+        let loopback = match endpoint.host() {
+            Some(Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(Host::Ipv6(ip)) => ip.is_loopback(),
+            _ => false,
+        };
+        if !(if test {
+            endpoint.scheme() == "ws" && loopback
+        } else {
+            endpoint.scheme() == "wss"
+        }) || endpoint.host().is_none()
+            || !endpoint.username().is_empty()
+            || endpoint.password().is_some()
+            || endpoint.fragment().is_some()
+        {
+            return Err(protocol(
+                "expected a WSS URL without credentials or fragment (WS requires explicit numeric loopback test mode)",
+            ));
+        }
+        Ok(Self::Tcp(endpoint))
+    }
+
+    fn request_url(&self) -> &str {
+        match self {
+            Self::Tcp(url) => url.as_str(),
+            #[cfg(unix)]
+            Self::Unix(_) => "ws://localhost/ws",
+        }
+    }
+
+    fn connect(
+        &self,
+        control: &Control,
+        deadline: Instant,
+        mode: Mode,
+    ) -> Result<Box<dyn Stream>, Failure> {
+        match self {
+            Self::Tcp(url) => {
+                let tcp = connect(url, control, deadline)?;
+                match mode {
+                    Mode::WebSocket => {
+                        tcp.set_nodelay(true).map_err(transport)?;
+                        tcp.set_nonblocking(true).map_err(transport)?;
+                    }
+                    Mode::Transfer(timeout) => {
+                        tcp.set_read_timeout(Some(timeout)).map_err(transport)?;
+                        tcp.set_write_timeout(Some(timeout)).map_err(transport)?;
+                    }
+                }
+                Ok(Box::new(tcp))
+            }
+            #[cfg(unix)]
+            Self::Unix(path) => {
+                let socket = std::os::unix::net::UnixStream::connect(path).map_err(transport)?;
+                match mode {
+                    Mode::WebSocket => socket.set_nonblocking(true).map_err(transport)?,
+                    Mode::Transfer(timeout) => {
+                        socket.set_read_timeout(Some(timeout)).map_err(transport)?;
+                        socket.set_write_timeout(Some(timeout)).map_err(transport)?;
+                    }
+                }
+                Ok(Box::new(socket))
+            }
+        }
+    }
+}
+
+enum Mode {
+    WebSocket,
+    Transfer(Duration),
+}
+
 pub struct NativeLink {
-    endpoint: Url,
+    endpoint: Endpoint,
     test_owner: Option<HeaderValue>,
     capacity: NonZeroUsize,
     dial_busy: Arc<AtomicBool>,
@@ -88,6 +185,8 @@ impl Control {
 }
 
 impl NativeLink {
+    /// Open a `wss://` endpoint or, on Unix, `unix:/absolute/path` to an
+    /// owner-only derbyd socket. Unix endpoints are not available on the web.
     pub fn new(endpoint: &str, capacity: NonZeroUsize) -> Result<Self, Failure> {
         Self::endpoint(endpoint, capacity, false, None)
     }
@@ -112,27 +211,8 @@ impl NativeLink {
         test: bool,
         test_owner: Option<HeaderValue>,
     ) -> Result<Self, Failure> {
-        let endpoint = Url::parse(address).map_err(protocol)?;
-        let loopback = match endpoint.host() {
-            Some(Host::Ipv4(ip)) => ip.is_loopback(),
-            Some(Host::Ipv6(ip)) => ip.is_loopback(),
-            _ => false,
-        };
-        if !(if test {
-            endpoint.scheme() == "ws" && loopback
-        } else {
-            endpoint.scheme() == "wss"
-        }) || endpoint.host().is_none()
-            || !endpoint.username().is_empty()
-            || endpoint.password().is_some()
-            || endpoint.fragment().is_some()
-        {
-            return Err(protocol(
-                "expected a WSS URL without credentials or fragment (WS requires explicit numeric loopback test mode)",
-            ));
-        }
         Ok(Self {
-            endpoint,
+            endpoint: Endpoint::parse(address, test)?,
             test_owner,
             capacity,
             dial_busy: Arc::default(),
@@ -146,7 +226,7 @@ impl Link for NativeLink {
         self.close();
         let mut request = self
             .endpoint
-            .as_str()
+            .request_url()
             .into_client_request()
             .map_err(protocol)?;
         if let Some(value) = self.test_owner.clone() {
@@ -165,12 +245,12 @@ impl Link for NativeLink {
                 let run = || -> Result<(), Failure> {
                     let deadline = Instant::now() + DIAL;
                     let worker = io_control.clone();
-                    let tcp = dial(&io_control, dial_busy, deadline, move |deadline| {
-                        connect(&endpoint, &worker, deadline)
+                    let stream = dial(&io_control, dial_busy, deadline, move |deadline| {
+                        endpoint.connect(&worker, deadline, Mode::WebSocket)
                     })?;
                     let read_budget = Cell::new(0);
                     let socket =
-                        upgrade(tcp, request, &io_control, &inbox, deadline, &read_budget)?;
+                        upgrade(stream, request, &io_control, &inbox, deadline, &read_budget)?;
                     if inbox.push(Inbound::Opened) {
                         drive_socket(socket, &io_control, &inbox, &from_dispatcher, &read_budget)?;
                     }
@@ -238,12 +318,12 @@ impl Drop for NativeLink {
     }
 }
 
-fn dial(
+fn dial<S: Send + 'static>(
     control: &Control,
     busy: Arc<AtomicBool>,
     deadline: Instant,
-    work: impl FnOnce(Instant) -> Result<TcpStream, Failure> + Send + 'static,
-) -> Result<TcpStream, Failure> {
+    work: impl FnOnce(Instant) -> Result<S, Failure> + Send + 'static,
+) -> Result<S, Failure> {
     // The system resolver is not cancellable. Bound the owner's wait and
     // allow at most one stranded resolver per link across attempts.
     if busy.swap(true, AcqRel) {
@@ -302,7 +382,7 @@ fn connect(url: &Url, control: &Control, deadline: Instant) -> Result<TcpStream,
 }
 
 fn upgrade<'a>(
-    tcp: TcpStream,
+    stream: Box<dyn Stream>,
     request: Request<()>,
     control: &Control,
     inbox: &Inbox,
@@ -310,8 +390,6 @@ fn upgrade<'a>(
     read_budget: &'a Cell<usize>,
 ) -> Result<Socket<'a>, Failure> {
     remaining(control, deadline)?;
-    tcp.set_nodelay(true).map_err(transport)?;
-    tcp.set_nonblocking(true).map_err(transport)?;
     if !inbox.push(Inbound::Upgrading) {
         return Err(Failure::Stopped);
     }
@@ -320,7 +398,7 @@ fn upgrade<'a>(
         .max_message_size(Some(MAX_TEXT));
     read_budget.set(READ_BYTES);
     let stream = BudgetedRead {
-        stream: tcp,
+        stream,
         remaining: read_budget,
     };
     let mut upgrade = tungstenite::client_tls_with_config(request, stream, Some(config), None);
@@ -459,3 +537,6 @@ fn transport(e: impl std::fmt::Display) -> Failure {
 #[cfg(test)]
 #[path = "native_tests.rs"]
 mod tests;
+
+#[cfg(all(test, unix))]
+mod unix_tests;
