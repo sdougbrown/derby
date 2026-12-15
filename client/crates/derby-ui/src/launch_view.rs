@@ -149,6 +149,101 @@ fn local(l: &Launch, f: Frame) -> El {
     body
 }
 
+fn back(s: &mut State, tx: &mut Tx) {
+    let l = launch(s);
+    match &l.page {
+        Page::Remove(id) => tx.focus_when_shown(format!("remove-{id}"), true),
+        Page::Remote => tx.focus_when_shown("add-server", true),
+        _ => return,
+    }
+    l.page = Page::Chooser;
+    if l.local.is_none() {
+        l.begin(Task::Check, None);
+    }
+}
+
+fn saved(l: &Launch, f: Frame) -> El {
+    let k = f.k;
+    let mut list = col()
+        .w_full()
+        .gap(8.0)
+        .child(el().h(1.0).w_full().fill(k.c.border_base));
+    if !l.places.hosts().is_empty() {
+        list = list.child(
+            text("Saved places")
+                .font(k.text(derby_theme::HEADING))
+                .color(k.c.text_base),
+        );
+    }
+    for host in l.places.hosts() {
+        let id = host.id.clone();
+        let kind = if host.kind == derby_hosts::HostKind::Local {
+            "Local"
+        } else {
+            "Server"
+        };
+        let mut title = row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(
+                text(&host.name)
+                    .font(k.ty.ui_medium)
+                    .color(k.c.text_base)
+                    .grow(1.0)
+                    .truncate(),
+            )
+            .child(
+                text(kind)
+                    .font(k.ty.small_medium)
+                    .color(k.c.text_muted)
+                    .px(6.0)
+                    .radius(k.radius.md)
+                    .border(1.0, k.c.border_base),
+            );
+        if l.places.active() == Some(&id) {
+            title = title.child(text("Active").font(k.ty.ui_medium).color(k.c.text_base));
+        }
+        list = list.child(title).child(
+            text(&host.endpoint)
+                .label(&host.endpoint)
+                .font(k.ty.mono)
+                .color(k.c.text_muted)
+                .truncate(),
+        );
+        if let Some(label) = &host.identity {
+            list = list.child(text(label).font(k.ty.ui).color(k.c.text_muted).truncate());
+        }
+        let target = host.clone();
+        let open = action(
+            f,
+            &format!("connect-{id}"),
+            "Connect",
+            false,
+            move |s, _| super::switch_host(s, target.clone()),
+        )
+        .label(format!("Connect to {}", host.name))
+        .disabled(host.kind == derby_hosts::HostKind::Local && l.pending.is_some())
+        .grow(1.0)
+        .border(1.0, k.c.border_base);
+        let remove = action(f, &format!("remove-{id}"), "Remove", false, move |s, tx| {
+            let l = launch(s);
+            if let Some(job) = &mut l.pending {
+                job.connect = None;
+            }
+            l.page = Page::Remove(id.clone());
+            tx.focus_when_shown("launch-back", true);
+        })
+        .label(format!("Remove {}", host.name));
+        list = list.child(row().w_full().gap(8.0).child(open).child(remove));
+    }
+    list.child(
+        action(f, "add-server", "Add a server", false, super::remote::add)
+            .w_full()
+            .border(1.0, k.c.border_base),
+    )
+}
+
 pub(crate) fn screen(s: &State, f: Frame) -> Option<El> {
     let l = s.launch.as_deref()?;
     if l.page == Page::Sessions {
@@ -177,14 +272,55 @@ pub(crate) fn screen(s: &State, f: Frame) -> Option<El> {
     if let Some(message) = &l.message {
         body = body.child(warning(f, message).key("places-error"));
     }
-    body = body
-        .child(
-            text("Where should this Derby look for sessions?")
-                .font(k.text(PROSE))
-                .color(k.c.text_muted)
-                .wrap(),
-        )
-        .child(local(l, f));
+    body = match &l.page {
+        Page::Chooser => body
+            .child(
+                text("Where should this Derby look for sessions?")
+                    .font(k.text(PROSE))
+                    .color(k.c.text_muted)
+                    .wrap(),
+            )
+            .child(local(l, f))
+            .child(saved(l, f)),
+        Page::Remote => body.child(super::remote::view(l, f)),
+        Page::Remove(id) => {
+            let host = l.places.get(id)?;
+            let id = id.clone();
+            body.child(
+                text(format!("Remove {} from saved places?", host.name))
+                    .font(k.text(PROJECT))
+                    .color(k.c.text_base)
+                    .wrap(),
+            )
+            .child(
+                text("Your sessions and drafts will be kept.")
+                    .font(k.ty.ui)
+                    .color(k.c.text_muted),
+            )
+            .child(
+                action(f, "confirm-remove", "Remove", true, move |s, tx| {
+                    let l = launch(s);
+                    let mut next = l.places.clone();
+                    next.remove(&id);
+                    match l.save(next) {
+                        Ok(()) => {
+                            l.message = None;
+                            l.page = Page::Chooser;
+                            tx.focus_when_shown("add-server", true);
+                        }
+                        Err(e) => l.message = Some(e),
+                    }
+                })
+                .w_full(),
+            )
+        }
+        Page::Sessions => unreachable!(),
+    };
+    if l.page != Page::Chooser {
+        body = body
+            .on_escape(back)
+            .child(action(f, "launch-back", "Back", false, back).w_full());
+    }
     let card = col()
         .key("launch-card")
         .role("main")

@@ -1,4 +1,6 @@
 //! Native launch flow. The previous connection remains usable until the next place is saved.
+#[path = "launch_remote.rs"]
+mod remote;
 #[path = "launch_service.rs"]
 mod service;
 #[path = "launch_view.rs"]
@@ -27,6 +29,8 @@ type Worker = Arc<dyn Fn(Task, Option<PathBuf>) -> Local + Send + Sync>;
 #[derive(PartialEq)]
 enum Page {
     Chooser,
+    Remote,
+    Remove(HostId),
     Sessions,
 }
 
@@ -44,6 +48,7 @@ pub(crate) struct Launch {
     wake: Wake,
     worker: Worker,
     page: Page,
+    form: remote::Form,
     current: Option<HostDescriptor>,
     pending: Option<Pending>,
     local: Option<Local>,
@@ -118,6 +123,7 @@ impl Launch {
             places: Places::new(),
             current: None,
             page: Page::Chooser,
+            form: Default::default(),
             pending: None,
             local: None,
             message: None,
@@ -239,6 +245,7 @@ fn connect(s: &mut State, host: HostDescriptor) {
     }
     l.current = Some(host.clone());
     l.page = Page::Sessions;
+    l.form = Default::default();
     l.pending = None;
     l.message = None;
     let model = live(host, root, l.wake.clone());
