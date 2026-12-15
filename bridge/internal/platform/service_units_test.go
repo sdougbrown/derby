@@ -13,12 +13,10 @@ func TestRenderLaunchAgent(t *testing.T) {
 	rendered, err := RenderLaunchAgent(LaunchAgentConfig{
 		Label:            "com.sdougbrown.derby.bridge",
 		Program:          "/tmp/derby-fixture/install/derbyd",
-		Arguments:        []string{"--home", "/tmp/derby-fixture/home", "--config", "/tmp/derby-fixture/install/config.json", "serve"},
+		Arguments:        []string{"--home", "/tmp/derby-fixture/home", "--config", "/tmp/derby-fixture/install/config.json", "serve", "--local-socket", "/tmp/derby-fixture/home/derby.sock"},
 		WorkingDirectory: filepath.Join(string(filepath.Separator), "tmp", "derby-fixture", "home"),
 		Environment: map[string]string{
-			"DERBY_AVENOR_BINARY":   "/usr/local/bin/avenor",
-			"DERBY_OPENCODE_BINARY": "/usr/local/bin/opencode",
-			"PATH":                  "/usr/local/bin:/usr/bin:/bin",
+			"PATH": "/usr/local/bin:/usr/bin:/bin",
 		},
 		StdoutPath: filepath.Join(string(filepath.Separator), "tmp", "derby-fixture", "log", "derby.stdout.log"),
 		StderrPath: filepath.Join(string(filepath.Separator), "tmp", "derby-fixture", "log", "derby.stderr.log"),
@@ -27,7 +25,7 @@ func TestRenderLaunchAgent(t *testing.T) {
 		t.Fatalf("RenderLaunchAgent returned error: %v", err)
 	}
 
-	expectedLaunchAgent := readFixture(t, filepath.Join("..", "..", "..", "contracts", "fixtures", "platform", "launchd", "derby-agent.plist"))
+	expectedLaunchAgent := readFixture(t, filepath.Join("testdata", "launchd", "derby-agent.plist"))
 	if rendered != expectedLaunchAgent {
 		t.Fatalf("launch agent fixture mismatch\nexpected:\n%s\nactual:\n%s", expectedLaunchAgent, rendered)
 	}
@@ -38,12 +36,10 @@ func TestRenderSystemdUserUnit(t *testing.T) {
 
 	rendered, err := RenderSystemdUserUnit(SystemdUnitConfig{
 		Description:      "Derby bridge",
-		ExecStartArgs:    []string{"/tmp/derby-fixture/install/derbyd", "--home", "/tmp/derby-fixture/home", "--config", "/tmp/derby-fixture/install/config.json", "serve"},
+		ExecStartArgs:    []string{"/tmp/derby-fixture/install/derbyd", "--home", "/tmp/derby-fixture/home", "--config", "/tmp/derby-fixture/install/config.json", "serve", "--local-socket", "/tmp/derby-fixture/home/derby.sock"},
 		WorkingDirectory: filepath.Join(string(filepath.Separator), "tmp", "derby-fixture", "home"),
 		Environment: map[string]string{
-			"DERBY_AVENOR_BINARY":   "/usr/local/bin/avenor",
-			"DERBY_OPENCODE_BINARY": "/usr/local/bin/opencode",
-			"PATH":                  "/usr/local/bin:/usr/bin:/bin",
+			"PATH": "/usr/local/bin:/usr/bin:/bin",
 		},
 		Restart:        "on-failure",
 		RestartSec:     "5s",
@@ -55,7 +51,7 @@ func TestRenderSystemdUserUnit(t *testing.T) {
 		t.Fatalf("RenderSystemdUserUnit returned error: %v", err)
 	}
 
-	expectedSystemdUnit := readFixture(t, filepath.Join("..", "..", "..", "contracts", "fixtures", "platform", "systemd", "derby.service"))
+	expectedSystemdUnit := readFixture(t, filepath.Join("testdata", "systemd", "derby.service"))
 	if rendered != expectedSystemdUnit {
 		t.Fatalf("systemd fixture mismatch\nexpected:\n%s\nactual:\n%s", expectedSystemdUnit, rendered)
 	}
@@ -148,14 +144,14 @@ func TestRenderSystemdUserUnitEscapesSpecifiersAndSpaces(t *testing.T) {
 
 	rendered, err := RenderSystemdUserUnit(SystemdUnitConfig{
 		Description:      "Derby 100% bridge",
-		ExecStartArgs:    []string{"/tmp/Derby 100%/derbyd", "serve"},
+		ExecStartArgs:    []string{"/tmp/Derby 100%/derbyd", "serve", "--local-socket", "/tmp/derby-fixture/home/derby.sock"},
 		WorkingDirectory: "/tmp/Derby 100%",
-		Environment:      map[string]string{"DERBY_AVENOR_BINARY": "/tmp/Avenor 100%/avenor"},
+		Environment:      map[string]string{"PATH": "/tmp/Tools 100%/bin"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, expected := range []string{`Description="Derby 100%% bridge"`, `WorkingDirectory=/tmp/Derby 100%%`, `ExecStart="/tmp/Derby 100%%/derbyd" "serve"`, `Environment="DERBY_AVENOR_BINARY=/tmp/Avenor 100%%/avenor"`} {
+	for _, expected := range []string{`Description="Derby 100%% bridge"`, `WorkingDirectory=/tmp/Derby 100%%`, `ExecStart="/tmp/Derby 100%%/derbyd" "serve"`, `Environment="PATH=/tmp/Tools 100%%/bin"`} {
 		if !strings.Contains(rendered, expected) {
 			t.Fatalf("rendered unit missing %q:\n%s", expected, rendered)
 		}

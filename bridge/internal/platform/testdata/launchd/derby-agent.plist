@@ -12,6 +12,8 @@
     <string>--config</string>
     <string>/tmp/derby-fixture/install/config.json</string>
     <string>serve</string>
+    <string>--local-socket</string>
+    <string>/tmp/derby-fixture/home/derby.sock</string>
   </array>
   <key>RunAtLoad</key>
   <true/>
@@ -23,10 +25,6 @@
   <string>/tmp/derby-fixture/home</string>
   <key>EnvironmentVariables</key>
   <dict>
-    <key>DERBY_AVENOR_BINARY</key>
-    <string>/usr/local/bin/avenor</string>
-    <key>DERBY_OPENCODE_BINARY</key>
-    <string>/usr/local/bin/opencode</string>
     <key>PATH</key>
     <string>/usr/local/bin:/usr/bin:/bin</string>
   </dict>
