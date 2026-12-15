@@ -85,7 +85,11 @@ impl SourceRead {
         !self.truncated && self.media_type.starts_with("text/")
     }
     fn metadata(&self) -> String {
-        let mut meta = format!("{} B  ·  SHA {:.12}", self.size_bytes, self.sha256);
+        let mut meta = format!(
+            "{}  ·  SHA {:.12}",
+            crate::format_size(self.size_bytes),
+            self.sha256
+        );
         if let Some(time) = self.updated_at {
             meta.push_str(&format!("  ·  {}", timestamp(time)));
         }

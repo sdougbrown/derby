@@ -99,7 +99,11 @@ impl State {
 
     pub(super) fn focus_selection(&self, tx: &mut Tx) {
         let Some(session) = self.model.selected() else {
-            tx.focus("filter", true);
+            if self.filter_open {
+                tx.focus_when_shown("filter", true);
+            } else {
+                tx.focus_when_shown("open-filter", true);
+            }
             return;
         };
         let key = qualify(self.active_host(), format!("session-{}", session.id));
@@ -565,7 +569,7 @@ fn activity_block(s: &State, frame: Frame) -> Option<El> {
 fn location_control(s: &State, frame: Frame) -> El {
     let k = frame.k;
     let c = &k.c;
-    let height = frame.layout.target(s.appearance.density.row_height());
+    let height = frame.layout.target(32.0);
     let project = s
         .model
         .new_project
@@ -583,13 +587,17 @@ fn location_control(s: &State, frame: Frame) -> El {
         .focusable(true)
         .press_on_return()
         .h(height)
-        .w_full()
+        .grow(1.0)
+        .min_w(0.0)
+        .shrink()
         .gap(8.0)
         .px(8.0)
         .center_y()
         .radius(k.radius.md)
-        .focus_ring(1.0, -1.0, c.bg_accent)
+        .border(1.0, c.border_base)
+        .focus_ring(2.0, -1.0, c.bg_accent)
         .hover_fill(c.hover)
+        .press_fill(c.pressed)
         .child(icon(&glyphs::FOLDER, 14.0).color(tint))
         .child(
             text(label)
@@ -604,6 +612,132 @@ fn location_control(s: &State, frame: Frame) -> El {
             s.menu_anchor = Some("new-location".into());
             tx.focus_when_shown("location-add", true);
         })
+}
+
+fn new_session_control(s: &State, frame: Frame) -> El {
+    let k = frame.k;
+    let c = &k.c;
+    let height = frame.layout.target(32.0);
+    let quiet = s.model.primary() != Some(crate::model::Primary::New);
+    let new = row()
+        .key("new")
+        .role("button")
+        .label("New session")
+        .description("Start a new session in the chosen location")
+        .focusable(true)
+        .press_on_return()
+        .size(height, height)
+        .center()
+        .radius(k.radius.md)
+        .focus_ring(2.0, -1.0, c.bg_accent)
+        .fill(if quiet {
+            c.layer_01
+        } else {
+            derby_theme::yellow()
+        })
+        .border(
+            1.0,
+            if quiet {
+                c.border_base
+            } else {
+                derby_theme::yellow()
+            },
+        )
+        .hover_fill(c.hover)
+        .press_fill(c.pressed)
+        .child(icon(&crate::icons::ADD, 18.0).color(if quiet {
+            c.text_base
+        } else {
+            derby_theme::on_yellow()
+        }))
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            #[cfg(not(target_arch = "wasm32"))]
+            if crate::launch::choose_host(s, tx) {
+                return;
+            }
+            s.perform(frame, Action::New, tx);
+        });
+    col()
+        .w_full()
+        .gap(4.0)
+        .child(
+            text("NEW SESSION")
+                .font(k.ty.small_medium)
+                .color(c.text_muted)
+                .px(8.0),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(6.0)
+                .center_y()
+                .child(new)
+                .child(location_control(s, frame)),
+        )
+}
+
+fn footer_controls(s: &State, frame: Frame) -> El {
+    let k = frame.k;
+    let c = &k.c;
+    let height = frame.layout.target(32.0);
+    let mut foot = col().w_full().gap(8.0);
+    let filter_button = row()
+        .key("open-filter")
+        .role("button")
+        .label(if s.filter_open {
+            "Close filter"
+        } else {
+            "Filter sessions"
+        })
+        .description("Filter sessions")
+        .expanded(s.filter_open)
+        .focusable(true)
+        .press_on_return()
+        .size(height, height)
+        .center()
+        .radius(k.radius.md)
+        .focus_ring(2.0, -1.0, c.bg_accent)
+        .hover(k.c.hover)
+        .press(k.c.pressed)
+        .child(icon(&crate::icons::FILTER_LIST, 18.0).color(
+            if s.filter_open || !s.filter.text.is_empty() {
+                c.bg_accent
+            } else {
+                c.text_muted
+            },
+        ))
+        .on_press(|s: &mut State, tx: &mut Tx| {
+            s.filter_open = !s.filter_open;
+            if s.filter_open {
+                tx.focus_when_shown("filter", true);
+            } else {
+                tx.focus_when_shown("open-filter", true);
+            }
+        });
+    foot = foot.child(
+        row()
+            .w_full()
+            .gap(4.0)
+            .center_y()
+            .child(crate::silks::trigger(k, height))
+            .child(filter_button),
+    );
+    if s.filter_open {
+        let filter = TextInput::new(&s.filter)
+            .label("Filter sessions")
+            .placeholder("Filter sessions")
+            .width(None)
+            .height(height)
+            .on_edit(|s: &mut State| &mut s.filter)
+            .on_change(|s: &mut State, tx| {
+                s.apply_filter();
+                tx.scroll_to_instant("sidebar-scroll", 0.0, 0.0)
+            })
+            .build(k)
+            .key("filter");
+        foot = foot.child(filter);
+    }
+    foot
 }
 
 pub fn view(s: &State, frame: Frame) -> El {
@@ -654,58 +788,13 @@ pub fn view(s: &State, frame: Frame) -> El {
                 .on_press(|s: &mut State| s.drawer = false),
         );
     }
-    let mut filter = TextInput::new(&s.filter)
-        .label("Filter sessions")
-        .placeholder("Filter sessions")
-        .width(None)
-        .on_edit(|s: &mut State| &mut s.filter)
-        .on_change(|s: &mut State, tx| {
-            s.apply_filter();
-            tx.scroll_to_instant("sidebar-scroll", 0.0, 0.0)
-        });
-    if frame.layout != Layout::Wide {
-        filter = filter.height(height);
-    }
-    let filter = filter.build(k).key("filter");
-    let quiet = s.model.primary() != Some(crate::model::Primary::New);
-    let new = row()
-        .key("new")
-        .role("button")
-        .label("New session")
-        .focusable(true)
-        .press_on_return()
-        .center()
-        .h(height)
-        .w_full()
-        .fill(if quiet {
-            c.layer_01
-        } else {
-            derby_theme::yellow()
-        })
-        .radius(k.radius.md)
-        .child(
-            text("New session")
-                .color(if quiet {
-                    c.text_base
-                } else {
-                    derby_theme::on_yellow()
-                })
-                .font(k.ty.ui_medium),
-        )
-        .on_press(move |s: &mut State, tx: &mut Tx| {
-            #[cfg(not(target_arch = "wasm32"))]
-            if crate::launch::choose_host(s, tx) {
-                return;
-            }
-            s.perform(frame, Action::New, tx);
-        });
     let mut sidebar = Sidebar::new()
         .label("Sessions")
         .header_padding(12.0, 8.0)
         .header_gap(s.appearance.density.gap())
         .header(node)
-        .header(filter)
-        .footer(crate::silks::trigger(k));
+        .header(new_session_control(s, frame))
+        .footer(footer_controls(s, frame));
     let empty = s.groups().all(|g| g.model.is_empty());
     let len = s.groups().map(|g| g.model.rows.len()).sum();
     if empty {
@@ -716,8 +805,6 @@ pub fn view(s: &State, frame: Frame) -> El {
                 .child(text("No sessions yet").font(k.ty.ui).color(c.text_muted)),
         );
     }
-    sidebar = sidebar.header(new);
-    sidebar = sidebar.header(location_control(s, frame));
     if let Some(activity) = activity_block(s, frame) {
         sidebar = sidebar.header(activity);
     }

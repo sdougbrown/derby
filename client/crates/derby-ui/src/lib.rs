@@ -56,6 +56,7 @@ pub struct State {
     capture_safe_area: Option<[f32; 4]>,
     pane: PaneState,
     filter: TextEdit,
+    filter_open: bool,
     rename: TextEdit,
     menu_anchor: Option<String>,
     silks: SheetState,
@@ -83,6 +84,7 @@ impl State {
             capture_safe_area: None,
             pane: PaneState::new(288.0).range(derby_theme::SIDEBAR_MIN, 380.0),
             filter: TextEdit::default(),
+            filter_open: false,
             rename: TextEdit::default(),
             menu_anchor: None,
             silks: silks::state(),
@@ -138,6 +140,11 @@ impl State {
                 self.clear_filter();
                 self.model.dispatch(action);
             }
+            Action::OpenWork(ref id) => {
+                let id = id.clone();
+                self.model.dispatch(Action::SetNewProject(Some(id.clone())));
+                self.model.dispatch(Action::OpenWork(id));
+            }
             _ => self.model.dispatch(action),
         }
         self.drawer = false;
@@ -188,6 +195,21 @@ pub(crate) fn connection_color(k: &rune_kit_core::Kit, status: &str) -> rune::Co
         k.c.danger.fg
     } else {
         k.c.warning.fg
+    }
+}
+
+pub(crate) fn format_size(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = KB * 1024;
+    if bytes >= MB {
+        let value = bytes as f64 / MB as f64;
+        let text = format!("{value:.1}");
+        let text = text.strip_suffix(".0").unwrap_or(&text);
+        format!("{text} MB")
+    } else if bytes == 0 {
+        "0 KB".into()
+    } else {
+        format!("{} KB", bytes.div_ceil(KB))
     }
 }
 
@@ -389,6 +411,7 @@ fn main_pane(s: &State, frame: Frame) -> El {
                     .h_full()
                     .w_full()
                     .max_w(derby_theme::COLUMN)
+                    .gap(14.0)
                     .child(transcript)
                     .child(composer),
             ),
@@ -414,7 +437,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
 }
 
 pub fn app() -> App<State> {
-    App::new(AppSpec {
+    let app = App::new(AppSpec {
         fonts: FONTS,
         families: FAMILIES,
         scenes: SCENES,
@@ -431,5 +454,8 @@ pub fn app() -> App<State> {
             work
         }),
         ..AppSpec::new("Derby", (1280.0, 800.0), State::default, view)
-    })
+    });
+    #[cfg(not(target_arch = "wasm32"))]
+    let app = app.titlebar(rune::Titlebar::new(48.0));
+    app
 }

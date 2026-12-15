@@ -243,3 +243,27 @@ fn silks_reflows_streaming_prose() {
     key(&mut rt, Key::Escape);
     assert!(rt.find("streaming").unwrap().1 > before);
 }
+
+#[test]
+fn copy_response_copies_the_last_reply_below_its_attachments() {
+    let mut rt = scene("transcript-rich");
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    assert!(rt.find("copy-response").is_some());
+    let attachment = rt.presented("entry-2").unwrap().0;
+    let [copy_x, copy_y, _, _] = rt.presented("copy-response").unwrap().0;
+    assert!(
+        copy_y > attachment[1] + attachment[3],
+        "{copy_y} <= {} + {}",
+        attachment[1],
+        attachment[3]
+    );
+    assert_eq!(copy_x, attachment[0]);
+    click(&mut rt, "copy-response");
+    let copied = clipboard.text().map(|t| t.to_string()).unwrap_or_default();
+    assert!(copied.starts_with("## Cache invalidation"), "{copied}");
+    assert!(copied.ends_with("transaction commits."), "{copied}");
+    assert!(!copied.contains("Why do reads slow down"));
+    let streaming = scene("transcript-streaming");
+    assert!(streaming.find("copy-response").is_none());
+}

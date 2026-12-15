@@ -139,13 +139,18 @@ impl View {
                     .px(gutter)
                     .center_y()
                     .gap(8.0)
-                    .child(self.button("back-status", "Back", |g, tx| {
-                        if let Some(selected) = g.selected.take() {
-                            g.diff_error = None;
-                            tx.focus_when_shown(selected.key(), true);
-                            tx.scroll_into_view(selected.key());
-                        }
-                    }))
+                    .child(self.icon_button(
+                        "back-status",
+                        "Back",
+                        &crate::icons::ARROW_BACK,
+                        |g, tx| {
+                            if let Some(selected) = g.selected.take() {
+                                g.diff_error = None;
+                                tx.focus_when_shown(selected.key(), true);
+                                tx.scroll_into_view(selected.key());
+                            }
+                        },
+                    ))
                     .child(
                         self.code(request.path.as_deref().unwrap_or("All changes"))
                             .min_w(0.0)

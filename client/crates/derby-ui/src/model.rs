@@ -606,8 +606,9 @@ impl Model {
                 self.filter.clear();
                 self.create(
                     "New session".into(),
-                    self.work_id
+                    self.new_project
                         .clone()
+                        .or_else(|| self.work_id.clone())
                         .or_else(|| self.selected().and_then(|s| s.project_id.clone())),
                 );
             }

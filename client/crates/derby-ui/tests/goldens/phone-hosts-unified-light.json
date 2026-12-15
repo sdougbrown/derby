@@ -27,7 +27,7 @@
                 0.0,
                 0.0,
                 328.0,
-                220.0
+                132.0
               ],
               "children": [
                 {
@@ -71,44 +71,10 @@
                     8.0,
                     64.0,
                     312.0,
-                    44.0
+                    12.0
                   ],
-                  "children": [
-                    {
-                      "bounds": [
-                        8.0,
-                        64.0,
-                        304.0,
-                        44.0
-                      ],
-                      "children": [
-                        {
-                          "actions": [
-                            "click",
-                            "focus",
-                            "set-value",
-                            "replace-selected-text",
-                            "set-text-selection"
-                          ],
-                          "bounds": [
-                            16.0,
-                            78.0,
-                            296.0,
-                            16.0
-                          ],
-                          "key": "input",
-                          "name": "Filter sessions",
-                          "placeholder": "Filter sessions",
-                          "role": "text-input",
-                          "value": ""
-                        }
-                      ],
-                      "key": "value",
-                      "role": "group"
-                    }
-                  ],
-                  "key": "filter",
-                  "role": "group"
+                  "name": "NEW SESSION",
+                  "role": "label"
                 },
                 {
                   "actions": [
@@ -117,10 +83,11 @@
                   ],
                   "bounds": [
                     8.0,
-                    116.0,
-                    312.0,
+                    80.0,
+                    44.0,
                     44.0
                   ],
+                  "description": "Start a new session in the chosen location",
                   "key": "new",
                   "name": "New session",
                   "role": "button"
@@ -132,9 +99,9 @@
                     "expand"
                   ],
                   "bounds": [
-                    8.0,
-                    168.0,
-                    312.0,
+                    58.0,
+                    80.0,
+                    262.0,
                     44.0
                   ],
                   "description": "Choose where new sessions start",
@@ -158,9 +125,9 @@
               ],
               "bounds": [
                 0.0,
-                220.0,
+                132.0,
                 328.0,
-                564.0
+                652.0
               ],
               "children": [
                 {
@@ -169,7 +136,7 @@
                   ],
                   "bounds": [
                     0.0,
-                    220.0,
+                    132.0,
                     328.0,
                     440.0
                   ],
@@ -180,7 +147,7 @@
                       ],
                       "bounds": [
                         8.0,
-                        220.0,
+                        132.0,
                         312.0,
                         44.0
                       ],
@@ -194,7 +161,7 @@
                           ],
                           "bounds": [
                             8.0,
-                            220.0,
+                            132.0,
                             44.0,
                             44.0
                           ],
@@ -213,7 +180,7 @@
                           ],
                           "bounds": [
                             52.0,
-                            220.0,
+                            132.0,
                             224.0,
                             44.0
                           ],
@@ -224,7 +191,7 @@
                               ],
                               "bounds": [
                                 177.6,
-                                232.0,
+                                144.0,
                                 8.6,
                                 20.0
                               ],
@@ -237,7 +204,7 @@
                               ],
                               "bounds": [
                                 190.2,
-                                236.0,
+                                148.0,
                                 85.8,
                                 12.0
                               ],
@@ -258,7 +225,7 @@
                           ],
                           "bounds": [
                             276.0,
-                            220.0,
+                            132.0,
                             44.0,
                             44.0
                           ],
@@ -283,7 +250,7 @@
                       ],
                       "bounds": [
                         8.0,
-                        264.0,
+                        176.0,
                         312.0,
                         44.0
                       ],
@@ -297,7 +264,7 @@
                           ],
                           "bounds": [
                             268.0,
-                            264.0,
+                            176.0,
                             44.0,
                             44.0
                           ],
@@ -316,6 +283,85 @@
                       "role": "list-item",
                       "states": [
                         "unselected"
+                      ]
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "context-menu",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        8.0,
+                        220.0,
+                        312.0,
+                        44.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "click",
+                            "focus",
+                            "expand",
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            268.0,
+                            220.0,
+                            44.0,
+                            44.0
+                          ],
+                          "hasPopup": "menu",
+                          "key": "host-studio:actions-b",
+                          "name": "Session actions",
+                          "role": "button",
+                          "states": [
+                            "collapsed"
+                          ]
+                        }
+                      ],
+                      "key": "host-studio:session-b",
+                      "name": "Review cache invalidation",
+                      "position": 3,
+                      "role": "list-item",
+                      "states": [
+                        "unselected"
+                      ]
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "collapse",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        8.0,
+                        264.0,
+                        312.0,
+                        44.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            226.2,
+                            280.0,
+                            85.8,
+                            12.0
+                          ],
+                          "name": "Studio · Offline",
+                          "role": "label"
+                        }
+                      ],
+                      "key": "host-studio:unbound",
+                      "name": "Isolated, 1",
+                      "role": "button",
+                      "states": [
+                        "expanded"
                       ]
                     },
                     {
@@ -346,7 +392,7 @@
                             44.0
                           ],
                           "hasPopup": "menu",
-                          "key": "host-studio:actions-b",
+                          "key": "host-studio:actions-g",
                           "name": "Session actions",
                           "role": "button",
                           "states": [
@@ -354,9 +400,9 @@
                           ]
                         }
                       ],
-                      "key": "host-studio:session-b",
-                      "name": "Review cache invalidation",
-                      "position": 3,
+                      "key": "host-studio:session-g",
+                      "name": "Check shell startup time",
+                      "position": 5,
                       "role": "list-item",
                       "states": [
                         "unselected"
@@ -364,9 +410,6 @@
                     },
                     {
                       "actions": [
-                        "click",
-                        "focus",
-                        "collapse",
                         "scroll-into-view"
                       ],
                       "bounds": [
@@ -378,24 +421,92 @@
                       "children": [
                         {
                           "actions": [
+                            "click",
+                            "focus",
+                            "collapse",
                             "scroll-into-view"
                           ],
                           "bounds": [
-                            226.2,
-                            368.0,
-                            85.8,
-                            12.0
+                            8.0,
+                            352.0,
+                            44.0,
+                            44.0
                           ],
-                          "name": "Studio · Offline",
-                          "role": "label"
+                          "key": "host-oak:project-atlas",
+                          "name": "atlas sessions, 2",
+                          "role": "button",
+                          "states": [
+                            "expanded"
+                          ]
+                        },
+                        {
+                          "actions": [
+                            "click",
+                            "focus",
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            52.0,
+                            352.0,
+                            224.0,
+                            44.0
+                          ],
+                          "children": [
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                215.2,
+                                364.0,
+                                8.6,
+                                20.0
+                              ],
+                              "name": "2",
+                              "role": "label"
+                            },
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                227.7,
+                                368.0,
+                                48.3,
+                                12.0
+                              ],
+                              "name": "Oak Hill",
+                              "role": "label"
+                            }
+                          ],
+                          "key": "host-oak:work-atlas",
+                          "name": "Open work for atlas",
+                          "role": "button"
+                        },
+                        {
+                          "actions": [
+                            "click",
+                            "focus",
+                            "expand",
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            276.0,
+                            352.0,
+                            44.0,
+                            44.0
+                          ],
+                          "hasPopup": "menu",
+                          "key": "host-oak:project-actions-atlas",
+                          "name": "Project actions",
+                          "role": "button",
+                          "states": [
+                            "collapsed"
+                          ]
                         }
                       ],
-                      "key": "host-studio:unbound",
-                      "name": "Isolated, 1",
-                      "role": "button",
-                      "states": [
-                        "expanded"
-                      ]
+                      "key": "host-oak:group-atlas",
+                      "role": "group"
                     },
                     {
                       "actions": [
@@ -425,150 +536,6 @@
                             44.0
                           ],
                           "hasPopup": "menu",
-                          "key": "host-studio:actions-g",
-                          "name": "Session actions",
-                          "role": "button",
-                          "states": [
-                            "collapsed"
-                          ]
-                        }
-                      ],
-                      "key": "host-studio:session-g",
-                      "name": "Check shell startup time",
-                      "position": 5,
-                      "role": "list-item",
-                      "states": [
-                        "unselected"
-                      ]
-                    },
-                    {
-                      "actions": [
-                        "scroll-into-view"
-                      ],
-                      "bounds": [
-                        8.0,
-                        440.0,
-                        312.0,
-                        44.0
-                      ],
-                      "children": [
-                        {
-                          "actions": [
-                            "click",
-                            "focus",
-                            "collapse",
-                            "scroll-into-view"
-                          ],
-                          "bounds": [
-                            8.0,
-                            440.0,
-                            44.0,
-                            44.0
-                          ],
-                          "key": "host-oak:project-atlas",
-                          "name": "atlas sessions, 2",
-                          "role": "button",
-                          "states": [
-                            "expanded"
-                          ]
-                        },
-                        {
-                          "actions": [
-                            "click",
-                            "focus",
-                            "scroll-into-view"
-                          ],
-                          "bounds": [
-                            52.0,
-                            440.0,
-                            224.0,
-                            44.0
-                          ],
-                          "children": [
-                            {
-                              "actions": [
-                                "scroll-into-view"
-                              ],
-                              "bounds": [
-                                215.2,
-                                452.0,
-                                8.6,
-                                20.0
-                              ],
-                              "name": "2",
-                              "role": "label"
-                            },
-                            {
-                              "actions": [
-                                "scroll-into-view"
-                              ],
-                              "bounds": [
-                                227.7,
-                                456.0,
-                                48.3,
-                                12.0
-                              ],
-                              "name": "Oak Hill",
-                              "role": "label"
-                            }
-                          ],
-                          "key": "host-oak:work-atlas",
-                          "name": "Open work for atlas",
-                          "role": "button"
-                        },
-                        {
-                          "actions": [
-                            "click",
-                            "focus",
-                            "expand",
-                            "scroll-into-view"
-                          ],
-                          "bounds": [
-                            276.0,
-                            440.0,
-                            44.0,
-                            44.0
-                          ],
-                          "hasPopup": "menu",
-                          "key": "host-oak:project-actions-atlas",
-                          "name": "Project actions",
-                          "role": "button",
-                          "states": [
-                            "collapsed"
-                          ]
-                        }
-                      ],
-                      "key": "host-oak:group-atlas",
-                      "role": "group"
-                    },
-                    {
-                      "actions": [
-                        "click",
-                        "focus",
-                        "context-menu",
-                        "scroll-into-view"
-                      ],
-                      "bounds": [
-                        8.0,
-                        484.0,
-                        312.0,
-                        44.0
-                      ],
-                      "children": [
-                        {
-                          "actions": [
-                            "click",
-                            "focus",
-                            "expand",
-                            "scroll-into-view"
-                          ],
-                          "bounds": [
-                            268.0,
-                            484.0,
-                            44.0,
-                            44.0
-                          ],
-                          "hasPopup": "menu",
                           "key": "host-oak:actions-a",
                           "name": "Session actions",
                           "role": "button",
@@ -594,7 +561,7 @@
                       ],
                       "bounds": [
                         8.0,
-                        528.0,
+                        440.0,
                         312.0,
                         44.0
                       ],
@@ -608,7 +575,7 @@
                           ],
                           "bounds": [
                             268.0,
-                            528.0,
+                            440.0,
                             44.0,
                             44.0
                           ],
@@ -638,7 +605,7 @@
                       ],
                       "bounds": [
                         8.0,
-                        572.0,
+                        484.0,
                         312.0,
                         44.0
                       ],
@@ -649,7 +616,7 @@
                           ],
                           "bounds": [
                             263.7,
-                            588.0,
+                            500.0,
                             48.3,
                             12.0
                           ],
@@ -673,7 +640,7 @@
                       ],
                       "bounds": [
                         8.0,
-                        616.0,
+                        528.0,
                         312.0,
                         44.0
                       ],
@@ -687,7 +654,7 @@
                           ],
                           "bounds": [
                             268.0,
-                            616.0,
+                            528.0,
                             44.0,
                             44.0
                           ],
@@ -742,13 +709,34 @@
                   "bounds": [
                     8.0,
                     792.0,
-                    312.0,
+                    44.0,
                     44.0
                   ],
+                  "description": "Appearance",
                   "hasPopup": "dialog",
                   "key": "appearance",
                   "name": "Appearance",
                   "role": "button"
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "expand"
+                  ],
+                  "bounds": [
+                    56.0,
+                    792.0,
+                    44.0,
+                    44.0
+                  ],
+                  "description": "Filter sessions",
+                  "key": "open-filter",
+                  "name": "Filter sessions",
+                  "role": "button",
+                  "states": [
+                    "collapsed"
+                  ]
                 }
               ],
               "key": "sidebar-footer",

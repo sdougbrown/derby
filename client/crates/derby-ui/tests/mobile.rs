@@ -231,7 +231,7 @@ fn group_state_and_row_actions_work_by_touch() {
         if size == PHONE {
             tap(&mut rt, "open-sessions");
         }
-        for control in ["appearance", "filter", "new", "session-b", "actions-b"] {
+        for control in ["appearance", "open-filter", "new", "session-b", "actions-b"] {
             target(&rt, control);
         }
         tap(&mut rt, "project-atlas");
@@ -338,7 +338,7 @@ fn resizing_keeps_filter_selection_draft_and_open_menu() {
     tap(&mut rt, "message");
     key(&mut rt, Key::Text("draft".into()));
     tap(&mut rt, "open-sessions");
-    tap(&mut rt, "filter");
+    tap(&mut rt, "open-filter");
     key(&mut rt, Key::Text("Review".into()));
     tap(&mut rt, "close-sessions");
     tap(&mut rt, "session-actions");

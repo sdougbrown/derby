@@ -77,7 +77,7 @@
                                     0.0,
                                     48.0,
                                     288.0,
-                                    208.0
+                                    156.0
                                   ],
                                   "children": [
                                     {
@@ -105,53 +105,9 @@
                                         8.0,
                                         96.0,
                                         272.0,
-                                        28.0
+                                        12.0
                                       ],
-                                      "children": [
-                                        {
-                                          "bounds": [
-                                            8.0,
-                                            96.0,
-                                            264.0,
-                                            28.0
-                                          ],
-                                          "children": [
-                                            {
-                                              "actions": [
-                                                "click",
-                                                "focus",
-                                                "set-value",
-                                                "replace-selected-text",
-                                                "set-text-selection"
-                                              ],
-                                              "bounds": [
-                                                16.0,
-                                                102.0,
-                                                256.0,
-                                                16.0
-                                              ],
-                                              "key": "input",
-                                              "name": "Filter sessions",
-                                              "placeholder": "Filter sessions",
-                                              "role": "text-input",
-                                              "value": ""
-                                            }
-                                          ],
-                                          "key": "value",
-                                          "role": "group"
-                                        }
-                                      ],
-                                      "key": "filter",
-                                      "role": "group"
-                                    },
-                                    {
-                                      "bounds": [
-                                        91.5,
-                                        144.0,
-                                        104.9,
-                                        20.0
-                                      ],
-                                      "name": "No sessions yet",
+                                      "name": "NEW SESSION",
                                       "role": "label"
                                     },
                                     {
@@ -161,10 +117,11 @@
                                       ],
                                       "bounds": [
                                         8.0,
-                                        184.0,
-                                        272.0,
-                                        28.0
+                                        112.0,
+                                        32.0,
+                                        32.0
                                       ],
+                                      "description": "Start a new session in the chosen location",
                                       "key": "new",
                                       "name": "New session",
                                       "role": "button"
@@ -176,10 +133,10 @@
                                         "expand"
                                       ],
                                       "bounds": [
-                                        8.0,
-                                        220.0,
-                                        272.0,
-                                        28.0
+                                        46.0,
+                                        112.0,
+                                        234.0,
+                                        32.0
                                       ],
                                       "description": "Choose where new sessions start",
                                       "hasPopup": "menu",
@@ -189,6 +146,16 @@
                                       "states": [
                                         "collapsed"
                                       ]
+                                    },
+                                    {
+                                      "bounds": [
+                                        91.5,
+                                        164.0,
+                                        104.9,
+                                        20.0
+                                      ],
+                                      "name": "No sessions yet",
+                                      "role": "label"
                                     }
                                   ],
                                   "key": "sidebar-header",
@@ -202,9 +169,9 @@
                                   ],
                                   "bounds": [
                                     0.0,
-                                    256.0,
+                                    204.0,
                                     288.0,
-                                    476.0
+                                    524.0
                                   ],
                                   "children": [
                                     {
@@ -213,7 +180,7 @@
                                       ],
                                       "bounds": [
                                         0.0,
-                                        256.0,
+                                        204.0,
                                         288.0,
                                         0.0
                                       ],
@@ -237,9 +204,9 @@
                                 {
                                   "bounds": [
                                     0.0,
-                                    732.0,
+                                    728.0,
                                     288.0,
-                                    44.0
+                                    48.0
                                   ],
                                   "children": [
                                     {
@@ -249,14 +216,35 @@
                                       ],
                                       "bounds": [
                                         8.0,
-                                        740.0,
-                                        272.0,
-                                        28.0
+                                        736.0,
+                                        32.0,
+                                        32.0
                                       ],
+                                      "description": "Appearance",
                                       "hasPopup": "dialog",
                                       "key": "appearance",
                                       "name": "Appearance",
                                       "role": "button"
+                                    },
+                                    {
+                                      "actions": [
+                                        "click",
+                                        "focus",
+                                        "expand"
+                                      ],
+                                      "bounds": [
+                                        44.0,
+                                        736.0,
+                                        32.0,
+                                        32.0
+                                      ],
+                                      "description": "Filter sessions",
+                                      "key": "open-filter",
+                                      "name": "Filter sessions",
+                                      "role": "button",
+                                      "states": [
+                                        "collapsed"
+                                      ]
                                     }
                                   ],
                                   "key": "sidebar-footer",
@@ -428,7 +416,7 @@
                 "collapse"
               ],
               "bounds": [
-                79.0,
+                88.0,
                 12.0,
                 24.0,
                 24.0

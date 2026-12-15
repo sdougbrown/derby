@@ -45,6 +45,21 @@ func gitRepository(t *testing.T) (string, *Runner) {
 	return root, runner
 }
 
+func TestRunnerStatusIgnoresUpstreamTrackingHeaders(t *testing.T) {
+	root, runner := gitRepository(t)
+	head := strings.TrimSpace(gitCommand(t, root, "rev-parse", "HEAD"))
+	gitCommand(t, root, "remote", "add", "origin", ".")
+	gitCommand(t, root, "update-ref", "refs/remotes/origin/main", head)
+	gitCommand(t, root, "branch", "--set-upstream-to=origin/main", "main")
+	status, err := runner.Status(context.Background(), root)
+	if err != nil {
+		t.Fatalf("status with upstream: %v", err)
+	}
+	if status.Head.Branch != "main" || status.Head.CommitSHA != head || status.Head.Dirty {
+		t.Fatalf("status=%+v", status)
+	}
+}
+
 func TestRunnerStatusDiffBranchesAndLog(t *testing.T) {
 	root, runner := gitRepository(t)
 	if err := os.WriteFile(filepath.Join(root, "tracked.txt"), []byte("base\nworking\n"), 0o600); err != nil {

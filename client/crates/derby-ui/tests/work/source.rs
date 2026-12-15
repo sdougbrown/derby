@@ -320,3 +320,12 @@ fn silks_reflows_the_browser_and_preserves_the_editor() {
     key(&mut rt, Key::Escape);
     assert_eq!(editor(&rt).draft.text, draft);
 }
+
+#[test]
+fn file_sizes_default_to_kilobytes_and_use_megabytes_when_large() {
+    let rt = scene("work-source", DESKTOP);
+    assert!(contains(&rt, "28 KB"));
+    assert!(contains(&rt, "2.3 MB"));
+    assert!(!contains(&rt, "28012 B"));
+    assert!(contains(&rt, "Back"));
+}

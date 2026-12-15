@@ -93,7 +93,7 @@
                     16.0,
                     99.0,
                     358.0,
-                    453.0
+                    439.0
                   ],
                   "children": [
                     {
@@ -106,7 +106,7 @@
                         16.0,
                         99.0,
                         358.0,
-                        453.0
+                        439.0
                       ],
                       "children": [
                         {
@@ -165,6 +165,23 @@
                           ],
                           "key": "entry-1",
                           "role": "group"
+                        },
+                        {
+                          "actions": [
+                            "click",
+                            "focus",
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            16.0,
+                            267.0,
+                            44.0,
+                            44.0
+                          ],
+                          "description": "Copy response",
+                          "key": "copy-response",
+                          "name": "Copy response",
+                          "role": "button"
                         }
                       ],
                       "key": "messages-b",

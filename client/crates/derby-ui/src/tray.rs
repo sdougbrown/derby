@@ -37,7 +37,7 @@ pub fn view(s: &State, k: &Kit, style: &ComposerStyle, id: &str, draft: &Draft) 
             ),
             Upload::Unsupported => ("Model doesn’t accept images", style.refusal, None),
         };
-        let size = format!("{} KB", a.size_bytes.div_ceil(1024));
+        let size = crate::format_size(a.size_bytes);
         let mut chip = row()
             .key(format!("attachment-{local}"))
             .role("group")

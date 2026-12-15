@@ -5,7 +5,7 @@ use crate::{Frame, State, model::Project};
 use chrono::{DateTime, Utc};
 use derby_theme::{SourceStyle, WorkStyle};
 pub use editor::*;
-use rune::{El, Key, KeyEvent, TextEdit, TextHighlight, Tx, col, el, row, text};
+use rune::{El, Icon, Key, KeyEvent, TextEdit, TextHighlight, Tx, col, el, icon, row, text};
 use rune_kit_core::{Button, ButtonVariant, CodeView, TextInput, syntax::lang_for_path};
 use std::{collections::BTreeMap, time::Duration};
 
@@ -231,6 +231,36 @@ impl Browser {
             .press_on_return()
     }
 
+    fn icon_action(
+        &self,
+        key: &str,
+        label: &str,
+        glyph: &'static Icon,
+        f: impl Fn(&mut Source, &mut Tx) + 'static,
+    ) -> El {
+        let k = self.frame.k;
+        let side = self.frame.layout.target(32.0);
+        row()
+            .key(key)
+            .role("button")
+            .label(label)
+            .description(label)
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(2.0, -1.0, k.c.bg_accent)
+            .size(side, side)
+            .center()
+            .radius(k.radius.md)
+            .hover(k.c.hover)
+            .press(k.c.pressed)
+            .child(icon(glyph, 18.0).color(k.c.text_muted))
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                if let Some(source) = current(s) {
+                    f(source, tx);
+                }
+            })
+    }
+
     fn note(&self, label: &str) -> El {
         text(label)
             .font(self.frame.k.ty.ui)
@@ -256,7 +286,12 @@ impl Browser {
                 .w_full()
                 .center_y()
                 .gap(8.0)
-                .child(self.action("back-source", "Back", Source::request_back))
+                .child(self.icon_action(
+                    "back-source",
+                    "Back",
+                    &crate::icons::ARROW_BACK,
+                    Source::request_back,
+                ))
                 .child(
                     text(source.selected.as_deref().unwrap_or_default())
                         .font(self.style.code)
@@ -365,8 +400,12 @@ impl Browser {
                 .rsplit_once('/')
                 .map_or("", |p| p.0)
                 .to_owned();
-            crumbs = crumbs
-                .child(self.action("up", "Back", move |source, tx| source.enter(&parent, tx)));
+            crumbs = crumbs.child(self.icon_action(
+                "up",
+                "Back",
+                &crate::icons::ARROW_BACK,
+                move |source, tx| source.enter(&parent, tx),
+            ));
         }
         crumbs = crumbs.child(
             text(format!("/{}", source.directory))
@@ -411,7 +450,7 @@ impl Browser {
                 line = line.fill(self.style.selected);
             }
             if let Some(size) = entry.size_bytes {
-                line = line.child(self.note(&format!("{size} B")).color(if selected {
+                line = line.child(self.note(&crate::format_size(size)).color(if selected {
                     k.c.text_base
                 } else {
                     k.c.text_muted

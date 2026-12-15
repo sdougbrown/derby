@@ -27,7 +27,7 @@
                 0.0,
                 0.0,
                 328.0,
-                272.0
+                184.0
               ],
               "children": [
                 {
@@ -73,53 +73,9 @@
                     8.0,
                     64.0,
                     312.0,
-                    44.0
+                    12.0
                   ],
-                  "children": [
-                    {
-                      "bounds": [
-                        8.0,
-                        64.0,
-                        304.0,
-                        44.0
-                      ],
-                      "children": [
-                        {
-                          "actions": [
-                            "click",
-                            "focus",
-                            "set-value",
-                            "replace-selected-text",
-                            "set-text-selection"
-                          ],
-                          "bounds": [
-                            16.0,
-                            78.0,
-                            296.0,
-                            16.0
-                          ],
-                          "key": "input",
-                          "name": "Filter sessions",
-                          "placeholder": "Filter sessions",
-                          "role": "text-input",
-                          "value": ""
-                        }
-                      ],
-                      "key": "value",
-                      "role": "group"
-                    }
-                  ],
-                  "key": "filter",
-                  "role": "group"
-                },
-                {
-                  "bounds": [
-                    111.5,
-                    128.0,
-                    104.9,
-                    20.0
-                  ],
-                  "name": "No sessions yet",
+                  "name": "NEW SESSION",
                   "role": "label"
                 },
                 {
@@ -129,10 +85,11 @@
                   ],
                   "bounds": [
                     8.0,
-                    168.0,
-                    312.0,
+                    80.0,
+                    44.0,
                     44.0
                   ],
+                  "description": "Start a new session in the chosen location",
                   "key": "new",
                   "name": "New session",
                   "role": "button"
@@ -144,9 +101,9 @@
                     "expand"
                   ],
                   "bounds": [
-                    8.0,
-                    220.0,
-                    312.0,
+                    58.0,
+                    80.0,
+                    262.0,
                     44.0
                   ],
                   "description": "Choose where new sessions start",
@@ -157,6 +114,16 @@
                   "states": [
                     "collapsed"
                   ]
+                },
+                {
+                  "bounds": [
+                    111.5,
+                    144.0,
+                    104.9,
+                    20.0
+                  ],
+                  "name": "No sessions yet",
+                  "role": "label"
                 }
               ],
               "key": "sidebar-header",
@@ -170,9 +137,9 @@
               ],
               "bounds": [
                 0.0,
-                272.0,
+                184.0,
                 328.0,
-                512.0
+                600.0
               ],
               "children": [
                 {
@@ -181,7 +148,7 @@
                   ],
                   "bounds": [
                     0.0,
-                    272.0,
+                    184.0,
                     328.0,
                     0.0
                   ],
@@ -218,13 +185,34 @@
                   "bounds": [
                     8.0,
                     792.0,
-                    312.0,
+                    44.0,
                     44.0
                   ],
+                  "description": "Appearance",
                   "hasPopup": "dialog",
                   "key": "appearance",
                   "name": "Appearance",
                   "role": "button"
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "expand"
+                  ],
+                  "bounds": [
+                    56.0,
+                    792.0,
+                    44.0,
+                    44.0
+                  ],
+                  "description": "Filter sessions",
+                  "key": "open-filter",
+                  "name": "Filter sessions",
+                  "role": "button",
+                  "states": [
+                    "collapsed"
+                  ]
                 }
               ],
               "key": "sidebar-footer",

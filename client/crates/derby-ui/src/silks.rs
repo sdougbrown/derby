@@ -1,9 +1,7 @@
 use crate::{State, horse};
 use derby_theme::{Accent, Appearance, Density, FontSize, Scheme};
-use rune::{Cx, El, HasPopup, col, el, row, text};
-use rune_kit_core::{
-    Button, ButtonVariant, Kit, SegmentedControl, Sheet, SheetConfig, SheetDetent, SheetState,
-};
+use rune::{Cx, El, HasPopup, col, el, icon, row, text};
+use rune_kit_core::{Button, Kit, SegmentedControl, Sheet, SheetConfig, SheetDetent, SheetState};
 
 pub fn state() -> SheetState {
     SheetState::with_config(
@@ -13,17 +11,26 @@ pub fn state() -> SheetState {
     )
 }
 
-pub fn trigger(k: &Kit) -> El {
-    Button::new("Appearance")
-        .variant(ButtonVariant::Ghost)
+pub fn trigger(k: &Kit, size: f32) -> El {
+    row()
+        .key("appearance")
+        .role("button")
+        .label("Appearance")
+        .description("Appearance")
+        .has_popup(HasPopup::Dialog)
+        .focusable(true)
+        .press_on_return()
+        .size(size, size)
+        .center()
+        .radius(k.radius.md)
+        .focus_ring(2.0, -1.0, k.c.bg_accent)
+        .hover(k.c.hover)
+        .press(k.c.pressed)
+        .child(icon(&crate::icons::PALETTE, 18.0).color(k.c.text_muted))
         .on_press(|s: &mut State| {
             s.drawer = false;
             drop(s.silks.open())
         })
-        .build(k)
-        .key("appearance")
-        .has_popup(HasPopup::Dialog)
-        .press_on_return()
 }
 
 fn choices<T: Copy + Eq + 'static, const N: usize>(

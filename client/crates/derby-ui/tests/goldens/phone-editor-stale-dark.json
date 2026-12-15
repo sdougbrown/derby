@@ -259,9 +259,10 @@
                       "bounds": [
                         16.0,
                         109.0,
-                        57.1,
+                        44.0,
                         44.0
                       ],
+                      "description": "Back",
                       "key": "back-source",
                       "name": "Back",
                       "role": "button"
@@ -271,7 +272,7 @@
                         "scroll-into-view"
                       ],
                       "bounds": [
-                        81.1,
+                        68.0,
                         120.5,
                         93.6,
                         21.0
@@ -305,7 +306,7 @@
                         334.0,
                         42.0
                       ],
-                      "name": "Latest  ·  196 B  ·  SHA 178e37c91899  ·  14 Dec 2026, 16:22 UTC",
+                      "name": "Latest  ·  1 KB  ·  SHA 178e37c91899  ·  14 Dec 2026, 16:22 UTC",
                       "role": "label"
                     },
                     {
@@ -650,7 +651,7 @@
                         358.0,
                         21.0
                       ],
-                      "name": "196 B  ·  SHA e16f4ecb53b4",
+                      "name": "1 KB  ·  SHA e16f4ecb53b4",
                       "role": "label"
                     }
                   ],

@@ -367,6 +367,10 @@ func (r *Runner) parseStatus(output []byte, allowInitial bool) (Status, error) {
 				return Status{}, ErrCommand
 			}
 			result.Head.Branch = branch
+		case strings.HasPrefix(record, "# branch.upstream "),
+			strings.HasPrefix(record, "# branch.ab "):
+			// Upstream tracking headers accompany --branch on branches with a remote;
+			// the session view only needs the local branch and HEAD.
 		case strings.HasPrefix(record, "1 "):
 			rawDirty = true
 			fields := strings.SplitN(record, " ", 9)

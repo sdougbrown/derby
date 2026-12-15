@@ -31,6 +31,9 @@ fn focused(node: &Value) -> Option<&str> {
 fn focus(rt: &Runtime<State>, key: &str) {
     assert_eq!(focused(&rt.accessibility_json()), Some(key));
 }
+fn contains(rt: &Runtime<State>, needle: &str) -> bool {
+    rt.accessibility_json().to_string().contains(needle)
+}
 
 #[test]
 fn silks_previews_and_keeps_changes_after_escape_and_restart() {
@@ -131,13 +134,11 @@ fn filter_and_collapse_preserve_the_open_session() {
     assert_eq!(rt.state.model.selected().unwrap().id, "b");
     key(&mut rt, Key::Function(6));
     focus(&rt, "session-actions");
-    click(&mut rt, "filter");
+    click(&mut rt, "open-filter");
     focus(&rt, "input");
     key(&mut rt, Key::Text("SQL".into()));
     assert!(rt.find("session-d").is_none());
     assert!(rt.find("session-e").is_some());
-    key(&mut rt, Key::Tab);
-    focus(&rt, "new");
 }
 
 #[test]
@@ -185,7 +186,7 @@ fn cancel_then_confirm_delete() {
     click(&mut rt, "delete");
     click(&mut rt, "confirm-delete");
     assert!(rt.state.model.session("b").is_none());
-    focus(&rt, "input");
+    focus(&rt, "open-filter");
 }
 
 #[test]
@@ -265,4 +266,39 @@ fn work_tables_follow_silks() {
     assert!(rt.presented("tab-automations").unwrap().0[2] > title_width);
     assert_eq!(rt.state.appearance().scheme, Scheme::Light);
     assert_eq!(rt.state.appearance().accent, Accent::Crimson);
+}
+
+#[test]
+fn opening_a_project_selects_it_as_the_new_session_location() {
+    let mut rt = runtime();
+    click(&mut rt, "work-atlas");
+    click(&mut rt, "new");
+    assert_eq!(
+        rt.state.model.selected().unwrap().project_id.as_deref(),
+        Some("atlas")
+    );
+    click(&mut rt, "work-quarry");
+    click(&mut rt, "new");
+    assert_eq!(
+        rt.state.model.selected().unwrap().project_id.as_deref(),
+        Some("quarry")
+    );
+    click(&mut rt, "work-tide");
+    click(&mut rt, "new-location");
+    click(&mut rt, "location-isolated");
+    assert!(contains(&rt, "Isolated workspace"));
+}
+
+#[test]
+fn filter_pane_opens_above_the_footer_controls() {
+    let mut rt = runtime();
+    let closed = rt.presented("appearance").unwrap().0[1];
+    click(&mut rt, "open-filter");
+    let open = rt.presented("appearance").unwrap().0[1];
+    assert!(open < closed, "{open} !< {closed}");
+    let input = rt.presented("input").unwrap().0;
+    assert!(input[1] > open, "{input:?} not below {open}");
+    click(&mut rt, "open-filter");
+    assert!(rt.find("input").is_none());
+    assert_eq!(rt.presented("appearance").unwrap().0[1], closed);
 }

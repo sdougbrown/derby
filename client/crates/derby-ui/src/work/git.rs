@@ -6,7 +6,7 @@ use crate::{State, model::Project};
 use derby_theme::GitStyle;
 pub use diff::*;
 pub use history::*;
-use rune::{El, Tx, col, row, text};
+use rune::{El, Tx, col, icon, row, text};
 use rune_kit_core::{
     Button, ButtonVariant,
     headless::{TabItem, Tabs},
@@ -178,6 +178,36 @@ impl View {
             .build(self.panel.frame.k)
             .key(key)
             .press_on_return()
+    }
+
+    fn icon_button(
+        &self,
+        key: &str,
+        label: &str,
+        glyph: &'static rune::Icon,
+        f: impl Fn(&mut Git, &mut Tx) + 'static,
+    ) -> El {
+        let k = self.panel.frame.k;
+        let side = self.panel.frame.layout.target(32.0);
+        row()
+            .key(key)
+            .role("button")
+            .label(label)
+            .description(label)
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(2.0, -1.0, k.c.bg_accent)
+            .size(side, side)
+            .center()
+            .radius(k.radius.md)
+            .hover(k.c.hover)
+            .press(k.c.pressed)
+            .child(icon(glyph, 18.0).color(k.c.text_muted))
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                if let Some(git) = current(s) {
+                    f(git, tx);
+                }
+            })
     }
 
     fn failure(&self, error: &ReadError, retry: impl Fn(&mut Git, &mut Tx) + 'static) -> El {

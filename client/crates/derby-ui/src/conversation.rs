@@ -68,6 +68,23 @@ pub fn view(s: &State, frame: crate::Frame, session: &str, path: &str) -> El {
         .py(20.0)
         .gap(8.0 + style.gap);
     let related = t.ask().and_then(|ask| t.related_call(ask));
+    let last_message = t
+        .entries
+        .iter()
+        .rposition(|entry| matches!(entry, Entry::Message { .. }));
+    let copy = last_message.and_then(|index| match &t.entries[index] {
+        Entry::Message {
+            source,
+            streaming: false,
+        } => {
+            let mut end = index;
+            while matches!(t.entries.get(end + 1), Some(Entry::Attachment(_))) {
+                end += 1;
+            }
+            Some((end, source.as_str().to_owned()))
+        }
+        _ => None,
+    });
     for (i, entry) in t.entries.iter().enumerate() {
         // The ask presents this call. It isn't running while awaiting permission.
         if related.is_some_and(|(index, _)| i == index) {
@@ -80,6 +97,11 @@ pub fn view(s: &State, frame: crate::Frame, session: &str, path: &str) -> El {
             index: i,
         };
         scroll = scroll.child(card.entry(s, entry).key(format!("entry-{i}")));
+        if let Some((end, source)) = &copy
+            && *end == i
+        {
+            scroll = scroll.child(copy_button(source.clone(), k, &style));
+        }
     }
     if let Some(ask) = t.ask() {
         let card = Card {
@@ -127,6 +149,27 @@ pub fn view(s: &State, frame: crate::Frame, session: &str, path: &str) -> El {
     pane
 }
 
+fn copy_button(copied: String, k: &Kit, style: &TranscriptStyle) -> El {
+    let side = style.layout.target(28.0);
+    row().w_full().child(
+        row()
+            .key("copy-response")
+            .role("button")
+            .label("Copy response")
+            .description("Copy response")
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(1.0, -1.0, k.c.bg_accent)
+            .size(side, side)
+            .center()
+            .radius(k.radius.md)
+            .hover(k.c.hover)
+            .press(k.c.pressed)
+            .child(icon(k.glyph.copy, 14.0).color(k.c.text_muted))
+            .on_press(move |_: &mut State, tx: &mut Tx| tx.copy(copied.clone())),
+    )
+}
+
 fn status(k: &Kit, label: &str, color: Color, active: bool) -> El {
     let mut line = row().gap(8.0).center_y().role("status").label(label);
     if active {
@@ -153,6 +196,7 @@ impl Card<'_> {
                 .gap(8.0)
                 .px(12.0)
                 .py(10.0)
+                .center_y()
                 .radius(k.radius.lg)
                 .fill(self.style.user)
                 .child(
@@ -203,7 +247,7 @@ impl Card<'_> {
                     media_type,
                     size,
                 } => {
-                    let label = format!("{media_type} · {} KB", size.div_ceil(1024));
+                    let label = format!("{media_type} · {}", crate::format_size(*size));
                     let mut attachment = col().gap(4.0).w_full();
                     if let Some(pixels) = s.previews.get(hash) {
                         attachment = attachment.child(

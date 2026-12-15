@@ -360,7 +360,7 @@ fn shared_filter_independent_collapse_and_navigation_across_hosts() {
     assert!(rt.find("host-studio:session-b").is_none());
     assert!(rt.find("host-oak:session-b").is_some());
     click(&mut rt, "host-studio:project-atlas");
-    click(&mut rt, "filter");
+    click(&mut rt, "open-filter");
     key(&mut rt, Key::Text("cache".into()));
     for host in ["studio", "oak"] {
         assert!(rt.find(&format!("host-{host}:session-a")).is_none());
