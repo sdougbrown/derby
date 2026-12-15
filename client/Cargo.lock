@@ -816,7 +816,11 @@ name = "derby-ui"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "derby-link",
+ "derby-state",
  "derby-theme",
+ "derby-wire",
+ "getrandom 0.4.4",
  "rune",
  "rune-kit-core",
  "serde",

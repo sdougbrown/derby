@@ -6,6 +6,8 @@ pub mod draft;
 mod fixtures;
 mod frame;
 mod horse;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod live;
 mod menu;
 pub mod model;
 pub mod settings;

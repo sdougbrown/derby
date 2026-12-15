@@ -37,19 +37,26 @@ impl AppearanceStore {
     }
 
     pub fn save(&self, appearance: Appearance) -> io::Result<()> {
-        let dir = self.0.parent().ok_or(io::ErrorKind::InvalidInput)?;
-        fs::create_dir_all(dir)?;
-        let mut temp = tempfile::NamedTempFile::new_in(dir)?;
-        serde_json::to_writer_pretty(
-            &mut temp,
+        save_json(
+            &self.0,
             &File {
                 version: 1,
                 appearance,
             },
-        )?;
-        temp.persist(&self.0)?;
-        Ok(())
+        )
     }
+}
+
+pub(crate) fn save_json(path: &std::path::Path, data: &impl Serialize) -> io::Result<()> {
+    let dir = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    fs::create_dir_all(dir)?;
+    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+    serde_json::to_writer_pretty(&mut temp, data)?;
+    temp.as_file().sync_all()?;
+    temp.persist(path)?;
+    #[cfg(unix)]
+    fs::File::open(dir)?.sync_all()?;
+    Ok(())
 }
 
 #[cfg(test)]
