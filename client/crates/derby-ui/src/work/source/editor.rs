@@ -181,7 +181,6 @@ impl Source {
         }
     }
     pub(crate) fn save(&mut self, project_id: &str, replace: bool, now: i64) {
-        #[cfg(not(target_arch = "wasm32"))]
         if self.live {
             if let Some(editor) = &mut self.editor {
                 let Ok(random) = getrandom::u64()

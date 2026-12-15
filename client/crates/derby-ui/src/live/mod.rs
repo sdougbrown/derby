@@ -6,22 +6,31 @@ mod sidebar;
 #[cfg(test)]
 mod tests;
 mod transcript;
+#[cfg(target_arch = "wasm32")]
+mod web;
+#[cfg(target_arch = "wasm32")]
+pub use web::LiveHost;
 pub(crate) mod work;
 use crate::model::Action;
-use derby_link::{Driver, Link, NativeLink, Refusal, State, Timing, Transfer};
+use derby_link::{Driver, Link, Refusal, State, Timing, Transfer};
 use derby_state::Store;
 use journal::Journal;
+#[cfg(not(target_arch = "wasm32"))]
 pub use journal::state_root;
+use rune::time::Instant;
 use std::{
     collections::BTreeMap,
     num::NonZeroUsize,
     path::PathBuf,
-    sync::{Arc, Mutex, mpsc},
-    time::{Duration, Instant},
+    sync::{Arc, mpsc},
+    time::Duration,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use {derby_link::NativeLink, std::sync::Mutex};
 
 pub use derby_hosts::{HostDescriptor, HostId, HostKind};
 const CAPACITY: NonZeroUsize = NonZeroUsize::new(128).unwrap();
+#[cfg(not(target_arch = "wasm32"))]
 fn native(host: &HostDescriptor) -> Result<NativeLink, &'static str> {
     host.validate().map_err(|_| "Invalid host")?;
     NativeLink::new(&host.endpoint, CAPACITY).map_err(|_| "Invalid endpoint")
@@ -43,6 +52,9 @@ impl Status {
             State::Refused {
                 reason: Refusal::Http(401 | 403),
             } => Self::Refused("Owner access required"),
+            State::Refused {
+                reason: Refusal::UnverifiableUpgrade,
+            } => Self::Refused("Cannot verify WebSocket upgrade. Check tailnet access and reload."),
             State::Refused { .. } => Self::Refused("Host denied access"),
             State::Unsupported { .. } => Self::Refused("Unsupported protocol"),
             State::Stopped => Self::Offline("Connection closed"),
@@ -62,6 +74,7 @@ impl Status {
 }
 #[derive(Default)]
 pub(crate) struct Snapshot {
+    #[cfg(not(target_arch = "wasm32"))]
     through: u64,
     pub status: Status,
     pub catalog: Arc<sidebar::Catalog>,
@@ -84,12 +97,15 @@ enum Input {
         serde_json::Value,
     ),
     Action(Action),
+    #[cfg(not(target_arch = "wasm32"))]
     Stop,
 }
 
 // A single-slot mailbox keeps slow frames from retaining a queue of old transcripts.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Default)]
 struct Mailbox(Arc<Mutex<Option<Snapshot>>>);
+#[cfg(not(target_arch = "wasm32"))]
 impl Mailbox {
     fn publish(&self, snapshot: Snapshot, notify: &impl Fn()) {
         let old = self.0.lock().unwrap().replace(snapshot);
@@ -97,12 +113,14 @@ impl Mailbox {
         notify()
     }
 }
+#[cfg(not(target_arch = "wasm32"))]
 struct Port {
     rx: mpsc::Receiver<Input>,
     wake: mpsc::Receiver<()>,
     signal: mpsc::SyncSender<()>,
     out: Mailbox,
 }
+#[cfg(not(target_arch = "wasm32"))]
 pub struct LiveHost {
     sent: std::cell::Cell<u64>,
     pub descriptor: HostDescriptor,
@@ -110,6 +128,7 @@ pub struct LiveHost {
     signal: mpsc::SyncSender<()>,
     out: Mailbox,
 }
+#[cfg(not(target_arch = "wasm32"))]
 impl LiveHost {
     fn start(
         descriptor: HostDescriptor,
@@ -170,6 +189,8 @@ impl LiveHost {
             .take()
             .filter(|s| s.through >= self.sent.get() || matches!(s.status, Status::Offline(_)))
     }
+}
+impl LiveHost {
     pub(crate) fn action(&self, a: Action) {
         self.send(Input::Action(a))
     }
@@ -188,6 +209,7 @@ impl LiveHost {
         }
     }
 }
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for LiveHost {
     fn drop(&mut self) {
         self.send(Input::Stop)
@@ -196,6 +218,7 @@ impl Drop for LiveHost {
 #[derive(Default)]
 pub struct HostManager(BTreeMap<HostId, LiveHost>);
 impl HostManager {
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn connect(
         &mut self,
         descriptor: HostDescriptor,
@@ -212,6 +235,7 @@ impl HostManager {
 }
 
 type Core<L> = Driver<L, Box<dyn Fn() -> Duration>, fn() -> u64>;
+#[cfg(not(target_arch = "wasm32"))]
 fn run<L: Link, T: Transfer>(
     link: L,
     transfer: T,
@@ -221,8 +245,32 @@ fn run<L: Link, T: Transfer>(
     notify: &impl Fn(),
 ) -> Result<(), &'static str> {
     let mut store = Store::default();
-    let mut journal =
-        Journal::open(&root, host, &mut store).map_err(|_| "Cannot open host state")?;
+    let journal = Journal::open(&root, host, &mut store).map_err(|_| "Cannot open host state")?;
+    let mut pump = pump(link, transfer, store, journal, port.signal.clone())?;
+    while let Some((snapshot, deadline)) = pump(&port.rx)? {
+        port.out.publish(snapshot, notify);
+        match deadline {
+            Some(due) => {
+                let _ = port
+                    .wake
+                    .recv_timeout(due.saturating_duration_since(Instant::now()));
+            }
+            None => {
+                let _ = port.wake.recv();
+            }
+        }
+    }
+    Ok(())
+}
+
+type Step = Result<Option<(Snapshot, Option<Instant>)>, &'static str>;
+fn pump<L: Link, T: Transfer>(
+    link: L,
+    transfer: T,
+    store: Store,
+    mut journal: Journal,
+    signal: derby_link::Waker,
+) -> Result<impl FnMut(&mpsc::Receiver<Input>) -> Step, &'static str> {
     let start = Instant::now();
     let mut driver: Core<L> = Driver::new(
         link,
@@ -232,13 +280,14 @@ fn run<L: Link, T: Transfer>(
         Box::new(move || start.elapsed()),
         || getrandom::u64().unwrap_or_default(),
     );
-    driver.set_waker(port.signal.clone());
+    driver.set_waker(signal);
     let mut status = Status::Connecting;
     let mut sidebar = sidebar::Sidebar::default();
     let mut composer = composer::Composer::new()?;
+    #[cfg(not(target_arch = "wasm32"))]
     let mut through = 0;
     let mut metadata = std::collections::BTreeSet::new();
-    loop {
+    Ok(move |rx: &mpsc::Receiver<Input>| {
         driver.pump();
         composer.complete(&mut driver);
         let previous = status;
@@ -247,10 +296,15 @@ fn run<L: Link, T: Transfer>(
             metadata.clear();
             sidebar.connect()
         }
+        #[cfg(not(target_arch = "wasm32"))]
         let mut stop = false;
-        for input in port.rx.try_iter() {
-            through += 1;
+        for input in rx.try_iter() {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                through += 1;
+            }
             match input {
+                #[cfg(not(target_arch = "wasm32"))]
                 Input::Stop => stop = true,
                 Input::Work(request) => request.submit(&mut driver),
                 Input::Settings(req) => {
@@ -303,8 +357,9 @@ fn run<L: Link, T: Transfer>(
         journal
             .flush(&mut driver)
             .map_err(|_| "Cannot save host state")?;
+        #[cfg(not(target_arch = "wasm32"))]
         if stop {
-            return Ok(());
+            return Ok(None);
         }
         if status == Status::Connected {
             composer.start(&mut driver, &journal, &transfer)
@@ -325,36 +380,28 @@ fn run<L: Link, T: Transfer>(
             .as_ref()
             .map(|id| composer.project(driver.store(), id, &journal, transcript.active))
             .unwrap_or_default();
-        port.out.publish(
-            Snapshot {
-                status,
-                through,
-                form: selected
-                    .as_ref()
-                    .map(|id| settings::project(driver.store(), id, &composer.actions))
-                    .unwrap_or_default(),
-                selected,
-                blocked,
-                catalog: sidebar.catalog.clone(),
-                transcript,
-                editor,
-                connection: driver.connection(),
-                notice: sidebar.notice.clone(),
-            },
-            notify,
-        );
-        match driver
+        let snapshot = Snapshot {
+            status,
+            #[cfg(not(target_arch = "wasm32"))]
+            through,
+            form: selected
+                .as_ref()
+                .map(|id| settings::project(driver.store(), id, &composer.actions))
+                .unwrap_or_default(),
+            selected,
+            blocked,
+            catalog: sidebar.catalog.clone(),
+            transcript,
+            editor,
+            connection: driver.connection(),
+            notice: sidebar.notice.clone(),
+        };
+        let deadline = driver
             .next_deadline()
             .into_iter()
             .chain(composer.deadline(start.elapsed()))
             .min()
-        {
-            Some(due) => {
-                let _ = port.wake.recv_timeout(due.saturating_sub(start.elapsed()));
-            }
-            None => {
-                let _ = port.wake.recv();
-            }
-        }
-    }
+            .map(|due| start + due);
+        Ok(Some((snapshot, deadline)))
+    })
 }

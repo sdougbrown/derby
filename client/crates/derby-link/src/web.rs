@@ -51,13 +51,21 @@ impl WebLink {
         let origin = location
             .origin()
             .map_err(|_| protocol("no browser origin"))?;
+        if !location
+            .href()
+            .ok()
+            .and_then(|url| Url::new(&url).ok())
+            .is_some_and(|page| page.username().is_empty() && page.password().is_empty())
+        {
+            return Err(protocol("page credentials are not allowed"));
+        }
         let endpoint =
             Url::new_with_base(path, &origin).map_err(|_| protocol("invalid endpoint URL"))?;
         if endpoint.protocol() != "https:"
             || endpoint.origin() != origin
             || !endpoint.username().is_empty()
             || !endpoint.password().is_empty()
-            || !endpoint.hash().is_empty()
+            || path.contains('#')
         {
             return Err(protocol(
                 "expected a same-origin HTTPS URL without credentials or fragment",
@@ -74,6 +82,9 @@ impl WebLink {
             high_water_bytes,
             attempt: None,
         })
+    }
+    pub fn endpoint(&self) -> &str {
+        &self.endpoint
     }
 }
 

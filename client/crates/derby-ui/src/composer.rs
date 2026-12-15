@@ -147,10 +147,7 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
                 .filter(|d| d.editable())
                 .map(|draft| &mut draft.edit)
         })
-        .on_change(|_s: &mut State, _| {
-            #[cfg(not(target_arch = "wasm32"))]
-            _s.model.edit()
-        })
+        .on_change(|s: &mut State, _| s.model.edit())
         .on_submit(move |s: &mut State, _| s.model.dispatch(submit.clone()))
         .build(&field_kit)
         .min_h(style.target)

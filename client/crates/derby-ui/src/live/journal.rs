@@ -2,7 +2,9 @@ use super::*;
 use derby_state::submission::{Effect, Record};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{fs, io, path::Path};
+use std::io;
+#[cfg(not(target_arch = "wasm32"))]
+use std::{fs, path::Path};
 
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Saved {
@@ -20,12 +22,15 @@ struct File {
 }
 
 pub(super) struct Journal {
+    #[cfg(not(target_arch = "wasm32"))]
     pub dir: PathBuf,
     file: File,
     pub dirty: bool,
+    #[cfg(not(target_arch = "wasm32"))]
     _lock: fs::File,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn state_root() -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     let base = std::env::home_dir()?.join("Library/Application Support");
@@ -41,6 +46,18 @@ pub(super) fn key(id: &str) -> String {
     format!("{:x}", Sha256::digest(id.as_bytes()))
 }
 impl Journal {
+    #[cfg(target_arch = "wasm32")]
+    pub fn memory(endpoint: &str) -> Self {
+        Self {
+            file: File {
+                version: 1,
+                endpoint: key(endpoint),
+                data: Saved::default(),
+            },
+            dirty: false,
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn open(root: &Path, host: &HostDescriptor, store: &mut Store) -> io::Result<Self> {
         let dir = root.join(key(host.id.as_str()));
         let mut builder = fs::DirBuilder::new();
@@ -115,9 +132,11 @@ impl Journal {
                     }
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
             crate::store::save_json(&self.dir.join("state.json"), &self.file)?;
             self.dirty = false;
             // A crash before the atomic replace must leave the old draft usable.
+            #[cfg(not(target_arch = "wasm32"))]
             for old in replaced.iter().flat_map(Record::uploads) {
                 if !self
                     .saved()

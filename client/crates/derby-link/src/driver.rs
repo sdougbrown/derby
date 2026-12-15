@@ -1,5 +1,5 @@
 use crate::{
-    Failure, Inbound, Inbox, Link, MAX_TEXT, Outbound, Refusal, State, Timer, Timing,
+    Failure, Inbound, Inbox, Link, MAX_TEXT, Outbound, Refusal, State, Timer, Timing, Waker,
     machine::{self, Effect, Event},
 };
 use derby_state::{Command, Connection, Store, submission};
@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{HashMap, VecDeque},
     num::NonZeroUsize,
-    sync::mpsc::{self, Receiver, Sender, SyncSender},
+    sync::mpsc::{self, Receiver, Sender},
     time::Duration,
 };
 
@@ -74,7 +74,7 @@ pub struct Driver<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> {
     pending_persistence: HashMap<String, (submission::Record, Duration)>,
     ping: Option<[u8; 4]>,
     deadline: Option<Deadline>,
-    waker: Option<SyncSender<()>>,
+    waker: Option<Waker>,
 }
 
 impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
@@ -120,9 +120,9 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
         self.attempt_calls.as_ref().map(|s| s.connection)
     }
 
-    /// Signal that a pump may make progress. Use a capacity-one channel to
-    /// coalesce notifications and schedule timer wakes separately.
-    pub fn set_waker(&mut self, waker: SyncSender<()>) {
+    /// Signal that a pump may make progress. Coalesce notifications and
+    /// schedule timer wakes separately. Browser callbacks must not reenter.
+    pub fn set_waker(&mut self, waker: Waker) {
         if let Some(inbox) = &self.inbox {
             inbox.set_waker(waker.clone());
         }

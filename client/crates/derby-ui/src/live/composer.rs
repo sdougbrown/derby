@@ -1,5 +1,5 @@
 use super::*;
-use crate::draft::{self, AttachmentAction, Request, Upload};
+use crate::draft::{self, Request, Upload};
 use derby_state::{
     Command,
     actions::Actions,
@@ -7,7 +7,9 @@ use derby_state::{
 };
 use derby_wire::Method;
 use serde_json::json;
-use std::{collections::BTreeSet, fs, io};
+use std::collections::BTreeSet;
+#[cfg(not(target_arch = "wasm32"))]
+use std::{fs, io};
 
 #[derive(Default)]
 pub(crate) struct Editor {
@@ -37,9 +39,11 @@ fn input(id: &str, text: &str, mode: Option<draft::MessageMode>) -> Command {
     };
     Command::Request { method, params }
 }
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn blob(j: &Journal, id: &str) -> PathBuf {
     j.dir.join(format!("{}.blob", journal::key(id)))
 }
+#[cfg(not(target_arch = "wasm32"))]
 fn stage(j: &Journal, path: PathBuf) -> io::Result<(upload::File, tempfile::NamedTempFile)> {
     let media_type = match path
         .extension()
@@ -175,7 +179,13 @@ impl Composer {
             .and_then(|s| s.submission().draft())
             .filter(|r| j.saved().records.contains_key(r.submission_id()))
             .cloned();
+        #[cfg(target_arch = "wasm32")]
+        if !files.is_empty() || matches!(req, Request::Attachment(_)) {
+            return Err("Image uploads unavailable (NotImplementedOnWeb)");
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         let existing = record.as_ref().map(|r| r.submission_id());
+        #[cfg(not(target_arch = "wasm32"))]
         let mut staged = files
             .into_iter()
             .map(|p| stage(j, p))
@@ -198,7 +208,8 @@ impl Composer {
         }
         let discard = matches!(req, Request::Discard(_));
         let command = |s: &mut Store| -> Result<Option<Command>, sub::Unavailable> {
-            use AttachmentAction::*;
+            #[cfg(not(target_arch = "wasm32"))]
+            use draft::AttachmentAction::*;
             let missing = sub::Unavailable::InvalidInput;
             Ok(Some(match req {
                 Request::Send {
@@ -225,6 +236,9 @@ impl Composer {
                 }
                 Request::Resend(sub) => s.resend_input(id, &sub)?,
                 Request::Discard(sub) => s.discard_submission(id, &sub)?,
+                #[cfg(target_arch = "wasm32")]
+                Request::Attachment(_) => return Err(missing),
+                #[cfg(not(target_arch = "wasm32"))]
                 Request::Attachment(Add) => {
                     if !s
                         .capabilities()
@@ -239,9 +253,11 @@ impl Composer {
                         s.draft_input(input(id, "", None), files)?
                     }
                 }
+                #[cfg(not(target_arch = "wasm32"))]
                 Request::Attachment(Remove(local)) => {
                     s.edit_uploads(id, existing.ok_or(missing)?, Some(&local), vec![])?
                 }
+                #[cfg(not(target_arch = "wasm32"))]
                 Request::Attachment(Retry(local) | Reupload(local)) => {
                     let r = record.as_ref().ok_or(missing)?;
                     let u = r
@@ -278,6 +294,7 @@ impl Composer {
         if discard {
             j.edit().drafts.remove(id);
         }
+        #[cfg(not(target_arch = "wasm32"))]
         if !staged.is_empty() {
             let r = d.store().session(id).unwrap().submission().draft().unwrap();
             for ((_, temp), u) in staged.drain(..).rev().zip(r.uploads().iter().rev()) {
@@ -329,6 +346,9 @@ impl Composer {
                 continue;
             }
             if let Some(req) = d.next_upload(id) {
+                #[cfg(target_arch = "wasm32")]
+                let file = None;
+                #[cfg(not(target_arch = "wasm32"))]
                 let file = if matches!(req.operation(), upload::Operation::Put(_)) {
                     fs::File::open(blob(j, &req.upload().local_id)).ok()
                 } else {

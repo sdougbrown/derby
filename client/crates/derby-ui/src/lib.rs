@@ -8,7 +8,6 @@ mod frame;
 mod horse;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod launch;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod live;
 mod menu;
 pub mod model;
@@ -32,7 +31,17 @@ pub use store::AppearanceStore;
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
-    app().run();
+    let app = app();
+    let handle = app.handle();
+    app.init(move || {
+        State::new(live::LiveHost::boot(handle).unwrap_or_else(|reason| {
+            let mut model = Model::load(vec![], vec![], Default::default());
+            model.notice = Some(reason.into());
+            model.status = Some("Offline".into());
+            model
+        }))
+    })
+    .run();
 }
 
 pub struct State {
@@ -376,6 +385,10 @@ pub fn app() -> App<State> {
             let work = work::source::poll(s, now, tx);
             #[cfg(not(target_arch = "wasm32"))]
             if launch::poll(s) || s.model.poll() {
+                return true;
+            }
+            #[cfg(target_arch = "wasm32")]
+            if s.model.poll(tx) {
                 return true;
             }
             work

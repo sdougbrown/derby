@@ -83,7 +83,6 @@ impl Row {
 }
 
 pub struct Model {
-    #[cfg(not(target_arch = "wasm32"))]
     live: Option<Live>,
     pub(crate) status: Option<String>,
     pub(crate) notice: Option<String>,
@@ -103,14 +102,12 @@ pub struct Model {
     pub(crate) rows: Vec<Row>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 struct Live {
     work: crate::live::work::Controller,
     manager: crate::live::HostManager,
     id: crate::live::HostId,
     current: crate::live::Snapshot,
 }
-#[cfg(not(target_arch = "wasm32"))]
 impl Live {
     fn host(&self) -> &crate::live::LiveHost {
         self.manager.host(&self.id).unwrap()
@@ -118,7 +115,6 @@ impl Live {
 }
 
 impl Model {
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn live(manager: crate::live::HostManager, id: crate::live::HostId) -> Self {
         assert!(manager.host(&id).is_some());
         let mut model = Self::load(vec![], vec![], BTreeSet::new());
@@ -131,8 +127,10 @@ impl Model {
         model.status = Some("Connecting".into());
         model
     }
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn poll(&mut self) -> bool {
+    pub(crate) fn poll(&mut self, #[cfg(target_arch = "wasm32")] tx: &mut rune::Tx) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        let changed = self.poll_host(tx);
+        #[cfg(not(target_arch = "wasm32"))]
         let changed = self.poll_host();
         let Some(live) = &mut self.live else {
             return false;
@@ -145,16 +143,26 @@ impl Model {
             .poll(live.manager.host(&live.id).unwrap(), project)
             || changed
     }
-    #[cfg(not(target_arch = "wasm32"))]
-    fn poll_host(&mut self) -> bool {
+    fn poll_host(&mut self, #[cfg(target_arch = "wasm32")] tx: &mut rune::Tx) -> bool {
         let Some(live) = &mut self.live else {
             return false;
         };
-        let Some(mut next) = live.host().take() else {
+        #[cfg(target_arch = "wasm32")]
+        let snapshot = live.manager.host_mut(&live.id).poll(tx);
+        #[cfg(not(target_arch = "wasm32"))]
+        let snapshot = live.host().take();
+        let Some(mut next) = snapshot else {
             return false;
         };
         self.status = Some(next.status.label());
         self.notice = next.notice.clone();
+        #[cfg(target_arch = "wasm32")]
+        if matches!(
+            next.status,
+            crate::live::Status::Refused(_) | crate::live::Status::Offline(_)
+        ) {
+            self.notice = self.status.clone();
+        }
         self.blocked = next.blocked;
         let changed = !std::sync::Arc::ptr_eq(&live.current.catalog, &next.catalog);
         let selection_changed = live.current.selected != next.selected;
@@ -225,7 +233,6 @@ impl Model {
     /// Restore the tombstones before accepting any page, including the first.
     pub fn load(projects: Vec<Project>, sessions: Vec<Session>, hidden: BTreeSet<String>) -> Self {
         let mut model = Self {
-            #[cfg(not(target_arch = "wasm32"))]
             live: None,
             status: None,
             notice: None,
@@ -291,7 +298,6 @@ impl Model {
     pub fn draft_mut(&mut self, id: &str) -> Option<&mut Draft> {
         self.drafts.get_mut(id)
     }
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn edit(&self) {
         if let (Some(live), Some(session), Some(d)) = (&self.live, self.selected(), self.draft()) {
             live.host().edit(session.id.clone(), d.edit.text.clone())
@@ -314,7 +320,6 @@ impl Model {
         self.settings.get_mut(id)
     }
     pub(crate) fn submit_settings(&mut self, _id: &str) {
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(live) = &self.live
             && let Some(form) = self.settings.get_mut(_id)
         {
@@ -324,7 +329,6 @@ impl Model {
         }
     }
     pub fn working(&self) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(live) = &self.live {
             return live.current.transcript.active;
         }
@@ -442,7 +446,6 @@ impl Model {
 
     pub fn dispatch(&mut self, action: Action) {
         use Action::*;
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(live) = &self.live {
             match &action {
                 Select(id) if self.sessions.contains_key(id) => live.host().action(action.clone()),
@@ -496,7 +499,6 @@ impl Model {
                     if let Some(session) = self.sessions.values().find(|s| s.project_id == project)
                     {
                         let id = session.id.clone();
-                        #[cfg(not(target_arch = "wasm32"))]
                         if let Some(live) = &self.live {
                             live.host().action(Select(id.clone()));
                         }
@@ -585,7 +587,6 @@ impl Model {
         }
         let working = self.working();
         if let Some(request) = self.draft_mut(&id).and_then(|draft| apply(draft, working)) {
-            #[cfg(not(target_arch = "wasm32"))]
             if let Some(live) = &self.live {
                 return live.host().compose(id, request, vec![]);
             }

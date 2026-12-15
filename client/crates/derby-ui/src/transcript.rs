@@ -138,7 +138,6 @@ impl Entry {
     }
 }
 impl Transcript {
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn replace_asks(&mut self, asks: impl Iterator<Item = Ask>) {
         let mut old = std::mem::take(&mut self.asks);
         self.answer = None;

@@ -34,9 +34,14 @@ pub trait Transfer {
 use std::{
     collections::VecDeque,
     num::NonZeroUsize,
-    sync::{Arc, Mutex, mpsc::SyncSender},
+    sync::{Arc, Mutex},
     time::Duration,
 };
+
+#[cfg(not(target_arch = "wasm32"))]
+pub type Waker = std::sync::mpsc::SyncSender<()>;
+#[cfg(target_arch = "wasm32")]
+pub type Waker = std::rc::Rc<dyn Fn()>;
 
 const MAX_TEXT: usize = 16 * 1024 * 1024;
 
@@ -104,13 +109,16 @@ struct Receive {
     frames: VecDeque<Inbound>,
     capacity: usize,
     failure: Option<Failure>,
-    wake: Option<SyncSender<()>>,
+    wake: Option<Waker>,
 }
 
 impl Receive {
     fn notify(&self) {
         if let Some(wake) = &self.wake {
+            #[cfg(not(target_arch = "wasm32"))]
             let _ = wake.try_send(());
+            #[cfg(target_arch = "wasm32")]
+            wake();
         }
     }
 }
@@ -168,7 +176,7 @@ impl Inbox {
         }
     }
 
-    fn set_waker(&self, wake: SyncSender<()>) {
+    fn set_waker(&self, wake: Waker) {
         let mut queue = self.0.lock().unwrap();
         queue.wake = Some(wake);
         queue.notify();
