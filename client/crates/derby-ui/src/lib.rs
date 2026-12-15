@@ -7,6 +7,8 @@ mod fixtures;
 mod frame;
 mod horse;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod launch;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod live;
 mod menu;
 pub mod model;
@@ -26,6 +28,8 @@ use rune_kit_core::{Button, ButtonVariant, Dialog, SheetState, shell::PaneState}
 pub use store::AppearanceStore;
 
 pub struct State {
+    #[cfg(not(target_arch = "wasm32"))]
+    launch: Option<Box<launch::Launch>>,
     pub model: Model,
     pub previews: std::collections::BTreeMap<String, rune::Pixels>,
     drawer: bool,
@@ -43,8 +47,16 @@ pub struct State {
 
 impl Default for State {
     fn default() -> Self {
+        Self::new(fixtures::projects())
+    }
+}
+
+impl State {
+    fn new(model: Model) -> Self {
         Self {
-            model: fixtures::projects(),
+            #[cfg(not(target_arch = "wasm32"))]
+            launch: None,
+            model,
             previews: Default::default(),
             drawer: false,
             sidebar_anchor: None,
@@ -59,9 +71,7 @@ impl Default for State {
             save_failed: false,
         }
     }
-}
 
-impl State {
     pub fn with_store(store: AppearanceStore) -> Self {
         Self {
             appearance: store.load(),
@@ -348,7 +358,7 @@ pub fn app() -> App<State> {
         poll: Some(|s, now, tx| {
             let work = work::source::poll(s, now, tx);
             #[cfg(not(target_arch = "wasm32"))]
-            if s.model.poll() {
+            if launch::poll(s) || s.model.poll() {
                 return true;
             }
             work
