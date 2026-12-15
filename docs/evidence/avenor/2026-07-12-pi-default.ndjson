@@ -1,7 +1,0 @@
-{"event":"session.start","session_id":"019f5861-1ab5-74d9-acc0-16e4096e4b26"}
-{"event":"avenor.turn.start","session_id":"019f5861-1ab5-74d9-acc0-16e4096e4b26"}
-{"event":"avenor.message.update","session_id":"019f5861-1ab5-74d9-acc0-16e4096e4b26","assistantMessageEvent":{"type":"text_end"},"message":{"api":"openai-codex-responses","provider":"openai-codex","model":"gpt-5.4","role":"assistant","stopReason":"stop"}}
-{"event":"agent.status","phase":"done","run_id":"97d40de186247c4b","session_id":"019f5861-1ab5-74d9-acc0-16e4096e4b26","source":"avenor","ts":1783894188532}
-{"event":"session.end","session_id":"019f5861-1ab5-74d9-acc0-16e4096e4b26"}
-{"event":"avenor.agent_settled","session_id":"019f5861-1ab5-74d9-acc0-16e4096e4b26","type":"agent_settled"}
-{"event":"session.end","session_id":"019f5861-1ab5-74d9-acc0-16e4096e4b26","stop_reason":"timeout"}
