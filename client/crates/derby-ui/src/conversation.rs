@@ -72,7 +72,7 @@ pub fn view(s: &State, k: &Kit, session: &str, path: &str) -> El {
             index: t.entries.len(),
         };
         scroll = scroll.child(
-            card.permission(t, ask, related.map(|(_, args)| args))
+            card.permission(t, ask, related.map(|(_, args)| args), s.model.primary())
                 .key("permission"),
         );
     }
@@ -348,7 +348,13 @@ impl Card<'_> {
         Some(content)
     }
 
-    fn permission(&self, t: &Transcript, ask: &Ask, arguments: Option<&str>) -> El {
+    fn permission(
+        &self,
+        t: &Transcript,
+        ask: &Ask,
+        arguments: Option<&str>,
+        primary: Option<crate::model::Primary>,
+    ) -> El {
         let k = self.k;
         let c = &k.c;
         let mut panel = self.panel(self.style.permission);
@@ -395,10 +401,10 @@ impl Card<'_> {
                 .on_press(move |s: &mut State| s.model.dispatch(Action::Answer(answer.clone())));
             let title = text(label).font(k.ty.ui_medium);
             match decision {
-                Decision::Allow => button
+                Decision::Allow if primary == Some(crate::model::Primary::Allow) => button
                     .fill(derby_theme::yellow())
                     .child(title.color(derby_theme::on_yellow())),
-                Decision::Deny => button
+                _ => button
                     .border(1.0, c.border_base)
                     .hover_fill(c.hover)
                     .child(title.color(c.text_base)),

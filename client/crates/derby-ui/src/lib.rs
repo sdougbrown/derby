@@ -11,6 +11,7 @@ mod sidebar;
 mod silks;
 mod store;
 pub mod transcript;
+mod tray;
 use derby_theme::{Appearance, FAMILIES, FONTS, HEADING};
 pub use fixtures::SCENES;
 use model::{Action, Mode, Model};

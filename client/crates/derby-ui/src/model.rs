@@ -1,7 +1,7 @@
 //! Session list projection. The fixture reducer stands in for the service; the
 //! view sends stable session/project IDs, never virtual row positions.
 use crate::{
-    draft::{Draft, Request},
+    draft::{AttachmentAction, Draft, Recovery, Request},
     transcript::{Answer, Transcript},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -43,6 +43,8 @@ pub enum Action {
     Filter(String),
     Answer(Answer),
     Send(String),
+    Attachment(String, AttachmentAction),
+    Recover(String, String, Recovery),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -247,12 +249,10 @@ impl Model {
                 }
                 return;
             }
-            Send(id) if self.active(&id, Mode::Browse) => {
-                let working = self.working();
-                if let Some(request) = self.draft_mut(&id).and_then(|draft| draft.send(working)) {
-                    self.requests.push((id, request));
-                }
-                return;
+            Send(id) => return self.compose(id, Draft::send),
+            Attachment(id, action) => return self.compose(id, |d, _| d.attachment(action)),
+            Recover(id, submission, choice) => {
+                return self.compose(id, |d, _| d.resolve(&submission, choice));
             }
             Select(id) if self.sessions.contains_key(&id) => return self.select(id),
             Begin(id, mode) if self.active(&id, Mode::Browse) => {
@@ -309,6 +309,16 @@ impl Model {
         }
         self.mode = Mode::Browse;
         self.group();
+    }
+
+    fn compose(&mut self, id: String, apply: impl FnOnce(&mut Draft, bool) -> Option<Request>) {
+        if !self.active(&id, Mode::Browse) {
+            return;
+        }
+        let working = self.working();
+        if let Some(request) = self.draft_mut(&id).and_then(|draft| apply(draft, working)) {
+            self.requests.push((id, request));
+        }
     }
 }
 

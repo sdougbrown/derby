@@ -1,6 +1,6 @@
 use crate::{
     State,
-    draft::MessageMode,
+    draft::{AttachmentAction, MessageMode, Recovery, Refusal, Resolution, Status},
     model::{Action, Primary},
 };
 use derby_theme::ComposerStyle;
@@ -37,7 +37,7 @@ fn modes(k: &Kit, id: String, mode: MessageMode, target: f32, stacked: bool) -> 
     .segment_size(100.0, target)
     .on_pick(move |s: &mut State, i, _| {
         if let Some(draft) = s.model.draft_mut(&id)
-            && !draft.sending()
+            && draft.editable()
         {
             draft.mode = choices[i];
         }
@@ -49,6 +49,44 @@ fn modes(k: &Kit, id: String, mode: MessageMode, target: f32, stacked: bool) -> 
         control = control.description(i, m.description());
     }
     control.build(k).key("message-mode")
+}
+
+pub(super) fn control(
+    k: &Kit,
+    style: &ComposerStyle,
+    key: &str,
+    label: &str,
+    action: Action,
+) -> El {
+    row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .press_on_return()
+        .h(style.target)
+        .min_w(style.target)
+        .px(8.0)
+        .center()
+        .radius(k.radius.md)
+        .hover_fill(k.c.hover)
+        .border(1.0, style.border)
+        .child(text(label).font(k.ty.ui_medium).color(k.c.text_base))
+        .on_press(move |s: &mut State| s.model.dispatch(action.clone()))
+}
+
+fn refusal(reason: &Refusal) -> String {
+    match reason {
+        Refusal::UnsupportedAttachment => {
+            "This model doesn't accept images. Remove them or change model.".into()
+        }
+        Refusal::SubmissionConflict => {
+            "Submission conflict. Check the transcript before sending again.".into()
+        }
+        Refusal::InvalidParams => "Invalid message. Check the text and attachments.".into(),
+        Refusal::Server { code: Some(code) } => format!("Send refused ({code}). Try again."),
+        Refusal::Server { code: None } => "Send refused. Try again.".into(),
+    }
 }
 
 pub fn view(s: &State, k: &Kit, cx: &Cx<State>) -> El {
@@ -70,8 +108,13 @@ pub fn view(s: &State, k: &Kit, cx: &Cx<State>) -> El {
         .width(None)
         .auto_grow(1, if height < 500.0 { 2 } else { 6 })
         .wrap_anywhere()
-        .read_only(draft.sending() || id.is_empty())
-        .on_edit_opt(move |s: &mut State| s.model.draft_mut(&editor).map(|draft| &mut draft.edit))
+        .read_only(!draft.editable() || id.is_empty())
+        .on_edit_opt(move |s: &mut State| {
+            s.model
+                .draft_mut(&editor)
+                .filter(|d| d.editable())
+                .map(|draft| &mut draft.edit)
+        })
         .on_submit(move |s: &mut State, _| s.model.dispatch(submit.clone()))
         .build(&field_kit)
         .key("message");
@@ -106,6 +149,10 @@ pub fn view(s: &State, k: &Kit, cx: &Cx<State>) -> El {
     if enabled {
         button = button.on_press(move |s: &mut State| s.model.dispatch(send.clone()));
     }
+    let mut composer = col().w_full();
+    if !draft.attachments.is_empty() {
+        composer = composer.child(crate::tray::view(s, k, &style, id, draft));
+    }
     let mut panel = col()
         .key("composer")
         .role("group")
@@ -127,10 +174,66 @@ pub fn view(s: &State, k: &Kit, cx: &Cx<State>) -> El {
             } else {
                 style.border
             },
-        )
-        .child(field);
+        );
+    let banner = |msg: &str, color| {
+        text(msg)
+            .role("status")
+            .label(msg)
+            .font(k.ty.ui_medium)
+            .wrap()
+            .color(color)
+            .px(12.0)
+            .pt(8.0)
+    };
     let mut actions = row().w_full().px(8.0).pb(8.0).gap(8.0).center_y();
-    if draft.sending() {
+    if let Status::Uncertain {
+        submission_id,
+        resolution,
+    } = draft.status()
+    {
+        let resolve = |key, label, choice| {
+            control(
+                k,
+                &style,
+                key,
+                label,
+                Action::Recover(id.into(), submission_id.clone(), choice),
+            )
+        };
+        let mut actions = actions.child(el().grow(1.0));
+        let message = if draft.confirming {
+            actions = actions
+                .child(resolve("cancel-discard", "Cancel", Recovery::Cancel))
+                .child(resolve(
+                    "confirm-discard",
+                    "Confirm discard",
+                    Recovery::Confirm,
+                ));
+            "Discard this draft? A delivered message won’t be withdrawn."
+        } else {
+            actions = actions.child(resolve("discard", "Discard", Recovery::Discard));
+            match resolution {
+                Resolution::Unknown if draft.ready() => {
+                    actions = actions.child(resolve("resend", "Resend", Recovery::Resend));
+                    "Delivery unknown. Resending may send the message twice."
+                }
+                Resolution::Unknown => "Delivery unknown. Attachments are unavailable.",
+                Resolution::Unconfirmed => "Delivery unknown. Checking delivery.",
+                Resolution::SessionMissing => "Delivery unknown. Session not found.",
+            }
+        };
+        return composer.child(
+            panel
+                .child(banner(message, style.warning))
+                .child(field)
+                .child(actions),
+        );
+    }
+    if let Status::Refused(reason) = draft.status() {
+        panel = panel.child(banner(&refusal(reason), style.refusal));
+    }
+    panel = panel.child(field);
+    if matches!(draft.status(), Status::Sending) {
         actions = actions.child(
             text("Sending")
                 .font(k.ty.ui)
@@ -139,7 +242,21 @@ pub fn view(s: &State, k: &Kit, cx: &Cx<State>) -> El {
                 .label("Sending")
                 .busy(true),
         );
-    } else if let Some(mode) = mode {
+    } else if !id.is_empty() {
+        actions = actions.child(
+            control(
+                k,
+                &style,
+                "attach",
+                "Attach",
+                Action::Attachment(id.into(), AttachmentAction::Add),
+            )
+            .label("Add attachment"),
+        );
+    }
+    if let Some(mode) = mode
+        && draft.editable()
+    {
         let picker = modes(k, id.into(), mode, style.target, stacked);
         if stacked {
             panel = panel.child(row().w_full().px(8.0).pb(8.0).child(picker));
@@ -147,5 +264,5 @@ pub fn view(s: &State, k: &Kit, cx: &Cx<State>) -> El {
             actions = actions.child(picker);
         }
     }
-    panel.child(actions.child(el().grow(1.0)).child(button))
+    composer.child(panel.child(actions.child(el().grow(1.0)).child(button)))
 }
