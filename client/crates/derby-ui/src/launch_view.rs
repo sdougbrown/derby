@@ -248,7 +248,7 @@ fn saved(l: &Launch, f: Frame) -> El {
 
 pub(crate) fn screen(s: &State, f: Frame) -> Option<El> {
     let l = s.launch.as_deref()?;
-    if matches!(l.page, Page::Sessions | Page::Menu) {
+    if matches!(l.page, Page::Sessions | Page::Menu | Page::NewSession) {
         return None;
     }
     let k = f.k;
@@ -323,7 +323,7 @@ pub(crate) fn screen(s: &State, f: Frame) -> Option<El> {
                 .w_full(),
             )
         }
-        Page::Sessions | Page::Menu => return None,
+        Page::Sessions | Page::Menu | Page::NewSession => return None,
     };
     if l.page != Page::Chooser {
         body = body

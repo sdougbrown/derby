@@ -566,7 +566,13 @@ pub fn view(s: &State, frame: Frame) -> El {
                 })
                 .font(k.ty.ui_medium),
         )
-        .on_press(move |s: &mut State, tx: &mut Tx| s.perform(frame, Action::New, tx));
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            #[cfg(not(target_arch = "wasm32"))]
+            if crate::launch::choose_host(s, tx) {
+                return;
+            }
+            s.perform(frame, Action::New, tx);
+        });
     let mut sidebar = Sidebar::new()
         .label("Sessions")
         .header_padding(12.0, 8.0)

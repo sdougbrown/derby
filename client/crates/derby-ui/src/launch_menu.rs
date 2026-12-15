@@ -5,6 +5,16 @@ use rune::{Align, Color, El, HasPopup, Side, Tx, col, el, icon, row, text};
 
 const TRIGGER: &str = "host-trigger";
 
+pub(crate) fn choose_host(s: &mut State, tx: &mut Tx) -> bool {
+    if !s.multi_host() || s.model.selected().is_some() || s.model.work_project().is_some() {
+        return false;
+    }
+    launch(s).page = Page::NewSession;
+    s.drawer = false;
+    tx.focus_when_shown(format!("new-on-{}", s.hosts().next().unwrap().0.id), true);
+    true
+}
+
 pub(crate) fn trigger(s: &State, f: Frame) -> Option<El> {
     let l = s.launch.as_ref()?;
     let host = l.places.get(l.current.as_ref()?)?;
@@ -54,13 +64,18 @@ pub(crate) fn trigger(s: &State, f: Frame) -> Option<El> {
 
 pub(super) fn dismiss(s: &mut State, f: Frame, tx: &mut Tx) {
     let l = launch(s);
+    let trigger = if l.page == Page::NewSession {
+        "new"
+    } else {
+        TRIGGER
+    };
     l.page = Page::Sessions;
     l.message = None;
     if let Some(job) = &mut l.pending {
         job.connect = None;
     }
     s.drawer = f.compact();
-    tx.focus_when_shown(TRIGGER, true);
+    tx.focus_when_shown(trigger, true);
 }
 
 fn chooser(s: &mut State, tx: &mut Tx) {
@@ -72,18 +87,20 @@ fn chooser(s: &mut State, tx: &mut Tx) {
 
 pub(crate) fn menu(s: &State, f: Frame) -> Option<El> {
     let l = s.launch.as_ref()?;
-    if l.page != Page::Menu {
-        return None;
-    }
+    let (key, title, anchor) = match l.page {
+        Page::NewSession => ("new-host-menu", "New session on", "new"),
+        Page::Menu => ("host-menu", "Switch host", TRIGGER),
+        _ => return None,
+    };
     let current = l.places.get(l.current.as_ref()?)?;
     let k = f.k;
     let status = s.model.status.as_deref().unwrap_or("Offline");
     let mut card = col()
-        .key("host-menu")
+        .key(key)
         .role("menu")
-        .label("Switch host")
+        .label(title)
         .modal_tx(true, move |s: &mut State, tx| dismiss(s, f, tx))
-        .focus_return(TRIGGER)
+        .focus_return(anchor)
         .focus_group()
         .w(304.0)
         .max_h((f.height - 24.0).max(0.0))
@@ -104,70 +121,99 @@ pub(crate) fn menu(s: &State, f: Frame) -> Option<El> {
                 .a11y_hidden()
                 .child(horse::mark(k))
                 .child(
-                    text("SWITCH HOST")
+                    text(title.to_uppercase())
                         .font(k.ty.small_medium)
                         .color(k.c.text_muted),
                 ),
         )
-        .child(el().w_full().h(2.0).fill(derby_theme::yellow()))
-        .child(
+        .child(el().w_full().h(2.0).fill(derby_theme::yellow()));
+    if l.page == Page::NewSession {
+        for (host, model) in s.hosts() {
+            let id = host.id.clone();
+            let label = format!(
+                "{} · {}",
+                host.name,
+                model.status.as_deref().unwrap_or("Connected")
+            );
+            card = card.child(
+                action(f, &format!("new-on-{id}"), &label, false, move |s, tx| {
+                    if s.activate_host(Some(&id)) {
+                        launch(s).page = Page::Sessions;
+                        s.perform(f, crate::Action::New, tx);
+                    }
+                })
+                .description(&host.endpoint)
+                .role("menuitem")
+                .w_full(),
+            );
+        }
+        card = card.child(
+            action(f, "cancel-new", "Cancel", false, move |s, tx| {
+                dismiss(s, f, tx)
+            })
+            .role("menuitem")
+            .w_full(),
+        );
+    } else {
+        card = card.child(
             text(format!("{} · {status}", current.name))
                 .font(k.ty.ui_medium)
                 .color(k.c.text_base)
                 .wrap()
                 .padding(12.0),
         );
-    for host in l.places.hosts().iter().filter(|h| h.id != current.id) {
-        let target = host.clone();
-        let label = host
-            .identity
-            .as_ref()
-            .map_or_else(|| host.name.clone(), |id| format!("{} · {id}", host.name));
-        card = card.child(
-            action(
-                f,
-                &format!("switch-{}", host.id),
-                &label,
-                false,
-                move |s, _| {
-                    launch(s).page = Page::Chooser;
-                    switch_host(s, target.clone());
-                },
+        for host in l.places.hosts().iter().filter(|h| h.id != current.id) {
+            let target = host.clone();
+            let label = host
+                .identity
+                .as_ref()
+                .map_or_else(|| host.name.clone(), |id| format!("{} · {id}", host.name));
+            card = card.child(
+                action(
+                    f,
+                    &format!("switch-{}", host.id),
+                    &label,
+                    false,
+                    move |s, _| {
+                        launch(s).page = Page::Chooser;
+                        switch_host(s, target.clone());
+                    },
+                )
+                .description(&host.endpoint)
+                .role("menuitem")
+                .w_full(),
+            );
+        }
+        card = card
+            .child(el().h(1.0).w_full().fill(k.c.border_base))
+            .child(
+                action(f, "host-local", "This computer", false, chooser)
+                    .role("menuitem")
+                    .w_full(),
             )
-            .description(&host.endpoint)
-            .role("menuitem")
-            .w_full(),
-        );
+            .child(
+                action(f, "host-add", "Add a server…", false, remote::add)
+                    .role("menuitem")
+                    .w_full(),
+            )
+            .child(
+                action(f, "host-places", "Manage places", false, chooser)
+                    .role("menuitem")
+                    .w_full(),
+            )
+            .child(
+                action(f, "host-close", "Close", false, move |s, tx| {
+                    dismiss(s, f, tx)
+                })
+                .role("menuitem")
+                .w_full(),
+            );
     }
-    card = card
-        .child(el().h(1.0).w_full().fill(k.c.border_base))
-        .child(
-            action(f, "host-local", "This computer", false, chooser)
-                .role("menuitem")
-                .w_full(),
-        )
-        .child(
-            action(f, "host-add", "Add a server…", false, remote::add)
-                .role("menuitem")
-                .w_full(),
-        )
-        .child(
-            action(f, "host-places", "Manage places", false, chooser)
-                .role("menuitem")
-                .w_full(),
-        )
-        .child(
-            action(f, "host-close", "Close", false, move |s, tx| {
-                dismiss(s, f, tx)
-            })
-            .role("menuitem")
-            .w_full(),
-        );
     Some(if f.compact() {
         f.scrim()
             .justify_end()
             .child(col().padding(12.0).w_full().child(card.w_full()))
     } else {
-        card.anchored(TRIGGER, Side::Bottom, Align::Start, 4.0)
+        card.anchored(anchor, Side::Bottom, Align::Start, 4.0)
     })
 }

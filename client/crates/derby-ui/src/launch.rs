@@ -1,7 +1,7 @@
 //! Native launch flow. Places own the descriptors; only a successful save can switch or remove a host.
 #[path = "launch_menu.rs"]
 mod menu;
-pub(crate) use menu::{menu, trigger};
+pub(crate) use menu::{choose_host, menu, trigger};
 #[path = "launch_remote.rs"]
 mod remote;
 #[path = "launch_service.rs"]
@@ -39,6 +39,7 @@ enum Page {
     Remote,
     Remove(HostId),
     Menu,
+    NewSession,
     Sessions,
 }
 
