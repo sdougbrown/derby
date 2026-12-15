@@ -1,0 +1,337 @@
+use super::*;
+use crate::draft::{self, AttachmentAction, Request, Upload};
+use derby_state::{
+    Command,
+    actions::Actions,
+    submission::{self as sub, upload},
+};
+use derby_wire::Method;
+use serde_json::json;
+use std::{collections::BTreeSet, fs, io};
+
+#[derive(Default)]
+pub(crate) struct Editor {
+    pub text: String,
+    pub status: draft::Status,
+    pub items: Vec<draft::Attachment>,
+    pub disabled: Option<String>,
+}
+
+pub(super) struct Composer {
+    pub actions: Actions,
+    pending: Option<
+        mpsc::Receiver<(
+            upload::Request,
+            derby_link::TransferResult<upload::Metadata>,
+        )>,
+    >,
+    failed: BTreeSet<String>,
+}
+fn input(id: &str, text: &str, mode: Option<draft::MessageMode>) -> Command {
+    let mut params = json!({"session_id":id,"text":text});
+    let method = if let Some(mode) = mode {
+        params["mode"] = json!(mode);
+        Method::RunMessage
+    } else {
+        Method::RunPrompt
+    };
+    Command::Request { method, params }
+}
+fn blob(j: &Journal, id: &str) -> PathBuf {
+    j.dir.join(format!("{}.blob", journal::key(id)))
+}
+fn stage(j: &Journal, path: PathBuf) -> io::Result<(upload::File, tempfile::NamedTempFile)> {
+    let media_type = match path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        _ => return Err(io::ErrorKind::InvalidInput.into()),
+    };
+    let mut file = fs::File::open(&path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.len() > 32 * 1024 * 1024 {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mut temp = tempfile::NamedTempFile::new_in(&j.dir)?;
+    let size_bytes = io::copy(&mut file, &mut temp)?;
+    temp.as_file().sync_all()?;
+    Ok((
+        upload::File {
+            filename: path.file_name().unwrap().to_string_lossy().into(),
+            media_type: media_type.into(),
+            size_bytes,
+        },
+        temp,
+    ))
+}
+impl Composer {
+    pub fn new() -> Result<Self, &'static str> {
+        Ok(Self {
+            actions: Actions::new().map_err(|_| "Cannot load actions")?,
+            pending: None,
+            failed: Default::default(),
+        })
+    }
+    pub fn project(&self, s: &Store, id: &str, j: &Journal, active: bool) -> Editor {
+        let mut e = Editor {
+            text: j.saved().drafts.get(id).cloned().unwrap_or_default(),
+            ..Default::default()
+        };
+        let Some(session) = s.session(id) else {
+            e.disabled = Some("Attach to send".into());
+            return e;
+        };
+        e.disabled = if !session.subscribed() {
+            Some("Attach to send".into())
+        } else if !s
+            .capabilities()
+            .is_some_and(|c| c.input_submissions == Some(true))
+        {
+            Some("Submissions unavailable".into())
+        } else {
+            self.actions
+                .availability(s, id, None)
+                .ok()
+                .into_iter()
+                .flatten()
+                .find(|a| {
+                    a.intent == if active { "run.steer" } else { "prompt.submit" } && !a.enabled
+                })
+                .map(|a| a.reason)
+        };
+        let submission = session.submission();
+        if let Some(r) = submission.draft()
+            && submission.unresolved(r.submission_id()).is_some()
+        {
+            e.items = r
+                .uploads()
+                .iter()
+                .map(|u| {
+                    use upload::State::*;
+                    let upload = match &u.state {
+                        Published | Retained => Upload::Ready {
+                            blob_id: u.upload_id.clone().unwrap_or_default(),
+                        },
+                        NeedsReupload => Upload::NeedsReupload,
+                        Refused(upload::Failure::Server { status: 415, .. }) => Upload::Unsupported,
+                        Refused(_) => Upload::Failed,
+                        _ if self.failed.contains(&u.local_id) => Upload::Failed,
+                        _ => Upload::Uploading,
+                    };
+                    draft::Attachment {
+                        local_id: u.local_id.clone(),
+                        filename: u.file.filename.clone(),
+                        size_bytes: u.file.size_bytes,
+                        upload,
+                    }
+                })
+                .collect();
+        }
+        use sub::Status::*;
+        e.status = match submission.status() {
+            Some(Persisting | Ready | Sending) => draft::Status::Sending,
+            Some(Uncertain(u)) => draft::Status::Uncertain {
+                submission_id: u.submission_id,
+                resolution: match u.resolution {
+                    sub::Resolution::Unconfirmed => draft::Resolution::Unconfirmed,
+                    sub::Resolution::Unknown => draft::Resolution::Unknown,
+                    sub::Resolution::SessionMissing => draft::Resolution::SessionMissing,
+                },
+            },
+            Some(Refused(r)) => draft::Status::Refused(match r {
+                sub::Refusal::UnsupportedAttachment => draft::Refusal::UnsupportedAttachment,
+                sub::Refusal::SubmissionConflict => draft::Refusal::SubmissionConflict,
+                sub::Refusal::InvalidParams => draft::Refusal::InvalidParams,
+                sub::Refusal::Server { code } => draft::Refusal::Server { code },
+            }),
+            _ => draft::Status::Draft,
+        };
+        e
+    }
+    pub fn submit<L: Link>(
+        &mut self,
+        d: &mut Core<L>,
+        j: &mut Journal,
+        id: &str,
+        req: Request,
+        files: Vec<PathBuf>,
+    ) -> Result<(), &'static str> {
+        let record = d
+            .store()
+            .session(id)
+            .and_then(|s| s.submission().draft())
+            .filter(|r| j.saved().records.contains_key(r.submission_id()))
+            .cloned();
+        let existing = record.as_ref().map(|r| r.submission_id());
+        let mut staged = files
+            .into_iter()
+            .map(|p| stage(j, p))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| "Choose a readable image")?;
+        if let Request::Send { text, mode, .. } = &req {
+            j.edit().drafts.insert(id.into(), text.clone());
+            let intent = if mode.is_some() {
+                "run.steer"
+            } else {
+                "prompt.submit"
+            };
+            if !self
+                .actions
+                .availability(d.store(), id, None)
+                .is_ok_and(|a| a.iter().any(|a| a.intent == intent && a.enabled))
+            {
+                return Err("Cannot send in the current run");
+            }
+        }
+        let discard = matches!(req, Request::Discard(_));
+        let command = |s: &mut Store| -> Result<Option<Command>, sub::Unavailable> {
+            use AttachmentAction::*;
+            let missing = sub::Unavailable::InvalidInput;
+            Ok(Some(match req {
+                Request::Send {
+                    mode,
+                    text,
+                    blob_ids,
+                } => {
+                    let command = input(id, &text, mode);
+                    if let Some(r) = &record {
+                        if !r
+                            .uploads()
+                            .iter()
+                            .filter_map(|u| u.upload_id.as_ref())
+                            .eq(blob_ids.iter())
+                        {
+                            return Err(missing);
+                        }
+                        s.send_edited_draft(r.submission_id(), command)?
+                    } else if blob_ids.is_empty() {
+                        s.send_input(command)?
+                    } else {
+                        return Err(missing);
+                    }
+                }
+                Request::Resend(sub) => s.resend_input(id, &sub)?,
+                Request::Discard(sub) => s.discard_submission(id, &sub)?,
+                Request::Attachment(Add) => {
+                    if !s
+                        .capabilities()
+                        .is_some_and(|c| c.attachment_refs == Some(true))
+                    {
+                        return Err(sub::Unavailable::AttachmentRefsUnsupported);
+                    }
+                    let files = staged.iter().map(|(f, _)| f.clone()).collect();
+                    if let Some(sub) = existing {
+                        s.edit_uploads(id, sub, None, files)?
+                    } else {
+                        s.draft_input(input(id, "", None), files)?
+                    }
+                }
+                Request::Attachment(Remove(local)) => {
+                    s.edit_uploads(id, existing.ok_or(missing)?, Some(&local), vec![])?
+                }
+                Request::Attachment(Retry(local) | Reupload(local)) => {
+                    let r = record.as_ref().ok_or(missing)?;
+                    let u = r
+                        .uploads()
+                        .iter()
+                        .find(|u| u.local_id == local)
+                        .ok_or(sub::Unavailable::InvalidInput)?;
+                    self.failed.remove(&local);
+                    if !matches!(
+                        u.state,
+                        upload::State::NeedsReupload | upload::State::Refused(_)
+                    ) {
+                        return Ok(None);
+                    }
+                    let cmd = s.reupload(r.submission_id(), &local, u.file.clone())?;
+                    let replacement = s.session(id).unwrap().submission().draft().unwrap();
+                    let new =
+                        &replacement.uploads()[r.uploads().iter().position(|x| x == u).unwrap()];
+                    fs::hard_link(blob(j, &local), blob(j, &new.local_id))
+                        .map_err(|_| sub::Unavailable::InvalidInput)?;
+                    cmd
+                }
+            }))
+        };
+        d.dispatch(|s, _| match command(s) {
+            Ok(cmd) => (Ok(()), cmd.into_iter().collect()),
+            Err(e) => (Err(e), vec![]),
+        })
+        .map_err(|_| "Not ready. Try again.")?
+        .map_err(|e| match e {
+            sub::Unavailable::AttachmentRefsUnsupported => "Host does not support images",
+            _ => "Draft unavailable. Check the session.",
+        })?;
+        if discard {
+            j.edit().drafts.remove(id);
+        }
+        if !staged.is_empty() {
+            let r = d.store().session(id).unwrap().submission().draft().unwrap();
+            for ((_, temp), u) in staged.drain(..).rev().zip(r.uploads().iter().rev()) {
+                temp.persist(blob(j, &u.local_id))
+                    .map_err(|_| "Cannot keep image")?;
+            }
+        }
+        Ok(())
+    }
+    pub fn complete<L: Link>(&mut self, d: &mut Core<L>) {
+        let Some(rx) = self.pending.take() else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok((req, result)) => {
+                let local = req.upload().local_id.clone();
+                let status = matches!(req.operation(), upload::Operation::Status(_));
+                let interrupted = result.is_err();
+                d.upload_reply(req, result);
+                if interrupted && status {
+                    self.failed.insert(local);
+                }
+            }
+            Err(mpsc::TryRecvError::Empty) => self.pending = Some(rx),
+            Err(_) => {}
+        }
+    }
+    pub fn start<L: Link>(&mut self, d: &mut Core<L>, j: &Journal, t: &impl Transfer) {
+        if self.pending.is_some() {
+            return;
+        }
+        for record in j.saved().records.values() {
+            let id = record.submission_id();
+            let Some(r) = d
+                .store()
+                .session(record.session_id())
+                .and_then(|s| s.submission().draft())
+            else {
+                continue;
+            };
+            if r.uploads()
+                .iter()
+                .any(|u| self.failed.contains(&u.local_id))
+            {
+                continue;
+            }
+            if let Some(req) = d.next_upload(id) {
+                let file = if matches!(req.operation(), upload::Operation::Put(_)) {
+                    fs::File::open(blob(j, &req.upload().local_id)).ok()
+                } else {
+                    None
+                };
+                self.pending = Some(t.upload(req, file));
+                break;
+            }
+        }
+    }
+    pub fn deadline(&self, now: Duration) -> Option<Duration> {
+        self.pending
+            .as_ref()
+            .map(|_| now + Duration::from_millis(100))
+    }
+}

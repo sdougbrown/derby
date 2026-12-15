@@ -72,7 +72,22 @@ pub(super) fn control(
         .hover_fill(k.c.hover)
         .border(1.0, style.border)
         .child(text(label).font(k.ty.ui_medium).color(k.c.text_base))
-        .on_press(move |s: &mut State| s.model.dispatch(action.clone()))
+        .on_press(move |s: &mut State, _tx: &mut Tx| {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Action::Attachment(id, AttachmentAction::Add) = &action
+                && s.model.status.is_some()
+            {
+                let id = id.clone();
+                return _tx.open_files(Default::default(), move |s: &mut State, result, _| {
+                    match result {
+                        Ok(Some(files)) => s.model.attach(id, files),
+                        Err(_) => s.model.notice = Some("Cannot open file picker".into()),
+                        _ => {}
+                    }
+                });
+            }
+            s.model.dispatch(action.clone())
+        })
 }
 
 fn refusal(reason: &Refusal) -> String {
@@ -131,6 +146,10 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
                 .draft_mut(&editor)
                 .filter(|d| d.editable())
                 .map(|draft| &mut draft.edit)
+        })
+        .on_change(|_s: &mut State, _| {
+            #[cfg(not(target_arch = "wasm32"))]
+            _s.model.edit()
         })
         .on_submit(move |s: &mut State, _| s.model.dispatch(submit.clone()))
         .build(&field_kit)
@@ -252,6 +271,12 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
     }
     if let Status::Refused(reason) = draft.status() {
         panel = panel.child(banner(&refusal(reason), style.refusal));
+    }
+    if let Some(reason) = &draft.disabled
+        && !reason.is_empty()
+        && s.model.blocked.is_none()
+    {
+        panel = panel.child(banner(reason, k.c.text_muted));
     }
     panel = panel.child(field);
     if matches!(draft.status(), Status::Sending) {

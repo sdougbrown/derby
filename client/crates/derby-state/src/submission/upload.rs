@@ -384,7 +384,71 @@ impl Store {
         Ok(entry.persist_draft())
     }
 
+    /// Revise an unsent selection without replacing the other uploads. Removing
+    /// the final file leaves a plain text draft in the host.
+    pub fn edit_uploads(
+        &mut self,
+        session_id: &str,
+        id: &str,
+        remove: Option<&str>,
+        add: Vec<File>,
+    ) -> Result<Command, Unavailable> {
+        let entry = self.upload_entry(id).ok_or(Unavailable::InvalidInput)?;
+        if entry.record.session_id() != session_id
+            || !matches!(entry.lifecycle, Lifecycle::Draft { persisting: false })
+        {
+            return Err(Unavailable::Sending);
+        }
+        let mut uploads = entry.record.uploads.clone();
+        if let Some(local) = remove {
+            let i = uploads
+                .iter()
+                .position(|u| u.local_id == local)
+                .ok_or(Unavailable::InvalidInput)?;
+            uploads.remove(i);
+        }
+        if uploads.is_empty() && add.is_empty() {
+            return self.discard_submission(session_id, id);
+        }
+        for file in add {
+            uploads.push(Upload::local(file)?)
+        }
+        entry.record.uploads = uploads;
+        entry.record.refusal = None;
+        entry
+            .record
+            .params
+            .as_object_mut()
+            .unwrap()
+            .remove("attachments");
+        Ok(entry.persist_draft())
+    }
+
+    /// Bind the current editor text and prompt/message mode at send time.
+    pub fn send_edited_draft(
+        &mut self,
+        id: &str,
+        command: Command,
+    ) -> Result<Command, Unavailable> {
+        let Command::Request { method, params } = command else {
+            return Err(Unavailable::InvalidInput);
+        };
+        let (kind, params) = input(method, params)?;
+        let session = params["session_id"].as_str().unwrap().to_owned();
+        if !params["attachments"].is_null() {
+            return Err(Unavailable::InvalidInput);
+        }
+        self.submit_draft(&session, id, Some((kind, params)))
+    }
     pub fn send_draft(&mut self, session_id: &str, id: &str) -> Result<Command, Unavailable> {
+        self.submit_draft(session_id, id, None)
+    }
+    fn submit_draft(
+        &mut self,
+        session_id: &str,
+        id: &str,
+        edit: Option<(InputKind, Value)>,
+    ) -> Result<Command, Unavailable> {
         let connection = self.connection.ok_or(Unavailable::NotAttached)?;
         let entry = self
             .sessions
@@ -395,6 +459,10 @@ impl Store {
             return Err(Unavailable::AttachmentsNotReady);
         }
         let mut record = entry.record.clone();
+        if let Some((kind, params)) = edit {
+            record.kind = kind;
+            record.params = params;
+        }
         if record.refusal == Some(Refusal::UnsupportedAttachment) {
             record.refusal = None;
         }

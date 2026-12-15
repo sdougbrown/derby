@@ -163,11 +163,21 @@ impl Model {
         }
         let selected = next.selected.clone();
         if let Some(id) = &selected {
+            let draft = self.drafts.entry(id.clone()).or_default();
+            if (selection_changed || !draft.editable()) && draft.edit.text != next.editor.text {
+                draft.edit = rune::TextEdit::new(&next.editor.text);
+            }
+            draft.disabled = next.editor.disabled.take();
+            draft.attachments = std::mem::take(&mut next.editor.items);
+            if !matches!((draft.status(),&next.editor.status),(crate::draft::Status::Uncertain{submission_id:a,..},crate::draft::Status::Uncertain{submission_id:b,..}) if a==b && draft.confirming)
+            {
+                draft.update(std::mem::take(&mut next.editor.status))
+            }
             next.transcript
                 .apply(self.transcripts.entry(id.clone()).or_default())
         }
         live.current = next;
-        if selection_changed && self.selected != selected {
+        if (selection_changed || changed) && self.selected != selected {
             self.selected = None;
             self.mode = Mode::Browse;
             if let Some(id) = selected
@@ -250,6 +260,22 @@ impl Model {
     }
     pub fn draft_mut(&mut self, id: &str) -> Option<&mut Draft> {
         self.drafts.get_mut(id)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn edit(&self) {
+        if let (Some(live), Some(session), Some(d)) = (&self.live, self.selected(), self.draft()) {
+            live.host().edit(session.id.clone(), d.edit.text.clone())
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn attach(&self, id: String, files: Vec<std::path::PathBuf>) {
+        if let Some(live) = &self.live
+            && self.active(&id, Mode::Browse)
+            && !files.is_empty()
+        {
+            live.host()
+                .compose(id, Request::Attachment(AttachmentAction::Add), files)
+        }
     }
     pub fn settings(&self) -> Option<&Settings> {
         self.settings.get(&self.selected()?.id)
@@ -408,13 +434,7 @@ impl Model {
                 {
                     return live.host().answer(a.clone(), &live.current);
                 }
-                OpenWork(_)
-                | Begin(_, Mode::Bind)
-                | Bind(..)
-                | Answer(_)
-                | Send(_)
-                | Attachment(..)
-                | Recover(..) => return,
+                OpenWork(_) | Begin(_, Mode::Bind) | Bind(..) | Answer(_) => return,
                 _ => {}
             }
         }
@@ -517,6 +537,10 @@ impl Model {
         }
         let working = self.working();
         if let Some(request) = self.draft_mut(&id).and_then(|draft| apply(draft, working)) {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(live) = &self.live {
+                return live.host().compose(id, request, vec![]);
+            }
             self.requests.push((id, request));
         }
     }

@@ -90,6 +90,7 @@ pub struct Draft {
     pub attachments: Vec<Attachment>,
     status: Status,
     pub(crate) confirming: bool,
+    pub(crate) disabled: Option<String>,
 }
 
 impl Draft {
@@ -121,7 +122,8 @@ impl Draft {
     }
 
     pub fn sendable(&self) -> bool {
-        self.editable()
+        self.disabled.is_none()
+            && self.editable()
             && !self.edit.is_composing()
             && self.ready()
             && (!self.attachments.is_empty() || !self.edit.text.trim().is_empty())

@@ -1,4 +1,5 @@
 //! Each host has one owner. Rune only sees complete, replaceable projections.
+mod composer;
 mod journal;
 mod sidebar;
 mod transcript;
@@ -81,12 +82,15 @@ pub(crate) struct Snapshot {
     pub status: Status,
     pub catalog: Arc<sidebar::Catalog>,
     pub transcript: transcript::Projection,
+    pub editor: composer::Editor,
     pub connection: Option<derby_state::Connection>,
     pub selected: Option<String>,
     pub notice: Option<String>,
     pub blocked: Option<&'static str>,
 }
 enum Input {
+    Edit(String, String),
+    Compose(String, crate::draft::Request, Vec<PathBuf>),
     Answer(
         crate::transcript::Answer,
         derby_state::Connection,
@@ -172,6 +176,12 @@ impl LiveHost {
     pub(crate) fn action(&self, a: Action) {
         self.send(Input::Action(a))
     }
+    pub(crate) fn edit(&self, id: String, text: String) {
+        self.send(Input::Edit(id, text))
+    }
+    pub(crate) fn compose(&self, id: String, req: crate::draft::Request, files: Vec<PathBuf>) {
+        self.send(Input::Compose(id, req, files))
+    }
     pub(crate) fn answer(&self, a: crate::transcript::Answer, s: &Snapshot) {
         if let (Some(c), Some(id)) = (s.connection, s.transcript.request(&a.ask_id)) {
             self.send(Input::Answer(a, c, id))
@@ -204,7 +214,7 @@ impl HostManager {
 type Core<L> = Driver<L, Box<dyn Fn() -> Duration>, fn() -> u64>;
 fn run<L: Link, T: Transfer>(
     link: L,
-    _transfer: T,
+    transfer: T,
     host: &HostDescriptor,
     root: PathBuf,
     port: &Port,
@@ -225,8 +235,10 @@ fn run<L: Link, T: Transfer>(
     driver.set_waker(port.signal.clone());
     let mut status = Status::Connecting;
     let mut sidebar = sidebar::Sidebar::default();
+    let mut composer = composer::Composer::new()?;
     loop {
         driver.pump();
+        composer.complete(&mut driver);
         let previous = status;
         status = status.observe(driver.state());
         if previous != status && status == Status::Connected {
@@ -236,6 +248,15 @@ fn run<L: Link, T: Transfer>(
         for input in port.rx.try_iter() {
             match input {
                 Input::Stop => stop = true,
+                Input::Edit(id, text) => {
+                    journal.edit().drafts.insert(id, text);
+                }
+                Input::Compose(id, req, files) => {
+                    sidebar.notice = composer
+                        .submit(&mut driver, &mut journal, &id, req, files)
+                        .err()
+                        .map(String::from);
+                }
                 Input::Answer(a, c, id) => {
                     use crate::transcript::Decision;
                     let decision = match a.decision {
@@ -272,6 +293,9 @@ fn run<L: Link, T: Transfer>(
         if stop {
             return Ok(());
         }
+        if status == Status::Connected {
+            composer.start(&mut driver, &journal, &transfer)
+        }
         let selected = journal.saved().selected.clone();
         let session = selected.as_ref().and_then(|id| driver.store().session(id));
         let blocked = session.and_then(|s| {
@@ -283,19 +307,30 @@ fn run<L: Link, T: Transfer>(
                 None
             }
         });
+        let transcript = session.map(transcript::project).unwrap_or_default();
+        let editor = selected
+            .as_ref()
+            .map(|id| composer.project(driver.store(), id, &journal, transcript.active))
+            .unwrap_or_default();
         port.out.publish(
             Snapshot {
                 status,
                 selected,
                 blocked,
                 catalog: sidebar.catalog.clone(),
-                transcript: session.map(transcript::project).unwrap_or_default(),
+                transcript,
+                editor,
                 connection: driver.connection(),
                 notice: sidebar.notice.clone(),
             },
             notify,
         );
-        match driver.next_deadline() {
+        match driver
+            .next_deadline()
+            .into_iter()
+            .chain(composer.deadline(start.elapsed()))
+            .min()
+        {
             Some(due) => {
                 let _ = port.wake.recv_timeout(due.saturating_sub(start.elapsed()));
             }

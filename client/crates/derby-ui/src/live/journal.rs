@@ -102,7 +102,12 @@ impl Journal {
                         self.edit().records.insert(r.submission_id().into(), r);
                     }
                     Effect::ForgetSubmission(id) => {
-                        self.edit().records.remove(&id);
+                        if let Some(r) = self.edit().records.remove(&id)
+                            && let Some(s) = driver.store().session(r.session_id())
+                            && matches!(s.submission().status(),Some(derby_state::submission::Status::Accepted{submission_id,..}) if submission_id==id)
+                        {
+                            self.edit().drafts.remove(r.session_id());
+                        }
                     }
                 }
             }
