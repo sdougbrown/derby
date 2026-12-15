@@ -154,13 +154,8 @@ fn item(frame: Frame, key: &str, label: &str, action: Action) -> El {
                 s.model.dispatch(action.clone());
                 dismiss(s, frame, tx);
             } else {
-                let anchor = s.menu_anchor.take();
+                s.menu_anchor = None;
                 s.perform(frame, action.clone(), tx);
-                if let Action::Begin(id, Mode::Settings) = &action
-                    && let Some(settings) = s.model.settings_mut(id)
-                {
-                    settings.return_to = anchor.unwrap_or_else(|| TRIGGER.into());
-                }
             }
         })
 }
@@ -208,13 +203,6 @@ pub fn view(s: &State, frame: Frame) -> Option<El> {
                     Action::Begin(id.clone(), Mode::Rename),
                 ),
                 item(frame, "bind", "Bind", Action::Begin(id.clone(), Mode::Bind)),
-                item(
-                    frame,
-                    "open-settings",
-                    "Session settings…",
-                    Action::Begin(id.clone(), Mode::Settings),
-                )
-                .has_popup(HasPopup::Dialog),
                 item(frame, "fork", "Fork", Action::Fork(id.clone())).disabled(!session.can_fork),
                 item(
                     frame,

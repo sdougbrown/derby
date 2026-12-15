@@ -104,6 +104,14 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
     let field = TextArea::new(&draft.edit)
         .plain()
         .label("Message")
+        .description("Shift+Tab cycles reasoning while idle.")
+        .on_key_preview(|s: &mut State, event, _| {
+            if event.key != Key::Tab || !event.mods.shift {
+                return false;
+            }
+            crate::settings::cycle(s);
+            true
+        })
         .placeholder("Message")
         .width(None)
         .auto_grow(
@@ -160,6 +168,9 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
         button = button.on_press(move |s: &mut State| s.model.dispatch(send.clone()));
     }
     let mut composer = col().w_full();
+    if !frame.chips_in_header() {
+        composer = composer.child(crate::settings::chips(s, frame));
+    }
     if !draft.attachments.is_empty() {
         composer = composer.child(crate::tray::view(s, k, &style, id, draft));
     }

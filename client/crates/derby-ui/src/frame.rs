@@ -37,6 +37,10 @@ impl Frame {
         self.layout == Layout::Compact
     }
 
+    pub fn chips_in_header(self) -> bool {
+        !self.compact() && self.height < 390.0
+    }
+
     pub fn scrim(self) -> El {
         let [top, right, bottom, left] = self.insets;
         col()

@@ -1,8 +1,7 @@
-//! Session form projection. Edits belong to the sheet, never to the observed values.
-mod sheet;
+//! Session form projection. Only observed values belong on the composer chips.
+mod picker;
+pub(crate) use picker::{chips, cycle, popover};
 use rune::TextEdit;
-pub(crate) use sheet::sheet;
-use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Field {
@@ -58,32 +57,13 @@ impl FormField {
         if let Some(reason) = &self.unavailable {
             return Some(reason);
         }
-        if self.field().is_none() {
-            return Some("This setting isn’t supported yet.");
+        if self.masked || self.kind != "select" {
+            return Some("This setting can’t be picked here.");
         }
-        match self.kind.as_str() {
-            "select" if self.options.is_empty() => Some("No choices available."),
-            "select" | "text" => None,
-            _ => Some("This type of control isn’t supported yet."),
-        }
-    }
-
-    fn display(&self, value: Option<&str>) -> String {
-        if self.masked {
-            return "••••••".into();
-        }
-        match value {
-            None => "Not set".into(),
-            Some(v) if self.kind != "select" => v.into(),
-            Some("deepseek-v4.1-flash") => "DeepSeek V4.1 Flash".into(),
-            Some(v) => {
-                let mut label = v.replace(['_', '-'], " ");
-                if let Some(first) = label.get_mut(..1) {
-                    first.make_ascii_uppercase();
-                }
-                label
-            }
-        }
+        self.options.is_empty().then_some(match self.field() {
+            Some(Field::Reasoning) => "No reasoning levels available.",
+            _ => "No chat models available.",
+        })
     }
 }
 
@@ -114,7 +94,7 @@ impl Unavailable {
             Self::NoSelection => "Select a session first.",
             Self::ViewPending => "Opening the session…",
             Self::FormPending => "Loading settings…",
-            Self::SubmitPending => "Applying changes…",
+            Self::SubmitPending => "Applying…",
             Self::Uncertain(_) => "Outcome unknown — checking status",
             Self::NoDraft => "No changes",
             Self::ForkUnverified => "Fork unavailable: the session store hasn’t been verified.",
@@ -156,10 +136,14 @@ pub struct Settings {
     pub unavailable: Option<Unavailable>,
     pub error: Option<SettingsError>,
     pub requests: Vec<Request>,
-    saved: bool,
-    edits: BTreeMap<Field, TextEdit>,
-    open: Option<Field>,
-    pub(crate) return_to: String,
+    draft: Option<(Field, String)>,
+    picker: Option<Picker>,
+}
+
+struct Picker {
+    field: Field,
+    search: TextEdit,
+    active: usize,
 }
 
 impl Settings {
@@ -170,121 +154,79 @@ impl Settings {
             unavailable: None,
             error: None,
             requests: vec![],
-            saved: false,
-            edits: BTreeMap::new(),
-            open: None,
-            return_to: crate::menu::TRIGGER.into(),
+            draft: None,
+            picker: None,
         }
     }
 
-    pub(crate) fn reset(&mut self) {
-        self.open = None;
-        self.edits.clear();
-        self.changed();
+    fn field(&self, field: Field) -> Option<&FormField> {
+        self.fields.iter().find(|f| f.field() == Some(field))
     }
 
-    fn value(&self, field: Field) -> Option<&str> {
-        self.edits
-            .get(&field)
-            .map(|e| e.text.as_str())
-            .or_else(|| self.effective.get(field))
+    fn options(&self, field: Field) -> &[String] {
+        self.field(field)
+            .filter(|f| !f.masked && f.kind == "select")
+            .map_or(&[], |f| &f.options)
     }
 
-    pub fn draft(&self) -> Option<Values> {
-        let draft = Values {
-            chat_model: self.value(Field::ChatModel).map(String::from),
-            reasoning: self.value(Field::Reasoning).map(String::from),
-        };
-        (draft != self.effective).then_some(draft)
-    }
-
-    pub fn edit(&mut self, field: Field, value: &str) {
-        self.open = None;
-        if self.locked() || self.value(field) == Some(value) {
-            return;
-        }
-        self.edits.insert(field, TextEdit::new(value));
-        self.changed();
-    }
-
-    fn changed(&mut self) {
-        self.saved = false;
-        if !matches!(self.error, Some(SettingsError::Wire(_))) {
-            self.error = None;
-        }
-    }
-
-    fn locked(&self) -> bool {
-        matches!(
-            self.unavailable,
-            Some(Unavailable::SubmitPending | Unavailable::Uncertain(_) | Unavailable::FormPending)
-        )
-    }
-
-    // A rejection can quote the submitted value, even in form-level prose.
-    fn message<'a>(&self, message: &'a str) -> &'a str {
-        for f in self.fields.iter().filter(|f| f.masked) {
-            if let Some(field) = f.field()
-                && [self.value(field), self.effective.get(field)]
-                    .into_iter()
-                    .flatten()
-                    .any(|v| !v.is_empty() && message.contains(v))
-            {
-                return "Check the masked setting.";
-            }
-        }
-        message
-    }
-
-    fn reason(&self) -> Option<&str> {
+    fn reason(&self, field: Field) -> Option<&str> {
         if let Some(state) = &self.unavailable {
             return Some(state.reason());
         }
-        match &self.error {
-            Some(SettingsError::Field { .. }) => return Some("Check the highlighted setting."),
-            Some(SettingsError::InvalidForm { message }) => return Some(message),
-            Some(SettingsError::RequiresFork { reason, .. }) => return Some(reason.reason()),
-            Some(SettingsError::Wire(message)) => return Some(message),
-            None => {}
+        if let Some(SettingsError::Wire(message)) = &self.error {
+            return Some(message);
         }
-        if self.draft().is_none() {
-            return Some(if self.saved {
-                "Saved"
-            } else {
-                Unavailable::NoDraft.reason()
-            });
+        match self.field(field) {
+            Some(f) => f.reason(),
+            None => Some("This setting isn’t available for this session."),
         }
-        for f in &self.fields {
-            if let Some(field) = f.field()
-                && self.value(field) != self.effective.get(field)
-            {
-                if let Some(reason) = f.reason() {
-                    return Some(reason);
-                }
-                if f.kind == "select"
-                    && !f
-                        .options
-                        .iter()
-                        .any(|v| Some(v.as_str()) == self.value(field))
-                {
-                    return Some("Choose an available option.");
-                }
-            }
-        }
-        None
     }
 
-    fn apply(&mut self, session_id: String) {
-        if self.reason().is_none()
-            && let Some(values) = self.draft()
-        {
-            self.requests.push(Request::FormSubmit {
-                session_id,
-                form: "session",
-                values,
-            });
-            self.unavailable = Some(Unavailable::SubmitPending);
+    pub(crate) fn open(&mut self, field: Field, query: &str) {
+        if self.reason(field).is_some() {
+            return;
         }
+        let active = if field == Field::Reasoning {
+            self.options(field)
+                .iter()
+                .position(|v| Some(v.as_str()) == self.effective.get(field))
+                .unwrap_or_default()
+        } else {
+            0
+        };
+        self.picker = Some(Picker {
+            field,
+            search: TextEdit::new(query),
+            active,
+        });
+    }
+
+    pub fn draft(&self) -> Option<Values> {
+        let (field, value) = self.draft.as_ref()?;
+        let mut values = self.effective.clone();
+        match field {
+            Field::ChatModel => values.chat_model = Some(value.clone()),
+            Field::Reasoning => values.reasoning = Some(value.clone()),
+        }
+        Some(values)
+    }
+
+    pub(crate) fn choose(&mut self, session_id: String, field: Field, value: &str) {
+        if self.reason(field).is_some() || !self.options(field).iter().any(|v| v == value) {
+            return;
+        }
+        if self.effective.get(field) == Some(value) {
+            self.picker = None;
+            return;
+        }
+        self.error = None;
+        self.draft = Some((field, value.into()));
+        self.requests.push(Request::FormSubmit {
+            session_id,
+            form: "session",
+            values: self.draft().unwrap(),
+        });
+        self.unavailable = Some(Unavailable::SubmitPending);
     }
 
     /// The successful value comes from the model observation, not the submit echo.
@@ -296,8 +238,9 @@ impl Settings {
         match outcome {
             Ok(observed) => {
                 self.effective = observed;
-                self.reset();
-                self.saved = true;
+                self.picker = None;
+                self.draft = None;
+                self.error = None;
             }
             Err(error) => self.error = Some(error),
         }
@@ -325,6 +268,10 @@ impl Settings {
         };
         if matches && form == "session" {
             self.effective = observed;
+            if self.draft().as_ref() == Some(&self.effective) {
+                self.draft = None;
+                self.picker = None;
+            }
             self.unavailable = None;
             self.error = None;
         }

@@ -44,17 +44,31 @@ fn selected(s: &mut State) {
 
 pub fn settings() -> crate::settings::Settings {
     use crate::settings::{FormField, Settings, Values};
+    let catalog = [
+        ("claude-sonnet", "chat"),
+        ("deepseek-v4", "chat"),
+        ("deepseek-v4.1-flash", "chat"),
+        ("embed-small", "embed"),
+        ("gemini-flash", "chat"),
+        ("gemini-pro", "chat"),
+        ("gpt-5", "chat"),
+        ("gpt-5-mini", "chat"),
+        ("llama-4", "chat"),
+        ("mistral-large", "chat"),
+        ("qwen-coder", "chat"),
+        ("qwen-plus", "chat"),
+    ];
+    let chat = catalog
+        .iter()
+        .filter_map(|&(name, op)| (op == "chat").then_some(name))
+        .collect::<Vec<_>>();
     Settings::new(
         vec![
-            FormField::select(
-                "models.chat",
-                "Chat model",
-                &["fixture", "deepseek-v4.1-flash"],
-            ),
+            FormField::select("models.chat", "Chat model", &chat),
             FormField::select("reasoning", "Reasoning", &["low", "medium", "high"]),
         ],
         Values {
-            chat_model: Some("fixture".into()),
+            chat_model: Some("deepseek-v4".into()),
             reasoning: Some("low".into()),
         },
     )
@@ -187,26 +201,20 @@ fn menu(s: &mut State) {
     s.menu_anchor = Some("session-actions".into());
 }
 
-fn open_settings(s: &mut State) {
+fn model_picker(s: &mut State) {
     selected(s);
-    s.begin("b", Mode::Settings);
-}
-
-fn settings_draft(s: &mut State) {
-    open_settings(s);
     s.model
         .settings_mut("b")
         .unwrap()
-        .edit(crate::settings::Field::Reasoning, "high");
+        .open(crate::settings::Field::ChatModel, "");
 }
 
-fn settings_error(s: &mut State) {
-    use crate::settings::{Field, SettingsError};
-    settings_draft(s);
-    s.model.settings_mut("b").unwrap().error = Some(SettingsError::Field {
-        field: Field::Reasoning,
-        message: "reasoning: the chat model does not declare this level".into(),
-    });
+fn effort_popover(s: &mut State) {
+    selected(s);
+    s.model
+        .settings_mut("b")
+        .unwrap()
+        .open(crate::settings::Field::Reasoning, "");
 }
 
 fn silks(s: &mut State) {
@@ -216,21 +224,27 @@ fn silks(s: &mut State) {
 
 pub type Scene = (&'static str, fn(&mut State));
 pub const SCENES: &[Scene] = &[
-    ("session-settings", open_settings),
-    ("session-settings-draft", settings_draft),
-    ("session-settings-error", settings_error),
-    ("session-settings-unavailable", |s| {
-        use crate::settings::{Field, SettingsError, Unavailable};
-        open_settings(s);
-        let form = s.model.settings_mut("b").unwrap();
-        form.edit(Field::ChatModel, "deepseek-v4.1-flash");
-        form.error = Some(SettingsError::RequiresFork {
-            message: "The new model cannot read this session. Fork to change models.".into(),
-            reason: Unavailable::ForkUnverified,
-        });
+    ("model-picker", model_picker),
+    ("model-picker-filtered", |s| {
+        selected(s);
+        s.model
+            .settings_mut("b")
+            .unwrap()
+            .open(crate::settings::Field::ChatModel, "ds");
     }),
-    ("phone-session-settings", open_settings),
-    ("phone-settings-error", settings_error),
+    ("model-picker-error", |s| {
+        use crate::settings::{Field, SettingsError};
+        model_picker(s);
+        let form = s.model.settings_mut("b").unwrap();
+        form.choose("b".into(), Field::ChatModel, "claude-sonnet");
+        form.submitted(Err(SettingsError::Field {
+            field: Field::ChatModel,
+            message: "\"claude-sonnet\" is no chat model of the catalog's".into(),
+        }));
+    }),
+    ("phone-model-picker", model_picker),
+    ("effort-popover", effort_popover),
+    ("phone-effort-popover", effort_popover),
     ("work-git-status", git::status),
     ("work-git-diff", git::diff),
     ("work-git-branches", git::branches),

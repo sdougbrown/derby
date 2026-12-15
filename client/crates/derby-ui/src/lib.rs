@@ -133,7 +133,6 @@ impl State {
                 tx.focus_when_shown("rename", true);
             }
             Mode::Delete | Mode::Bind => tx.focus_when_shown("cancel", true),
-            Mode::Settings => tx.focus_when_shown("settings-close", true),
         }
     }
 }
@@ -263,7 +262,9 @@ fn main_pane(s: &State, frame: Frame) -> El {
                     .truncate()
                     .grow(1.0),
             )
-            .child(
+            .child(if frame.chips_in_header() {
+                settings::chips(s, frame).max_w(296.0)
+            } else {
                 text(project.map_or("Unbound", |p| &p.name))
                     .font(k.ty.ui)
                     .color(k.c.text_muted)
@@ -271,8 +272,8 @@ fn main_pane(s: &State, frame: Frame) -> El {
                     .truncate()
                     .px(8.0)
                     .radius(k.radius.md)
-                    .border(1.0, k.c.border_base),
-            )
+                    .border(1.0, k.c.border_base)
+            })
             .child(menu::trigger(s, frame));
         main.child(header)
     };
@@ -307,7 +308,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     layer.extend(frame.drawer(s));
     layer.extend(menu::view(s, frame));
     overlay(s, frame, &mut layer);
-    settings::sheet(s, frame, &mut layer);
+    layer.extend(settings::popover(s, frame));
     work::source::confirmation(s, frame, &mut layer);
     silks::sheet(s, frame, cx, &mut layer);
     frame.build(s, main_pane(s, frame), layer)

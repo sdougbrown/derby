@@ -27,7 +27,6 @@ pub struct Session {
 pub enum Mode {
     Browse,
     Rename,
-    Settings,
     Bind,
     Delete,
 }
@@ -176,9 +175,6 @@ impl Model {
             .is_some_and(|t| t.streaming() || t.ask().is_some())
     }
     pub fn primary(&self) -> Option<Primary> {
-        if self.mode == Mode::Settings {
-            return None;
-        }
         if self.work_project().is_some_and(|p| {
             p.work.tab == crate::work::Tab::Source && p.work.source.editor.is_some()
         }) {
@@ -200,6 +196,9 @@ impl Model {
     fn select(&mut self, id: String) {
         self.work_id = None;
         self.drafts.entry(id.clone()).or_default();
+        self.settings
+            .entry(id.clone())
+            .or_insert_with(crate::fixtures::settings);
         self.selected = Some(id);
         self.mode = Mode::Browse;
     }
@@ -314,12 +313,7 @@ impl Model {
             }
             Select(id) if self.sessions.contains_key(&id) => return self.select(id),
             Begin(id, mode) if self.active(&id, Mode::Browse) => {
-                if mode == Mode::Settings {
-                    self.settings
-                        .entry(id)
-                        .or_insert_with(crate::fixtures::settings)
-                        .reset();
-                } else if mode == Mode::Rename && self.selected_row().is_none() {
+                if mode == Mode::Rename && self.selected_row().is_none() {
                     self.collapsed.remove(&self.sessions[&id].project_id);
                     self.filter.clear();
                     self.group();
