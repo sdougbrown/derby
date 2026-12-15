@@ -53,6 +53,43 @@ func TestPooSettingsDiscoveryAndOverride(t *testing.T) {
 	}
 }
 
+func TestPooSettingsAcceptsObserverVisibilityAndEmbeddingPrefixes(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.yaml")
+	body := `version: 1
+observe:
+  enabled: true
+endpoints:
+  local:
+    endpoint: http://127.0.0.1:1/v1
+    skip_probe: true
+models:
+  embed:
+    endpoint: local
+    model_id: embed
+    ops: [embed]
+    embedding_prefixes:
+      query: "search_query: "
+      document: "search_document: "
+roles:
+  embed: embed
+`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := loadPooSettings(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.Observe.Enabled == nil || !*settings.Observe.Enabled {
+		t.Fatalf("observe.enabled = %#v", settings.Observe.Enabled)
+	}
+	prefixes := settings.Models["embed"].EmbeddingPrefixes
+	if prefixes.Query != "search_query: " || prefixes.Document != "search_document: " {
+		t.Fatalf("embedding_prefixes = %+v", prefixes)
+	}
+}
+
 func TestServeRejectsUnknownSessionProfileBeforeOpeningStores(t *testing.T) {
 	root := privateTestRoot(t)
 	cfg := derbyConfigWithProfile(t, root, "unknown")
