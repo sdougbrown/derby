@@ -55,6 +55,7 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
     let k = frame.k;
     let c = &k.c;
     let item = &s.model.rows[i];
+    let key = item.key();
     let height = frame.layout.target(s.appearance.density.row_height());
     match item {
         Row::Heading { project_id, count } => {
@@ -191,7 +192,22 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
             built
         }
     }
-    .key(item.key())
+    .key(key.clone())
+    .on_intersection(
+        rune::IntersectionSpec::new()
+            .root("sidebar-scroll")
+            .thresholds(&[0.0, 0.5, 1.0]),
+        move |s: &mut State, entry, tx| {
+            let y = entry.target_rect[1] - entry.root_rect[1];
+            if entry.is_intersecting && y <= 0.0 && y > -height {
+                s.sidebar_anchor = Some(rune::ScrollAnchor::from_viewport_offset(
+                    key.clone(),
+                    f64::from(y),
+                ));
+            }
+            tx.live_only();
+        },
+    )
 }
 
 pub fn header(s: &State, frame: Frame) -> El {
@@ -356,7 +372,7 @@ pub fn view(s: &State, frame: Frame) -> El {
     if !s.model.is_empty() && s.model.rows.is_empty() {
         sidebar = sidebar.header(text("No matches").font(k.ty.ui).color(c.text_muted));
     }
-    sidebar
+    let sidebar = sidebar
         .row_height(height)
         .virtual_rows(
             s.model.rows.len(),
@@ -364,5 +380,14 @@ pub fn view(s: &State, frame: Frame) -> El {
             move |s, i| item(s, frame, i),
         )
         .build(k)
-        .fill(c.bg_deep)
+        .fill(c.bg_deep);
+    // Only restore a position observed before this mount, never its own first visible row.
+    let restore = s.sidebar_anchor.clone();
+    sidebar.on_mount(move |_: &mut State, tx| {
+        if let Some(anchor) = &restore {
+            tx.scroll_to_anchor(anchor.clone());
+        } else {
+            tx.live_only();
+        }
+    })
 }

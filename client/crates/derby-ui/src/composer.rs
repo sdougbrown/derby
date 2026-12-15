@@ -106,7 +106,16 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
         .label("Message")
         .placeholder("Message")
         .width(None)
-        .auto_grow(1, if frame.height < 500.0 { 2 } else { 6 })
+        .auto_grow(
+            1,
+            if frame.height < 320.0 {
+                1
+            } else if frame.height < 500.0 {
+                2
+            } else {
+                6
+            },
+        )
         .wrap_anywhere()
         .read_only(!draft.editable() || id.is_empty())
         .on_edit_opt(move |s: &mut State| {

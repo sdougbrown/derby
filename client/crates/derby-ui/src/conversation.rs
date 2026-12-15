@@ -36,6 +36,10 @@ pub fn view(s: &State, frame: crate::Frame, session: &str, path: &str) -> El {
             );
     };
     let scroll_key = format!("messages-{session}");
+    // Rune keys scroll state by tree path, which changes when the split view mounts.
+    let last_position = t.scroll_y.clone();
+    let restore = last_position.get();
+    let target = scroll_key.clone();
     let id = session.to_owned();
     let mut scroll = col()
         .key(&scroll_key)
@@ -44,6 +48,16 @@ pub fn view(s: &State, frame: crate::Frame, session: &str, path: &str) -> El {
         .w_full()
         .scroll(ScrollSpec::stick_bottom())
         .scroll_anchor()
+        .on_scroll_offset(move |at| {
+            last_position.set((at.max[1] - at.offset[1] > 1.0).then_some(at.offset[1]))
+        })
+        .on_mount(move |_: &mut State, tx| {
+            if let Some(y) = restore {
+                tx.scroll_to_instant(target.clone(), 0.0, y);
+            } else {
+                tx.live_only();
+            }
+        })
         .on_scroll_tail_gap_if(1.0, move |s: &mut State, above| {
             let Some(t) = s.model.transcript_mut(&id) else {
                 return false;

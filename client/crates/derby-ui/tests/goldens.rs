@@ -34,6 +34,12 @@ fn fixture_goldens() {
     let temp = tempfile::tempdir_in(cache).unwrap();
     let goldens = Path::new("tests/goldens");
     for &(scene, _) in derby_ui::SCENES {
+        let size = match scene {
+            "phone-landscape-composer" => "844x390",
+            _ if scene.starts_with("phone-") => "390x844",
+            _ if scene.starts_with("tablet-") => "820x1180",
+            _ => "1280x800",
+        };
         for theme in ["dark", "light"] {
             let name = format!("{scene}-{theme}");
             for (flag, ext) in [("--snap", "png"), ("--tree", "json")] {
@@ -47,7 +53,7 @@ fn fixture_goldens() {
                     .env("WGPU_BACKEND", "vulkan")
                     .args([
                         "--scene", scene, "--theme", theme, "--at", "0", "--settle", "--size",
-                        "1280x800", "--scale", "1", flag,
+                        size, "--scale", "1", flag,
                     ])
                     .arg(&output)
                     .output()
@@ -70,7 +76,7 @@ fn fixture_goldens() {
                     bytes.push(b'\n');
                 }
                 let expected = goldens.join(&file);
-                if bless {
+                if bless && fs::read(&expected).as_deref().ok() != Some(&bytes) {
                     fs::write(&expected, &bytes).unwrap();
                 }
                 assert!(

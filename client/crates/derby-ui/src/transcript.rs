@@ -10,6 +10,7 @@ pub struct Transcript {
     asks: VecDeque<Ask>,
     answer: Option<Answer>,
     pub(crate) above_tail: bool,
+    pub(crate) scroll_y: std::rc::Rc<std::cell::Cell<Option<f32>>>,
 }
 
 pub enum Entry {

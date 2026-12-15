@@ -1,0 +1,239 @@
+{
+  "bounds": [
+    0.0,
+    0.0,
+    390.0,
+    844.0
+  ],
+  "children": [
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        390.0,
+        844.0
+      ],
+      "children": [
+        {
+          "bounds": [
+            0.0,
+            0.0,
+            328.0,
+            844.0
+          ],
+          "children": [
+            {
+              "bounds": [
+                0.0,
+                0.0,
+                328.0,
+                220.0
+              ],
+              "children": [
+                {
+                  "bounds": [
+                    16.0,
+                    24.0,
+                    178.3,
+                    20.0
+                  ],
+                  "name": "local",
+                  "role": "label"
+                },
+                {
+                  "bounds": [
+                    216.3,
+                    24.0,
+                    43.8,
+                    20.0
+                  ],
+                  "name": "Offline",
+                  "role": "label"
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus"
+                  ],
+                  "bounds": [
+                    268.0,
+                    12.0,
+                    44.0,
+                    44.0
+                  ],
+                  "key": "close-sessions",
+                  "name": "Close sessions",
+                  "role": "button",
+                  "states": [
+                    "focused"
+                  ]
+                },
+                {
+                  "bounds": [
+                    8.0,
+                    64.0,
+                    312.0,
+                    44.0
+                  ],
+                  "children": [
+                    {
+                      "bounds": [
+                        8.0,
+                        64.0,
+                        304.0,
+                        44.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "click",
+                            "focus",
+                            "set-value",
+                            "replace-selected-text",
+                            "set-text-selection"
+                          ],
+                          "bounds": [
+                            16.0,
+                            78.0,
+                            296.0,
+                            16.0
+                          ],
+                          "key": "input",
+                          "name": "Filter sessions",
+                          "placeholder": "Filter sessions",
+                          "role": "text-input",
+                          "value": ""
+                        }
+                      ],
+                      "key": "value",
+                      "role": "group"
+                    }
+                  ],
+                  "key": "filter",
+                  "role": "group"
+                },
+                {
+                  "bounds": [
+                    111.5,
+                    128.0,
+                    104.9,
+                    20.0
+                  ],
+                  "name": "No sessions yet",
+                  "role": "label"
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus"
+                  ],
+                  "bounds": [
+                    8.0,
+                    168.0,
+                    312.0,
+                    44.0
+                  ],
+                  "key": "new",
+                  "name": "New session",
+                  "role": "button"
+                }
+              ],
+              "key": "sidebar-header",
+              "role": "group"
+            },
+            {
+              "actions": [
+                "scroll-up",
+                "scroll-down",
+                "set-scroll-offset"
+              ],
+              "bounds": [
+                0.0,
+                220.0,
+                328.0,
+                564.0
+              ],
+              "children": [
+                {
+                  "actions": [
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    0.0,
+                    220.0,
+                    328.0,
+                    0.0
+                  ],
+                  "key": "sidebar-list",
+                  "name": "Sessions",
+                  "role": "list",
+                  "setSize": 0
+                }
+              ],
+              "key": "sidebar-scroll",
+              "role": "scroll-view",
+              "scroll": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "states": [
+                "clips"
+              ]
+            },
+            {
+              "bounds": [
+                0.0,
+                784.0,
+                328.0,
+                60.0
+              ],
+              "children": [
+                {
+                  "actions": [
+                    "click",
+                    "focus"
+                  ],
+                  "bounds": [
+                    8.0,
+                    792.0,
+                    312.0,
+                    44.0
+                  ],
+                  "hasPopup": "dialog",
+                  "key": "appearance",
+                  "name": "Appearance",
+                  "role": "button"
+                }
+              ],
+              "key": "sidebar-footer",
+              "role": "group"
+            }
+          ],
+          "key": "drawer",
+          "name": "Sessions",
+          "role": "dialog",
+          "states": [
+            "modal"
+          ]
+        }
+      ],
+      "key": "kit-root",
+      "role": "group"
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1.0,
+        1.0
+      ],
+      "role": "status",
+      "states": [
+        "live-polite"
+      ]
+    }
+  ],
+  "name": "Derby",
+  "role": "window"
+}

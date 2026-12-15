@@ -152,8 +152,46 @@ fn with_image(s: &mut State) -> &mut draft::Draft {
     d
 }
 
+fn attachments(s: &mut State) {
+    with_image(s).attachments.extend([
+        image("routes", 32890, Upload::Uploading),
+        image("map", 10312, Upload::NeedsReupload),
+    ]);
+}
+
+fn menu(s: &mut State) {
+    selected(s);
+    s.menu_anchor = Some("session-actions".into());
+}
+
+fn silks(s: &mut State) {
+    selected(s);
+    drop(s.silks.open());
+}
+
 pub type Scene = (&'static str, fn(&mut State));
 pub const SCENES: &[Scene] = &[
+    ("phone-sidebar-drawer", |s| {
+        rich(s);
+        s.drawer = true;
+    }),
+    ("phone-sidebar-empty", |s| {
+        s.model = Model::load(vec![], vec![], Default::default());
+        s.drawer = true;
+    }),
+    ("phone-transcript-permission-ask", permission),
+    ("phone-transcript-rich", rich),
+    ("phone-composer-attachments", |s| {
+        attachments(s);
+        s.capture_safe_area = Some([47.0, 0.0, 34.0, 0.0]);
+    }),
+    ("phone-silks", silks),
+    ("phone-menu-open", menu),
+    ("phone-landscape-composer", |s| {
+        typing(s, true);
+        s.capture_safe_area = Some([0.0, 44.0, 21.0, 44.0]);
+    }),
+    ("tablet-transcript", rich),
     ("composer-idle", |s| {
         s.model = Model::load(
             s.model.projects().cloned().collect(),
@@ -167,12 +205,7 @@ pub const SCENES: &[Scene] = &[
     ("composer-working", |s| {
         typing(s, true);
     }),
-    ("composer-attachments", |s| {
-        with_image(s).attachments.extend([
-            image("routes", 32890, Upload::Uploading),
-            image("map", 10312, Upload::NeedsReupload),
-        ]);
-    }),
+    ("composer-attachments", attachments),
     ("composer-failures", |s| {
         typing(s, false).attachments.extend([
             image("graph", 27010, Upload::Failed),
@@ -271,14 +304,8 @@ pub const SCENES: &[Scene] = &[
     }),
     ("sidebar-projects", |_| {}),
     ("sidebar-selected", selected),
-    ("menu-open", |s| {
-        selected(s);
-        s.menu_anchor = Some("session-actions".into());
-    }),
-    ("silks-sheet", |s| {
-        selected(s);
-        drop(s.silks.open());
-    }),
+    ("menu-open", menu),
+    ("silks-sheet", silks),
     ("silks-cobalt", |s| {
         selected(s);
         s.appearance.accent = derby_theme::Accent::Cobalt;

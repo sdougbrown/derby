@@ -1,0 +1,1168 @@
+{
+  "bounds": [
+    0.0,
+    0.0,
+    820.0,
+    1180.0
+  ],
+  "children": [
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        820.0,
+        1180.0
+      ],
+      "children": [
+        {
+          "bounds": [
+            0.0,
+            0.0,
+            220.0,
+            1156.0
+          ],
+          "children": [
+            {
+              "bounds": [
+                0.0,
+                0.0,
+                220.0,
+                168.0
+              ],
+              "children": [
+                {
+                  "bounds": [
+                    16.0,
+                    24.0,
+                    122.3,
+                    20.0
+                  ],
+                  "name": "local",
+                  "role": "label"
+                },
+                {
+                  "bounds": [
+                    160.3,
+                    24.0,
+                    43.8,
+                    20.0
+                  ],
+                  "name": "Offline",
+                  "role": "label"
+                },
+                {
+                  "bounds": [
+                    8.0,
+                    64.0,
+                    204.0,
+                    44.0
+                  ],
+                  "children": [
+                    {
+                      "bounds": [
+                        8.0,
+                        64.0,
+                        196.0,
+                        44.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "click",
+                            "focus",
+                            "set-value",
+                            "replace-selected-text",
+                            "set-text-selection"
+                          ],
+                          "bounds": [
+                            16.0,
+                            78.0,
+                            188.0,
+                            16.0
+                          ],
+                          "key": "input",
+                          "name": "Filter sessions",
+                          "placeholder": "Filter sessions",
+                          "role": "text-input",
+                          "value": ""
+                        }
+                      ],
+                      "key": "value",
+                      "role": "group"
+                    }
+                  ],
+                  "key": "filter",
+                  "role": "group"
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus"
+                  ],
+                  "bounds": [
+                    8.0,
+                    116.0,
+                    204.0,
+                    44.0
+                  ],
+                  "key": "new",
+                  "name": "New session",
+                  "role": "button"
+                }
+              ],
+              "key": "sidebar-header",
+              "role": "group"
+            },
+            {
+              "actions": [
+                "scroll-up",
+                "scroll-down",
+                "set-scroll-offset"
+              ],
+              "bounds": [
+                0.0,
+                168.0,
+                220.0,
+                928.0
+              ],
+              "children": [
+                {
+                  "actions": [
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    0.0,
+                    168.0,
+                    220.0,
+                    528.0
+                  ],
+                  "children": [
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "collapse",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        8.0,
+                        168.0,
+                        204.0,
+                        44.0
+                      ],
+                      "key": "project-atlas",
+                      "name": "atlas, 3",
+                      "role": "button",
+                      "states": [
+                        "expanded"
+                      ]
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "context-menu",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        8.0,
+                        212.0,
+                        204.0,
+                        44.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "click",
+                            "focus",
+                            "expand",
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            160.0,
+                            212.0,
+                            44.0,
+                            44.0
+                          ],
+                          "hasPopup": "menu",
+                          "key": "actions-a",
+                          "name": "Session actions",
+                          "role": "button",
+                          "states": [
+                            "collapsed"
+                          ]
+                        }
+                      ],
+                      "key": "session-a",
+                      "name": "Index the route table",
+                      "position": 2,
+                      "role": "list-item",
+                      "states": [
+                        "unselected"
+                      ]
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "context-menu",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        8.0,
+                        256.0,
+                        204.0,
+                        44.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "click",
+                            "focus",
+                            "expand",
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            160.0,
+                            256.0,
+                            44.0,
+                            44.0
+                          ],
+                          "hasPopup": "menu",
+                          "key": "actions-b",
+                          "name": "Session actions",
+                          "role": "button",
+                          "states": [
+                            "collapsed"
+                          ]
+                        }
+                      ],
+                      "key": "session-b",
+                      "name": "Review cache invalidation",
+                      "position": 3,
+                      "role": "list-item",
+                      "states": [
+                        "selected"
+                      ]
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "context-menu",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        8.0,
+                        300.0,
+                        204.0,
+                        44.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "click",
+                            "focus",
+                            "expand",
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            160.0,
+                            300.0,
+                            44.0,
+                            44.0
+                          ],
+                          "hasPopup": "menu",
+                          "key": "actions-c",
+                          "name": "Session actions",
+                          "role": "button",
+                          "states": [
+                            "collapsed"
+                          ]
+                        }
+                      ],
+                      "key": "session-c",
+                      "name": "Update the setup guide",
+                      "position": 4,
+                      "role": "list-item",
+                      "states": [
+                        "unselected"
+                      ]
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "collapse",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        8.0,
+                        344.0,
+                        204.0,
+                        44.0
+                      ],
+                      "key": "project-quarry",
+                      "name": "quarry, 2",
+                      "role": "button",
+                      "states": [
+                        "expanded"
+                      ]
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "context-menu",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        8.0,
+                        388.0,
+                        204.0,
+                        44.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "click",
+                            "focus",
+                            "expand",
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            160.0,
+                            388.0,
+                            44.0,
+                            44.0
+                          ],
+                          "hasPopup": "menu",
+                          "key": "actions-d",
+                          "name": "Session actions",
+                          "role": "button",
+                          "states": [
+                            "collapsed"
+                          ]
+                        }
+                      ],
+                      "key": "session-d",
+                      "name": "Trace a flaky migration",
+                      "position": 6,
+                      "role": "list-item",
+                      "states": [
+                        "unselected"
+                      ]
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "context-menu",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        8.0,
+                        432.0,
+                        204.0,
+                        44.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "click",
+                            "focus",
+                            "expand",
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            160.0,
+                            432.0,
+                            44.0,
+                            44.0
+                          ],
+                          "hasPopup": "menu",
+                          "key": "actions-e",
+                          "name": "Session actions",
+                          "role": "button",
+                          "states": [
+                            "collapsed"
+                          ]
+                        }
+                      ],
+                      "key": "session-e",
+                      "name": "Extract the SQL parser",
+                      "position": 7,
+                      "role": "list-item",
+                      "states": [
+                        "unselected"
+                      ]
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "collapse",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        8.0,
+                        476.0,
+                        204.0,
+                        44.0
+                      ],
+                      "key": "project-tide",
+                      "name": "tide, 1",
+                      "role": "button",
+                      "states": [
+                        "expanded"
+                      ]
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "context-menu",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        8.0,
+                        520.0,
+                        204.0,
+                        44.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "click",
+                            "focus",
+                            "expand",
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            160.0,
+                            520.0,
+                            44.0,
+                            44.0
+                          ],
+                          "hasPopup": "menu",
+                          "key": "actions-f",
+                          "name": "Session actions",
+                          "role": "button",
+                          "states": [
+                            "collapsed"
+                          ]
+                        }
+                      ],
+                      "key": "session-f",
+                      "name": "Compare tide forecasts",
+                      "position": 9,
+                      "role": "list-item",
+                      "states": [
+                        "unselected"
+                      ]
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "collapse",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        8.0,
+                        564.0,
+                        204.0,
+                        44.0
+                      ],
+                      "key": "unbound",
+                      "name": "Unbound, 2",
+                      "role": "button",
+                      "states": [
+                        "expanded"
+                      ]
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "context-menu",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        8.0,
+                        608.0,
+                        204.0,
+                        44.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "click",
+                            "focus",
+                            "expand",
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            160.0,
+                            608.0,
+                            44.0,
+                            44.0
+                          ],
+                          "hasPopup": "menu",
+                          "key": "actions-g",
+                          "name": "Session actions",
+                          "role": "button",
+                          "states": [
+                            "collapsed"
+                          ]
+                        }
+                      ],
+                      "key": "session-g",
+                      "name": "Check shell startup time",
+                      "position": 11,
+                      "role": "list-item",
+                      "states": [
+                        "unselected"
+                      ]
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "context-menu",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        8.0,
+                        652.0,
+                        204.0,
+                        44.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "click",
+                            "focus",
+                            "expand",
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            160.0,
+                            652.0,
+                            44.0,
+                            44.0
+                          ],
+                          "hasPopup": "menu",
+                          "key": "actions-h",
+                          "name": "Session actions",
+                          "role": "button",
+                          "states": [
+                            "collapsed"
+                          ]
+                        }
+                      ],
+                      "key": "session-h",
+                      "name": "Triage build warnings",
+                      "position": 12,
+                      "role": "list-item",
+                      "states": [
+                        "unselected"
+                      ]
+                    }
+                  ],
+                  "key": "sidebar-list",
+                  "name": "Sessions",
+                  "role": "list",
+                  "setSize": 12
+                }
+              ],
+              "key": "sidebar-scroll",
+              "role": "scroll-view",
+              "scroll": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "states": [
+                "clips"
+              ]
+            },
+            {
+              "bounds": [
+                0.0,
+                1096.0,
+                220.0,
+                60.0
+              ],
+              "children": [
+                {
+                  "actions": [
+                    "click",
+                    "focus"
+                  ],
+                  "bounds": [
+                    8.0,
+                    1104.0,
+                    204.0,
+                    44.0
+                  ],
+                  "hasPopup": "dialog",
+                  "key": "appearance",
+                  "name": "Appearance",
+                  "role": "button"
+                }
+              ],
+              "key": "sidebar-footer",
+              "role": "group"
+            }
+          ],
+          "key": "sidebar",
+          "role": "group"
+        },
+        {
+          "bounds": [
+            220.0,
+            0.0,
+            600.0,
+            1156.0
+          ],
+          "children": [
+            {
+              "bounds": [
+                240.0,
+                16.0,
+                452.9,
+                20.0
+              ],
+              "name": "Review cache invalidation",
+              "role": "label"
+            },
+            {
+              "bounds": [
+                700.9,
+                16.0,
+                47.1,
+                20.0
+              ],
+              "name": "atlas",
+              "role": "label"
+            },
+            {
+              "actions": [
+                "click",
+                "focus",
+                "expand"
+              ],
+              "bounds": [
+                756.0,
+                4.0,
+                44.0,
+                44.0
+              ],
+              "hasPopup": "menu",
+              "key": "session-actions",
+              "name": "Session actions",
+              "role": "button",
+              "states": [
+                "collapsed"
+              ]
+            },
+            {
+              "actions": [
+                "focus"
+              ],
+              "bounds": [
+                240.0,
+                52.0,
+                560.0,
+                986.0
+              ],
+              "children": [
+                {
+                  "actions": [
+                    "scroll-up",
+                    "scroll-down",
+                    "set-scroll-offset"
+                  ],
+                  "bounds": [
+                    240.0,
+                    52.0,
+                    560.0,
+                    986.0
+                  ],
+                  "children": [
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        240.0,
+                        72.0,
+                        560.0,
+                        48.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            240.0,
+                            72.0,
+                            560.0,
+                            20.0
+                          ],
+                          "name": "You",
+                          "role": "label"
+                        },
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            240.0,
+                            96.0,
+                            560.0,
+                            24.0
+                          ],
+                          "name": "Why do reads slow down after the nightly import?",
+                          "role": "label"
+                        }
+                      ],
+                      "key": "entry-0",
+                      "role": "group"
+                    },
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        240.0,
+                        136.0,
+                        560.0,
+                        323.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            240.0,
+                            136.0,
+                            560.0,
+                            24.0
+                          ],
+                          "key": "b0",
+                          "level": 2,
+                          "name": "Cache invalidation",
+                          "role": "heading"
+                        },
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            240.0,
+                            170.0,
+                            560.0,
+                            72.0
+                          ],
+                          "key": "b1",
+                          "name": "The importer calls clear() after every batch. That drops all routes, including the ones that didn’t change. The dark band shows the resulting gap in cache hits.",
+                          "role": "label"
+                        },
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            240.0,
+                            254.0,
+                            560.0,
+                            89.0
+                          ],
+                          "children": [
+                            {
+                              "actions": [
+                                "scroll-into-view",
+                                "scroll-up",
+                                "scroll-down",
+                                "set-scroll-offset"
+                              ],
+                              "bounds": [
+                                241.0,
+                                255.0,
+                                558.0,
+                                87.0
+                              ],
+                              "children": [
+                                {
+                                  "actions": [
+                                    "scroll-into-view"
+                                  ],
+                                  "bounds": [
+                                    253.0,
+                                    267.0,
+                                    534.0,
+                                    63.0
+                                  ],
+                                  "name": "fn invalidate(cache: &mut Cache, route: &str) {\n    cache.remove(route);\n}",
+                                  "role": "label"
+                                }
+                              ],
+                              "key": "scroll",
+                              "role": "scroll-view",
+                              "scroll": [
+                                0.0,
+                                0.0,
+                                0.0
+                              ],
+                              "states": [
+                                "clips"
+                              ]
+                            }
+                          ],
+                          "key": "b2",
+                          "role": "code"
+                        },
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            240.0,
+                            367.0,
+                            560.0,
+                            24.0
+                          ],
+                          "children": [
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                254.0,
+                                367.0,
+                                546.0,
+                                24.0
+                              ],
+                              "key": "b0",
+                              "name": "Keep unaffected routes warm.",
+                              "role": "label"
+                            }
+                          ],
+                          "key": "b3",
+                          "role": "blockquote"
+                        },
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            240.0,
+                            407.0,
+                            560.0,
+                            52.0
+                          ],
+                          "children": [
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                240.0,
+                                407.0,
+                                560.0,
+                                24.0
+                              ],
+                              "children": [
+                                {
+                                  "actions": [
+                                    "scroll-into-view"
+                                  ],
+                                  "bounds": [
+                                    260.0,
+                                    407.0,
+                                    540.0,
+                                    24.0
+                                  ],
+                                  "key": "b0",
+                                  "name": "Collect changed keys during the import.",
+                                  "role": "label"
+                                }
+                              ],
+                              "key": "i0",
+                              "position": 1,
+                              "role": "list-item"
+                            },
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                240.0,
+                                435.0,
+                                560.0,
+                                24.0
+                              ],
+                              "children": [
+                                {
+                                  "actions": [
+                                    "scroll-into-view"
+                                  ],
+                                  "bounds": [
+                                    260.0,
+                                    435.0,
+                                    540.0,
+                                    24.0
+                                  ],
+                                  "key": "b0",
+                                  "name": "Invalidate them after the transaction commits.",
+                                  "role": "label"
+                                }
+                              ],
+                              "key": "i1",
+                              "position": 2,
+                              "role": "list-item"
+                            }
+                          ],
+                          "key": "b4",
+                          "role": "list",
+                          "setSize": 2
+                        }
+                      ],
+                      "key": "entry-1",
+                      "role": "group"
+                    },
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        240.0,
+                        475.0,
+                        560.0,
+                        156.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            240.0,
+                            475.0,
+                            384.0,
+                            132.0
+                          ],
+                          "name": "image/png · 4 KB",
+                          "role": "image"
+                        },
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            240.0,
+                            611.0,
+                            560.0,
+                            20.0
+                          ],
+                          "name": "image/png · 4 KB",
+                          "role": "label"
+                        }
+                      ],
+                      "key": "entry-2",
+                      "role": "group"
+                    }
+                  ],
+                  "key": "messages-b",
+                  "role": "scroll-view",
+                  "scroll": [
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "states": [
+                    "clips"
+                  ]
+                }
+              ],
+              "key": "transcript",
+              "name": "Transcript",
+              "role": "region"
+            },
+            {
+              "bounds": [
+                240.0,
+                1038.0,
+                560.0,
+                98.0
+              ],
+              "children": [
+                {
+                  "bounds": [
+                    240.0,
+                    1038.0,
+                    560.0,
+                    46.0
+                  ],
+                  "children": [
+                    {
+                      "actions": [
+                        "scroll-up",
+                        "scroll-down",
+                        "set-scroll-offset"
+                      ],
+                      "bounds": [
+                        251.0,
+                        1049.0,
+                        538.0,
+                        24.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "click",
+                            "focus",
+                            "set-value",
+                            "replace-selected-text",
+                            "set-text-selection",
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            251.0,
+                            1049.0,
+                            538.0,
+                            24.0
+                          ],
+                          "key": "input",
+                          "name": "Message",
+                          "placeholder": "Message",
+                          "role": "multiline-text-input",
+                          "value": ""
+                        }
+                      ],
+                      "key": "scroll",
+                      "role": "scroll-view",
+                      "scroll": [
+                        0.0,
+                        0.0,
+                        0.0
+                      ],
+                      "states": [
+                        "clips"
+                      ]
+                    }
+                  ],
+                  "key": "message",
+                  "role": "group"
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus"
+                  ],
+                  "bounds": [
+                    248.0,
+                    1084.0,
+                    59.6,
+                    44.0
+                  ],
+                  "children": [
+                    {
+                      "bounds": [
+                        256.0,
+                        1096.0,
+                        43.6,
+                        20.0
+                      ],
+                      "name": "Attach",
+                      "role": "label"
+                    }
+                  ],
+                  "key": "attach",
+                  "name": "Add attachment",
+                  "role": "button"
+                },
+                {
+                  "bounds": [
+                    725.7,
+                    1084.0,
+                    66.3,
+                    44.0
+                  ],
+                  "description": "Send a new prompt",
+                  "key": "send",
+                  "name": "Send",
+                  "role": "button",
+                  "states": [
+                    "disabled"
+                  ]
+                }
+              ],
+              "key": "composer",
+              "name": "Composer",
+              "role": "group"
+            }
+          ],
+          "key": "main",
+          "name": "Session",
+          "role": "group"
+        },
+        {
+          "bounds": [
+            0.0,
+            1156.0,
+            820.0,
+            24.0
+          ],
+          "children": [
+            {
+              "bounds": [
+                12.0,
+                1158.0,
+                709.2,
+                20.0
+              ],
+              "name": "~/Code/atlas",
+              "role": "label"
+            },
+            {
+              "bounds": [
+                721.2,
+                1158.0,
+                86.8,
+                20.0
+              ],
+              "name": "Offline · local",
+              "role": "label"
+            }
+          ],
+          "name": "Workspace",
+          "role": "status",
+          "states": [
+            "live-polite"
+          ]
+        }
+      ],
+      "key": "kit-root",
+      "role": "group"
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1.0,
+        1.0
+      ],
+      "role": "status",
+      "states": [
+        "live-polite"
+      ]
+    }
+  ],
+  "name": "Derby",
+  "role": "window"
+}

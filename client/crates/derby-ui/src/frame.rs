@@ -20,7 +20,8 @@ impl Frame {
     pub fn new(s: &State, cx: &Cx<State>) -> Self {
         let (width, height) = cx.window_size();
         let layout = Layout::for_width(width);
-        let mut insets = cx.safe_area();
+        // The scene CLI accepts a viewport but no safe-area flags.
+        let mut insets = s.capture_safe_area.unwrap_or_else(|| cx.safe_area());
         insets[2] = insets[2].max(cx.keyboard_inset());
         Self {
             k: s.appearance.kit_for(cx.system_dark(), layout),

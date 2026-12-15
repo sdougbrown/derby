@@ -16,4 +16,15 @@ DERBY_BLESS=1 cargo test --locked -p derby-ui --test goldens
 
 The installer fetches only the SwiftShader ICD, Vulkan loader, manifest and licence notice from Chrome for Testing 138.0.7204.168 into `.cache/swiftshader`, verifying SHA-256 for each. The test checks that pin offline. Without the ICD only `fixture_goldens` skips locally; recording and GitHub Actions require it. The desktop app never loads this cache. Change the renderer pin and regenerate these files in the same commit.
 
-`cargo run --locked -p derby-ui --bin derby -- --list-scenes` lists the fixtures. Each uses bundled Inter and IBM Plex Mono, both `--theme dark` and `--theme light`, and `--at 0 --settle --size 1280x800 --scale 1`. The test runs Rune's `--snap` and `--tree` separately and compares exact PNG bytes and the entire `accessibility` object (pretty-printed JSON). Other Vulkan implementations are not interchangeable.
+`cargo run --locked -p derby-ui --bin derby -- --list-scenes` lists the fixtures. Each uses bundled Inter and IBM Plex Mono, both `--theme dark` and `--theme light`, and `--at 0 --settle --scale 1`. Set `--size` by scene:
+
+| Scene | Size |
+| --- | --- |
+| `phone-landscape-composer` | `844x390` |
+| Other `phone-*` | `390x844` |
+| `tablet-transcript` | `820x1180` |
+| Desktop (all remaining scenes) | `1280x800` |
+
+The CLI doesn't expose device insets. `phone-composer-attachments` supplies 47 px top and 34 px bottom; landscape supplies 44 px on each side and 21 px bottom. Both use the normal frame layout. The input tests separately set Rune's safe area and keyboard inset at runtime.
+
+The test runs Rune's `--snap` and `--tree` separately and compares exact PNG bytes and the entire `accessibility` object (pretty-printed JSON). Other Vulkan implementations are not interchangeable.
