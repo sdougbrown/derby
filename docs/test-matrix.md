@@ -49,6 +49,7 @@ The validator checks valid and malformed exchanges for each method, including al
 - `derby/projects.list_automations`
 - `derby/projects.list_ledger`
 - `derby/projects.list_tasks`
+- `derby/projects.register`
 - `derby/projects.status`
 - `derby/source.list`
 - `derby/source.patch`

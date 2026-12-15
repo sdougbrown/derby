@@ -24,7 +24,10 @@ type derbyExtension struct {
 }
 
 var catalogReads = []map[string]readMethod{projectReads, sourceReads, gitReads}
-var catalogWrites = map[string]readMethod{"derby/source.patch": dispatchSourcePatch}
+var catalogWrites = map[string]readMethod{
+	"derby/projects.register": dispatchProjectRegister,
+	"derby/source.patch":      dispatchSourcePatch,
+}
 
 func (d derbyExtension) Methods() []string {
 	methods := []string{bindingsMethod, deleteMethod}

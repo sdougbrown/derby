@@ -2,7 +2,7 @@
 
 Baseline: `contracts/openapi.yaml` at Derby `7b584c2`; native surface: poo v0.27.3. The v1 contracts remain build and rollback inputs through Stage 6. No v1 REST/SSE adapter is mounted on v2.
 
-50 baseline operations: 10 native poo, 16 Derby RPC mappings, five HTTPS blob transfers, 19 retired. The addendum has 17 methods: batched `bindings` is new. The test identifiers below name carryover acceptance scenarios, not tests already running against a v2 server. For retirements, the named test must confirm the old operation is absent. Retained **P** rows also carry the filter, offset and page-limit checks; **I** rows carry the stored-success, conflict and no-repeat-effect checks. `V` means `contracts/openapi.yaml`; `api/`, `source/`, `git/` and `ledger/` are under `bridge/internal/`. Plan citations refer to the Derby rebuild plan.
+50 baseline operations: 10 native poo, 16 Derby RPC mappings, five HTTPS blob transfers, 19 retired. The addendum has 18 methods: batched `bindings` and owner folder registration (`derby/projects.register`) are new. The test identifiers below name carryover acceptance scenarios, not tests already running against a v2 server. For retirements, the named test must confirm the old operation is absent. Retained **P** rows also carry the filter, offset and page-limit checks; **I** rows carry the stored-success, conflict and no-repeat-effect checks. `V` means `contracts/openapi.yaml`; `api/`, `source/`, `git/` and `ledger/` are under `bridge/internal/`. Plan citations refer to the Derby rebuild plan.
 
 | v1 `operationId` | v1 method/path | v2 owner | Carryover test and acceptance |
 |---|---|---|---|

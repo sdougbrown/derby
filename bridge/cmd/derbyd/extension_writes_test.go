@@ -128,3 +128,42 @@ func TestSourcePatchReplayAndAuditRecovery(t *testing.T) {
 	}
 
 }
+
+func TestProjectRegisterRpcRegistersAndRefusesDuplicates(t *testing.T) {
+	root, _ := readFixtureCheckout(t)
+	cfg := readFixtureConfig(t, root)
+	catalog := seedReadCatalog(t, cfg, root)
+	ext := derbyExtension{catalog: catalog}
+	second := filepath.Join(filepath.Dir(root), "second")
+	mustReadFixture(t, os.Mkdir(second, 0o700))
+	params, err := json.Marshal(map[string]string{
+		"project_id": "second",
+		"root_path":  second,
+		"name":       "Second",
+	})
+	mustReadFixture(t, err)
+	got, rpcErr := ext.Dispatch("derby/projects.register", params, nil)
+	if rpcErr != nil {
+		t.Fatal(rpcErr)
+	}
+	view, ok := got.(map[string]any)
+	if !ok || view["id"] != "second" || view["name"] != "Second" || view["source_path_display"] != second {
+		t.Fatalf("register reply = %#v", got)
+	}
+	projects, err := catalog.RegisteredProjects()
+	mustReadFixture(t, err)
+	if len(projects) != 2 {
+		t.Fatalf("registered projects = %d, want 2", len(projects))
+	}
+	if _, rpcErr := ext.Dispatch("derby/projects.register", params, nil); rpcErr == nil || rpcErr.Data.Code != "conflict" {
+		t.Fatalf("duplicate register = %v, want conflict", rpcErr)
+	}
+	bad, err := json.Marshal(map[string]string{
+		"project_id": "Bad Slug",
+		"root_path":  second,
+	})
+	mustReadFixture(t, err)
+	if _, rpcErr := ext.Dispatch("derby/projects.register", bad, nil); rpcErr == nil || rpcErr.Data.Code != "invalid_request" {
+		t.Fatalf("bad slug register = %v, want invalid_request", rpcErr)
+	}
+}

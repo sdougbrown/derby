@@ -104,6 +104,7 @@ methods! {
     "derby/conversations.bindings" => ConversationsBindings(derby::ConversationsBindingsResult),
     "derby/conversations.delete" => ConversationsDelete(derby::ConversationsDeleteResult),
     "derby/projects.list" => ProjectsList(derby::ProjectsListResult),
+    "derby/projects.register" => ProjectsRegister(derby::ProjectSummary),
     "derby/projects.get" => ProjectsGet(derby::ProjectsGetResult),
     "derby/projects.status" => ProjectsStatus(derby::ProjectsStatusResult),
     "derby/projects.list_ledger" => ProjectsListLedger(derby::ProjectsListLedgerResult),

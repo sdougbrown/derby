@@ -58,6 +58,9 @@ func TestCatalogReadFixtures(t *testing.T) {
 			}
 			var want readFixtureFrame
 			mustReadFixture(t, json.Unmarshal(scanner.Bytes(), &want))
+			if request.Method == "derby/projects.register" {
+				continue
+			}
 			if !strings.HasPrefix(request.Method, "derby/projects.") && !strings.HasPrefix(request.Method, "derby/git.") && (!strings.HasPrefix(request.Method, "derby/source.") || request.Method == "derby/source.patch") {
 				continue
 			}

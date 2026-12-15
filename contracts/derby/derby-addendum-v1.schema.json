@@ -242,6 +242,9 @@
         },
         {
           "$ref": "#/$defs/GitLogRequest"
+        },
+        {
+          "$ref": "#/$defs/ProjectsRegisterRequest"
         }
       ]
     },
@@ -397,6 +400,7 @@
                   "code": {
                     "enum": [
                       "capability_unavailable",
+                      "conflict",
                       "content_too_large",
                       "execution_uncertain",
                       "idempotency_key_conflict",
@@ -429,6 +433,7 @@
       "type": "string",
       "enum": [
         "capability_unavailable",
+        "conflict",
         "content_too_large",
         "execution_uncertain",
         "idempotency_key_conflict",
@@ -2041,6 +2046,9 @@
             },
             {
               "$ref": "#/$defs/GitLogResult"
+            },
+            {
+              "$ref": "#/$defs/ProjectSummary"
             }
           ]
         }
@@ -2300,7 +2308,76 @@
         "error_code": {
           "$ref": "#/$defs/GitLogErrorCode"
         }
+      },
+      "derby/projects.register": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/ProjectsRegisterParams"
+        },
+        "result": {
+          "$ref": "#/$defs/ProjectSummary"
+        },
+        "error_code": {
+          "$ref": "#/$defs/ProjectsRegisterErrorCode"
+        }
       }
+    },
+    "ProjectsRegisterErrorCode": {
+      "type": "string",
+      "enum": [
+        "invalid_request",
+        "conflict",
+        "service_unavailable"
+      ]
+    },
+    "ProjectsRegisterParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project_id",
+        "root_path"
+      ],
+      "properties": {
+        "project_id": {
+          "$ref": "#/$defs/ProjectId"
+        },
+        "root_path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "description": "Register an absolute local folder as a Derby project."
+    },
+    "ProjectsRegisterRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/projects.register"
+        },
+        "params": {
+          "$ref": "#/$defs/ProjectsRegisterParams"
+        }
+      },
+      "description": "Register a local folder as a Derby project after validating its canonical root."
     }
   }
 }

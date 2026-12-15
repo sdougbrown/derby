@@ -20,6 +20,14 @@
 {"jsonrpc":"2.0","id":"projects.list/invalid_pagination","error":{"code":-32000,"message":"Invalid pagination","data":{"code":"invalid_pagination"}}}
 {"jsonrpc":"2.0","id":"projects.list/service_unavailable","method":"derby/projects.list","params":{}}
 {"jsonrpc":"2.0","id":"projects.list/service_unavailable","error":{"code":-32000,"message":"Service unavailable","data":{"code":"service_unavailable"}}}
+{"jsonrpc":"2.0","id":"projects.register","method":"derby/projects.register","params":{"project_id":"second","root_path":"/tmp/second","name":"Second"}}
+{"jsonrpc":"2.0","id":"projects.register","result":{"id":"second","name":"Second","source_path_display":"/tmp/second","created_at":"2026-12-13T17:00:00Z","updated_at":"2026-12-13T17:00:00Z"}}
+{"jsonrpc":"2.0","id":"projects.register/invalid_request","method":"derby/projects.register","params":{"project_id":"second","root_path":"/tmp/second"}}
+{"jsonrpc":"2.0","id":"projects.register/invalid_request","error":{"code":-32000,"message":"Invalid request","data":{"code":"invalid_request"}}}
+{"jsonrpc":"2.0","id":"projects.register/conflict","method":"derby/projects.register","params":{"project_id":"second","root_path":"/tmp/second"}}
+{"jsonrpc":"2.0","id":"projects.register/conflict","error":{"code":-32000,"message":"Conflict","data":{"code":"conflict"}}}
+{"jsonrpc":"2.0","id":"projects.register/service_unavailable","method":"derby/projects.register","params":{"project_id":"second","root_path":"/tmp/second"}}
+{"jsonrpc":"2.0","id":"projects.register/service_unavailable","error":{"code":-32000,"message":"Service unavailable","data":{"code":"service_unavailable"}}}
 {"jsonrpc":"2.0","id":"projects.get","method":"derby/projects.get","params":{"project_id":"derby"}}
 {"jsonrpc":"2.0","id":"projects.get","result":{"id":"derby","name":"Derby","source_path_display":"~/Code/derby","created_at":"2026-12-13T17:00:00Z","updated_at":"2026-12-13T17:00:00Z","status_summary":"Write specs","git_head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
 {"jsonrpc":"2.0","id":"projects.get/not_found","method":"derby/projects.get","params":{"project_id":"unknown"}}
