@@ -7,3 +7,4 @@ publish = false
 [dependencies]
 rune.workspace = true
 rune-kit-core.workspace = true
+serde.workspace = true
