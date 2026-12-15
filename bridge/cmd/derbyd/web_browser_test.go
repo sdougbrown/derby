@@ -21,7 +21,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sdougbrown/derby/bridge/internal/store"
+	pooconfig "github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/server"
 	"github.com/sdougbrown/poo/wire"
+	"github.com/sdougbrown/poo/wire/conformance"
 	"github.com/sdougbrown/poo/wire/protocol"
 	"tailscale.com/client/tailscale/apitype"
 )
@@ -42,10 +46,30 @@ func TestWebBrowser(t *testing.T) {
 	}
 	ctx, stop := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer stop()
-	factory, _, root, project := testFactory(t)
+	model := conformance.NewFakeEndpoint(conformance.ScriptedAnswer{Text: "fixture answer"}, conformance.ScriptedAnswer{Text: "received image"})
+	defer model.Close()
+	path := filepath.Join(t.TempDir(), "poo.json")
+	mustReadFixture(t, model.WriteSettings(path, "fixture", 32768, map[string]any{
+		"profile": "base",
+		"session": map[string]string{"dir": filepath.Join(filepath.Dir(path), "poo")},
+		"models": map[string]any{"fixture": map[string]any{
+			"endpoint": "fake", "model_id": "fixture", "api": "chat_completions", "tools_mode": "native",
+			"ops": []string{"chat"}, "context_limit": 32768, "inputs": []string{"text", "image"},
+		}},
+	}))
+	settings, err := pooconfig.Load(path)
+	mustReadFixture(t, err)
+	project := t.TempDir()
 	cfg := readFixtureConfig(t, project)
-	cfg.Roots.StateRoot = root
+	root := cfg.Roots.StateRoot
+	mustReadFixture(t, store.PrepareV2Root(root))
 	catalog, err := openV2Catalog(cfg, "test", true)
+	mustReadFixture(t, err)
+	_, err = catalog.RegisterProject("demo", project, "Demo")
+	mustReadFixture(t, err)
+	srv, err := server.New(pooServerOptions(settings, pooconfig.Overrides{}, root, "test"))
+	mustReadFixture(t, err)
+	factory, err := newSessionFactory(srv, srv, catalog.RegisteredProjects, root, "")
 	mustReadFixture(t, err)
 	factory.requests = new(admissions)
 	session, info, err := factory.Create(ctx, protocol.CreateParams{WorkingDir: "demo"}, wire.FactoryEnv{})
@@ -85,7 +109,7 @@ func TestWebBrowser(t *testing.T) {
 		if who {
 			source = "https://other.example.net"
 		}
-		for _, path := range []string{"/", "/app_bg.wasm", "/ws"} {
+		for _, path := range []string{"/", "/app_bg.wasm", "/ws", "/api/v1/uploads"} {
 			r, err := http.NewRequestWithContext(ctx, "GET", origin+path, nil)
 			mustReadFixture(t, err)
 			r.Header.Set("Origin", source)

@@ -124,7 +124,11 @@ This CLI manages only `derby-v2.service` on Linux or `com.sdougbrown.derby.v2` o
 
 #### Use Derby in a browser
 
-Open the exact HTTPS URL in `checks.endpoint` on an owner device. The browser connects to `/ws` on that origin; there is no host chooser, token or separate file server. Local Unix mode does not serve a page. Drafts, submission records and appearance are in memory for this tab only. Reloading loses them. Check the transcript before resending after a reload. Browser image uploads are not yet available.
+Open the exact HTTPS URL in `checks.endpoint` on an owner device. The browser connects to `/ws` on that origin; there is no host chooser, token or separate file server. Local Unix mode does not serve a page. Drafts, submission records and appearance are in memory for this tab only. Reloading loses them. Check the transcript before resending after a reload.
+
+Tap **Attach** to choose images, drop them on the composer or paste into the Message field. Use PNG, JPEG, WebP or GIF. The browser composer accepts up to 10 images and 5 MiB **total** per message (the model input limit is lower than the 25 MiB blob limit). If any file fails these checks, none from that gesture are added. Cancelling keeps the draft. Pasting an image and its file representation together adds it once; selecting it again deliberately adds another copy.
+
+Wait for **Ready**, then send a prompt or a mid-run message. The browser uploads the file directly to the same HTTPS origin and sends only a blob reference over `/ws`. Accepted uploads are retained; unused uploads expire. **Retry** checks an interrupted transfer; **Re-upload** starts a fresh upload when needed. Neither sends the message. If the model refuses images, remove them or switch models. File handles stay in this tab only.
 
 `scripts/build-derby-web.sh` builds just the assets in `client/target/derby-web`. Rune's loader chooses WebGPU or WebGL2 before downloading the app. `scripts/build-derbyd.sh OUTPUT` stages the full tree and a SHA-256 manifest in the ignored `bridge/cmd/derbyd/web/` directory, then builds with `derby_web,ts_omit_peerapiserver`. The server verifies the embedded files as a unit, never reads a web root from disk, and revalidates cached assets through the owner gate.
 
@@ -136,7 +140,7 @@ GOTOOLCHAIN=auto NODE_PATH="$PWD/.cache/browser/node_modules" DERBY_BROWSER=1 \
   go test -count=1 -v -tags derby_web,ts_omit_peerapiserver ./bridge/cmd/derbyd -run '^TestWebBrowser$'
 ```
 
-The test uses a test-only loopback TLS listener, a fixture owner lookup and a scripted poo session. Chromium runs headless with `--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader` and `?renderer=webgl` to exercise the fallback. It saves a 390×844 touch viewport to `.cache/derby-web.png`. No production listener or real tailnet is used.
+The test uses a test-only loopback TLS listener, a fixture owner lookup and a scripted poo session. Chromium runs headless with `--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader` and `?renderer=webgl` to exercise the fallback. It saves a 390×844 touch viewport to `.cache/derby-web.png`. The test drives the picker, cancellation, paste and drop, checks limits and interrupted transfers, and verifies the sent reference, retained receipt and original media bytes against the real blob routes. No production listener or real tailnet is used.
 
 ### Sessions and development
 
