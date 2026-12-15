@@ -217,15 +217,18 @@ fn saved(l: &Launch, f: Frame) -> El {
             list = list.child(text(label).font(k.ty.ui).color(k.c.text_muted).truncate());
         }
         let target = host.clone();
-        let open = action(
-            f,
-            &format!("connect-{id}"),
-            "Connect",
-            false,
-            move |s, _| super::switch_host(s, target.clone()),
+        let verb = if l.connected(&id) { "Open" } else { "Connect" };
+        let open = action(f, &format!("connect-{id}"), verb, false, move |s, _| {
+            super::switch_host(s, target.clone())
+        })
+        .label(if l.connected(&id) {
+            format!("Open {}", host.name)
+        } else {
+            format!("Connect to {}", host.name)
+        })
+        .disabled(
+            !l.connected(&id) && host.kind == derby_hosts::HostKind::Local && l.pending.is_some(),
         )
-        .label(format!("Connect to {}", host.name))
-        .disabled(host.kind == derby_hosts::HostKind::Local && l.pending.is_some())
         .grow(1.0)
         .border(1.0, k.c.border_base);
         let remove = action(f, &format!("remove-{id}"), "Remove", false, move |s, tx| {

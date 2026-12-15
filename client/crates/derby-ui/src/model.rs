@@ -156,7 +156,6 @@ impl Model {
         };
         self.status = Some(next.status.label());
         self.notice = next.notice.clone();
-        #[cfg(target_arch = "wasm32")]
         if matches!(
             next.status,
             crate::live::Status::Refused(_) | crate::live::Status::Offline(_)

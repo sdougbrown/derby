@@ -55,9 +55,26 @@ pub(crate) fn trigger(s: &State, f: Frame) -> Option<El> {
             )
             .child(icon(k.glyph.chevron_down, 16.0).color(k.c.text_muted))
             .on_press(|s: &mut State, tx: &mut Tx| {
-                launch(s).page = Page::Menu;
                 s.drawer = false;
-                tx.focus_when_shown("host-local", true);
+                let l = launch(s);
+                l.page = Page::Menu;
+                let focus = l
+                    .places
+                    .hosts()
+                    .iter()
+                    .find(|h| Some(&h.id) != l.current.as_ref())
+                    .map_or_else(
+                        || {
+                            if l.places.local().is_some() {
+                                "host-add"
+                            } else {
+                                "host-local"
+                            }
+                            .into()
+                        },
+                        |h| format!("switch-{}", h.id),
+                    );
+                tx.focus_when_shown(focus, true);
             }),
     )
 }
@@ -156,7 +173,7 @@ pub(crate) fn menu(s: &State, f: Frame) -> Option<El> {
         );
     } else {
         card = card.child(
-            text(format!("{} · {status}", current.name))
+            text(format!("{} · {status} · Active", current.name))
                 .font(k.ty.ui_medium)
                 .color(k.c.text_base)
                 .wrap()
@@ -168,6 +185,11 @@ pub(crate) fn menu(s: &State, f: Frame) -> Option<El> {
                 .identity
                 .as_ref()
                 .map_or_else(|| host.name.clone(), |id| format!("{} · {id}", host.name));
+            let status = l
+                .inactive
+                .get(&host.id)
+                .map_or("Connect", |m| m.status.as_deref().unwrap_or("Connected"));
+            let label = format!("{label} · {status}");
             card = card.child(
                 action(
                     f,
@@ -184,13 +206,15 @@ pub(crate) fn menu(s: &State, f: Frame) -> Option<El> {
                 .w_full(),
             );
         }
-        card = card
-            .child(el().h(1.0).w_full().fill(k.c.border_base))
-            .child(
+        card = card.child(el().h(1.0).w_full().fill(k.c.border_base));
+        if l.places.local().is_none() {
+            card = card.child(
                 action(f, "host-local", "This computer", false, chooser)
                     .role("menuitem")
                     .w_full(),
-            )
+            );
+        }
+        card = card
             .child(
                 action(f, "host-add", "Add a server…", false, remote::add)
                     .role("menuitem")
