@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/derby-link", "crates/derby-state", "crates/derby-theme", "crates/derby-ui", "crates/derby-wire"]
+members = ["crates/derby-hosts", "crates/derby-link", "crates/derby-state", "crates/derby-theme", "crates/derby-ui", "crates/derby-wire"]
 resolver = "3"
 
 [workspace.package]
