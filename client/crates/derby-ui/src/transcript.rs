@@ -86,6 +86,7 @@ pub struct Notice {
     pub disclosure: Disclosure,
 }
 
+#[derive(Default)]
 pub struct ToolCall {
     pub run_id: String,
     pub handle: String,
@@ -127,7 +128,27 @@ pub enum Resolution {
     Expired,
 }
 
+impl Entry {
+    pub(crate) fn message(delta: &str, streaming: bool) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self::Message {
+            source: AppendableSource::with_text(NEXT.fetch_add(1, Ordering::Relaxed), delta),
+            streaming,
+        }
+    }
+}
 impl Transcript {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn replace_asks(&mut self, asks: impl Iterator<Item = Ask>) {
+        let mut old = std::mem::take(&mut self.asks);
+        self.answer = None;
+        for mut ask in asks {
+            if let Some(prev) = old.iter_mut().find(|p| p.ask_id == ask.ask_id) {
+                std::mem::swap(&mut ask.disclosure, &mut prev.disclosure)
+            }
+            self.open(ask)
+        }
+    }
     pub fn append(&mut self, delta: &str) {
         if let Some(Entry::Message {
             source,
@@ -137,11 +158,7 @@ impl Transcript {
             source.append(delta);
         } else {
             // Rune's append proof needs a fresh identity across sessions and reloads.
-            static NEXT: AtomicU64 = AtomicU64::new(1);
-            self.entries.push(Entry::Message {
-                source: AppendableSource::with_text(NEXT.fetch_add(1, Ordering::Relaxed), delta),
-                streaming: true,
-            });
+            self.entries.push(Entry::message(delta, true));
         }
     }
 

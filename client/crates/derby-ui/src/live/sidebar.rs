@@ -1,5 +1,5 @@
 use super::*;
-use crate::model::{Action, Project, Session};
+use crate::model::{Action, Session};
 use derby_link::{SubmitError, Ticket};
 use derby_wire::{CallResult, Method, poo};
 use serde_json::{Value, json};
@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 #[derive(Default)]
 pub(crate) struct Catalog {
     pub sessions: BTreeMap<String, Session>,
-    pub projects: BTreeMap<String, Project>,
+    pub projects: BTreeMap<String, (String, String)>,
 }
 #[derive(Default)]
 pub(super) struct Sidebar {
@@ -110,12 +110,7 @@ impl Sidebar {
                     let id = p.id.to_string();
                     self.building.projects.insert(
                         id.clone(),
-                        Project {
-                            id,
-                            name: p.name.to_string(),
-                            path: p.source_path_display.to_string(),
-                            work: Default::default(),
-                        },
+                        (p.name.to_string(), p.source_path_display.to_string()),
                     );
                 }
                 Some(match result.page.next_page_token {

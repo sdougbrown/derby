@@ -134,7 +134,7 @@ impl Model {
         let Some(live) = &mut self.live else {
             return false;
         };
-        let Some(next) = live.host().take() else {
+        let Some(mut next) = live.host().take() else {
             return false;
         };
         self.status = Some(next.status.label());
@@ -144,9 +144,28 @@ impl Model {
         let selection_changed = live.current.selected != next.selected;
         if changed {
             self.sessions = next.catalog.sessions.clone();
-            self.projects = next.catalog.projects.clone();
+            self.projects = next
+                .catalog
+                .projects
+                .iter()
+                .map(|(id, (name, path))| {
+                    (
+                        id.clone(),
+                        Project {
+                            id: id.clone(),
+                            name: name.clone(),
+                            path: path.clone(),
+                            work: Default::default(),
+                        },
+                    )
+                })
+                .collect();
         }
         let selected = next.selected.clone();
+        if let Some(id) = &selected {
+            next.transcript
+                .apply(self.transcripts.entry(id.clone()).or_default())
+        }
         live.current = next;
         if selection_changed && self.selected != selected {
             self.selected = None;
@@ -239,6 +258,10 @@ impl Model {
         self.settings.get_mut(id)
     }
     pub fn working(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(live) = &self.live {
+            return live.current.transcript.active;
+        }
         self.selected()
             .and_then(|s| self.transcript(&s.id))
             .is_some_and(|t| t.streaming() || t.ask().is_some())
@@ -379,6 +402,12 @@ impl Model {
                     return;
                 }
                 Fork(id) if self.active(id, Mode::Browse) => return live.host().action(action),
+                Answer(a)
+                    if self.active(&a.session_id, Mode::Browse)
+                        && live.current.selected.as_ref() == Some(&a.session_id) =>
+                {
+                    return live.host().answer(a.clone(), &live.current);
+                }
                 OpenWork(_)
                 | Begin(_, Mode::Bind)
                 | Bind(..)

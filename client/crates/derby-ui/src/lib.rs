@@ -252,7 +252,7 @@ fn main_pane(s: &State, frame: Frame) -> El {
         return main.center().child(hint);
     };
     let project = s.model.project(session.project_id.as_deref());
-    let main = if frame.compact() {
+    let mut main = if frame.compact() {
         main
     } else {
         let header = row()

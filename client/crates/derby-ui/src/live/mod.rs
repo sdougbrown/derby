@@ -1,6 +1,7 @@
 //! Each host has one owner. Rune only sees complete, replaceable projections.
 mod journal;
 mod sidebar;
+mod transcript;
 use crate::model::Action;
 use derby_link::{Driver, Link, NativeLink, Refusal, State, Timing, Transfer};
 use derby_state::Store;
@@ -79,11 +80,18 @@ impl Status {
 pub(crate) struct Snapshot {
     pub status: Status,
     pub catalog: Arc<sidebar::Catalog>,
+    pub transcript: transcript::Projection,
+    pub connection: Option<derby_state::Connection>,
     pub selected: Option<String>,
     pub notice: Option<String>,
     pub blocked: Option<&'static str>,
 }
 enum Input {
+    Answer(
+        crate::transcript::Answer,
+        derby_state::Connection,
+        serde_json::Value,
+    ),
     Action(Action),
     Stop,
 }
@@ -164,6 +172,11 @@ impl LiveHost {
     pub(crate) fn action(&self, a: Action) {
         self.send(Input::Action(a))
     }
+    pub(crate) fn answer(&self, a: crate::transcript::Answer, s: &Snapshot) {
+        if let (Some(c), Some(id)) = (s.connection, s.transcript.request(&a.ask_id)) {
+            self.send(Input::Answer(a, c, id))
+        }
+    }
 }
 impl Drop for LiveHost {
     fn drop(&mut self) {
@@ -223,6 +236,29 @@ fn run<L: Link, T: Transfer>(
         for input in port.rx.try_iter() {
             match input {
                 Input::Stop => stop = true,
+                Input::Answer(a, c, id) => {
+                    use crate::transcript::Decision;
+                    let decision = match a.decision {
+                        Decision::Allow => "allow",
+                        Decision::Deny => "deny",
+                    };
+                    let ok = driver.dispatch(|store, _| {
+                        let cmd = store.answer(
+                            c,
+                            &a.session_id,
+                            &a.ask_id,
+                            &id,
+                            derby_wire::poo::AskResult {
+                                decision: decision.into(),
+                                message: None,
+                            },
+                        );
+                        (cmd.is_some(), cmd.into_iter().collect())
+                    });
+                    if ok != Ok(true) {
+                        sidebar.notice = Some("Permission no longer available".into())
+                    }
+                }
                 Input::Action(a) if status == Status::Connected => sidebar.action(a, &mut journal),
                 Input::Action(_) => sidebar.notice = Some("Not connected".into()),
             }
@@ -253,6 +289,8 @@ fn run<L: Link, T: Transfer>(
                 selected,
                 blocked,
                 catalog: sidebar.catalog.clone(),
+                transcript: session.map(transcript::project).unwrap_or_default(),
+                connection: driver.connection(),
                 notice: sidebar.notice.clone(),
             },
             notify,
