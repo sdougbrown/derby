@@ -1,4 +1,7 @@
 //! Native launch flow. The previous connection remains usable until the next place is saved.
+#[path = "launch_menu.rs"]
+mod menu;
+pub(crate) use menu::{menu, trigger};
 #[path = "launch_remote.rs"]
 mod remote;
 #[path = "launch_service.rs"]
@@ -31,6 +34,7 @@ enum Page {
     Chooser,
     Remote,
     Remove(HostId),
+    Menu,
     Sessions,
 }
 

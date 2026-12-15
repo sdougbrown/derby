@@ -246,7 +246,7 @@ fn saved(l: &Launch, f: Frame) -> El {
 
 pub(crate) fn screen(s: &State, f: Frame) -> Option<El> {
     let l = s.launch.as_deref()?;
-    if l.page == Page::Sessions {
+    if matches!(l.page, Page::Sessions | Page::Menu) {
         return None;
     }
     let k = f.k;
@@ -314,12 +314,17 @@ pub(crate) fn screen(s: &State, f: Frame) -> Option<El> {
                 .w_full(),
             )
         }
-        Page::Sessions => unreachable!(),
+        Page::Sessions | Page::Menu => return None,
     };
     if l.page != Page::Chooser {
         body = body
             .on_escape(back)
             .child(action(f, "launch-back", "Back", false, back).w_full());
+    } else if l.current.is_some() {
+        let close = move |s: &mut State, tx: &mut Tx| super::menu::dismiss(s, f, tx);
+        body = body
+            .on_escape(close)
+            .child(action(f, "return-host", "Back to sessions", false, close).w_full());
     }
     let card = col()
         .key("launch-card")

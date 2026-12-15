@@ -372,6 +372,10 @@ pub fn view(s: &State, frame: Frame) -> El {
                 .font(k.ty.ui)
                 .color(c.text_muted),
         );
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(trigger) = crate::launch::trigger(s, frame) {
+        node = row().w_full().h(TOUCH).child(trigger);
+    }
     if frame.compact() {
         node = node.child(
             row()

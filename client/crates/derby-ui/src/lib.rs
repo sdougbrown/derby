@@ -347,6 +347,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut layer = vec![];
     layer.extend(frame.drawer(s));
     layer.extend(menu::view(s, frame));
+    #[cfg(not(target_arch = "wasm32"))]
+    layer.extend(launch::menu(s, frame));
     overlay(s, frame, &mut layer);
     layer.extend(settings::popover(s, frame));
     work::source::confirmation(s, frame, &mut layer);
