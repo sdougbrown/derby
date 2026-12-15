@@ -1,0 +1,341 @@
+use derby_ui::{SCENES, State, app, draft::*, model::Primary};
+use rune::{Env, Ime, Key, KeyEvent, Runtime, TouchPhase};
+
+type Ui = Runtime<State>;
+fn scene(name: &str, width: f32) -> Ui {
+    let mut state = State::default();
+    let (_, load) = SCENES.iter().find(|(n, _)| *n == name).unwrap();
+    load(&mut state);
+    let mut rt = app()
+        .with_state(state)
+        .headless_runtime((width, 800.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt
+}
+fn click(rt: &mut Ui, key: &str) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.3);
+}
+fn key(rt: &mut Ui, key: Key) {
+    rt.key(KeyEvent::from(key));
+    rt.frame(0.3);
+}
+fn contains(rt: &Ui, text: &str) -> bool {
+    rt.accessibility_json().to_string().contains(text)
+}
+fn element(rt: &Ui, key: &str) -> rune::ElementInfo {
+    rt.elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("missing {key}"))
+}
+fn draft(rt: &Ui) -> &Draft {
+    rt.state.model.draft().unwrap()
+}
+fn update(rt: &mut Ui, f: impl FnOnce(&mut Draft)) {
+    rt.update(|s, _| f(s.model.draft_mut("b").unwrap()));
+    rt.frame(0.3);
+}
+fn image(upload: Upload) -> Attachment {
+    Attachment {
+        local_id: "screenshot".into(),
+        filename: "Screenshot.png".into(),
+        size_bytes: 457,
+        upload,
+    }
+}
+
+#[test]
+fn enter_sends_once_and_locks_until_accepted() {
+    let mut rt = scene("sidebar-selected", 1280.0);
+    click(&mut rt, "message");
+    key(&mut rt, Key::Text("Hello".into()));
+    key(&mut rt, Key::Enter);
+    key(&mut rt, Key::Enter);
+    key(&mut rt, Key::Text("oops".into()));
+    assert_eq!(
+        rt.state.model.requests,
+        [(
+            "b".into(),
+            Request::Send {
+                mode: None,
+                text: "Hello".into(),
+                blob_ids: vec![]
+            }
+        )]
+    );
+    assert_eq!(draft(&rt).edit.text, "Hello");
+    assert!(element(&rt, "send").disabled);
+    assert!(contains(&rt, "Sending") && contains(&rt, "busy"));
+    update(&mut rt, |d| d.update(Status::Accepted));
+    assert!(draft(&rt).edit.text.is_empty());
+    assert!(element(&rt, "send").disabled);
+}
+
+#[test]
+fn shift_enter_grows_upward_and_ime_owns_return() {
+    let mut rt = scene("sidebar-selected", 1280.0);
+    click(&mut rt, "message");
+    key(&mut rt, Key::Text("First".into()));
+    let before = element(&rt, "message").rect;
+    let mut shift = KeyEvent::from(Key::Enter);
+    shift.mods.shift = true;
+    rt.key(shift);
+    rt.frame(0.3);
+    rt.frame(0.3);
+    assert_eq!(draft(&rt).edit.text, "First\n");
+    assert!(element(&rt, "message").rect[1] < before[1]);
+    rt.ime(Ime::Preedit("nihon".into(), Some((0, 5)), vec![]));
+    rt.frame(0.3);
+    assert!(draft(&rt).edit.is_composing());
+    key(&mut rt, Key::Enter);
+    assert!(rt.state.model.requests.is_empty());
+    rt.ime(Ime::Commit("日本".into()));
+    rt.frame(0.3);
+    key(&mut rt, Key::Escape);
+    assert!(element(&rt, "transcript").focused);
+    assert_eq!(draft(&rt).edit.text, "First\n日本");
+}
+
+#[test]
+fn fresh_prompt_and_each_run_mode_send_only_ordered_references() {
+    for mode in [
+        None,
+        Some(MessageMode::Steer),
+        Some(MessageMode::Interrupt),
+        Some(MessageMode::FollowUp),
+    ] {
+        let mut rt = scene(
+            if mode.is_some() {
+                "transcript-streaming"
+            } else {
+                "sidebar-selected"
+            },
+            1280.0,
+        );
+        let first = "upl_1234567890abcdef";
+        let second = "upl_abcdef0123456789";
+        let ids = [second, first, second];
+        update(&mut rt, |d| {
+            for (index, id) in ids.iter().enumerate() {
+                d.attachments.push(Attachment {
+                    local_id: index.to_string(),
+                    ..image(Upload::Ready {
+                        blob_id: id.to_string(),
+                    })
+                });
+            }
+        });
+        match mode {
+            None => assert!(rt.find("message-mode").is_none()),
+            Some(MessageMode::Interrupt) => click(&mut rt, "segment2"),
+            Some(MessageMode::FollowUp) => {
+                click(&mut rt, "segment0");
+                key(&mut rt, Key::Right);
+            }
+            _ => (),
+        }
+        click(&mut rt, "send");
+        assert_eq!(
+            rt.state.model.requests,
+            [(
+                "b".into(),
+                Request::Send {
+                    mode,
+                    text: String::new(),
+                    blob_ids: ids.map(String::from).to_vec()
+                }
+            )]
+        );
+        update(&mut rt, |d| d.update(Status::Accepted));
+        assert!(draft(&rt).attachments.is_empty());
+    }
+}
+
+#[test]
+fn every_unready_upload_explains_and_blocks_both_send_paths() {
+    for (upload, reason) in [
+        (Upload::Uploading, "Uploading"),
+        (Upload::NeedsReupload, "Expired"),
+        (Upload::Failed, "Upload failed"),
+        (Upload::Unsupported, "Model doesn’t accept images"),
+    ] {
+        let mut rt = scene("composer-typing", 1280.0);
+        update(&mut rt, |d| d.attachments.push(image(upload)));
+        assert!(contains(&rt, reason));
+        assert!(element(&rt, "send").disabled);
+        click(&mut rt, "send");
+        click(&mut rt, "message");
+        key(&mut rt, Key::Enter);
+        assert!(rt.state.model.requests.is_empty());
+    }
+}
+
+#[test]
+fn add_reupload_retry_and_remove_target_the_local_image() {
+    for (upload, action) in [
+        (
+            Upload::NeedsReupload,
+            AttachmentAction::Reupload("screenshot".into()),
+        ),
+        (Upload::Failed, AttachmentAction::Retry("screenshot".into())),
+    ] {
+        let mut rt = scene("composer-typing", 1280.0);
+        click(&mut rt, "attach");
+        update(&mut rt, |d| d.attachments.push(image(upload)));
+        click(&mut rt, "retry-screenshot");
+        assert!(contains(&rt, "Uploading"));
+        click(&mut rt, "remove-screenshot");
+        assert!(draft(&rt).attachments.is_empty() && draft(&rt).sendable());
+        assert_eq!(
+            rt.state.model.requests,
+            [
+                AttachmentAction::Add,
+                action,
+                AttachmentAction::Remove("screenshot".into())
+            ]
+            .map(|a| ("b".into(), Request::Attachment(a)))
+        );
+    }
+}
+
+#[test]
+fn refusal_retains_input_until_explicit_send_or_removal() {
+    let mut rt = scene("composer-refused", 1280.0);
+    assert!(contains(&rt, "This model doesn't accept images"));
+    assert!(element(&rt, "send").disabled);
+    let original = draft(&rt).edit.text.clone();
+    for (reason, msg) in [
+        (Refusal::SubmissionConflict, "Submission conflict"),
+        (Refusal::InvalidParams, "Invalid message"),
+        (
+            Refusal::Server {
+                code: Some("busy_now".into()),
+            },
+            "busy_now",
+        ),
+    ] {
+        update(&mut rt, |d| d.update(Status::Refused(reason)));
+        assert!(contains(&rt, msg));
+        assert_eq!(draft(&rt).edit.text, original);
+        assert_eq!(draft(&rt).attachments.len(), 1);
+        assert!(!element(&rt, "send").disabled);
+        assert!(rt.state.model.requests.is_empty());
+    }
+    click(&mut rt, "send");
+    assert_eq!(rt.state.model.requests.len(), 1);
+    update(&mut rt, |d| {
+        d.update(Status::Refused(Refusal::UnsupportedAttachment))
+    });
+    click(&mut rt, "remove-hits");
+    assert!(draft(&rt).sendable());
+    assert_eq!(draft(&rt).edit.text, original);
+}
+
+#[test]
+fn delivery_unknown_requires_explicit_resend_or_confirmed_discard() {
+    for discard in [false, true] {
+        let mut rt = scene("composer-uncertain", 1280.0);
+        let original = draft(&rt).edit.text.clone();
+        assert!(contains(&rt, "Delivery unknown"));
+        for key in ["send", "remove-hits", "attach"] {
+            assert!(rt.find(key).is_none());
+        }
+        click(&mut rt, "message");
+        key(&mut rt, Key::Text("oops".into()));
+        key(&mut rt, Key::Enter);
+        click(&mut rt, "discard");
+        click(&mut rt, "cancel-discard");
+        assert!(rt.state.model.requests.is_empty());
+        assert_eq!(draft(&rt).edit.text, original);
+        if discard {
+            click(&mut rt, "discard");
+            click(&mut rt, "confirm-discard");
+            assert_eq!(
+                rt.state.model.requests,
+                [("b".into(), Request::Discard("cache-check".into()))]
+            );
+            assert!(draft(&rt).edit.text.is_empty());
+        } else {
+            click(&mut rt, "resend");
+            assert_eq!(
+                rt.state.model.requests,
+                [("b".into(), Request::Resend("cache-check".into()))]
+            );
+        }
+    }
+}
+
+#[test]
+fn reconciliation_must_report_unknown_before_resend() {
+    let mut rt = scene("composer-uncertain", 1280.0);
+    for resolution in [
+        Resolution::Unconfirmed,
+        Resolution::SessionMissing,
+        Resolution::Unknown,
+    ] {
+        update(&mut rt, |d| {
+            d.update(Status::Uncertain {
+                submission_id: "cache-check".into(),
+                resolution,
+            })
+        });
+        assert_eq!(
+            rt.find("resend").is_some(),
+            resolution == Resolution::Unknown
+        );
+        assert!(rt.state.model.requests.is_empty());
+    }
+}
+
+#[test]
+fn permission_outranks_send_and_new_is_only_primary_without_a_selection() {
+    let mut rt = scene("composer-idle", 1280.0);
+    assert_eq!(rt.state.model.primary(), Some(Primary::New));
+    assert!(element(&rt, "send").disabled);
+    click(&mut rt, "new");
+    assert_eq!(rt.state.model.primary(), None);
+    let mut rt = scene("transcript-permission-ask", 1280.0);
+    click(&mut rt, "message");
+    key(&mut rt, Key::Text("Test".into()));
+    assert_eq!(rt.state.model.primary(), Some(Primary::Allow));
+    click(&mut rt, "allow");
+    assert_eq!(rt.state.model.primary(), Some(Primary::Send));
+    click(&mut rt, "session-c");
+    assert!(draft(&rt).edit.text.is_empty());
+    click(&mut rt, "session-b");
+    assert_eq!(draft(&rt).edit.text, "Test");
+}
+
+#[test]
+fn touch_targets_and_safe_area_keep_the_tray_and_editor_reachable() {
+    let mut rt = scene("composer-working", 820.0);
+    for name in [
+        "attach", "send", "message", "segment0", "segment1", "segment2",
+    ] {
+        let [_, _, w, h] = element(&rt, name).rect;
+        assert!(w >= 44.0 && h >= 44.0, "{name}: {w} x {h}");
+    }
+    let bottom = rt.find("send").unwrap().1;
+    rt.set_safe_area([0.0, 0.0, 34.0, 0.0]);
+    rt.frame(0.3);
+    assert!((bottom - rt.find("send").unwrap().1 - 34.0).abs() < 1.0);
+    rt.set_keyboard_inset(180.0);
+    rt.frame(0.3);
+    assert!((bottom - rt.find("send").unwrap().1 - 180.0).abs() < 1.0);
+    let mut rt = scene("composer-attachments", 820.0);
+    for name in ["remove-hits", "retry-map"] {
+        let [_, _, w, h] = element(&rt, name).rect;
+        assert!(w >= 44.0 && h >= 44.0, "{name}: {w} x {h}");
+    }
+    let (x, y) = rt.find("tray-b").unwrap();
+    rt.touch(1, TouchPhase::Started, x + 100.0, y, 0.0);
+    rt.touch(1, TouchPhase::Moved, x, y, 0.1);
+    rt.touch(1, TouchPhase::Moved, x - 100.0, y, 0.2);
+    rt.touch(1, TouchPhase::Ended, x - 100.0, y, 0.3);
+    rt.frame(0.3);
+    assert!(rt.scroll_offset_f64("tray-b").unwrap().0 > 0.0);
+    assert!(rt.state.model.requests.is_empty());
+}

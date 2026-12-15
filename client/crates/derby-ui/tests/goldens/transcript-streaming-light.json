@@ -665,11 +665,14 @@
                                   ]
                                 },
                                 {
+                                  "actions": [
+                                    "focus"
+                                  ],
                                   "bounds": [
                                     416.0,
                                     100.0,
                                     736.0,
-                                    592.0
+                                    570.0
                                   ],
                                   "children": [
                                     {
@@ -682,7 +685,7 @@
                                         416.0,
                                         100.0,
                                         736.0,
-                                        592.0
+                                        570.0
                                       ],
                                       "children": [
                                         {
@@ -834,20 +837,184 @@
                                 {
                                   "bounds": [
                                     416.0,
-                                    692.0,
+                                    670.0,
                                     736.0,
-                                    64.0
+                                    86.0
                                   ],
                                   "children": [
                                     {
                                       "bounds": [
-                                        428.0,
-                                        704.0,
-                                        60.2,
-                                        40.0
+                                        416.0,
+                                        670.0,
+                                        736.0,
+                                        46.0
                                       ],
-                                      "name": "Message",
-                                      "role": "label"
+                                      "children": [
+                                        {
+                                          "actions": [
+                                            "scroll-up",
+                                            "scroll-down",
+                                            "set-scroll-offset"
+                                          ],
+                                          "bounds": [
+                                            427.0,
+                                            681.0,
+                                            714.0,
+                                            24.0
+                                          ],
+                                          "children": [
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "set-value",
+                                                "replace-selected-text",
+                                                "set-text-selection",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                427.0,
+                                                681.0,
+                                                714.0,
+                                                24.0
+                                              ],
+                                              "key": "input",
+                                              "name": "Message",
+                                              "placeholder": "Message",
+                                              "role": "multiline-text-input",
+                                              "value": ""
+                                            }
+                                          ],
+                                          "key": "scroll",
+                                          "role": "scroll-view",
+                                          "scroll": [
+                                            0.0,
+                                            0.0,
+                                            0.0
+                                          ],
+                                          "states": [
+                                            "clips"
+                                          ]
+                                        }
+                                      ],
+                                      "key": "message",
+                                      "role": "group"
+                                    },
+                                    {
+                                      "actions": [
+                                        "click",
+                                        "focus"
+                                      ],
+                                      "bounds": [
+                                        424.0,
+                                        716.0,
+                                        59.6,
+                                        32.0
+                                      ],
+                                      "children": [
+                                        {
+                                          "bounds": [
+                                            432.0,
+                                            722.0,
+                                            43.6,
+                                            20.0
+                                          ],
+                                          "name": "Attach",
+                                          "role": "label"
+                                        }
+                                      ],
+                                      "key": "attach",
+                                      "name": "Add attachment",
+                                      "role": "button"
+                                    },
+                                    {
+                                      "bounds": [
+                                        491.6,
+                                        716.0,
+                                        300.0,
+                                        32.0
+                                      ],
+                                      "children": [
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus"
+                                          ],
+                                          "bounds": [
+                                            491.6,
+                                            716.0,
+                                            100.0,
+                                            32.0
+                                          ],
+                                          "description": "Guide the current run",
+                                          "key": "segment0",
+                                          "name": "Steer",
+                                          "position": 1,
+                                          "role": "radio-button",
+                                          "states": [
+                                            "checked"
+                                          ]
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus"
+                                          ],
+                                          "bounds": [
+                                            591.6,
+                                            716.0,
+                                            100.0,
+                                            32.0
+                                          ],
+                                          "description": "Queue a message after this run",
+                                          "key": "segment1",
+                                          "name": "Follow-up",
+                                          "position": 2,
+                                          "role": "radio-button",
+                                          "states": [
+                                            "unchecked"
+                                          ]
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus"
+                                          ],
+                                          "bounds": [
+                                            691.6,
+                                            716.0,
+                                            100.0,
+                                            32.0
+                                          ],
+                                          "description": "Stop the current run and send this message",
+                                          "key": "segment2",
+                                          "name": "Interrupt",
+                                          "position": 3,
+                                          "role": "radio-button",
+                                          "states": [
+                                            "unchecked"
+                                          ]
+                                        }
+                                      ],
+                                      "key": "message-mode",
+                                      "name": "Message mode",
+                                      "role": "radio-group",
+                                      "setSize": 3
+                                    },
+                                    {
+                                      "bounds": [
+                                        1076.5,
+                                        716.0,
+                                        67.6,
+                                        32.0
+                                      ],
+                                      "description": "Guide the current run",
+                                      "key": "send",
+                                      "name": "Steer",
+                                      "role": "button",
+                                      "states": [
+                                        "disabled"
+                                      ]
                                     }
                                   ],
                                   "key": "composer",

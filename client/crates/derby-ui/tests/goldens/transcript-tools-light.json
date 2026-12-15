@@ -650,11 +650,14 @@
                                   ]
                                 },
                                 {
+                                  "actions": [
+                                    "focus"
+                                  ],
                                   "bounds": [
                                     416.0,
                                     100.0,
                                     736.0,
-                                    592.0
+                                    570.0
                                   ],
                                   "children": [
                                     {
@@ -667,7 +670,7 @@
                                         416.0,
                                         100.0,
                                         736.0,
-                                        592.0
+                                        570.0
                                       ],
                                       "children": [
                                         {
@@ -1020,20 +1023,110 @@
                                 {
                                   "bounds": [
                                     416.0,
-                                    692.0,
+                                    670.0,
                                     736.0,
-                                    64.0
+                                    86.0
                                   ],
                                   "children": [
                                     {
                                       "bounds": [
-                                        428.0,
-                                        704.0,
-                                        60.2,
-                                        40.0
+                                        416.0,
+                                        670.0,
+                                        736.0,
+                                        46.0
                                       ],
-                                      "name": "Message",
-                                      "role": "label"
+                                      "children": [
+                                        {
+                                          "actions": [
+                                            "scroll-up",
+                                            "scroll-down",
+                                            "set-scroll-offset"
+                                          ],
+                                          "bounds": [
+                                            427.0,
+                                            681.0,
+                                            714.0,
+                                            24.0
+                                          ],
+                                          "children": [
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "set-value",
+                                                "replace-selected-text",
+                                                "set-text-selection",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                427.0,
+                                                681.0,
+                                                714.0,
+                                                24.0
+                                              ],
+                                              "key": "input",
+                                              "name": "Message",
+                                              "placeholder": "Message",
+                                              "role": "multiline-text-input",
+                                              "value": ""
+                                            }
+                                          ],
+                                          "key": "scroll",
+                                          "role": "scroll-view",
+                                          "scroll": [
+                                            0.0,
+                                            0.0,
+                                            0.0
+                                          ],
+                                          "states": [
+                                            "clips"
+                                          ]
+                                        }
+                                      ],
+                                      "key": "message",
+                                      "role": "group"
+                                    },
+                                    {
+                                      "actions": [
+                                        "click",
+                                        "focus"
+                                      ],
+                                      "bounds": [
+                                        424.0,
+                                        716.0,
+                                        59.6,
+                                        32.0
+                                      ],
+                                      "children": [
+                                        {
+                                          "bounds": [
+                                            432.0,
+                                            722.0,
+                                            43.6,
+                                            20.0
+                                          ],
+                                          "name": "Attach",
+                                          "role": "label"
+                                        }
+                                      ],
+                                      "key": "attach",
+                                      "name": "Add attachment",
+                                      "role": "button"
+                                    },
+                                    {
+                                      "bounds": [
+                                        1077.7,
+                                        716.0,
+                                        66.3,
+                                        32.0
+                                      ],
+                                      "description": "Send a new prompt",
+                                      "key": "send",
+                                      "name": "Send",
+                                      "role": "button",
+                                      "states": [
+                                        "disabled"
+                                      ]
                                     }
                                   ],
                                   "key": "composer",

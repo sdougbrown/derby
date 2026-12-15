@@ -1,4 +1,9 @@
-use crate::{State, model::*, transcript::*};
+use crate::{
+    State,
+    draft::{self, Attachment, Refusal, Status, Upload},
+    model::*,
+    transcript::*,
+};
 
 fn session(id: &str, title: &str, project: Option<&str>) -> Session {
     Session {
@@ -79,7 +84,7 @@ fn permission(s: &mut State) {
     t.open(ask);
 }
 
-fn rich(s: &mut State) {
+fn preview(s: &mut State) {
     // A cache-hit heat map. Only the preview store holds decoded pixels.
     let mut rgba = vec![];
     for y in 0..132 {
@@ -97,6 +102,10 @@ fn rich(s: &mut State) {
     }
     s.previews
         .insert("hits".into(), rune::Pixels::from_rgba(384, 132, rgba));
+}
+
+fn rich(s: &mut State) {
+    preview(s);
     let t = transcript(s, "Why do reads slow down after the nightly import?");
     t.append("## Cache invalidation\n\nThe importer calls `clear()` after every batch. That drops **all** routes, including the ones that didn’t change. The dark band shows the resulting gap in cache hits.\n\n```rust\nfn invalidate(cache: &mut Cache, route: &str) {\n    cache.remove(route);\n}\n```\n\n> Keep unaffected routes warm.\n\n- Collect changed keys during the import.\n- Invalidate them after the transaction commits.");
     t.finish();
@@ -108,8 +117,77 @@ fn rich(s: &mut State) {
         }));
 }
 
+fn image(local: &str, size_bytes: u64, upload: Upload) -> Attachment {
+    Attachment {
+        local_id: local.into(),
+        filename: format!("{local}.png"),
+        size_bytes,
+        upload,
+    }
+}
+
+fn typing(s: &mut State, working: bool) -> &mut draft::Draft {
+    let t = transcript(s, "What happens to the cache after an import?");
+    t.append("The importer clears the entire route cache after each batch. Even unchanged routes have to be fetched again.");
+    if !working {
+        t.finish();
+    }
+    let d = s.model.draft_mut("b").unwrap();
+    d.edit = rune::TextEdit::new(
+        "Keep unchanged routes warm.\nCheck the hit rate before and after the next import.",
+    );
+    d
+}
+
+fn with_image(s: &mut State) -> &mut draft::Draft {
+    preview(s);
+    let d = typing(s, false);
+    d.attachments.push(image(
+        "hits",
+        3650,
+        Upload::Ready {
+            blob_id: "upl_0123456789abcdef".into(),
+        },
+    ));
+    d
+}
+
 pub type Scene = (&'static str, fn(&mut State));
 pub const SCENES: &[Scene] = &[
+    ("composer-idle", |s| {
+        s.model = Model::load(
+            s.model.projects().cloned().collect(),
+            vec![],
+            Default::default(),
+        );
+    }),
+    ("composer-typing", |s| {
+        typing(s, false).edit.focused = true;
+    }),
+    ("composer-working", |s| {
+        typing(s, true);
+    }),
+    ("composer-attachments", |s| {
+        with_image(s).attachments.extend([
+            image("routes", 32890, Upload::Uploading),
+            image("map", 10312, Upload::NeedsReupload),
+        ]);
+    }),
+    ("composer-failures", |s| {
+        typing(s, false).attachments.extend([
+            image("graph", 27010, Upload::Failed),
+            image("timing", 17732, Upload::Unsupported),
+        ]);
+    }),
+    ("composer-refused", |s| {
+        with_image(s).update(Status::Refused(Refusal::UnsupportedAttachment));
+    }),
+    ("composer-uncertain", |s| {
+        with_image(s).update(Status::Uncertain {
+            submission_id: "cache-check".into(),
+            resolution: draft::Resolution::Unknown,
+        });
+    }),
     ("transcript-streaming", |s| {
         let t = transcript(s, "Which cache entries can we keep after a route changes?");
         t.append("The cache has two indexes. **Route IDs** are stable across edits, but the reverse index depends on the path.\n\n");
