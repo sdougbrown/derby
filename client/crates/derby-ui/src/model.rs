@@ -1,6 +1,9 @@
 //! Session list projection. The fixture reducer stands in for the service; the
 //! view sends stable session/project IDs, never virtual row positions.
-use crate::transcript::{Answer, Transcript};
+use crate::{
+    draft::{Draft, Request},
+    transcript::{Answer, Transcript},
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug)]
@@ -39,6 +42,14 @@ pub enum Action {
     Toggle(Option<String>),
     Filter(String),
     Answer(Answer),
+    Send(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Primary {
+    New,
+    Allow,
+    Send,
 }
 
 pub(crate) enum Row {
@@ -68,6 +79,8 @@ pub struct Model {
     projects: BTreeMap<String, Project>,
     sessions: BTreeMap<String, Session>,
     transcripts: BTreeMap<String, Transcript>,
+    drafts: BTreeMap<String, Draft>,
+    pub requests: Vec<(String, Request)>,
     hidden: BTreeSet<String>,
     collapsed: BTreeSet<Option<String>>,
     filter: String,
@@ -83,6 +96,8 @@ impl Model {
             projects: projects.into_iter().map(|p| (p.id.clone(), p)).collect(),
             sessions: BTreeMap::new(),
             transcripts: BTreeMap::new(),
+            drafts: BTreeMap::new(),
+            requests: vec![],
             hidden,
             collapsed: BTreeSet::new(),
             filter: String::new(),
@@ -122,10 +137,35 @@ impl Model {
         self.session(id)?;
         Some(self.transcripts.entry(id.into()).or_default())
     }
-    pub fn awaiting(&self) -> bool {
+    pub fn draft(&self) -> Option<&Draft> {
+        self.drafts.get(self.selected.as_ref()?)
+    }
+    pub fn draft_mut(&mut self, id: &str) -> Option<&mut Draft> {
+        self.drafts.get_mut(id)
+    }
+    pub fn working(&self) -> bool {
         self.selected()
             .and_then(|s| self.transcript(&s.id))
+            .is_some_and(|t| t.streaming() || t.ask().is_some())
+    }
+    pub fn primary(&self) -> Option<Primary> {
+        let Some(session) = self.selected() else {
+            return Some(Primary::New);
+        };
+        if self
+            .transcript(&session.id)
             .is_some_and(|t| t.ask().is_some() && t.answer().is_none())
+        {
+            return Some(Primary::Allow);
+        }
+        self.draft()
+            .is_some_and(Draft::sendable)
+            .then_some(Primary::Send)
+    }
+    fn select(&mut self, id: String) {
+        self.drafts.entry(id.clone()).or_default();
+        self.selected = Some(id);
+        self.mode = Mode::Browse;
     }
     pub(crate) fn selected_row(&self) -> Option<usize> {
         let selected = self.selected.as_ref()?;
@@ -195,7 +235,7 @@ impl Model {
                 can_fork: true,
             },
         );
-        self.selected = Some(id);
+        self.select(id);
     }
 
     pub fn dispatch(&mut self, action: Action) {
@@ -207,11 +247,14 @@ impl Model {
                 }
                 return;
             }
-            Select(id) if self.sessions.contains_key(&id) => {
-                self.selected = Some(id);
-                self.mode = Mode::Browse;
+            Send(id) if self.active(&id, Mode::Browse) => {
+                let working = self.working();
+                if let Some(request) = self.draft_mut(&id).and_then(|draft| draft.send(working)) {
+                    self.requests.push((id, request));
+                }
                 return;
             }
+            Select(id) if self.sessions.contains_key(&id) => return self.select(id),
             Begin(id, mode) if self.active(&id, Mode::Browse) => {
                 if mode == Mode::Rename && self.selected_row().is_none() {
                     self.collapsed.remove(&self.sessions[&id].project_id);
@@ -239,6 +282,7 @@ impl Model {
                 self.hidden.insert(id.clone());
                 self.sessions.remove(&id);
                 self.transcripts.remove(&id);
+                self.drafts.remove(&id);
                 self.selected = None;
             }
             Fork(id) if self.active(&id, Mode::Browse) && self.sessions[&id].can_fork => {

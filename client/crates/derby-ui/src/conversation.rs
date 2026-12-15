@@ -8,6 +8,8 @@ pub fn view(s: &State, k: &Kit, session: &str, path: &str) -> El {
         .key("transcript")
         .role("region")
         .label("Transcript")
+        .focusable(true)
+        .tab_index(-1)
         .grow(1.0)
         .min_h(0.0)
         .w_full();

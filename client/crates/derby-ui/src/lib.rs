@@ -1,6 +1,8 @@
 //! Derby's Rune client.
 
+mod composer;
 mod conversation;
+pub mod draft;
 mod fixtures;
 mod horse;
 mod menu;
@@ -176,7 +178,7 @@ fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .build(k, layer);
 }
 
-fn main_pane(s: &State, k: &Kit) -> El {
+fn main_pane(s: &State, k: &Kit, cx: &Cx<State>) -> El {
     let main = col()
         .key("main")
         .label("Session")
@@ -184,15 +186,22 @@ fn main_pane(s: &State, k: &Kit) -> El {
         .h_full()
         .fill(k.c.bg_base);
     let Some(session) = s.model.selected() else {
-        return main.center().child(
-            text(if s.model.is_empty() {
-                "No session open"
-            } else {
-                "Select a session"
-            })
-            .font(k.ty.ui)
-            .color(k.c.text_muted),
-        );
+        let hint = text(if s.model.is_empty() {
+            "No session open"
+        } else {
+            "Select a session"
+        })
+        .font(k.ty.ui)
+        .color(k.c.text_muted);
+        if s.model.is_empty() && s.model.projects().next().is_some() {
+            return main
+                .center()
+                .px(20.0)
+                .pb(20.0)
+                .child(col().grow(1.0).center().child(hint))
+                .child(composer::view(s, k, cx).max_w(derby_theme::COLUMN));
+        }
+        return main.center().child(hint);
     };
     let project = s.model.project(session.project_id.as_deref());
     let header = row()
@@ -220,17 +229,7 @@ fn main_pane(s: &State, k: &Kit) -> El {
         )
         .child(menu::trigger(s, k));
     let transcript = conversation::view(s, k, &session.id, project.map_or("Unbound", |p| &p.path));
-    let composer = row()
-        .key("composer")
-        .role("group")
-        .label("Composer")
-        .h(64.0)
-        .w_full()
-        .padding(12.0)
-        .fill(k.c.layer_01)
-        .radius(k.radius.lg)
-        .border(1.0, k.c.border_base)
-        .child(text("Message").font(k.ty.ui).color(k.c.text_muted));
+    let composer = composer::view(s, k, cx);
     main.child(header).child(
         row().w_full().grow(1.0).center().px(20.0).pb(20.0).child(
             col()
@@ -249,7 +248,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     layer.extend(menu::session(s, k));
     overlay(s, k, &mut layer);
     silks::sheet(s, k, cx, &mut layer);
-    let split = SplitView::new(main_pane(s, k))
+    let split = SplitView::new(main_pane(s, k, cx))
         .toolbar(Toolbar::new().title("Derby"))
         .flat_main(true)
         .frame_inset(0.0)
@@ -279,10 +278,15 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .truncate(),
         )
         .child(text("Offline · local").font(k.ty.ui).color(k.c.text_muted));
+    let [top, right, bottom, left] = cx.safe_area();
     rune_kit_core::root(
         col()
             .w_full()
             .h_full()
+            .pt(top)
+            .pr(right)
+            .pb(bottom.max(cx.keyboard_inset()))
+            .pl(left)
             .child(split.grow(1.0).min_h(0.0))
             .child(status),
         layer,

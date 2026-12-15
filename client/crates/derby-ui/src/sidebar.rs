@@ -194,7 +194,7 @@ pub fn view(s: &State, k: &'static Kit) -> El {
         })
         .build(k)
         .key("filter");
-    let quiet = s.model.awaiting();
+    let quiet = s.model.primary() != Some(crate::model::Primary::New);
     let new = row()
         .key("new")
         .role("button")
