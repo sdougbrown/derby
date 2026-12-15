@@ -3,6 +3,47 @@ use derby_state::{Entry as Row, MetadataStatus, Session};
 use derby_wire::{Event, poo};
 use serde_json::Value;
 
+// The store continues paging. Never loop on a refused read in the same opening.
+pub(super) fn fetch_metadata<L: derby_link::Link>(
+    driver: &mut super::Core<L>,
+    id: &str,
+    seen: &mut std::collections::BTreeSet<(String, Option<i64>, i64)>,
+) {
+    let Some(s) = driver.store().session(id).filter(|s| s.subscribed()) else {
+        return;
+    };
+    let opening = s.opening();
+    let Some((seq, input)) = s.rows().iter().find_map(|row| {
+        let [Row::Event(event), Row::AttachmentMetadata(meta), ..] = row.as_slice() else {
+            return None;
+        };
+        if meta.status != MetadataStatus::Pending {
+            return None;
+        }
+        let (seq, input) = match event.as_ref() {
+            Event::InputDelivered(e) => (e.seq, &e.input_id),
+            Event::InputQueued(e) => (e.seq, &e.input_id),
+            _ => return None,
+        };
+        (!seen.contains(&(id.to_owned(), opening, seq))).then(|| (seq, input.clone()))
+    }) else {
+        return;
+    };
+    if driver
+        .dispatch(|s, _| {
+            (
+                (),
+                s.fetch_attachment_metadata(id, seq, &input)
+                    .into_iter()
+                    .collect(),
+            )
+        })
+        .is_ok()
+    {
+        seen.insert((id.into(), opening, seq));
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Projection {
     entries: Vec<Entry>,
@@ -195,8 +236,15 @@ pub(super) fn project(s: &Session) -> Projection {
     for row in s.rows() {
         p.row(row, &mut message)
     }
-    if let Some(live) = s.live().authoritative() {
-        p.active = live.run.is_some()
+    if let Some(live) = s.live().snapshot() {
+        let run = match live {
+            poo::LiveState::Full(v) => v.run.as_ref(),
+            poo::LiveState::Summary(v) => v.run.as_ref(),
+            poo::LiveState::Minimal(v) => v.run.as_ref(),
+        };
+        if run.is_some() || s.live().authoritative().is_some() {
+            p.active = run.is_some()
+        }
     }
     for entry in &mut p.entries {
         if let Entry::Message { streaming, .. } = entry {
@@ -214,7 +262,7 @@ pub(super) fn project(s: &Session) -> Projection {
             Ask {
                 ask_id: id.clone(),
                 run_id: a.run_id.clone(),
-                tool: a.class.clone(),
+                tool: a.tool.clone(),
                 summary: format!("{}\n{}", a.summary, a.reason),
                 related_handle: None,
                 disclosure: Default::default(),
@@ -223,23 +271,65 @@ pub(super) fn project(s: &Session) -> Projection {
         ));
     }
     if let Some(feed) = s.live().avenor() {
-        if let Some(children) = &feed.children {
-            for child in children.values() {
-                let value = |key: &str| child[key].as_str().unwrap_or_default().to_owned();
-                p.entries.push(Entry::Child {
-                    label: value("label"),
-                    backend: value("backend"),
-                    status: value("status"),
-                    waiting: child["pending_permission"].as_bool() == Some(true),
-                });
-            }
-        }
-        if feed.children.is_none() || feed.value["truncated"] == true {
-            p.entries.push(Entry::Counts {
-                running: feed.value["nested_total"].as_u64().unwrap_or_default() as usize,
-                waiting: feed.value["unread"].as_u64().unwrap_or_default() as usize,
+        children(&mut p, feed)
+    }
+    p
+}
+fn children(p: &mut Projection, feed: &derby_state::AvenorStatus) {
+    if let Some(children) = &feed.children {
+        for child in children.values() {
+            let value = |key: &str| child[key].as_str().unwrap_or_default().to_owned();
+            p.entries.push(Entry::Child {
+                label: value("label"),
+                backend: value("backend"),
+                status: value("status"),
+                waiting: child["pending_permission"].as_bool() == Some(true),
             });
         }
     }
-    p
+    if feed.children.is_none() || feed.value["truncated"] == true {
+        p.entries.push(Entry::Counts {
+            running: feed.value["nested_total"].as_u64().unwrap_or_default() as usize,
+            waiting: feed.value["pending_permission"]
+                .as_u64()
+                .unwrap_or_default() as usize,
+        });
+    }
+}
+
+#[test]
+fn history_is_inert_and_child_details_replace_totals() {
+    use serde_json::json;
+    let history = |v| Row::History(Box::new(serde_json::from_value(v).unwrap()));
+    let mut p = Projection::default();
+    p.row(&[history(json!({"type":"tool_call","seq":1,"handle":"h","run_id":"r","tool":"read","text":"path"})),history(json!({"type":"tool_result","seq":2,"handle":"h","run_id":"r","tool":"read","outcome":"ok","text":"data"}))],&mut None);
+    p.row(
+        &[
+            history(json!({"seq":3,"type":"permission","ask_id":"old"})),
+            history(json!({"seq":4,"type":"compaction","summary":"Earlier"})),
+            Row::Event(Box::new(Event::Unknown(json!({"type":"future"})))),
+        ],
+        &mut None,
+    );
+    let mut feed = derby_state::AvenorStatus {
+        value: json!({"nested_total":3}),
+        children: None,
+    };
+    children(&mut p, &feed);
+    assert!(matches!(
+        p.entries.pop(),
+        Some(Entry::Counts { running: 3, .. })
+    ));
+    feed.children = Some(
+        [(
+            "child".into(),
+            json!({"label":"work","backend":"native","pending_permission":true,"status":"active"}),
+        )]
+        .into(),
+    );
+    children(&mut p, &feed);
+    assert!(
+        matches!(&p.entries[..],[Entry::Tool(call),Entry::Compaction(_),Entry::Unknown(kind),Entry::Child{waiting:true,..}] if call.result.as_ref().unwrap().as_deref()==Ok("data") && kind=="future")
+    );
+    assert!(p.asks.is_empty());
 }

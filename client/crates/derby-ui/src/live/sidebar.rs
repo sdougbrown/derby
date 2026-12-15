@@ -4,7 +4,7 @@ use derby_link::{SubmitError, Ticket};
 use derby_wire::{CallResult, Method, poo};
 use serde_json::{Value, json};
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct Catalog {
     pub sessions: BTreeMap<String, Session>,
     pub projects: BTreeMap<String, (String, String)>,
@@ -62,7 +62,20 @@ impl Sidebar {
                 Ok(Ok(reply)) => self.receive(reply, params, j, d.store()),
                 Err(mpsc::TryRecvError::Empty) => self.ticket = Some((ticket, method, params)),
                 _ => {
-                    self.notice = Some(format!("{} failed. Check sessions.", method.name()));
+                    self.notice = Some(
+                        match method {
+                            Method::SessionCreate => {
+                                "Could not confirm creation. Check the session list."
+                            }
+                            Method::SessionFork => {
+                                "Could not confirm the fork. Check the session list."
+                            }
+                            Method::SessionRename => "Could not confirm the new name.",
+                            Method::ConversationsDelete => "Could not confirm deletion.",
+                            _ => "Could not update sessions.",
+                        }
+                        .into(),
+                    );
                     if matches!(
                         method,
                         Method::SessionCreate
@@ -81,6 +94,9 @@ impl Sidebar {
                 Err(SubmitError::Busy) => self.pending = Some((method, params)),
                 Err(_) => self.notice = Some("Cannot update sessions".into()),
             }
+        }
+        if j.saved().selected.is_none() && d.store().selected_session().is_some() {
+            let _ = d.dispatch(|s, _| ((), s.select_session(None)));
         }
         if let Some((id, explicit)) = self.select.take() {
             let result = d.dispatch(|s, _| {
@@ -178,6 +194,7 @@ impl Sidebar {
             CallResult::ConversationsDelete(_) => {
                 if let Some(id) = params["session_id"].as_str() {
                     j.edit().hidden.insert(id.into());
+                    Arc::make_mut(&mut self.catalog).sessions.remove(id);
                     if j.saved().selected.as_deref() == Some(id) {
                         j.edit().selected = None;
                     }

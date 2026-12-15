@@ -37,7 +37,7 @@ fn input(id: &str, text: &str, mode: Option<draft::MessageMode>) -> Command {
     };
     Command::Request { method, params }
 }
-fn blob(j: &Journal, id: &str) -> PathBuf {
+pub(super) fn blob(j: &Journal, id: &str) -> PathBuf {
     j.dir.join(format!("{}.blob", journal::key(id)))
 }
 fn stage(j: &Journal, path: PathBuf) -> io::Result<(upload::File, tempfile::NamedTempFile)> {
@@ -136,6 +136,12 @@ impl Composer {
         }
         use sub::Status::*;
         e.status = match submission.status() {
+            Some(Ready)
+                if submission.draft().and_then(sub::Record::refusal)
+                    == Some(&sub::Refusal::UnsupportedAttachment) =>
+            {
+                draft::Status::Refused(draft::Refusal::UnsupportedAttachment)
+            }
             Some(Persisting | Ready | Sending) => draft::Status::Sending,
             Some(Uncertain(u)) => draft::Status::Uncertain {
                 submission_id: u.submission_id,
@@ -288,10 +294,14 @@ impl Composer {
         match rx.try_recv() {
             Ok((req, result)) => {
                 let local = req.upload().local_id.clone();
-                let status = matches!(req.operation(), upload::Operation::Status(_));
-                let interrupted = result.is_err();
+                let put = matches!(req.operation(), upload::Operation::Put(_));
+                let needs_retry = !put
+                    && (result.is_err()
+                        || result
+                            .as_ref()
+                            .is_ok_and(|m| m.state == upload::Remote::Writing));
                 d.upload_reply(req, result);
-                if interrupted && status {
+                if needs_retry {
                     self.failed.insert(local);
                 }
             }

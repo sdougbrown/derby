@@ -228,7 +228,13 @@ fn main_pane(s: &State, frame: Frame) -> El {
     };
     let mut main = main;
     if let Some(message) = &s.model.notice {
-        main = main.child(text(message).font(k.ty.ui).color(k.c.text_muted).wrap());
+        main = main.child(
+            text(message)
+                .key("host-notice")
+                .font(k.ty.ui)
+                .color(k.c.text_muted)
+                .wrap(),
+        );
     }
     let Some(session) = s.model.selected() else {
         let hint = text(if s.model.is_empty() {
@@ -286,6 +292,7 @@ fn main_pane(s: &State, frame: Frame) -> El {
     if let Some(reason) = s.model.blocked {
         main = main.child(
             row()
+                .key("attachment-state")
                 .center_y()
                 .child(text(reason).font(k.ty.ui).color(k.c.text_muted))
                 .child(button(

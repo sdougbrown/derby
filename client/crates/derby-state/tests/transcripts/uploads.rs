@@ -68,6 +68,36 @@ pub(super) fn verify_after_unknown(c: &mut Client, id: &str) {
 }
 
 #[test]
+fn edit_unsent_selection_then_change_mode_without_losing_the_published_reference() {
+    let mut c = open();
+    assert_eq!(c.store.capabilities().unwrap().attachment_refs, Some(true));
+    let r = draft(&mut c, input(Method::RunPrompt, "early"));
+    let id = r.submission_id();
+    let op = c.store.next_upload(id).unwrap();
+    complete(&mut c, op, Remote::Reserved);
+    let op = c.store.next_upload(id).unwrap();
+    complete(&mut c, op, Remote::Published);
+    let add = c.store.edit_uploads("s", id, None, vec![file()]).unwrap();
+    let more = persist(&mut c, add);
+    let remove = c
+        .store
+        .edit_uploads("s", id, Some(&more.uploads()[1].local_id), vec![])
+        .unwrap();
+    persist(&mut c, remove);
+    let sent = persistence(
+        c.store
+            .send_edited_draft(id, input(Method::RunMessage, "final"))
+            .unwrap(),
+    );
+    assert_eq!(sent.params()["text"], "final");
+    assert_eq!(sent.params()["attachments"], json!([{"blob_id":ID}]));
+    assert_eq!(sent.method(), Method::RunMessage);
+    assert!(c.store.edit_uploads("s", id, None, vec![file()]).is_err());
+    c.store.disconnected(c.connection);
+    assert!(c.store.capabilities().is_none());
+}
+
+#[test]
 fn unsupported_model_refusal_survives_restart_with_the_image() {
     let mut c = open();
     let command = published(&mut c, input(Method::RunPrompt, "look"));

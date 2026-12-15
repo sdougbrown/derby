@@ -1,0 +1,368 @@
+use super::*;
+use crate::{app, draft, model::Model};
+use derby_link::{Failure, Inbound, Inbox, Outbound, TransferTicket};
+use derby_state::submission::upload::*;
+use rune::{Env, Key, KeyEvent, Runtime};
+use serde_json::{Value, json};
+
+fn host(id: &str) -> HostDescriptor {
+    HostDescriptor {
+        id: id.into(),
+        kind: HostKind::Remote,
+        name: "Derby".into(),
+        endpoint: "wss://derby.test/ws".into(),
+        identity: None,
+    }
+}
+#[test]
+fn endpoints_are_transport_specific() {
+    let mut h = host("remote");
+    assert!(h.native().is_ok());
+    h.endpoint = "ws://example.test/ws".into();
+    assert!(h.native().is_err());
+    h.endpoint = "unix:/tmp/socket".into();
+    assert!(h.native().is_err());
+    h.kind = HostKind::Local;
+    assert_eq!(h.native().is_ok(), cfg!(unix));
+    h.endpoint = "unix:relative".into();
+    assert!(h.native().is_err());
+}
+struct Fake(mpsc::Sender<Inbox>, mpsc::Sender<Value>);
+impl Link for Fake {
+    fn open(&mut self, inbox: Inbox) -> Result<(), Failure> {
+        inbox.push(Inbound::Upgrading);
+        inbox.push(Inbound::Opened);
+        self.0.send(inbox).unwrap();
+        Ok(())
+    }
+    fn writable(&self) -> bool {
+        true
+    }
+    fn send(&mut self, f: Outbound) -> Result<(), Failure> {
+        if let Outbound::Text(t) = f {
+            self.1.send(serde_json::from_str(&t).unwrap()).unwrap()
+        }
+        Ok(())
+    }
+    fn close(&mut self) {}
+    fn supports_ping(&self) -> bool {
+        false
+    }
+}
+struct Transfers;
+const BLOB: &str = "upl_1234567890abcdef";
+impl Transfer for Transfers {
+    fn upload(
+        &self,
+        r: Request,
+        file: Option<std::fs::File>,
+    ) -> mpsc::Receiver<(Request, derby_link::TransferResult<Metadata>)> {
+        let (tx, rx) = mpsc::channel();
+        let state = match r.operation() {
+            Operation::Reserve => Remote::Reserved,
+            Operation::Put(_) => {
+                assert_eq!(file.unwrap().metadata().unwrap().len(), 3);
+                Remote::Published
+            }
+            Operation::Status(_) => Remote::Published,
+        };
+        tx.send((
+            r,
+            Ok(Metadata {
+                id: BLOB.into(),
+                state,
+                size_bytes: 3,
+                media_type: "image/png".into(),
+                media_id: None,
+            }),
+        ))
+        .unwrap();
+        rx
+    }
+    fn status(&self, _: &str) -> TransferTicket<Metadata> {
+        unreachable!()
+    }
+    fn media(&self, _: &str) -> TransferTicket<Vec<u8>> {
+        unreachable!()
+    }
+}
+type Ui = Runtime<crate::State>;
+const WAIT: Duration = Duration::from_secs(20);
+struct Peer {
+    inbox: Inbox,
+    _reconnections: mpsc::Receiver<Inbox>,
+    frames: mpsc::Receiver<Value>,
+    wake: mpsc::Receiver<()>,
+    thread: std::thread::JoinHandle<()>,
+}
+impl Peer {
+    fn start(dir: &tempfile::TempDir) -> (Ui, Self) {
+        Self::at_width(dir, 1100.)
+    }
+    fn at_width(dir: &tempfile::TempDir, width: f32) -> (Ui, Self) {
+        let (tx, rx) = mpsc::channel();
+        let (send, frames) = mpsc::channel();
+        let (notify, wake) = mpsc::channel();
+        let (live, port) = LiveHost::channels(host("../local"));
+        let root = dir.path().to_owned();
+        let thread = std::thread::spawn(move || {
+            run(
+                Fake(tx, send),
+                Transfers,
+                &host("../local"),
+                root,
+                &port,
+                &|| {
+                    let _ = notify.send(());
+                },
+            )
+            .unwrap()
+        });
+        let mut manager = HostManager::default();
+        manager.0.insert(live.descriptor.id.clone(), live);
+        let state = crate::State {
+            model: Model::live(manager, "../local".into()),
+            ..Default::default()
+        };
+        let mut ui = app()
+            .with_state(state)
+            .headless_runtime((width, 800.), Env::new(true, 1.));
+        ui.frame(0.);
+        (
+            ui,
+            Self {
+                inbox: rx.recv_timeout(WAIT).unwrap(),
+                _reconnections: rx,
+                frames,
+                wake,
+                thread,
+            },
+        )
+    }
+    fn put(&self, v: Value) {
+        assert!(self.inbox.push(Inbound::Text(v.to_string())))
+    }
+    fn take(&self) -> Value {
+        self.frames.recv_timeout(WAIT).expect("no outgoing RPC")
+    }
+    fn reply(&self, method: &str, result: Value) -> Value {
+        let msg = self.take();
+        assert_eq!(msg["method"], method, "{msg}");
+        self.put(json!({"jsonrpc":"2.0","id":msg["id"],"result":result}));
+        msg["params"].clone()
+    }
+    #[track_caller]
+    fn until(&self, ui: &mut Ui, pred: impl Fn(&Model) -> bool) {
+        let start = Instant::now();
+        while !pred(&ui.state.model) {
+            self.wake
+                .recv_timeout(WAIT.saturating_sub(start.elapsed()))
+                .expect("host projection did not settle");
+            ui.frame(start.elapsed().as_secs_f64() + 1.);
+        }
+    }
+    fn initialize(&self) {
+        self.reply("poo/initialize",json!({"protocol_version":1,"build":{"name":"fake","version":"1","poo_version":"v0.27.3"},"capabilities":{"compaction":false,"decider":false,"feeds":false,"history_origin":false,"jobs":false,"attach":true,"input_submissions":true,"attachment_refs":true,"live_state":true,"view":{"version":1}},"models":{}}));
+    }
+    fn open(&self, ui: &mut Ui) {
+        self.initialize();
+        self.reply(
+            "derby/projects.list",
+            json!({"items":[],"page":{"page_size":50}}),
+        );
+        self.reply("session/list",json!({"sessions":[{"session_id":"s","mode":"logged","name":"Selected","created_at":"today","open":true,"working_dir":"-"}],"has_more":false}));
+        assert_eq!(
+            self.reply(
+                "derby/conversations.bindings",
+                json!({"bindings":[{"session_id":"s"}]})
+            ),
+            json!({"session_ids":["s"]})
+        );
+        self.until(ui, |m| m.session("s").is_some());
+        click(ui, "session-s");
+        self.reply(
+            "session/attach",
+            json!({"session_id":"s","opening":2,"replayed":0}),
+        );
+        self.reply("session/live_state",json!({"opening":2,"state":{"rev":1,"truncated":true,"admission":"open","session":{"id":"s"}}}));
+        self.reply("view/open",json!({"view":1,"rev":1,"theme":{},"state":{"session":{"id":"s"},"rev":1,"model":{"chat":"fixture","reasoning":"low"}}}));
+        self.reply("view/form",json!({"form":"session","values":{"models.chat":"fixture","reasoning":"low"},"fields":[{"name":"models.chat","kind":"select","label":"Model","options":["fixture","second"]},{"name":"reasoning","kind":"select","label":"Reasoning","options":["low","high"]}]}));
+        self.until(ui, |m| m.settings().is_some_and(|f| !f.fields.is_empty()));
+    }
+}
+fn click(ui: &mut Ui, key: &str) {
+    let (x, y) = ui.find(key).unwrap_or_else(|| panic!("missing {key}"));
+    ui.pointer_down(x, y);
+    ui.pointer_up(x, y);
+    ui.frame(1.);
+}
+#[test]
+fn phone_pages_visible_bindings_and_retries_a_locked_load_only_on_press() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::at_width(&dir, 390.);
+    p.initialize();
+    p.reply(
+        "derby/projects.list",
+        json!({"items":[],"page":{"page_size":50}}),
+    );
+    let row = |id: &str| json!({"session_id":id,"mode":"logged","name":"CLI","created_at":"today","open":false,"working_dir":"-"});
+    p.reply(
+        "session/list",
+        json!({"sessions":[row("z"),row("y")],"has_more":true}),
+    );
+    assert_eq!(
+        p.reply("derby/conversations.bindings", json!({"bindings":[]}))["session_ids"],
+        json!(["z", "y"])
+    );
+    assert_eq!(
+        p.reply(
+            "session/list",
+            json!({"sessions":[row("s")],"has_more":false})
+        )["before"],
+        "y"
+    );
+    p.reply(
+        "derby/conversations.bindings",
+        json!({"bindings":[{"session_id":"s"}]}),
+    );
+    p.until(&mut ui, |m| m.session("s").is_some());
+    assert!(ui.state.model.session("z").is_none());
+    click(&mut ui, "open-sessions");
+    ui.frame(2.);
+    click(&mut ui, "session-s");
+    let load = p.take();
+    assert_eq!(load["method"], "session/load");
+    p.put(json!({"jsonrpc":"2.0","id":load["id"],"error":{"code":-32000,"message":"locked","data":{"code":"session_locked"}}}));
+    p.until(&mut ui, |m| m.blocked == Some("Session locked"));
+    assert!(p.frames.try_recv().is_err());
+    click(&mut ui, "retry-load");
+    assert_eq!(p.take()["method"], "session/load");
+    drop(ui);
+    p.thread.join().unwrap();
+}
+#[test]
+fn desktop_refusal_is_terminal_and_idle_poll_returns() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.take();
+    p.inbox.fail(Failure::Refused(Refusal::Http(403)));
+    p.until(&mut ui, |m| {
+        m.status.as_deref() == Some("Refused · Owner access required")
+    });
+    assert!(!ui.state.model.poll());
+    drop(ui);
+    p.thread.join().unwrap();
+}
+#[test]
+fn steer_uses_published_image_and_refusal_preserves_editor() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.open(&mut ui);
+    p.put(json!({"jsonrpc":"2.0","method":"session/live_state_changed","params":{"session_id":"s","opening":2,"rev":2}}));
+    p.reply("session/live_state",json!({"opening":2,"state":{"rev":2,"truncated":true,"admission":"closed","run":{"id":"r","phase":"active"},"session":{"id":"s"}}}));
+    p.until(&mut ui, Model::working);
+    let path = dir.path().join("photo.png");
+    std::fs::write(&path, b"png").unwrap();
+    ui.update(|s, _| s.model.attach("s".into(), vec![path]));
+    p.until(&mut ui, |m| m.draft().unwrap().sendable());
+    click(&mut ui, "message");
+    ui.key(KeyEvent::from(Key::Text("steer".into())));
+    ui.frame(2.);
+    click(&mut ui, "send");
+    let msg = p.take();
+    assert_eq!(msg["method"], "run/message");
+    assert_eq!(msg["params"]["attachments"], json!([{"blob_id":BLOB}]));
+    p.put(json!({"jsonrpc":"2.0","id":msg["id"],"error":{"code":-32000,"message":"refused","data":{"code":"unsupported_attachment"}}}));
+    p.until(&mut ui, |m| m.draft().unwrap().unsupported());
+    assert_eq!(ui.state.model.draft().unwrap().edit.text, "steer");
+    drop(ui);
+    p.thread.join().unwrap();
+}
+#[test]
+fn rune_live_permissions_stream_and_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.open(&mut ui);
+    for decision in ["allow", "deny"] {
+        let opaque = format!("rpc-{decision}");
+        p.put(json!({"jsonrpc":"2.0","method":"permission/ask","id":opaque,"params":{"session_id":"s","run_id":"r","ask_id":decision,"class":"external","tool":"tool","reason":"test","summary":"example"}}));
+        p.until(&mut ui, |m| m.transcript("s").unwrap().ask().is_some());
+        click(&mut ui, decision);
+        assert_eq!(
+            p.take(),
+            json!({"jsonrpc":"2.0","id":opaque,"result":{"decision":decision}})
+        );
+        p.until(&mut ui, |m| m.transcript("s").unwrap().ask().is_none());
+    }
+    click(&mut ui, "model-chip");
+    assert!(ui.find("model-search").is_some());
+    ui.key(KeyEvent::from(Key::Escape));
+    ui.frame(2.);
+    ui.update(|s, _| crate::settings::cycle(s));
+    let params = p.reply("view/form_submit", json!({}));
+    assert_eq!(
+        params["values"],
+        json!({"models.chat":"fixture","reasoning":"high"})
+    );
+    p.put(json!({"jsonrpc":"2.0","method":"view/update","params":{"session_id":"s","view":1,"rev":2,"full":false,"state":{"session":{"id":"s"},"rev":2,"model":{"chat":"fixture","reasoning":"high"}}}}));
+    p.until(&mut ui, |m| {
+        m.settings().unwrap().effective.reasoning.as_deref() == Some("high")
+    });
+    for (seq, text) in [(1, "Hello"), (2, " world")] {
+        p.put(json!({"jsonrpc":"2.0","method":"event","params":{"type":"message.delta","session_id":"s","run_id":"r","seq":seq,"message_id":"m","kind":"text","attempt":1,"text":text}}))
+    }
+    p.until(&mut ui,|m|matches!(m.transcript("s").unwrap().entries.last(),Some(crate::transcript::Entry::Message{source,..}) if source.as_str()=="Hello world"));
+    drop(ui);
+    p.thread.join().unwrap();
+}
+#[test]
+fn image_prompt_survives_disconnect_in_only_its_host_journal() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.open(&mut ui);
+    let path = dir.path().join("photo.png");
+    std::fs::write(&path, b"png").unwrap();
+    ui.update(|s, _| s.model.attach("s".into(), vec![path]));
+    p.until(&mut ui, |m| {
+        m.draft()
+            .unwrap()
+            .attachments
+            .first()
+            .is_some_and(|a| a.upload.reference() == Some(BLOB))
+    });
+    click(&mut ui, "message");
+    ui.key(KeyEvent::from(Key::Text("look".into())));
+    ui.frame(2.);
+    let draft = ui.state.model.draft().unwrap();
+    assert_eq!(draft.edit.text, "look");
+    assert!(draft.sendable(), "{:?}", draft.disabled);
+    ui.key(KeyEvent::from(Key::Enter));
+    ui.frame(3.);
+    assert!(
+        !ui.state.model.draft().unwrap().editable(),
+        "{:?}",
+        ui.state.model.notice
+    );
+    let msg = p.take();
+    assert_eq!(msg["method"], "run/prompt");
+    assert_eq!(msg["params"]["attachments"], json!([{"blob_id":BLOB}]));
+    assert_eq!(msg["params"]["text"], "look");
+    p.inbox.fail(Failure::Transport("EOF".into()));
+    p.until(&mut ui, |m| {
+        m.status.as_deref() == Some("Reconnecting")
+            && matches!(m.draft().unwrap().status(), draft::Status::Uncertain { .. })
+    });
+    drop(ui);
+    p.thread.join().unwrap();
+    let mut restored = Store::default();
+    let j = Journal::open(dir.path(), &host("../local"), &mut restored).unwrap();
+    assert_eq!(j.dir.parent(), Some(dir.path()));
+    assert_eq!(j.saved().drafts["s"], "look");
+    assert_eq!(j.saved().selected.as_deref(), Some("s"));
+    assert!(matches!(
+        restored.session("s").unwrap().submission().status(),
+        Some(derby_state::submission::Status::Uncertain(_))
+    ));
+    let other = Journal::open(dir.path(), &host("local"), &mut Store::default()).unwrap();
+    assert!(other.saved().records.is_empty() && other.saved().drafts.is_empty());
+}

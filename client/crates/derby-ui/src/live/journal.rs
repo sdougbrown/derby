@@ -95,24 +95,40 @@ impl Journal {
                 return Ok(());
             }
             let mut ack = vec![];
+            let mut replaced = vec![];
             for effect in effects {
                 match effect {
                     Effect::PersistSubmission(r) => {
                         ack.push(r.persistence_id());
-                        self.edit().records.insert(r.submission_id().into(), r);
+                        replaced.extend(self.edit().records.insert(r.submission_id().into(), r));
                     }
                     Effect::ForgetSubmission(id) => {
-                        if let Some(r) = self.edit().records.remove(&id)
-                            && let Some(s) = driver.store().session(r.session_id())
+                        let Some(r) = self.edit().records.remove(&id) else {
+                            continue;
+                        };
+                        if let Some(s) = driver.store().session(r.session_id())
                             && matches!(s.submission().status(),Some(derby_state::submission::Status::Accepted{submission_id,..}) if submission_id==id)
                         {
                             self.edit().drafts.remove(r.session_id());
                         }
+                        replaced.push(r);
                     }
                 }
             }
             crate::store::save_json(&self.dir.join("state.json"), &self.file)?;
             self.dirty = false;
+            // A crash before the atomic replace must leave the old draft usable.
+            for old in replaced.iter().flat_map(Record::uploads) {
+                if !self
+                    .saved()
+                    .records
+                    .values()
+                    .flat_map(Record::uploads)
+                    .any(|u| u.local_id == old.local_id)
+                {
+                    let _ = fs::remove_file(composer::blob(self, &old.local_id));
+                }
+            }
             for id in ack {
                 driver.submission_persisted(&id)
             }

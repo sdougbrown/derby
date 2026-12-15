@@ -3,6 +3,8 @@ mod composer;
 mod journal;
 pub(crate) mod settings;
 mod sidebar;
+#[cfg(test)]
+mod tests;
 mod transcript;
 use crate::model::Action;
 use derby_link::{Driver, Link, NativeLink, Refusal, State, Timing, Transfer};
@@ -80,6 +82,7 @@ impl Status {
 }
 #[derive(Default)]
 pub(crate) struct Snapshot {
+    through: u64,
     pub status: Status,
     pub catalog: Arc<sidebar::Catalog>,
     pub transcript: transcript::Projection,
@@ -120,6 +123,7 @@ struct Port {
     out: Mailbox,
 }
 pub struct LiveHost {
+    sent: std::cell::Cell<u64>,
     pub descriptor: HostDescriptor,
     tx: mpsc::Sender<Input>,
     signal: mpsc::SyncSender<()>,
@@ -157,6 +161,7 @@ impl LiveHost {
         (
             Self {
                 descriptor,
+                sent: Default::default(),
                 tx,
                 signal: signal.clone(),
                 out: out.clone(),
@@ -170,11 +175,19 @@ impl LiveHost {
         )
     }
     fn send(&self, input: Input) {
-        let _ = self.tx.send(input);
+        if self.tx.send(input).is_ok() {
+            self.sent.set(self.sent.get() + 1);
+        }
         let _ = self.signal.try_send(());
     }
     pub(crate) fn take(&self) -> Option<Snapshot> {
-        self.out.0.try_lock().ok()?.take()
+        // A snapshot from before the last key press must not unlock a pending send.
+        self.out
+            .0
+            .try_lock()
+            .ok()?
+            .take()
+            .filter(|s| s.through >= self.sent.get() || matches!(s.status, Status::Offline(_)))
     }
     pub(crate) fn action(&self, a: Action) {
         self.send(Input::Action(a))
@@ -242,16 +255,20 @@ fn run<L: Link, T: Transfer>(
     let mut status = Status::Connecting;
     let mut sidebar = sidebar::Sidebar::default();
     let mut composer = composer::Composer::new()?;
+    let mut through = 0;
+    let mut metadata = std::collections::BTreeSet::new();
     loop {
         driver.pump();
         composer.complete(&mut driver);
         let previous = status;
         status = status.observe(driver.state());
         if previous != status && status == Status::Connected {
+            metadata.clear();
             sidebar.connect()
         }
         let mut stop = false;
         for input in port.rx.try_iter() {
+            through += 1;
             match input {
                 Input::Stop => stop = true,
                 Input::Settings(req) => {
@@ -296,7 +313,10 @@ fn run<L: Link, T: Transfer>(
             }
         }
         if status == Status::Connected {
-            sidebar.drive(&mut driver, &mut journal)
+            sidebar.drive(&mut driver, &mut journal);
+            if let Some(id) = journal.saved().selected.as_deref() {
+                transcript::fetch_metadata(&mut driver, id, &mut metadata);
+            }
         }
         journal
             .flush(&mut driver)
@@ -326,6 +346,7 @@ fn run<L: Link, T: Transfer>(
         port.out.publish(
             Snapshot {
                 status,
+                through,
                 form: selected
                     .as_ref()
                     .map(|id| settings::project(driver.store(), id, &composer.actions))
