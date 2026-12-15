@@ -110,7 +110,8 @@ fn inert(rt: &mut Runtime<State>, key: &str) {
 #[test]
 fn answered_elsewhere_and_ended_runs_have_no_controls() {
     let mut rt = scene("transcript-permission-retired");
-    assert!(contains(&rt, "Allowed on another client"));
+    assert!(contains(&rt, "bash · Allowed\""));
+    assert!(!contains(&rt, "another client"));
     inert(&mut rt, "entry-3");
     let mut rt = scene("transcript-permission-ask");
     update(&mut rt, |t| t.run_ended("cache-review"));

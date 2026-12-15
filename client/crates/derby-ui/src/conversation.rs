@@ -212,9 +212,7 @@ impl Card<'_> {
             Entry::Retired { tool, resolution } => {
                 let outcome = match resolution {
                     Resolution::Allowed => "Allowed",
-                    Resolution::AllowedElsewhere => "Allowed on another client",
                     Resolution::Denied => "Denied",
-                    Resolution::DeniedElsewhere => "Denied on another client",
                     Resolution::Expired => "Expired",
                 };
                 quiet(format!("{tool} · {outcome}"))

@@ -417,7 +417,7 @@ pub const SCENES: &[Scene] = &[
         s.model
             .transcript_mut("b")
             .unwrap()
-            .retire("ask:cache/04", Resolution::AllowedElsewhere);
+            .retire("ask:cache/04", Resolution::Allowed);
     }),
     ("transcript-children", |s| {
         let t = transcript(s, "Check storage and routing in parallel.");

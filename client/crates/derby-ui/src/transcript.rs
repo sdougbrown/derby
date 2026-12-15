@@ -122,9 +122,7 @@ pub struct Answer {
 
 pub enum Resolution {
     Allowed,
-    AllowedElsewhere,
     Denied,
-    DeniedElsewhere,
     Expired,
 }
 

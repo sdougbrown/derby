@@ -222,8 +222,8 @@ fn retired(d: &str) -> Entry {
     Entry::Retired {
         tool: "Permission".into(),
         resolution: match d {
-            "allow" => Resolution::AllowedElsewhere,
-            "deny" => Resolution::DeniedElsewhere,
+            "allow" => Resolution::Allowed,
+            "deny" => Resolution::Denied,
             _ => Resolution::Expired,
         },
     }
