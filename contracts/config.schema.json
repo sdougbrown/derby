@@ -80,7 +80,7 @@
       "properties": {
         "profile": {
           "type": "string",
-          "description": "Default poo profile for new Derby sessions. Omit or leave empty to use poo's interactive profile (tui_profile, then interactive_profile, then profile)."
+          "description": "Default poo profile for new Derby sessions. Omit or leave empty to use poo serve's default."
         }
       }
     },

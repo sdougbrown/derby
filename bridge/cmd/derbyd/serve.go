@@ -146,18 +146,13 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 	if err != nil {
 		return err
 	}
-	overrides := sessionOverrides(cfg.Sessions.Profile, settings, options.overrides)
-	opts := pooServerOptions(settings, overrides, cfg.Roots.StateRoot, version)
-	if name := opts.Overrides.Profile; name != "" {
+	opts := pooServerOptions(settings, options.overrides, cfg.Roots.StateRoot, version)
+	if name := cfg.Sessions.Profile; name != "" {
 		// Check the name without building the profile's runtime at startup.
 		build := opts.BuildOptions()
 		build.Overrides.Profile = name
 		if _, err := pooconfig.ResolveProfileName(build); err != nil {
-			field := "profile"
-			if cfg.Sessions.Profile != "" {
-				field = "sessions.profile"
-			}
-			return domain.ValidationError{Field: field, Code: "invalid_value", Message: fmt.Sprintf("unknown poo profile %q", name)}
+			return domain.ValidationError{Field: "sessions.profile", Code: "invalid_value", Message: fmt.Sprintf("unknown poo profile %q", name)}
 		}
 	}
 	var factory *sessionFactory
@@ -210,37 +205,6 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 		lock = nil
 		return err
 	})
-}
-
-// interactiveSessionProfile mirrors the TUI door's profile resolution: the
-// user's tui_profile, then interactive_profile, then the ordinary profile
-// fallback. Derby is an interactive client, not a headless poo serve.
-func interactiveSessionProfile(settings *pooconfig.Settings) string {
-	for _, name := range []*string{settings.TUIProfile, settings.InteractiveProfile} {
-		if name != nil && *name != "" {
-			return *name
-		}
-	}
-	return ""
-}
-
-// sessionOverrides chooses the default profile for new Derby sessions: an
-// explicit Derby session profile, then the TUI's interactive keys. Empty
-// leaves poo's ordinary profile fallback in place.
-func sessionOverrides(
-	configured string,
-	settings *pooconfig.Settings,
-	overrides pooconfig.Overrides,
-) pooconfig.Overrides {
-	if overrides.Profile != "" {
-		return overrides
-	}
-	if configured != "" {
-		overrides.Profile = configured
-	} else if profile := interactiveSessionProfile(settings); profile != "" {
-		overrides.Profile = profile
-	}
-	return overrides
 }
 
 func loadPooSettings(explicit string) (*pooconfig.Settings, error) {
