@@ -190,6 +190,22 @@ fn cancel_then_confirm_delete() {
 }
 
 #[test]
+fn kill_stops_generation_without_hiding_the_session() {
+    let mut rt = runtime();
+    click(&mut rt, "session-b");
+    rt.update(|s, _| {
+        s.model.transcript_mut("b").unwrap().append("working");
+    });
+    rt.frame(0.3);
+    assert!(rt.state.model.working());
+    click(&mut rt, "session-actions");
+    click(&mut rt, "kill");
+    assert!(rt.state.model.session("b").is_some());
+    assert!(rt.state.model.selected().is_some_and(|s| s.id == "b"));
+    assert!(!rt.state.model.working());
+}
+
+#[test]
 fn bind_and_fork_unbound_session() {
     let mut rt = runtime();
     click(&mut rt, "session-g");

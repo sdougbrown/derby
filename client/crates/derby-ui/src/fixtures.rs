@@ -105,6 +105,7 @@ fn permission(s: &mut State) {
         "Run the cache restart test",
         r#"{
   "command": "cargo test --test cache restart",
+  "description": "Run the cache restart test",
   "workdir": "~/Code/atlas"
 }"#,
     );
@@ -416,6 +417,26 @@ pub const SCENES: &[Scene] = &[
                 r#"{"pattern":"refresh"}"#,
             )),
         ]);
+    }),
+    ("transcript-code", |s| {
+        let t = transcript(s, "Inspect the route table.");
+        let mut python = tool(
+            "call-1",
+            "bash",
+            "Inspect the route table",
+            r#"{"command":"python3 - <<'PY'\nimport json\nprint(json.dumps({\"ok\": True}))\nPY","description":"Inspect the route table"}"#,
+        );
+        python.result = Some(Ok("{\"ok\": true}".into()));
+        python.disclosure.expanded = true;
+        let mut script = tool(
+            "call-2",
+            "codemode",
+            "1 line of script",
+            r#"{"script":"const rows = await tools.grep({ pattern: \"route\" });\nprint(rows);"}"#,
+        );
+        script.result = Some(Ok("2 matches".into()));
+        script.disclosure.expanded = true;
+        t.entries.extend([Entry::Tool(python), Entry::Tool(script)]);
     }),
     ("transcript-permission-ask", permission),
     ("transcript-permission-retired", |s| {

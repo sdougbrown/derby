@@ -30,6 +30,16 @@ echo "Building Derby ..." >&2
 (cd client && cargo build --release --locked -p derby-ui --bin derby)
 cp client/target/release/derby "$app/Contents/MacOS/derby"
 chmod 755 "$app/Contents/MacOS/derby" "$app/Contents/MacOS/derbyd"
+icon="ios/DerbyApp/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
+iconset="$app/Contents/Resources/AppIcon.iconset"
+mkdir -p "$iconset"
+for size in 16 32 128 256 512; do
+  sips -z "$size" "$size" "$icon" --out "$iconset/icon_${size}x${size}.png" >/dev/null
+  double=$((size * 2))
+  sips -z "$double" "$double" "$icon" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
+rm -rf "$iconset"
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -41,6 +51,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
   <string>Derby</string>
   <key>CFBundleExecutable</key>
   <string>derby</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
   <string>com.sdougbrown.derby</string>
   <key>CFBundleInfoDictionaryVersion</key>

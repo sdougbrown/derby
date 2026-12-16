@@ -67,6 +67,9 @@ impl Sidebar {
             Fork(id) if self.catalog.sessions.get(&id).is_some_and(|s| s.can_fork) => {
                 (Method::SessionFork, json!({"session_id":id}))
             }
+            Kill(id) if self.catalog.sessions.contains_key(&id) => {
+                (Method::SessionClose, json!({"session_id":id}))
+            }
             ConfirmDelete(id) => (Method::ConversationsDelete, json!({"session_id":id})),
             Rename(id, name) => (
                 Method::SessionRename,
@@ -94,6 +97,7 @@ impl Sidebar {
                                 "Could not confirm the fork. Check the session list."
                             }
                             Method::SessionRename => "Could not confirm the new name.",
+                            Method::SessionClose => "Could not stop the session.",
                             Method::ProjectsRegister => "Could not add folder.",
                             Method::ConversationsDelete => "Could not confirm deletion.",
                             _ => "Could not update sessions.",
@@ -105,6 +109,7 @@ impl Sidebar {
                         Method::SessionCreate
                             | Method::SessionFork
                             | Method::SessionRename
+                            | Method::SessionClose
                             | Method::ProjectsRegister
                             | Method::ConversationsDelete
                     ) {
@@ -234,6 +239,7 @@ impl Sidebar {
                 return self.refresh();
             }
             CallResult::SessionRename(_) => return self.refresh(),
+            CallResult::SessionClose(_) => return self.refresh(),
             CallResult::ProjectsRegister(info) => {
                 j.edit().new_project = Some(info.id.to_string());
                 j.edit().new_location_chosen = true;

@@ -305,6 +305,9 @@ fn pump<L: Link, T: Transfer>(
     Ok(move |rx: &mpsc::Receiver<Input>| {
         driver.pump();
         composer.complete(&mut driver);
+        if let Some(notice) = composer.notice.take() {
+            sidebar.notice = Some(notice);
+        }
         let previous = status;
         status = status.observe(driver.state());
         if previous != status && status == Status::Connected {
@@ -359,6 +362,11 @@ fn pump<L: Link, T: Transfer>(
                         sidebar.notice = Some("Permission no longer available".into())
                     }
                 }
+                Input::Action(Action::Stop(id)) if status == Status::Connected => {
+                    if let Err(reason) = composer.stop(&mut driver, &id) {
+                        sidebar.notice = Some(reason);
+                    }
+                }
                 Input::Action(a) if status == Status::Connected => sidebar.action(a, &mut journal),
                 Input::Action(_) => sidebar.notice = Some("Not connected".into()),
                 Input::AutoTitle(id, title) if status == Status::Connected => {
@@ -390,6 +398,8 @@ fn pump<L: Link, T: Transfer>(
         let blocked = session.and_then(|s| {
             if s.locked() {
                 Some("Session locked")
+            } else if s.closed() {
+                Some("Session closed")
             } else if !s.subscribed() {
                 Some("Session not attached")
             } else {

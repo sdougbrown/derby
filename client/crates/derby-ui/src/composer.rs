@@ -220,7 +220,9 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
         field
     };
     let field = field.build(&field_kit).min_h(style.target).key("message");
-    let mode = s.model.working().then_some(draft.mode);
+    let working = s.model.working();
+    let stop = working && !draft.sendable() && !id.is_empty();
+    let mode = working.then_some(draft.mode);
     let primary = s.model.primary() == Some(Primary::Send);
     let label = mode.map_or("Send", MessageMode::label);
     let enabled = draft.sendable();
@@ -231,21 +233,40 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
     } else {
         (Some(k.c.bg_base), true, k.c.text_muted)
     };
-    let button = icon_control(
-        k,
-        &style,
-        IconButtonSpec {
-            key: "send",
-            label,
-            description: Some(mode.map_or("Send a new prompt", MessageMode::description)),
-            glyph: &crate::icons::ARROW_UPWARD,
-            fill: send_fill,
-            border: send_border,
-            color: send_icon,
-            enabled,
-        },
-        move |s, _| s.model.dispatch(send.clone()),
-    );
+    let button = if stop {
+        let stop = Action::Stop(id.to_owned());
+        icon_control(
+            k,
+            &style,
+            IconButtonSpec {
+                key: "stop",
+                label: "Stop",
+                description: Some("Stop the current run"),
+                glyph: &crate::icons::STOP,
+                fill: Some(k.c.bg_base),
+                border: true,
+                color: k.c.text_base,
+                enabled: true,
+            },
+            move |s, _| s.model.dispatch(stop.clone()),
+        )
+    } else {
+        icon_control(
+            k,
+            &style,
+            IconButtonSpec {
+                key: "send",
+                label,
+                description: Some(mode.map_or("Send a new prompt", MessageMode::description)),
+                glyph: &crate::icons::ARROW_UPWARD,
+                fill: send_fill,
+                border: send_border,
+                color: send_icon,
+                enabled,
+            },
+            move |s, _| s.model.dispatch(send.clone()),
+        )
+    };
     let mut composer = col().w_full();
     if let Some(notice) = crate::settings::notice(s, frame) {
         composer = composer.child(notice);
@@ -258,9 +279,15 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
         .role("group")
         .label("Composer")
         .w_full()
-        .on_key_preview(|_: &mut State, event, tx: &mut Tx| {
+        .on_key_preview(|s: &mut State, event, tx: &mut Tx| {
             if event.key != Key::Escape {
                 return false;
+            }
+            if s.model.working()
+                && let Some(id) = s.model.selected().map(|session| session.id.clone())
+            {
+                s.model.dispatch(Action::Stop(id));
+                return true;
             }
             tx.focus("transcript", true);
             true

@@ -17,11 +17,15 @@ mod sidebar;
 mod silks;
 #[cfg(not(target_arch = "wasm32"))]
 mod store;
+mod tool_detail;
 pub mod transcript;
 mod tray;
 pub mod work;
 use derby_theme::{Appearance, FAMILIES, FONTS, HEADING};
 pub use fixtures::SCENES;
+#[cfg(not(target_arch = "wasm32"))]
+pub const ICON: &[u8] =
+    include_bytes!("../../../../ios/DerbyApp/Assets.xcassets/AppIcon.appiconset/AppIcon.png");
 use frame::Frame;
 use model::{Action, Mode, Model};
 use rune::{App, AppSpec, Cx, El, TextEdit, Tx, col, icon, row, text};
@@ -391,7 +395,11 @@ fn main_pane(s: &State, frame: Frame) -> El {
                 .child(button(
                     frame,
                     "retry-load",
-                    "Retry",
+                    if reason == "Session closed" {
+                        "Reopen"
+                    } else {
+                        "Retry"
+                    },
                     Action::Select(session.id.clone()),
                 )),
         );

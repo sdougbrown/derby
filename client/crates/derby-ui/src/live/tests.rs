@@ -383,6 +383,93 @@ fn live_permission_decisions_are_neutral_and_final() {
     p.thread.join().unwrap();
 }
 #[test]
+fn stop_cancels_the_active_run_without_closing_the_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.open(&mut ui);
+    p.put(json!({"jsonrpc":"2.0","method":"session/live_state_changed","params":{"session_id":"s","opening":2,"rev":2}}));
+    p.reply(
+        "session/live_state",
+        json!({"opening":2,"state":{"rev":2,"truncated":true,"admission":"closed","run":{"id":"r","phase":"active"},"session":{"id":"s"}}}),
+    );
+    p.until(&mut ui, Model::working);
+    click(&mut ui, "stop");
+    assert_eq!(
+        p.reply("run/cancel", json!({})),
+        json!({"session_id":"s","run_id":"r"})
+    );
+    assert!(p.frames.try_recv().is_err());
+    p.put(json!({"jsonrpc":"2.0","method":"session/live_state_changed","params":{"session_id":"s","opening":2,"rev":3}}));
+    p.reply(
+        "session/live_state",
+        json!({"opening":2,"state":{"rev":3,"truncated":true,"admission":"open","session":{"id":"s"}}}),
+    );
+    p.until(&mut ui, |m| {
+        !m.working() && m.session("s").is_some() && m.blocked.is_none()
+    });
+
+    p.put(json!({"jsonrpc":"2.0","method":"session/live_state_changed","params":{"session_id":"s","opening":2,"rev":4}}));
+    p.reply(
+        "session/live_state",
+        json!({"opening":2,"state":{"rev":4,"truncated":true,"admission":"closed","run":{"id":"r2","phase":"active"},"session":{"id":"s"}}}),
+    );
+    p.until(&mut ui, Model::working);
+    click(&mut ui, "message");
+    ui.key(KeyEvent::from(Key::Escape));
+    ui.frame(2.);
+    assert_eq!(
+        p.reply("run/cancel", json!({})),
+        json!({"session_id":"s","run_id":"r2"})
+    );
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
+fn kill_closes_the_session_and_keeps_it_listed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.open(&mut ui);
+    p.put(json!({"jsonrpc":"2.0","method":"session/live_state_changed","params":{"session_id":"s","opening":2,"rev":2}}));
+    p.reply(
+        "session/live_state",
+        json!({"opening":2,"state":{"rev":2,"truncated":true,"admission":"closed","run":{"id":"r","phase":"active"},"session":{"id":"s"}}}),
+    );
+    p.until(&mut ui, Model::working);
+    click(&mut ui, "session-actions");
+    click(&mut ui, "kill");
+    assert_eq!(
+        p.reply("session/close", json!({})),
+        json!({"session_id":"s"})
+    );
+    p.reply(
+        "derby/projects.list",
+        json!({"items":[],"page":{"page_size":50}}),
+    );
+    p.reply(
+        "session/list",
+        json!({"sessions":[{"session_id":"s","mode":"logged","name":"Selected","created_at":"today","open":false,"working_dir":"-"}],"has_more":false}),
+    );
+    assert_eq!(
+        p.reply(
+            "derby/conversations.bindings",
+            json!({"bindings":[{"session_id":"s"}]})
+        )["session_ids"],
+        json!(["s"])
+    );
+    p.until(&mut ui, |m| {
+        m.session("s").is_some() && m.blocked == Some("Session closed") && !m.working()
+    });
+    assert!(
+        !ui.accessibility_json()
+            .to_string()
+            .contains("Session not attached")
+    );
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
 fn live_thinking_and_text_deltas_remain_separate() {
     use crate::transcript::Entry;
     let dir = tempfile::tempdir().unwrap();

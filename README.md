@@ -111,7 +111,7 @@ Derby uses no bearer tokens. Passkeys are not enabled. Agent tools follow poo’
 
 ## Working in Derby
 
-- **Sessions:** Read streaming Markdown with separate, lighter reasoning blocks, and review tool, permission and child session cards in the transcript. Collapse a reasoning block in place, or hide reasoning from the session menu. Send prompts and attachments from the composer.
+- **Sessions:** Read streaming Markdown with separate, lighter reasoning blocks, and review tool, permission and child session cards in the transcript. Expand a tool call to see its decoded arguments, with syntax highlighting for shell commands (including embedded Python) and codemode scripts. Collapse a reasoning block in place, or hide reasoning from the session menu. Use **Stop** (or **Escape** in the composer) to cancel the active run, and **Kill** in session actions to stop the run and disconnect its feeds and jobs without deleting the session. Send prompts and attachments from the composer.
 - **Models and appearance:** Use fuzzy search in the model picker. Press **Shift+Tab** while idle to cycle reasoning levels. Open **Silks** to change the appearance.
 - **Work:** Check a project’s overview, ledger, tasks and automations. Browse or search source and inspect Git status, diffs, branches and history. The editor checks the original content hash on save. If the file changed, you can review the latest text without losing your draft or choose **Reload latest** to discard it.
 

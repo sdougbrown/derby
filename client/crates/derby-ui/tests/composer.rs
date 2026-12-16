@@ -155,6 +155,28 @@ fn fresh_prompt_and_each_run_mode_send_only_ordered_references() {
 }
 
 #[test]
+fn working_composer_turns_send_into_stop_and_escape_stops_the_run() {
+    let mut rt = scene("transcript-streaming", 1280.0);
+    assert!(rt.state.model.working());
+    assert!(rt.find("stop").is_some() && rt.find("send").is_none());
+    assert_eq!(element(&rt, "stop").label.as_deref(), Some("Stop"));
+    click(&mut rt, "stop");
+    assert!(!rt.state.model.working());
+    assert!(rt.find("stop").is_none() && rt.find("send").is_some());
+
+    let mut rt = scene("transcript-streaming", 1280.0);
+    click(&mut rt, "message");
+    key(&mut rt, Key::Text("follow up".into()));
+    assert!(rt.state.model.working());
+    assert!(rt.find("stop").is_none() && rt.find("send").is_some());
+    key(&mut rt, Key::Escape);
+    assert!(!rt.state.model.working());
+    assert_eq!(draft(&rt).edit.text, "follow up");
+    key(&mut rt, Key::Text("!".into()));
+    assert_eq!(draft(&rt).edit.text, "follow up!");
+}
+
+#[test]
 fn every_unready_upload_explains_and_blocks_both_send_paths() {
     for (upload, reason) in [
         (Upload::Uploading, "Uploading"),

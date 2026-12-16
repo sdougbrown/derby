@@ -162,6 +162,10 @@ impl Session {
     pub fn locked(&self) -> bool {
         matches!(self.phase, Phase::Locked)
     }
+    /// The session was closed and holds no live attachment.
+    pub fn closed(&self) -> bool {
+        matches!(self.phase, Phase::Closed)
+    }
     pub fn rows(&self) -> &[Vec<Entry>] {
         self.transcript.rows()
     }
@@ -244,6 +248,7 @@ impl Session {
     fn close(&mut self, call: RequestId) {
         self.confirmed_by = Some(call);
         self.retire(Phase::Closed);
+        self.live = Live::default();
         self.reconnect = false;
         self.pages = None;
         self.fault = None;

@@ -203,6 +203,14 @@ impl Transcript {
         }
     }
 
+    /// Stop local replay/projection work without discarding the transcript.
+    pub fn stop(&mut self) {
+        self.finish();
+        while let Some(ask_id) = self.asks.front().map(|ask| ask.ask_id.clone()) {
+            self.retire(&ask_id, Resolution::Expired);
+        }
+    }
+
     pub fn streaming(&self) -> bool {
         matches!(
             self.entries.last(),

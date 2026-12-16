@@ -1470,6 +1470,27 @@ fn replay_gap_recovery_uses_the_confirmed_opening() {
 }
 
 #[test]
+fn close_marks_the_session_closed_and_drops_its_live_projection() {
+    let mut c = Client::new();
+    c.initialize(true);
+    let commands = c.create();
+    let pull = c.expect(
+        commands,
+        Method::SessionLiveState,
+        json!({"session_id":"s"}),
+    );
+    c.result(pull, minimal(2, 1));
+    assert!(c.session().live().snapshot().is_some());
+    let close = c.send(Method::SessionClose, json!({"session_id":"s"}));
+    assert!(c.result(close, json!({})).is_empty());
+    assert!(c.session().closed());
+    assert!(!c.session().subscribed());
+    assert!(c.session().live().snapshot().is_none());
+    assert!(c.session().live().avenor().is_none());
+    assert!(c.store.load("s").is_some());
+}
+
+#[test]
 fn closed_list_does_not_consume_pending_load_success() {
     let mut c = Client::new();
     c.initialize(true);

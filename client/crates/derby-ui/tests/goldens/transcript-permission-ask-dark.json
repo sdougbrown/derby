@@ -1000,7 +1000,7 @@
                                                 416.0,
                                                 252.0,
                                                 736.0,
-                                                236.0
+                                                280.0
                                               ],
                                               "children": [
                                                 {
@@ -1055,11 +1055,11 @@
                                                   ],
                                                   "bounds": [
                                                     428.0,
-                                                    348.0,
+                                                    350.0,
                                                     712.0,
-                                                    84.0
+                                                    24.0
                                                   ],
-                                                  "name": "{\n  \"command\": \"cargo test --test cache restart\",\n  \"workdir\": \"~/Code/atlas\"\n}",
+                                                  "name": "Command",
                                                   "role": "label"
                                                 },
                                                 {
@@ -1068,7 +1068,76 @@
                                                   ],
                                                   "bounds": [
                                                     428.0,
-                                                    450.0,
+                                                    380.0,
+                                                    712.0,
+                                                    39.0
+                                                  ],
+                                                  "children": [
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        428.0,
+                                                        380.0,
+                                                        712.0,
+                                                        39.0
+                                                      ],
+                                                      "children": [
+                                                        {
+                                                          "actions": [
+                                                            "scroll-into-view"
+                                                          ],
+                                                          "bounds": [
+                                                            437.0,
+                                                            389.0,
+                                                            694.0,
+                                                            21.0
+                                                          ],
+                                                          "name": "cargo test --test cache restart",
+                                                          "role": "label"
+                                                        }
+                                                      ],
+                                                      "key": "b0",
+                                                      "role": "code"
+                                                    }
+                                                  ],
+                                                  "key": "tool-code-3-0",
+                                                  "role": "group"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    428.0,
+                                                    425.0,
+                                                    712.0,
+                                                    24.0
+                                                  ],
+                                                  "name": "Workdir",
+                                                  "role": "label"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    428.0,
+                                                    455.0,
+                                                    712.0,
+                                                    21.0
+                                                  ],
+                                                  "name": "~/Code/atlas",
+                                                  "role": "label"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    428.0,
+                                                    494.0,
                                                     560.6,
                                                     20.0
                                                   ],
@@ -1083,7 +1152,7 @@
                                                   ],
                                                   "bounds": [
                                                     996.6,
-                                                    444.0,
+                                                    488.0,
                                                     66.6,
                                                     32.0
                                                   ],
@@ -1099,7 +1168,7 @@
                                                   ],
                                                   "bounds": [
                                                     1071.2,
-                                                    444.0,
+                                                    488.0,
                                                     68.8,
                                                     32.0
                                                   ],
@@ -1320,19 +1389,20 @@
                                           "setSize": 3
                                         },
                                         {
+                                          "actions": [
+                                            "click",
+                                            "focus"
+                                          ],
                                           "bounds": [
                                             1112.0,
                                             716.0,
                                             32.0,
                                             32.0
                                           ],
-                                          "description": "Guide the current run",
-                                          "key": "send",
-                                          "name": "Steer",
-                                          "role": "button",
-                                          "states": [
-                                            "disabled"
-                                          ]
+                                          "description": "Stop the current run",
+                                          "key": "stop",
+                                          "name": "Stop",
+                                          "role": "button"
                                         }
                                       ],
                                       "key": "composer",

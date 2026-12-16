@@ -1,4 +1,4 @@
-use crate::{State, model::Action, transcript::*};
+use crate::{State, model::Action, tool_detail, transcript::*};
 use derby_theme::{CODE, Layout, TranscriptStyle};
 use rune::{Color, El, ScrollSpec, SurfaceFit, Tx, col, el, icon, row, text};
 use rune_kit_core::{Kit, Markdown, Spinner};
@@ -323,16 +323,20 @@ impl Card<'_> {
                     Some(Ok(output)) => (status(k, "OK", c.success.fg, false), Some(output)),
                     Some(Err(output)) => (status(k, "Failed", c.danger.fg, false), Some(output)),
                 };
-                let mut fields = vec![("Arguments", call.arguments.as_str())];
+                let mut fields = tool_detail::arguments(&call.tool, &call.summary, &call.arguments);
                 if let Some(output) = output {
-                    fields.push(("Result", output));
+                    fields.push(tool_detail::Field {
+                        label: Some("Result".into()),
+                        text: output.clone(),
+                        kind: tool_detail::FieldKind::Text,
+                    });
                 }
                 self.panel(self.style.tool)
                     .child(
                         self.summary(&call.tool, &call.summary, &call.disclosure)
                             .child(marker),
                     )
-                    .children(self.details(&call.disclosure, &fields))
+                    .children(self.details(&call.disclosure, None, &fields))
             }
             Entry::Retired { tool, resolution } => {
                 let outcome = match resolution {
@@ -483,25 +487,51 @@ impl Card<'_> {
         self.toggle(header, false)
     }
 
-    fn details(&self, d: &Disclosure, fields: &[(&str, &str)]) -> Option<El> {
+    fn details(
+        &self,
+        d: &Disclosure,
+        heading: Option<&str>,
+        fields: &[tool_detail::Field],
+    ) -> Option<El> {
         if !d.expanded {
             return None;
         }
         let k = self.k;
-        let mut content = col().w_full().px(12.0).pb(12.0).gap(4.0);
+        let mut content = col().w_full().px(12.0).pb(12.0).gap(6.0);
+        if let Some(heading) = heading {
+            content = content.child(text(heading).font(k.ty.ui).color(k.c.text_muted).pt(4.0));
+        }
         let mut large = false;
-        for (title, raw) in fields {
-            let (plain, truncated) = bounded(raw, d.more);
+        for (i, field) in fields.iter().enumerate() {
+            let (plain, truncated) = bounded(&field.text, d.more);
             large |= truncated;
-            content = content
-                .child(text(*title).font(k.ty.ui).color(k.c.text_muted).pt(4.0))
-                .child(
+            if let Some(label) = &field.label {
+                content = content.child(text(label).font(k.ty.ui).color(k.c.text_muted).pt(4.0));
+            }
+            content = match field.kind {
+                tool_detail::FieldKind::Code(language) => {
+                    let source = tool_detail::fence(&plain, language);
+                    content.child(
+                        Markdown::borrowed()
+                            .style(self.style.tool_code.clone())
+                            .scroll_wide(self.style.layout != Layout::Wide)
+                            .wrap_anywhere(true)
+                            .tasks_read_only()
+                            .selectable(true)
+                            .streaming_motion(false)
+                            .highlight(tool_detail::highlight)
+                            .key(format!("tool-code-{}-{i}", self.index))
+                            .build_str(k, &source),
+                    )
+                }
+                tool_detail::FieldKind::Text => content.child(
                     text(plain)
                         .font(k.text(CODE))
                         .color(k.c.text_base)
                         .wrap_anywhere()
                         .selectable(true),
-                );
+                ),
+            };
         }
         if large || d.more {
             let label = if d.more { "Show less" } else { "Show more" };
@@ -537,9 +567,10 @@ impl Card<'_> {
                 .pt(12.0),
         );
         if let Some(args) = arguments {
+            let fields = tool_detail::arguments(&ask.tool, &ask.summary, args);
             panel = panel
                 .child(self.summary(&ask.tool, &ask.summary, &ask.disclosure))
-                .children(self.details(&ask.disclosure, &[("Related call arguments", args)]));
+                .children(self.details(&ask.disclosure, Some("Related call arguments"), &fields));
         } else {
             panel = panel.child(
                 text(format!("{} · {}", ask.tool, ask.summary))

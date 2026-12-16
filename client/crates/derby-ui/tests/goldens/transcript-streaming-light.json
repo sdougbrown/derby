@@ -1292,19 +1292,20 @@
                                           "setSize": 3
                                         },
                                         {
+                                          "actions": [
+                                            "click",
+                                            "focus"
+                                          ],
                                           "bounds": [
                                             1112.0,
                                             716.0,
                                             32.0,
                                             32.0
                                           ],
-                                          "description": "Guide the current run",
-                                          "key": "send",
-                                          "name": "Steer",
-                                          "role": "button",
-                                          "states": [
-                                            "disabled"
-                                          ]
+                                          "description": "Stop the current run",
+                                          "key": "stop",
+                                          "name": "Stop",
+                                          "role": "button"
                                         }
                                       ],
                                       "key": "composer",

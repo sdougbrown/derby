@@ -312,7 +312,7 @@ fn menu_stays_on_screen_and_hands_focus_to_inline_rename() {
             x >= 0.0 && y >= 0.0 && w > 330.0 && x + w <= 390.0 && y + h <= 844.0,
             "{x},{y} {w}x{h}"
         );
-        for name in ["start-rename", "bind", "fork", "delete"] {
+        for name in ["start-rename", "bind", "fork", "kill", "delete"] {
             target(&rt, name);
         }
         match attempt {

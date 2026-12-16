@@ -197,6 +197,7 @@ pub struct TranscriptStyle {
     pub prose: TextStyle,
     pub markdown: MarkdownStyle,
     pub reasoning: MarkdownStyle,
+    pub tool_code: MarkdownStyle,
     pub tool: Color,
     pub permission: Color,
     pub user_marker: Color,
@@ -239,11 +240,20 @@ impl TranscriptStyle {
             .code_block_text(c.text_muted)
             .plain_code_text(c.text_muted)
             .paragraph_margin(0.0, 4.0 + gap / 2.0);
+        let tool_code = markdown
+            .clone()
+            .paragraph_margin(0.0, 0.0)
+            .code_block_font(k.text(CODE))
+            .code_block(c.layer_01, c.border_base)
+            .code_block_padding(8.0, 8.0)
+            .code_block_radius(k.radius.md)
+            .code_margin(0.0, 0.0);
         Self {
             layout,
             prose,
             markdown,
             reasoning,
+            tool_code,
             tool: c.layer_01,
             permission: c.surface_raised,
             user_marker: c.bg_accent,

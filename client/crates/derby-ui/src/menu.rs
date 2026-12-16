@@ -138,7 +138,7 @@ fn card(frame: Frame, anchor: &str, label: &str, items: impl IntoIterator<Item =
 
 fn item(frame: Frame, key: &str, label: &str, action: Action) -> El {
     let k = frame.k;
-    let fg = if matches!(action, Action::Begin(_, Mode::Delete)) {
+    let fg = if matches!(action, Action::Begin(_, Mode::Delete) | Action::Kill(_)) {
         k.c.danger.fg
     } else {
         k.c.text_base
@@ -316,6 +316,7 @@ pub fn view(s: &State, frame: Frame) -> Option<El> {
                     },
                     Action::ToggleReasoning,
                 ),
+                item(frame, "kill", "Kill", Action::Kill(id.clone())),
                 item(
                     frame,
                     "delete",

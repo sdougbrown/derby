@@ -45,11 +45,13 @@ pub enum Action {
     Bind(String, String),
     ConfirmDelete(String),
     Fork(String),
+    Kill(String),
     New,
     Toggle(Option<String>),
     Filter(String),
     Answer(Answer),
     Send(String),
+    Stop(String),
     Attachment(String, AttachmentAction),
     Recover(String, String, Recovery),
     SetNewProject(Option<String>),
@@ -495,6 +497,14 @@ impl Model {
                     return;
                 }
                 Fork(id) if self.active(id, Mode::Browse) => return live.host().action(action),
+                Kill(id) if self.sessions.contains_key(id) => {
+                    live.host().action(action);
+                    return;
+                }
+                Stop(id) if self.sessions.contains_key(id) => {
+                    live.host().action(action);
+                    return;
+                }
                 Answer(a)
                     if self.active(&a.session_id, Mode::Browse)
                         && live.current.selected.as_ref() == Some(&a.session_id) =>
@@ -598,6 +608,16 @@ impl Model {
                     format!("{} (fork)", source.title),
                     source.project_id.clone(),
                 );
+            }
+            Kill(id) if self.sessions.contains_key(&id) => {
+                if let Some(transcript) = self.transcripts.get_mut(&id) {
+                    transcript.stop();
+                }
+            }
+            Stop(id) if self.sessions.contains_key(&id) => {
+                if let Some(transcript) = self.transcripts.get_mut(&id) {
+                    transcript.stop();
+                }
             }
             NewIn(id) if self.projects.contains_key(&id) => {
                 self.filter.clear();

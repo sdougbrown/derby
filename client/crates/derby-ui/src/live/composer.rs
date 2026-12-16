@@ -1,5 +1,6 @@
 use super::*;
 use crate::draft::{self, Request, Upload};
+use derby_link::{CallError, Ticket};
 use derby_state::{
     Command,
     actions::Actions,
@@ -28,6 +29,8 @@ pub(super) struct Composer {
         )>,
     >,
     failed: BTreeSet<String>,
+    stop: Option<Ticket>,
+    pub notice: Option<String>,
 }
 fn input(id: &str, text: &str, mode: Option<draft::MessageMode>) -> Command {
     let mut params = json!({"session_id":id,"text":text});
@@ -81,6 +84,8 @@ impl Composer {
             actions: Actions::new().map_err(|_| "Cannot load actions")?,
             pending: None,
             failed: Default::default(),
+            stop: None,
+            notice: None,
         })
     }
     pub fn project(&self, s: &Store, id: &str, j: &Journal, active: bool) -> Editor {
@@ -93,7 +98,14 @@ impl Composer {
             return e;
         };
         e.disabled = if !session.subscribed() {
-            Some("Attach to send".into())
+            Some(
+                if session.closed() {
+                    "Session closed"
+                } else {
+                    "Attach to send"
+                }
+                .into(),
+            )
         } else if !s
             .capabilities()
             .is_some_and(|c| c.input_submissions == Some(true))
@@ -306,7 +318,47 @@ impl Composer {
         }
         Ok(())
     }
+    /// Cancel the current confirmed run without closing the session.
+    pub fn stop<L: Link>(&mut self, d: &mut Core<L>, id: &str) -> Result<(), String> {
+        if self.stop.is_some() {
+            return Ok(());
+        }
+        let command = d
+            .dispatch(|s, _| {
+                (
+                    self.actions.route(s, id, None, "run.cancel", &json!({})),
+                    vec![],
+                )
+            })
+            .map_err(|_| "Not ready. Try again.".to_owned())?
+            .map_err(|refusal| match refusal {
+                derby_state::actions::Refusal::Disabled { reason } => reason,
+                _ => "No run to stop.".into(),
+            })?;
+        let Some((method, params)) = command.into_request() else {
+            return Err("Cannot stop the run.".into());
+        };
+        let ticket = d
+            .request(method, params)
+            .map_err(|_| "Not ready. Try again.".to_owned())?;
+        self.stop = Some(ticket);
+        Ok(())
+    }
     pub fn complete<L: Link>(&mut self, d: &mut Core<L>) {
+        if let Some(ticket) = &self.stop {
+            match ticket.result.try_recv() {
+                Ok(Ok(_)) | Err(mpsc::TryRecvError::Disconnected) => self.stop = None,
+                Ok(Err(CallError::Server(error))) => {
+                    self.stop = None;
+                    self.notice = Some(format!("Could not stop the run: {}", error.message));
+                }
+                Ok(Err(_)) => {
+                    self.stop = None;
+                    self.notice = Some("Could not stop the run.".into());
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
         let Some(rx) = self.pending.take() else {
             return;
         };
