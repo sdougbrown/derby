@@ -153,6 +153,31 @@ fn pick_attachment(s: &mut State, tx: &mut Tx, id: String) {
     }
 }
 
+fn paste(s: &mut State, id: &str, content: &rune::ClipboardContent) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    if s.model.status.is_some() && !content.web_files().is_empty() {
+        return web::paste(s, id, content);
+    }
+    let handled = s
+        .model
+        .draft_mut(id)
+        .filter(|draft| draft.editable())
+        .is_some_and(|draft| draft.paste(content.text()));
+    if handled {
+        s.model.edit();
+    }
+    handled
+}
+
+fn copy(s: &mut State, id: &str) -> Option<rune::ClipboardContent> {
+    let draft = s.model.draft_mut(id)?;
+    let (start, end) = draft.edit.range();
+    if start == end {
+        return None;
+    }
+    Some(rune::ClipboardContent::new(draft.selected_text()))
+}
+
 fn refusal(reason: &Refusal) -> String {
     match reason {
         Refusal::UnsupportedAttachment => {
@@ -187,8 +212,26 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
     let field = TextArea::new(&draft.edit)
         .plain()
         .label("Message")
-        .description("Shift+Tab cycles reasoning while idle.")
+        .description("Shift+Enter or Ctrl+J adds a line. Shift+Tab cycles reasoning while idle.")
         .on_key_preview(|s: &mut State, event, _| {
+            if event.mods.ctrl || event.mods.cmd {
+                let j = match &event.key {
+                    Key::Command(c) => c.eq_ignore_ascii_case(&'j'),
+                    Key::Text(text) => text.eq_ignore_ascii_case("j") || text == "\n",
+                    _ => false,
+                };
+                if j {
+                    if let Some(id) = s.model.selected().map(|session| session.id.clone()) {
+                        if let Some(draft) = s.model.draft_mut(&id)
+                            && draft.editable()
+                        {
+                            draft.edit.insert("\n");
+                        }
+                        s.model.edit();
+                    }
+                    return true;
+                }
+            }
             if event.key != Key::Tab || !event.mods.shift {
                 return false;
             }
@@ -216,14 +259,15 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
                 .map(|draft| &mut draft.edit)
         })
         .on_change(|s: &mut State, _| s.model.edit())
-        .on_submit(move |s: &mut State, _| s.model.dispatch(submit.clone()));
-    #[cfg(target_arch = "wasm32")]
-    let field = if s.model.status.is_some() {
-        let id = id.to_owned();
-        field.on_input_paste(move |s: &mut State, content, _| web::paste(s, &id, content))
-    } else {
-        field
-    };
+        .on_submit(move |s: &mut State, _| s.model.dispatch(submit.clone()))
+        .on_input_paste({
+            let id = id.to_owned();
+            move |s: &mut State, content, _| paste(s, &id, content)
+        })
+        .on_input_copy({
+            let id = id.to_owned();
+            move |s: &mut State, _, _| copy(s, &id)
+        });
     let field = field.build(&field_kit).min_h(style.target).key("message");
     let working = s.model.working();
     let stop = working && !draft.sendable() && !id.is_empty();
@@ -285,6 +329,9 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
         .label("Composer")
         .w_full()
         .on_key_preview(|s: &mut State, event, tx: &mut Tx| {
+            if crate::completion::key(s, event, tx) {
+                return true;
+            }
             if event.key != Key::Escape {
                 return false;
             }

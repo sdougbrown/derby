@@ -102,7 +102,7 @@ pub(crate) struct Snapshot {
 enum Input {
     Work(work::Request),
     Settings(crate::settings::Request),
-    Edit(String, String),
+    Edit(String, String, Vec<crate::draft::SavedPill>),
     Compose(String, crate::draft::Request, Vec<PickedFile>),
     Answer(
         crate::transcript::Answer,
@@ -215,8 +215,8 @@ impl LiveHost {
     pub(crate) fn refresh_models(&self) {
         self.send(Input::RefreshModels)
     }
-    pub(crate) fn edit(&self, id: String, text: String) {
-        self.send(Input::Edit(id, text))
+    pub(crate) fn edit(&self, id: String, text: String, pills: Vec<crate::draft::SavedPill>) {
+        self.send(Input::Edit(id, text, pills))
     }
     pub(crate) fn compose(&self, id: String, req: crate::draft::Request, files: Vec<PickedFile>) {
         self.send(Input::Compose(id, req, files))
@@ -351,8 +351,9 @@ fn pump<L: Link, T: Transfer>(
                         sidebar.notice = Some("Cannot change settings right now".into())
                     }
                 }
-                Input::Edit(id, text) => {
-                    journal.edit().drafts.insert(id, text);
+                Input::Edit(id, text, pills) => {
+                    journal.edit().drafts.insert(id.clone(), text);
+                    journal.edit().draft_pills.insert(id, pills);
                 }
                 Input::Compose(id, req, files) => {
                     sidebar.notice = composer

@@ -204,6 +204,41 @@ fn menu(s: &mut State) {
     s.menu_anchor = Some("session-actions".into());
 }
 
+fn skills() -> Vec<crate::completion::Skill> {
+    vec![
+        crate::completion::Skill {
+            name: "release-checklist".into(),
+            description: "Run the release checklist.".into(),
+        },
+        crate::completion::Skill {
+            name: "force-tags".into(),
+            description: "Rewrite the release tags.".into(),
+        },
+    ]
+}
+
+fn skill_draft(s: &mut State) {
+    selected(s);
+    s.model.skills = skills();
+    let d = s.model.draft_mut("b").unwrap();
+    d.edit = rune::TextEdit::new("/re");
+    d.edit.focused = true;
+}
+
+fn skills_working(s: &mut State) {
+    let d = typing(s, true);
+    d.edit = rune::TextEdit::new("/re");
+    d.edit.focused = true;
+    s.model.skills = skills();
+}
+
+fn pasted_draft(s: &mut State) {
+    selected(s);
+    let d = s.model.draft_mut("b").unwrap();
+    d.edit = rune::TextEdit::new("Keep unchanged routes warm.\n");
+    d.paste("first\nsecond\nthird");
+}
+
 fn model_picker(s: &mut State) {
     selected(s);
     s.model
@@ -358,6 +393,9 @@ pub const SCENES: &[Scene] = &[
             Default::default(),
         );
     }),
+    ("composer-completion", skill_draft),
+    ("composer-completion-working", skills_working),
+    ("composer-pasted", pasted_draft),
     ("composer-typing", |s| {
         typing(s, false).edit.focused = true;
     }),

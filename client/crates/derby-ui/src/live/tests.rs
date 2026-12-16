@@ -315,6 +315,75 @@ fn phone_pages_visible_bindings_and_retries_a_locked_load_only_on_press() {
     p.thread.join().unwrap();
 }
 #[test]
+fn pasted_draft_pills_survive_in_the_host_journal() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.open(&mut ui);
+    click(&mut ui, "message");
+    ui.paste("first\r\nsecond\nthird");
+    ui.frame(2.);
+    let draft = ui.state.model.draft().unwrap();
+    assert_eq!(draft.edit.text, "[Pasted 3 lines]");
+    assert_eq!(draft.edit.pills().count(), 1);
+    drop(ui);
+    p.thread.join().unwrap();
+    let mut restored = Store::default();
+    let j = Journal::open(dir.path(), &host("remote"), &mut restored).unwrap();
+    assert_eq!(j.saved().drafts["s"], "[Pasted 3 lines]");
+    assert_eq!(j.saved().draft_pills["s"].len(), 1);
+    assert_eq!(j.saved().draft_pills["s"][0].text, "first\nsecond\nthird");
+}
+
+#[test]
+fn loaded_session_skills_drive_composer_completion_and_mentions() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.initialize();
+    p.reply(
+        "derby/projects.list",
+        json!({"items":[],"page":{"page_size":50}}),
+    );
+    p.reply(
+        "session/list",
+        json!({"sessions":[{"session_id":"s","mode":"logged","name":"Selected","created_at":"today","open":false,"working_dir":"-"}],"has_more":false}),
+    );
+    p.reply(
+        "derby/conversations.bindings",
+        json!({"bindings":[{"session_id":"s"}]}),
+    );
+    p.until(&mut ui, |m| m.session("s").is_some());
+    click(&mut ui, "session-s");
+    let load = p.take();
+    assert_eq!(load["method"], "session/load");
+    p.put(json!({"jsonrpc":"2.0","id":load["id"],"result":{
+        "session_id":"s","mode":"logged","models":{},"opening":2,"history_before_seq":0,
+        "skills":[{"name":"release-checklist","description":"Run the release checklist."}]
+    }}));
+    p.reply("session/live_state",json!({"opening":2,"state":{"rev":1,"truncated":true,"admission":"open","session":{"id":"s"}}}));
+    p.reply("view/open",json!({"view":1,"rev":1,"theme":{},"state":{"session":{"id":"s"},"rev":1,"model":{"chat":"fixture","reasoning":"low"}}}));
+    p.reply("view/form",json!({"form":"session","values":{"models.chat":"fixture","reasoning":"low"},"fields":[{"name":"models.chat","kind":"select","label":"Model","options":["fixture"]}]}));
+    p.until(&mut ui, |m| {
+        m.settings().is_some_and(|f| !f.fields.is_empty())
+    });
+    click(&mut ui, "message");
+    ui.key(KeyEvent::from(Key::Text("/re".into())));
+    ui.frame(2.);
+    assert!(
+        ui.accessibility_json()
+            .to_string()
+            .contains("Run the release checklist.")
+    );
+    ui.key(KeyEvent::from(Key::Tab));
+    ui.frame(2.);
+    assert_eq!(
+        ui.state.model.draft().unwrap().edit.text,
+        "/release-checklist"
+    );
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
 fn desktop_refusal_is_terminal_and_idle_poll_returns() {
     let dir = tempfile::tempdir().unwrap();
     let (mut ui, p) = Peer::start(&dir);

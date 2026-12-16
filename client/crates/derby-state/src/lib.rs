@@ -147,6 +147,7 @@ pub struct Session {
     asks: BTreeMap<String, ServerRequest>,
     live: Live,
     fault: Option<Fault>,
+    skills: Vec<poo::SkillInfo>,
 }
 
 impl Session {
@@ -184,6 +185,10 @@ impl Session {
     }
     pub fn settings(&self) -> &Settings {
         &self.settings
+    }
+    /// The skills a session created or loaded on this connection offers.
+    pub fn skills(&self) -> &[poo::SkillInfo] {
+        &self.skills
     }
     /// Phase of the run carried by the last confirmed live snapshot, if any.
     pub fn run_phase(&self) -> Option<&str> {
@@ -1147,6 +1152,7 @@ impl Store {
             (_, Ok(CallResult::SessionCreate(info) | CallResult::SessionFork(info))) => {
                 let s = self.sessions.entry(info.session_id.clone()).or_default();
                 s.durable = info.mode != "ephemeral";
+                s.skills = info.skills.clone().unwrap_or_default();
                 s.confirm(call, info.opening, info.history_before_seq, true);
                 opened(s, &info.session_id, vec![], live, &self.operations)
             }
@@ -1381,6 +1387,7 @@ fn session_reply(
             if info.session_id == id =>
         {
             s.durable = info.mode != "ephemeral";
+            s.skills = info.skills.clone().unwrap_or_default();
             s.confirm(call, info.opening, info.history_before_seq, true);
             opened(s, id, replay, live, operations)
         }

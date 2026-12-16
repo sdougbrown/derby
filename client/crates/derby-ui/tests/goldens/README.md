@@ -12,6 +12,8 @@ Choose the model above the composer to open `model-picker`. Type `ds` for `model
 
 The `transcript-*` scenes cover streaming and rich Markdown, attachment previews, tool calls, live and retired permissions, child status and compaction/handoff. The live ask owns the only yellow button. Its expanded arguments are from an explicitly linked tool call, not from the native request. The selected sidebar scenes also capture the empty transcript and its typing hint.
 
+`composer-completion` and `composer-completion-working` show the slash skill popup over the idle and working composers: Up/Down wrap the selection, Tab or Enter completes, and Escape dismisses it without stopping the run. `composer-pasted` shows a multiline paste as one atomic `[Pasted 3 lines]` chip that expands on send.
+
 `menu-open` captures the session race card. Compare `silks-sheet` (defaults) with `silks-cobalt` (Cobalt, Compact, Large) to check the saddlecloth, selection, spacing and text scale. Scene runs use no desktop appearance store.
 
 From the repository root on Linux x86-64:

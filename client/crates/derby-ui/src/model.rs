@@ -99,6 +99,7 @@ pub struct Model {
     pub(crate) notice: Option<String>,
     pub(crate) blocked: Option<&'static str>,
     pub(crate) new_project: Option<String>,
+    pub(crate) skills: Vec<crate::completion::Skill>,
     projects: BTreeMap<String, Project>,
     sessions: BTreeMap<String, Session>,
     transcripts: BTreeMap<String, Transcript>,
@@ -176,6 +177,7 @@ impl Model {
             self.notice = self.status.clone();
         }
         self.blocked = next.blocked;
+        self.skills = next.editor.skills.clone();
         let changed = !std::sync::Arc::ptr_eq(&live.current.catalog, &next.catalog);
         let selection_changed = live.current.selected != next.selected;
         if changed {
@@ -214,8 +216,10 @@ impl Model {
                 .or_insert_with(|| Settings::new(vec![], Default::default()))
                 .observe(std::mem::take(&mut next.form));
             let draft = self.drafts.entry(id.clone()).or_default();
-            if (selection_changed || !draft.editable()) && draft.edit.text != next.editor.text {
-                draft.edit = rune::TextEdit::new(&next.editor.text);
+            let edited =
+                draft.edit.text != next.editor.text || draft.saved_pills() != next.editor.pills;
+            if (selection_changed || !draft.editable()) && edited {
+                draft.set_edit(&next.editor.text, &next.editor.pills);
             }
             draft.disabled = next.editor.disabled.take();
             draft.attachments = std::mem::take(&mut next.editor.items);
@@ -225,6 +229,11 @@ impl Model {
             }
             next.transcript
                 .apply(self.transcripts.entry(id.clone()).or_default())
+        }
+        if let Some(id) = &selected
+            && let Some(draft) = self.drafts.get_mut(id)
+        {
+            draft.refresh_mentions(&self.skills);
         }
         live.current = next;
         if (selection_changed || changed) && self.selected != selected {
@@ -250,6 +259,7 @@ impl Model {
             notice: None,
             blocked: None,
             new_project: None,
+            skills: vec![],
             projects: projects.into_iter().map(|p| (p.id.clone(), p)).collect(),
             sessions: BTreeMap::new(),
             transcripts: BTreeMap::new(),
@@ -311,9 +321,20 @@ impl Model {
     pub fn draft_mut(&mut self, id: &str) -> Option<&mut Draft> {
         self.drafts.get_mut(id)
     }
-    pub(crate) fn edit(&self) {
+    pub(crate) fn skills(&self) -> &[crate::completion::Skill] {
+        &self.skills
+    }
+    pub(crate) fn edit(&mut self) {
+        if let Some(id) = self.selected().map(|session| session.id.clone()) {
+            let skills = self.skills.clone();
+            if let Some(draft) = self.drafts.get_mut(&id) {
+                crate::completion::sync(draft);
+                draft.refresh_mentions(&skills);
+            }
+        }
         if let (Some(live), Some(session), Some(d)) = (&self.live, self.selected(), self.draft()) {
-            live.host().edit(session.id.clone(), d.edit.text.clone())
+            live.host()
+                .edit(session.id.clone(), d.edit.text.clone(), d.saved_pills())
         }
     }
     pub(crate) fn refresh_models(&self) {
@@ -678,11 +699,11 @@ impl Model {
         let prompt = self
             .drafts
             .get(id)
-            .map_or("", |draft| draft.edit.text.as_str());
+            .map_or(String::new(), |draft| draft.expanded_text());
         Some(session_title(
             session,
             self.project(session.project_id.as_deref()),
-            prompt,
+            &prompt,
         ))
     }
 }

@@ -15,6 +15,8 @@ use std::{fs, io};
 #[derive(Default)]
 pub(crate) struct Editor {
     pub text: String,
+    pub pills: Vec<draft::SavedPill>,
+    pub skills: Vec<crate::completion::Skill>,
     pub status: draft::Status,
     pub items: Vec<draft::Attachment>,
     pub disabled: Option<String>,
@@ -91,12 +93,21 @@ impl Composer {
     pub fn project(&self, s: &Store, id: &str, j: &Journal, active: bool) -> Editor {
         let mut e = Editor {
             text: j.saved().drafts.get(id).cloned().unwrap_or_default(),
+            pills: j.saved().draft_pills.get(id).cloned().unwrap_or_default(),
             ..Default::default()
         };
         let Some(session) = s.session(id) else {
             e.disabled = Some("Attach to send".into());
             return e;
         };
+        e.skills = session
+            .skills()
+            .iter()
+            .map(|skill| crate::completion::Skill {
+                name: skill.name.clone(),
+                description: skill.description.clone(),
+            })
+            .collect();
         e.disabled = if !session.subscribed() {
             Some(
                 if session.closed() {
@@ -202,8 +213,7 @@ impl Composer {
             .map(|p| stage(j, p))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|_| "Choose a readable image")?;
-        if let Request::Send { text, mode, .. } = &req {
-            j.edit().drafts.insert(id.into(), text.clone());
+        if let Request::Send { mode, .. } = &req {
             let intent = if mode.is_some() {
                 "run.steer"
             } else {
@@ -307,6 +317,7 @@ impl Composer {
         })?;
         if discard {
             j.edit().drafts.remove(id);
+            j.edit().draft_pills.remove(id);
         }
         if !staged.is_empty() {
             let r = d.store().session(id).unwrap().submission().draft().unwrap();

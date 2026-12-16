@@ -1,5 +1,14 @@
 //! Session-local editor and fixture submission boundary.
 use rune::TextEdit;
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SavedPill {
+    pub start: usize,
+    pub end: usize,
+    pub id: String,
+    pub text: String,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -88,6 +97,9 @@ pub struct Draft {
     pub edit: TextEdit,
     pub mode: MessageMode,
     pub attachments: Vec<Attachment>,
+    /// Text behind each pill, keyed by pill id. The editor holds only the label.
+    pills: BTreeMap<String, String>,
+    pub(crate) completion: crate::completion::Completion,
     #[cfg(target_arch = "wasm32")]
     pub(crate) attachment_refusal: Option<crate::composer::web::Refusal>,
     status: Status,
@@ -117,6 +129,128 @@ impl Draft {
         matches!(self.status, Status::Refused(Refusal::UnsupportedAttachment))
     }
 
+    /// A multiline paste becomes one atomic `[Pasted N lines]` pill; single-line
+    /// text returns false so the field inserts it literally.
+    pub(crate) fn paste(&mut self, raw: &str) -> bool {
+        let text = raw.replace("\r\n", "\n").replace('\r', "\n");
+        let breaks = text.matches('\n').count();
+        if breaks == 0 {
+            return false;
+        }
+        let next = self
+            .pills
+            .keys()
+            .filter_map(|k| k.strip_prefix("paste-")?.parse::<u64>().ok())
+            .max()
+            .map_or(1, |n| n + 1);
+        let id = format!("paste-{next}");
+        self.edit
+            .insert_pill(id.clone(), &format!("[Pasted {} lines]", breaks + 1));
+        self.pills.insert(id, text);
+        true
+    }
+
+    pub(crate) fn saved_pills(&self) -> Vec<SavedPill> {
+        self.edit
+            .pills()
+            .filter_map(|(range, id)| {
+                let text = self
+                    .pills
+                    .get(id)
+                    .cloned()
+                    .or_else(|| self.edit.text.get(range.clone()).map(str::to_owned))?;
+                Some(SavedPill {
+                    start: range.start,
+                    end: range.end,
+                    id: id.to_owned(),
+                    text,
+                })
+            })
+            .collect()
+    }
+
+    /// Restore the editor and its pill text from the host journal.
+    pub(crate) fn set_edit(&mut self, text: &str, pills: &[SavedPill]) {
+        let mut edit = TextEdit::new(text);
+        let mut map = BTreeMap::new();
+        for pill in pills {
+            let Some(label) = text.get(pill.start..pill.end) else {
+                continue;
+            };
+            if label.is_empty()
+                || label.contains('\n')
+                || !text.is_char_boundary(pill.start)
+                || !text.is_char_boundary(pill.end)
+            {
+                continue;
+            }
+            edit.replace_with_pill(pill.start..pill.end, pill.id.clone(), label);
+            map.insert(pill.id.clone(), pill.text.clone());
+        }
+        let end = edit.text.len();
+        edit.anchor = end;
+        edit.focus = end;
+        self.edit = edit;
+        self.pills = map;
+        self.completion = Default::default();
+    }
+
+    /// Underline the session skills the draft mentions, leaving pill spans alone.
+    pub(crate) fn refresh_mentions(&mut self, skills: &[crate::completion::Skill]) {
+        let names: Vec<String> = skills
+            .iter()
+            .filter(|skill| !skill.name.is_empty())
+            .map(|skill| skill.name.clone())
+            .collect();
+        let pills: Vec<(std::ops::Range<usize>, String)> = self
+            .edit
+            .pills()
+            .map(|(range, id)| (range, id.to_owned()))
+            .collect();
+        let mut marks: Vec<rune::MarkRange> = pills
+            .iter()
+            .map(|(range, id)| rune::MarkRange::new(range.clone(), rune::Mark::Pill(id.clone())))
+            .collect();
+        for (start, end) in crate::mention::find(&self.edit.text, &names) {
+            if !pills
+                .iter()
+                .any(|(pill, _)| pill.start < end && start < pill.end)
+            {
+                marks.push(rune::MarkRange::new(start..end, rune::Mark::Underline));
+            }
+        }
+        if self.edit.marks() != marks.as_slice() {
+            self.edit.set_marks(marks);
+        }
+    }
+
+    /// The submitted text with every pill expanded back to what the person pasted.
+    pub(crate) fn expanded_text(&self) -> String {
+        let text = &self.edit.text;
+        let mut out = String::with_capacity(text.len());
+        let mut at = 0;
+        for (range, id) in self.edit.pills() {
+            if range.start < at || range.end > text.len() {
+                continue;
+            }
+            if let Some(segment) = text.get(at..range.start) {
+                out.push_str(segment);
+            }
+            match self.pills.get(id) {
+                Some(original) => out.push_str(original),
+                None => out.push_str(&text[range.clone()]),
+            }
+            at = range.end;
+        }
+        out.push_str(&text[at..]);
+        out
+    }
+
+    pub(crate) fn selected_text(&self) -> String {
+        self.edit
+            .selected_with_pills(|id| self.pills.get(id).cloned())
+    }
+
     pub(crate) fn ready(&self) -> bool {
         self.attachments
             .iter()
@@ -142,7 +276,7 @@ impl Draft {
         }
         Some(Request::Send {
             mode: working.then_some(self.mode),
-            text: self.edit.text.clone(),
+            text: self.expanded_text(),
             blob_ids: self
                 .attachments
                 .iter()
@@ -210,6 +344,32 @@ impl Draft {
             }
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paste_pills_roundtrip_through_the_journal_and_expand_for_copy() {
+        let mut draft = Draft::default();
+        assert!(!draft.paste("one line"));
+        assert!(draft.paste("first\r\nsecond\rthird"));
+        assert_eq!(draft.edit.text, "[Pasted 3 lines]");
+        assert_eq!(draft.expanded_text(), "first\nsecond\nthird");
+        draft.edit.set_selection(0, draft.edit.text.len());
+        assert_eq!(draft.selected_text(), "first\nsecond\nthird");
+        assert_eq!(draft.saved_pills().len(), 1);
+
+        let saved = draft.saved_pills();
+        let mut restored = Draft::default();
+        restored.set_edit("[Pasted 3 lines]", &saved);
+        assert_eq!(restored.edit.pills().count(), 1);
+        assert_eq!(restored.expanded_text(), "first\nsecond\nthird");
+        assert!(restored.paste("another\ntwo"));
+        assert_eq!(restored.edit.text, "[Pasted 3 lines][Pasted 2 lines]");
+        assert_eq!(restored.expanded_text(), "first\nsecond\nthirdanother\ntwo");
     }
 }
 

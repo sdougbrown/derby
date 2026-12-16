@@ -12,6 +12,8 @@ pub(super) struct Saved {
     pub bindings: BTreeMap<String, Option<String>>,
     pub hidden: std::collections::BTreeSet<String>,
     pub drafts: BTreeMap<String, String>,
+    #[serde(default)]
+    pub draft_pills: BTreeMap<String, Vec<crate::draft::SavedPill>>,
     pub records: BTreeMap<String, Record>,
     #[serde(default)]
     pub new_project: Option<String>,
@@ -131,6 +133,7 @@ impl Journal {
                             && matches!(s.submission().status(),Some(derby_state::submission::Status::Accepted{submission_id,..}) if submission_id==id)
                         {
                             self.edit().drafts.remove(r.session_id());
+                            self.edit().draft_pills.remove(r.session_id());
                         }
                         replaced.push(r);
                     }

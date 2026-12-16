@@ -244,6 +244,10 @@ impl Settings {
         }
     }
 
+    pub(crate) fn picker_open(&self) -> bool {
+        self.picker.is_some()
+    }
+
     pub(crate) fn open(&mut self, field: Field, query: &str) {
         if self.reason(field).is_some() {
             return;

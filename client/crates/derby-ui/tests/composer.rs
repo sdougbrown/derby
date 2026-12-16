@@ -38,6 +38,14 @@ fn update(rt: &mut Ui, f: impl FnOnce(&mut Draft)) {
     rt.update(|s, _| f(s.model.draft_mut("b").unwrap()));
     rt.frame(0.3);
 }
+fn clear_draft(rt: &mut Ui) {
+    rt.update(|s, _| {
+        let d = s.model.draft_mut("b").unwrap();
+        d.edit = rune::TextEdit::default();
+        d.edit.focused = true;
+    });
+    rt.frame(0.3);
+}
 fn image(upload: Upload) -> Attachment {
     Attachment {
         local_id: "screenshot".into(),
@@ -97,6 +105,212 @@ fn shift_enter_grows_upward_and_ime_owns_return() {
     key(&mut rt, Key::Escape);
     assert!(element(&rt, "transcript").focused);
     assert_eq!(draft(&rt).edit.text, "First\n日本");
+}
+
+#[test]
+fn multiline_paste_becomes_an_atomic_pill_and_submits_expanded() {
+    let mut rt = scene("sidebar-selected", 1280.0);
+    click(&mut rt, "message");
+    rt.paste("keep\r\nthis");
+    rt.frame(0.3);
+    assert_eq!(draft(&rt).edit.text, "[Pasted 2 lines]");
+    assert_eq!(draft(&rt).edit.pills().count(), 1);
+    key(&mut rt, Key::Text(" between ".into()));
+    rt.paste("and\nthis\ntoo");
+    rt.frame(0.3);
+    key(&mut rt, Key::Text(" after".into()));
+    assert_eq!(
+        draft(&rt).edit.text,
+        "[Pasted 2 lines] between [Pasted 3 lines] after"
+    );
+    key(&mut rt, Key::Enter);
+    assert_eq!(
+        rt.state.model.requests,
+        [(
+            "b".into(),
+            Request::Send {
+                mode: None,
+                text: "keep\nthis between and\nthis\ntoo after".into(),
+                blob_ids: vec![]
+            }
+        )]
+    );
+}
+
+#[test]
+fn typing_paste_lookalikes_stay_literal_and_delete_removes_a_pill_whole() {
+    let mut rt = scene("sidebar-selected", 1280.0);
+    click(&mut rt, "message");
+    key(&mut rt, Key::Text("[Pasted 2 lines] ".into()));
+    rt.paste("one\ntwo");
+    rt.frame(0.3);
+    assert_eq!(draft(&rt).edit.text, "[Pasted 2 lines] [Pasted 2 lines]");
+    assert_eq!(draft(&rt).edit.pills().count(), 1);
+    key(&mut rt, Key::Backspace);
+    assert_eq!(draft(&rt).edit.text, "[Pasted 2 lines] ");
+    assert_eq!(draft(&rt).edit.pills().count(), 0);
+    rt.paste("single line");
+    rt.frame(0.3);
+    assert_eq!(draft(&rt).edit.text, "[Pasted 2 lines] single line");
+    key(&mut rt, Key::Enter);
+    assert_eq!(
+        rt.state.model.requests,
+        [(
+            "b".into(),
+            Request::Send {
+                mode: None,
+                text: "[Pasted 2 lines] single line".into(),
+                blob_ids: vec![]
+            }
+        )]
+    );
+}
+
+#[test]
+fn slash_and_inline_popups_filter_complete_and_submit_skills() {
+    let mut rt = scene("composer-completion", 1280.0);
+    clear_draft(&mut rt);
+    click(&mut rt, "message");
+    key(&mut rt, Key::Text("/".into()));
+    assert!(contains(&rt, "/release-checklist") && contains(&rt, "Run the release checklist."));
+    key(&mut rt, Key::Up);
+    key(&mut rt, Key::Enter);
+    assert_eq!(draft(&rt).edit.text, "/force-tags");
+    key(&mut rt, Key::Enter);
+    assert_eq!(
+        rt.state.model.requests,
+        [(
+            "b".into(),
+            Request::Send {
+                mode: None,
+                text: "/force-tags".into(),
+                blob_ids: vec![]
+            }
+        )]
+    );
+
+    let mut rt = scene("composer-completion", 1280.0);
+    clear_draft(&mut rt);
+    click(&mut rt, "message");
+    key(&mut rt, Key::Text("/rel fix".into()));
+    assert!(contains(&rt, "Run the release checklist."));
+    assert!(!contains(&rt, "Rewrite the release tags."));
+    key(&mut rt, Key::Enter);
+    assert_eq!(draft(&rt).edit.text, "/release-checklist fix");
+    assert!(rt.state.model.requests.is_empty());
+    key(&mut rt, Key::Enter);
+    assert_eq!(
+        rt.state.model.requests[0].1,
+        Request::Send {
+            mode: None,
+            text: "/release-checklist fix".into(),
+            blob_ids: vec![]
+        }
+    );
+
+    let mut rt = scene("composer-completion", 1280.0);
+    clear_draft(&mut rt);
+    click(&mut rt, "message");
+    key(&mut rt, Key::Text("ask /rel".into()));
+    assert!(contains(&rt, "Run the release checklist."));
+    key(&mut rt, Key::Tab);
+    assert_eq!(draft(&rt).edit.text, "ask /release-checklist");
+    assert!(rt.find("completion").is_none());
+    key(&mut rt, Key::Text(" now".into()));
+    key(&mut rt, Key::Enter);
+    assert_eq!(
+        rt.state.model.requests[0].1,
+        Request::Send {
+            mode: None,
+            text: "ask /release-checklist now".into(),
+            blob_ids: vec![]
+        }
+    );
+}
+
+#[test]
+fn tapping_a_completion_option_accepts_it() {
+    let mut rt = scene("composer-completion", 1280.0);
+    clear_draft(&mut rt);
+    click(&mut rt, "message");
+    key(&mut rt, Key::Text("ask /re".into()));
+    click(&mut rt, "completion-option-/release-checklist");
+    assert_eq!(draft(&rt).edit.text, "ask /release-checklist");
+    assert!(rt.find("completion").is_none());
+    key(&mut rt, Key::Enter);
+    assert_eq!(
+        rt.state.model.requests[0].1,
+        Request::Send {
+            mode: None,
+            text: "ask /release-checklist".into(),
+            blob_ids: vec![]
+        }
+    );
+}
+
+#[test]
+fn completion_esc_dismisses_without_cancelling_the_run_and_reopens_on_a_new_word() {
+    let mut rt = scene("composer-completion-working", 1280.0);
+    assert!(rt.state.model.working());
+    clear_draft(&mut rt);
+    click(&mut rt, "message");
+    key(&mut rt, Key::Text("/re".into()));
+    assert!(contains(&rt, "Run the release checklist."));
+    key(&mut rt, Key::Escape);
+    assert!(rt.state.model.working());
+    assert_eq!(draft(&rt).edit.text, "/re");
+    assert!(rt.find("completion").is_none());
+    key(&mut rt, Key::Text("l".into()));
+    assert!(rt.find("completion").is_none());
+    for _ in 0..4 {
+        key(&mut rt, Key::Backspace);
+    }
+    key(&mut rt, Key::Text("/".into()));
+    assert!(contains(&rt, "Run the release checklist."));
+}
+
+#[test]
+fn mentions_are_underlined_using_the_shared_rules() {
+    let mut rt = scene("composer-completion", 1280.0);
+    clear_draft(&mut rt);
+    click(&mut rt, "message");
+    key(
+        &mut rt,
+        Key::Text(
+            "run release-checklist and /force-tags, not \"release-checklist\" or `force-tags`"
+                .into(),
+        ),
+    );
+    let marks = draft(&rt).edit.marks();
+    let underlined: Vec<&str> = marks
+        .iter()
+        .filter(|m| m.mark == rune::Mark::Underline)
+        .map(|m| &draft(&rt).edit.text[m.start..m.end])
+        .collect();
+    assert_eq!(underlined, ["release-checklist", "/force-tags"]);
+}
+
+#[test]
+fn ctrl_j_inserts_a_newline_without_sending() {
+    let mut rt = scene("sidebar-selected", 1280.0);
+    click(&mut rt, "message");
+    key(&mut rt, Key::Text("First".into()));
+    let mut ctrl_j = KeyEvent::from(Key::Command('j'));
+    ctrl_j.mods.ctrl = true;
+    rt.key(ctrl_j);
+    rt.frame(0.3);
+    assert_eq!(draft(&rt).edit.text, "First\n");
+    assert!(rt.state.model.requests.is_empty());
+    key(&mut rt, Key::Text("Second".into()));
+    key(&mut rt, Key::Enter);
+    assert_eq!(
+        rt.state.model.requests[0].1,
+        Request::Send {
+            mode: None,
+            text: "First\nSecond".into(),
+            blob_ids: vec![]
+        }
+    );
 }
 
 #[test]

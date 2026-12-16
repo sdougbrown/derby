@@ -1116,7 +1116,7 @@
                                                     714.0,
                                                     24.0
                                                   ],
-                                                  "description": "Shift+Tab cycles reasoning while idle.",
+                                                  "description": "Shift+Enter or Ctrl+J adds a line. Shift+Tab cycles reasoning while idle.",
                                                   "key": "input",
                                                   "name": "Message",
                                                   "placeholder": "Message",

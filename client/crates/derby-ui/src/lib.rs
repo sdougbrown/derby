@@ -1,5 +1,6 @@
 //! Derby's Rune client.
 
+mod completion;
 mod composer;
 mod conversation;
 pub mod draft;
@@ -10,6 +11,7 @@ mod icons;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod launch;
 pub mod live;
+mod mention;
 mod menu;
 pub mod model;
 pub mod settings;
@@ -446,6 +448,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     layer.extend(launch::menu(s, frame));
     overlay(s, frame, &mut layer);
     layer.extend(settings::popover(s, frame));
+    layer.extend(completion::popover(s, frame));
     work::source::confirmation(s, frame, &mut layer);
     silks::sheet(s, frame, cx, &mut layer);
     frame.build(s, main_pane(s, frame), layer)
