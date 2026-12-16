@@ -156,22 +156,11 @@ fn start(task: Task) -> Result<(), String> {
             if task != Task::Start || (!local_installed() && !managed_installed(&config)) {
                 return None;
             }
-            let root = configured
-                .as_ref()
-                .and_then(|c| c.config_root.clone())
-                .or_else(|| {
-                    env::var_os("DERBY_CONFIG_ROOT")
-                        .map(PathBuf::from)
-                        .filter(|p| p.is_absolute())
-                })
-                .or_else(|| {
-                    if cfg!(target_os = "macos") {
-                        Some(home.join("Library/Application Support/Derby/config"))
-                    } else {
-                        config.parent().map(Path::to_owned)
-                    }
-                })?;
-            Some(root.join("service-v2/derbyd"))
+            Some(managed_binary(
+                &home,
+                configured.as_ref(),
+                env::var_os("DERBY_CONFIG_ROOT").map(PathBuf::from),
+            ))
         })
         .ok_or(MISSING)?;
     let socket = match configured {
@@ -242,6 +231,18 @@ fn private_dir(dir: &Path) -> io::Result<()> {
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
     }
     Ok(())
+}
+
+fn managed_binary(
+    home: &Path,
+    configured: Option<&Configured>,
+    override_root: Option<PathBuf>,
+) -> PathBuf {
+    let root = configured
+        .and_then(|c| c.config_root.clone())
+        .or_else(|| override_root.filter(|p| p.is_absolute()))
+        .unwrap_or_else(|| home.join(".derby-v2/config"));
+    root.join("service-v2/derbyd")
 }
 
 fn managed_installed(config: &Path) -> bool {
@@ -475,6 +476,27 @@ mod tests {
         let repaired: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
         assert_eq!(repaired["roots"], local_roots(home));
         assert_eq!(repaired["service"]["local_socket"], json!(socket));
+    }
+
+    #[test]
+    fn installed_service_lookup_uses_prepared_roots() {
+        let home = Path::new("/home/me");
+        let configured = Configured {
+            socket: "/run/derbyd.sock".into(),
+            config_root: Some("/custom/config".into()),
+        };
+        assert_eq!(
+            managed_binary(home, Some(&configured), Some("/env".into())),
+            PathBuf::from("/custom/config/service-v2/derbyd")
+        );
+        assert_eq!(
+            managed_binary(home, None, Some("/env".into())),
+            PathBuf::from("/env/service-v2/derbyd")
+        );
+        assert_eq!(
+            managed_binary(home, None, Some("relative".into())),
+            PathBuf::from("/home/me/.derby-v2/config/service-v2/derbyd")
+        );
     }
 
     #[test]

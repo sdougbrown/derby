@@ -5,6 +5,7 @@
 /.cache/
 /client/.tools/
 /client/target/
+/dist/
 /bridge/cmd/derbyd/web/
 __pycache__/
 *.pyc

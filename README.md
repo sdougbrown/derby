@@ -25,6 +25,15 @@ go build -tags ts_omit_peerapiserver -o "$HOME/.derby-v2/derbyd" ./bridge/cmd/de
 (cd client && DERBY_DERYBD="$HOME/.derby-v2/derbyd" cargo run --release --locked -p derby-ui --bin derby)
 ```
 
+On macOS you can instead build a self-contained app bundle:
+
+```sh
+scripts/build-macos-app.sh
+open dist/Derby.app
+```
+
+The bundle contains `derbyd` beside the client, so you can move `dist/Derby.app` to Applications and choose **Install Derby on this computer** without setting up `derbyd` separately or keeping `DERBY_DERYBD` in your environment. `scripts/run-desktop.sh` remains the development launcher.
+
 Choose where to run your sessions:
 
 - **This computer** — Choose **Install Derby on this computer** for a per-user service. It runs under launchd in your macOS GUI login session or under systemd on Linux. No Tailscale account is needed. The app looks for `derbyd` in `DERBY_DERYBD` (spelled as shown), beside the app binary, then on `PATH`. It discovers the running service through `local.json` beside the Unix socket. Closing the app leaves the service running.

@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Build a self-contained macOS app bundle. derbyd sits beside derby, so the app
+# can install and start the local service without a separate derbyd setup.
+set -euo pipefail
+if [ "$(uname -s)" != "Darwin" ]; then
+  echo "build-macos-app.sh must run on macOS" >&2
+  exit 1
+fi
+cd "$(dirname "$0")/.."
+app="${1:-dist/Derby.app}"
+case "$app" in
+  /*) ;;
+  *) app="$PWD/$app" ;;
+esac
+export GOTOOLCHAIN="${GOTOOLCHAIN:-auto}"
+mkdir -p "$(dirname "$app")"
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+echo "Building derbyd ..." >&2
+go build -tags ts_omit_peerapiserver -o "$app/Contents/MacOS/derbyd" ./bridge/cmd/derbyd
+version="$("$app/Contents/MacOS/derbyd" version)"
+case "$version" in
+  *'"has_peer_api_server":false'*) ;;
+  *)
+    echo "derbyd was built with the PeerAPI server; refusing to package" >&2
+    exit 1
+    ;;
+esac
+echo "Building Derby ..." >&2
+(cd client && cargo build --release --locked -p derby-ui --bin derby)
+cp client/target/release/derby "$app/Contents/MacOS/derby"
+chmod 755 "$app/Contents/MacOS/derby" "$app/Contents/MacOS/derbyd"
+cat > "$app/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleDisplayName</key>
+  <string>Derby</string>
+  <key>CFBundleExecutable</key>
+  <string>derby</string>
+  <key>CFBundleIdentifier</key>
+  <string>com.sdougbrown.derby</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>Derby</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>0.1.0</string>
+  <key>CFBundleVersion</key>
+  <string>1</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.developer-tools</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>11.0</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+</dict>
+</plist>
+PLIST
+printf 'APPL????' > "$app/Contents/PkgInfo"
+if command -v codesign >/dev/null 2>&1; then
+  codesign --force --sign - "$app/Contents/MacOS/derbyd"
+  codesign --force --sign - "$app"
+fi
+echo "Built $app" >&2
+printf '%s\n' "$app"

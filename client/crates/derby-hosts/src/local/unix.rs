@@ -1,5 +1,5 @@
 use super::{LocalProbe, LocalProbeReason as Reason};
-use crate::{HostError, host::valid_label, local_endpoint, places::app_config};
+use crate::{HostError, host::valid_label, local_endpoint};
 use rustix::{
     event::{PollFd, PollFlags, poll},
     fs::{Mode, OFlags, open},
@@ -64,17 +64,18 @@ pub fn local_host_name() -> Option<String> {
 /// Filesystem heuristic only: an owner-executable managed binary does not prove
 /// the service is registered, enabled or running.
 pub fn local_installed() -> bool {
-    absolute_env("DERBY_CONFIG_ROOT")
-        .or_else(|| {
-            if cfg!(target_os = "macos") {
-                env::home_dir()
-                    .filter(|p| p.is_absolute())
-                    .map(|p| p.join("Library/Application Support/Derby/config"))
-            } else {
-                app_config()
-            }
-        })
-        .is_some_and(|root| installed_at(&root))
+    install_root(
+        env::var_os("DERBY_CONFIG_ROOT").map(PathBuf::from),
+        env::home_dir(),
+    )
+    .is_some_and(|root| installed_at(&root))
+}
+
+fn install_root(config_override: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
+    config_override.filter(|p| p.is_absolute()).or_else(|| {
+        home.filter(|p| p.is_absolute())
+            .map(|p| p.join(".derby-v2/config"))
+    })
 }
 
 fn installed_at(root: &Path) -> bool {
@@ -295,6 +296,19 @@ mod tests {
             socket_path(true, Some(link), Some("/home/me".into()), 42).unwrap(),
             expected
         );
+    }
+
+    #[test]
+    fn local_install_root_matches_the_app_local_service() {
+        assert_eq!(
+            install_root(Some("/config".into()), Some("/home/me".into())),
+            Some(PathBuf::from("/config"))
+        );
+        assert_eq!(
+            install_root(Some("relative".into()), Some("/home/me".into())),
+            Some(PathBuf::from("/home/me/.derby-v2/config"))
+        );
+        assert_eq!(install_root(None, None), None);
     }
 
     #[test]
