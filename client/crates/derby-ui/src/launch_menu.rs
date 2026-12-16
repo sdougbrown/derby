@@ -1,4 +1,6 @@
-use super::{Page, Task, launch, remote, switch_host, view::action};
+#[cfg(not(target_os = "ios"))]
+use super::Task;
+use super::{Page, launch, remote, switch_host, view::action};
 use crate::{Frame, State, horse};
 use derby_theme::{HEADING, TOUCH};
 use rune::{Align, Color, El, HasPopup, Side, Tx, col, el, icon, row, text};
@@ -92,6 +94,7 @@ pub(super) fn dismiss(s: &mut State, f: Frame, tx: &mut Tx) {
 fn chooser(s: &mut State, tx: &mut Tx) {
     let l = launch(s);
     l.page = Page::Chooser;
+    #[cfg(not(target_os = "ios"))]
     l.begin(Task::Check, None);
     tx.scroll_to_instant("launch-card", 0.0, 0.0);
 }
@@ -104,6 +107,7 @@ pub(crate) fn menu(s: &State, f: Frame) -> Option<El> {
         _ => return None,
     };
     let current = l.places.get(l.current.as_ref()?)?;
+    #[cfg(not(target_os = "ios"))]
     let config = l.local_config_path();
     let k = f.k;
     let status = s.model.status.as_deref().unwrap_or("Offline");
@@ -202,6 +206,7 @@ pub(crate) fn menu(s: &State, f: Frame) -> Option<El> {
             );
         }
         card = card.child(el().h(1.0).w_full().fill(k.c.border_base));
+        #[cfg(not(target_os = "ios"))]
         if l.places.local().is_none() {
             card = card.child(
                 action(
@@ -226,6 +231,7 @@ pub(crate) fn menu(s: &State, f: Frame) -> Option<El> {
                     .role("menuitem")
                     .w_full(),
             );
+        #[cfg(not(target_os = "ios"))]
         if let Some(path) = config {
             card = card.child(
                 action(

@@ -9,6 +9,8 @@ use derby_state::{
 use derby_wire::Method;
 use serde_json::json;
 use std::collections::BTreeSet;
+#[cfg(target_os = "ios")]
+use std::io::Read as _;
 #[cfg(not(target_arch = "wasm32"))]
 use std::{fs, io};
 
@@ -48,7 +50,7 @@ fn input(id: &str, text: &str, mode: Option<draft::MessageMode>) -> Command {
 pub(super) fn blob(j: &Journal, id: &str) -> PathBuf {
     j.dir.join(format!("{}.blob", journal::key(id)))
 }
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "ios")))]
 fn stage(j: &Journal, path: PathBuf) -> io::Result<(upload::File, tempfile::NamedTempFile)> {
     let media_type = match path
         .extension()
@@ -79,6 +81,59 @@ fn stage(j: &Journal, path: PathBuf) -> io::Result<(upload::File, tempfile::Name
         },
         temp,
     ))
+}
+#[cfg(target_os = "ios")]
+fn stage(j: &Journal, picked: PickedFile) -> io::Result<(upload::File, tempfile::NamedTempFile)> {
+    const LIMIT: u64 = 32 * 1024 * 1024;
+    let raw_name = picked
+        .filename
+        .clone()
+        .unwrap_or_else(|| picked.handle.name().to_owned());
+    let filename = std::path::Path::new(&raw_name)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "attachment".into());
+    let media_type = picked
+        .media_type
+        .clone()
+        .or_else(|| picked.handle.mime().map(str::to_owned))
+        .unwrap_or_else(|| {
+            match filename
+                .rsplit_once('.')
+                .map(|(_, ext)| ext.to_ascii_lowercase())
+                .as_deref()
+            {
+                Some("jpg" | "jpeg") => "image/jpeg".into(),
+                Some("png") => "image/png".into(),
+                Some("webp") => "image/webp".into(),
+                Some("gif") => "image/gif".into(),
+                _ => String::new(),
+            }
+        });
+    (|| {
+        if !matches!(
+            media_type.as_str(),
+            "image/jpeg" | "image/png" | "image/webp" | "image/gif"
+        ) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let reader = picked.handle.reader()?;
+        let mut temp = tempfile::NamedTempFile::new_in(&j.dir)?;
+        let size_bytes = io::copy(&mut reader.take(LIMIT + 1), &mut temp)?;
+        if size_bytes == 0 || size_bytes > LIMIT {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        temp.as_file().sync_all()?;
+        Ok((
+            upload::File {
+                filename,
+                media_type,
+                size_bytes,
+            },
+            temp,
+        ))
+    })()
 }
 impl Composer {
     pub fn new() -> Result<Self, &'static str> {
@@ -417,8 +472,17 @@ impl Composer {
                     .then(|| {
                         #[cfg(target_arch = "wasm32")]
                         return j.blobs.get(&req.upload().local_id).cloned();
-                        #[cfg(not(target_arch = "wasm32"))]
-                        fs::File::open(blob(j, &req.upload().local_id)).ok()
+                        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "ios")))]
+                        {
+                            fs::File::open(blob(j, &req.upload().local_id)).ok()
+                        }
+                        #[cfg(all(not(target_arch = "wasm32"), target_os = "ios"))]
+                        {
+                            let path = blob(j, &req.upload().local_id);
+                            fs::File::open(&path)
+                                .ok()
+                                .map(|file| derby_link::UploadFile { file, path })
+                        }
                     })
                     .flatten();
                 self.pending = Some(t.upload(req, file));

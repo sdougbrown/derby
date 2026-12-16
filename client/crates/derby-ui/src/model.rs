@@ -46,6 +46,7 @@ pub enum Action {
     ConfirmDelete(String),
     Fork(String),
     Kill(String),
+    Share(String),
     New,
     Toggle(Option<String>),
     Filter(String),
@@ -314,6 +315,52 @@ impl Model {
     pub fn transcript_mut(&mut self, id: &str) -> Option<&mut Transcript> {
         self.session(id)?;
         Some(self.transcripts.entry(id.into()).or_default())
+    }
+    pub fn share_text(&self, id: &str) -> Option<String> {
+        let title = self.session(id)?.title.clone();
+        let transcript = self.transcript(id)?;
+        let mut out = title;
+        for entry in &transcript.entries {
+            let line = match entry {
+                crate::transcript::Entry::User(text) => format!("You: {text}"),
+                crate::transcript::Entry::Message { source, .. } => source.as_str().to_owned(),
+                crate::transcript::Entry::Reasoning { source, .. } => {
+                    format!("Reasoning: {}", source.as_str())
+                }
+                crate::transcript::Entry::Tool(tool) => match &tool.result {
+                    Some(Ok(result)) if !result.trim().is_empty() => {
+                        format!("Tool {}:\n{result}", tool.tool)
+                    }
+                    Some(Err(error)) if !error.trim().is_empty() => {
+                        format!("Tool {} failed: {error}", tool.tool)
+                    }
+                    _ => format!("Tool {}: {}", tool.tool, tool.summary),
+                },
+                crate::transcript::Entry::Retired { tool, resolution } => {
+                    let outcome = match resolution {
+                        crate::transcript::Resolution::Allowed => "allowed",
+                        crate::transcript::Resolution::Denied => "denied",
+                        crate::transcript::Resolution::Expired => "expired",
+                    };
+                    format!("Tool {tool}: {outcome}")
+                }
+                crate::transcript::Entry::Compaction(notice)
+                | crate::transcript::Entry::Handoff(notice) => notice.summary.clone(),
+                crate::transcript::Entry::Unknown(text) => text.clone(),
+                _ => continue,
+            };
+            if !out.is_empty() {
+                out.push_str("\n\n");
+            }
+            out.push_str(&line);
+            if out.len() > 100_000 {
+                let cut = out.floor_char_boundary(100_000);
+                out.truncate(cut);
+                out.push('…');
+                break;
+            }
+        }
+        (!out.trim().is_empty()).then_some(out)
     }
     pub fn draft(&self) -> Option<&Draft> {
         self.drafts.get(&self.selected()?.id)

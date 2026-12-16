@@ -25,6 +25,7 @@ pub(super) const MISSING: &str = "Could not find derbyd. Set DERBY_DERYBD to its
 
 pub(super) struct Local {
     pub probe: LocalProbe,
+    #[cfg_attr(target_os = "ios", allow(dead_code))]
     pub missing_binary: bool,
     pub error: Option<String>,
 }
@@ -58,6 +59,7 @@ fn configured() -> Option<Configured> {
     })
 }
 
+#[cfg(not(target_os = "ios"))]
 pub(super) fn local_socket() -> Option<PathBuf> {
     configured()
         .map(|c| c.socket)

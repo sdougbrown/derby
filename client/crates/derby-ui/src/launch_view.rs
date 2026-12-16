@@ -1,5 +1,8 @@
-use super::{Launch, Page, Task, launch, service};
+#[cfg(not(target_os = "ios"))]
+use super::service;
+use super::{Launch, Page, Task, launch};
 use crate::{Frame, State, horse};
+#[cfg(not(target_os = "ios"))]
 use derby_hosts::LocalProbeReason;
 use derby_theme::{PROJECT, PROSE, TOUCH, on_yellow, yellow};
 use rune::{El, TextStyle, Tx, col, el, row, text};
@@ -47,6 +50,7 @@ pub(super) fn warning(f: Frame, message: &str) -> El {
         .wrap()
 }
 
+#[cfg(not(target_os = "ios"))]
 fn local(l: &Launch, f: Frame) -> El {
     let k = f.k;
     let mut body = col().gap(8.0).w_full().child(
@@ -283,15 +287,17 @@ pub(crate) fn screen(s: &State, f: Frame) -> Option<El> {
         body = body.child(warning(f, message).key("places-error"));
     }
     body = match &l.page {
-        Page::Chooser => body
-            .child(
+        Page::Chooser => {
+            let body = body.child(
                 text("Where should this Derby look for sessions?")
                     .font(k.text(PROSE))
                     .color(k.c.text_muted)
                     .wrap(),
-            )
-            .child(local(l, f))
-            .child(saved(l, f)),
+            );
+            #[cfg(not(target_os = "ios"))]
+            let body = body.child(local(l, f));
+            body.child(saved(l, f))
+        }
         Page::Remote => body.child(super::remote::view(l, f)),
         Page::Remove(id) => {
             let host = l.places.get(id)?;

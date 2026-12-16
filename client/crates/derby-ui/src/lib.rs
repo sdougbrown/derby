@@ -8,6 +8,8 @@ mod fixtures;
 mod frame;
 mod horse;
 mod icons;
+#[cfg(target_os = "ios")]
+pub mod ios;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod launch;
 pub mod live;
@@ -70,6 +72,8 @@ pub struct State {
     pub(crate) show_reasoning: bool,
     rename: TextEdit,
     menu_anchor: Option<String>,
+    #[cfg(target_os = "ios")]
+    pub(crate) attach_picker: Option<String>,
     silks: SheetState,
     appearance: Appearance,
     #[cfg(not(target_arch = "wasm32"))]
@@ -99,6 +103,8 @@ impl State {
             show_reasoning: true,
             rename: TextEdit::default(),
             menu_anchor: None,
+            #[cfg(target_os = "ios")]
+            attach_picker: None,
             silks: silks::state(),
             appearance: Appearance::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -159,6 +165,28 @@ impl State {
             }
             Action::ToggleReasoning => {
                 self.show_reasoning = !self.show_reasoning;
+            }
+            Action::Share(ref id) => {
+                let id = id.clone();
+                let title = self
+                    .model
+                    .session(&id)
+                    .map(|session| session.title.clone())
+                    .unwrap_or_else(|| "Derby transcript".into());
+                if let Some(text) = self.model.share_text(&id) {
+                    tx.share(
+                        rune::Share::new().title(title).text(text),
+                        menu::TRIGGER,
+                        |s: &mut State, result, _| {
+                            if let Err(error) = result {
+                                s.model.notice =
+                                    Some(format!("Could not share transcript: {error}"));
+                            }
+                        },
+                    );
+                } else {
+                    self.model.notice = Some("Nothing to share yet".into());
+                }
             }
             _ => self.model.dispatch(action),
         }
@@ -238,6 +266,8 @@ fn button(frame: Frame, key: &str, label: &str, action: Action) -> El {
 }
 
 fn overlay(s: &State, frame: Frame, layer: &mut Vec<El>) {
+    #[cfg(target_os = "ios")]
+    composer::picker_dialog(s, frame, layer);
     let k = frame.k;
     let Some(session) = s.model.selected() else {
         return;
@@ -456,12 +486,28 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     frame.build(s, main_pane(s, frame), layer)
 }
 
+/// Creates Derby's embedded iOS Rune view. The `derby-ios` static library exports
+/// the C factory symbol for the Swift shell.
+#[cfg(target_os = "ios")]
+pub fn create_ios_view() -> *mut std::ffi::c_void {
+    let app = app();
+    let handle = app.handle();
+    ios::set_wake({
+        let handle = handle.clone();
+        move || handle.wake()
+    });
+    let app = app.init(move || launch::boot(move || handle.wake()));
+    rune::ios::view_app(app)
+}
+
 pub fn app() -> App<State> {
     let app = App::new(AppSpec {
         fonts: FONTS,
         families: FAMILIES,
         scenes: SCENES,
         poll: Some(|s, now, tx| {
+            #[cfg(target_os = "ios")]
+            let ios = ios::poll(s);
             let work = work::source::poll(s, now, tx);
             #[cfg(not(target_arch = "wasm32"))]
             if launch::poll(s) {
@@ -471,7 +517,14 @@ pub fn app() -> App<State> {
             if s.model.poll(tx) {
                 return true;
             }
-            work
+            #[cfg(target_os = "ios")]
+            {
+                work || ios
+            }
+            #[cfg(not(target_os = "ios"))]
+            {
+                work
+            }
         }),
         ..AppSpec::new("Derby", (1280.0, 800.0), State::default, view)
     });

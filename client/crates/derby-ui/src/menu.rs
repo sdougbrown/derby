@@ -306,6 +306,13 @@ pub fn view(s: &State, frame: Frame) -> Option<El> {
                     item(frame, "bind", "Bind", Action::Begin(id.clone(), Mode::Bind))
                 },
                 item(frame, "fork", "Fork", Action::Fork(id.clone())).disabled(!session.can_fork),
+                #[cfg(target_os = "ios")]
+                item(
+                    frame,
+                    "share-transcript",
+                    "Share transcript",
+                    Action::Share(id.clone()),
+                ),
                 item(
                     frame,
                     "toggle-reasoning",

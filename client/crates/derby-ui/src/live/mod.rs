@@ -32,8 +32,45 @@ use {
     std::{path::PathBuf, sync::Mutex},
 };
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "ios")))]
 pub(crate) type PickedFile = PathBuf;
+#[cfg(target_os = "ios")]
+#[derive(Clone)]
+pub(crate) struct PickedFile {
+    pub handle: rune::FileHandle,
+    pub filename: Option<String>,
+    pub media_type: Option<String>,
+    pub release: Option<PathBuf>,
+}
+#[cfg(target_os = "ios")]
+impl PickedFile {
+    pub(crate) fn picked(handle: rune::FileHandle) -> Self {
+        Self {
+            handle,
+            filename: None,
+            media_type: None,
+            release: None,
+        }
+    }
+
+    pub(crate) fn captured(path: PathBuf, filename: String, media_type: String) -> Self {
+        let handle = rune::FileHandle::from_path(path.clone()).with_mime(media_type.clone());
+        Self {
+            handle,
+            filename: Some(filename),
+            media_type: Some(media_type),
+            release: Some(path),
+        }
+    }
+}
+#[cfg(target_os = "ios")]
+impl Drop for PickedFile {
+    fn drop(&mut self) {
+        if let Some(path) = &self.release {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
 #[cfg(target_arch = "wasm32")]
 pub(crate) type PickedFile = (
     derby_state::submission::upload::File,

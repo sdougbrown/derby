@@ -118,9 +118,22 @@ Derby uses no bearer tokens. Passkeys are not enabled. Agent tools follow poo’
 ## Source layout
 
 - [`bridge/cmd/derbyd`](bridge/cmd/derbyd/) hosts poo v0.30.1 sessions, Derby project methods, upload routes and attachment resolution. It also manages user services.
-- [`client/crates`](client/crates/) contains `derby-wire` (protocol), `derby-state` (session state), `derby-link` (connections), `derby-hosts` (saved places and discovery), `derby-theme` and `derby-ui` (desktop `derby` binary and web app).
+- [`client/crates`](client/crates/) contains `derby-wire` (protocol), `derby-state` (session state), `derby-link` (connections), `derby-hosts` (saved places and discovery), `derby-theme` and `derby-ui` (desktop `derby` binary and web app), plus `derby-ios` (the iOS static library).
+- [`ios/DerbyRune`](ios/DerbyRune/) is the SwiftUI shell embedding the Rune view, capture/scanner pickers, share sheet and background upload session. `ios/RuneView` is the pinned Rune Swift package; old v1 `DerbyApp`/`DerbyCore` targets remain until cleanup.
 - [Derby contracts](contracts/derby/) extend the [pinned poo protocol](contracts/poo/SOURCE.md). [Config fixtures](contracts/fixtures/config/) provide valid and invalid examples.
 - [`build-derby-web.sh`](scripts/build-derby-web.sh) builds the WebGPU and WebGL2 assets. [`build-derbyd.sh`](scripts/build-derbyd.sh) embeds them and a SHA-256 manifest in the daemon.
+
+### iOS (simulator and device)
+
+On an Apple Silicon Mac with Xcode and the Rust iOS targets (`rustup target add aarch64-apple-ios aarch64-apple-ios-sim`):
+
+```sh
+scripts/build-ios-xcframework.sh
+scripts/xcode-build.sh          # device build, unsigned
+scripts/xcode-test.sh           # simulator unit and UI tests
+```
+
+`build-ios-xcframework.sh` compiles `derby-ios` for device and simulator into `ios/RuneView/RuneView.xcframework`; the `DerbyRune` Xcode target links the vendored `RuneView` Swift package and adds the `DerbyRune`/`DerbyRuneUITests` targets. The app starts on the server chooser with no local-service entry on iOS. For a live simulator check against a local `derbyd` Unix socket, set `DERBY_ENDPOINT=unix:/path/to/derbyd.sock` and `DERBY_HOST_ID` in the booted simulator (`xcrun simctl spawn booted launchctl setenv ...`) before running `scripts/xcode-test.sh`; the attachment and share UI tests run only when that endpoint is present. A signed physical device, camera/scanner hardware, VoiceOver and background relaunch still need owner verification.
 
 ## Development and verification
 

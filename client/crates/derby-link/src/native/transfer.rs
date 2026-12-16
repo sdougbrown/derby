@@ -2,7 +2,7 @@
 //! HTTP/1.1 exchange per connection: no retries, redirects, proxies or cookies.
 use super::{Control, DIAL, Endpoint, Mode, NativeLink, Stream, dial};
 use crate::{
-    Transfer, TransferResult, TransferTicket,
+    Transfer, TransferResult, TransferTicket, UploadFile,
     transfer::{MAX_JSON, MAX_MEDIA, decode, interrupted, metadata, validate},
     upload::{Failure, Metadata, Operation, Request},
 };
@@ -73,7 +73,7 @@ impl Transfer for NativeTransfer {
     fn upload(
         &self,
         request: Request,
-        file: Option<File>,
+        file: Option<UploadFile>,
     ) -> Receiver<(Request, TransferResult<Metadata>)> {
         self.queue(move |origin| {
             let result = origin.and_then(|o| o.upload(&request, file));
@@ -93,10 +93,74 @@ impl Transfer for NativeTransfer {
     }
 }
 
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+fn upload_url(endpoint: &url::Url, upload_id: &str) -> Option<url::Url> {
+    let mut url = endpoint.clone();
+    url.set_scheme("https").ok()?;
+    url.set_path(&format!("/api/v1/uploads/{upload_id}"));
+    url.set_query(None);
+    url.set_fragment(None);
+    Some(url)
+}
+
 enum Body<'a> {
     Empty,
     Reserve(&'a str, Vec<u8>),
     Put(File, u64),
+}
+
+#[cfg(target_os = "ios")]
+type BackgroundResult = Result<(u16, Vec<u8>), ()>;
+
+#[cfg(target_os = "ios")]
+static NEXT_BACKGROUND_TASK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+#[cfg(target_os = "ios")]
+static BACKGROUND_WAITERS: std::sync::Mutex<
+    std::collections::BTreeMap<u64, mpsc::Sender<BackgroundResult>>,
+> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+#[cfg(target_os = "ios")]
+unsafe extern "C" {
+    fn derby_ios_background_put(
+        task_id: u64,
+        upload_id: *const std::os::raw::c_char,
+        url: *const std::os::raw::c_char,
+        path: *const std::os::raw::c_char,
+        size: u64,
+    ) -> bool;
+}
+
+/// Called by Swift when a background upload task completes.
+///
+/// # Safety
+/// `body` must be null or point to `len` readable bytes for the duration of
+/// this call.
+#[cfg(target_os = "ios")]
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn derby_ios_background_put_finish(
+    task_id: u64,
+    status: i32,
+    body: *const u8,
+    len: usize,
+) {
+    let result = if status <= 0 || len > MAX_JSON || (len > 0 && body.is_null()) {
+        Err(())
+    } else if len == 0 {
+        Ok((status as u16, Vec::new()))
+    } else {
+        // SAFETY: Swift passes a valid pointer for `len` bytes during this callback.
+        let bytes = unsafe { std::slice::from_raw_parts(body, len) }.to_vec();
+        Ok((status as u16, bytes))
+    };
+    let waiter = BACKGROUND_WAITERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&task_id);
+    if let Some(tx) = waiter {
+        let _ = tx.send(result);
+    }
 }
 
 impl Origin {
@@ -104,7 +168,7 @@ impl Origin {
         validate(id, "upl_")?;
         metadata(&self.exchange(&format!("uploads/{id}"), Body::Empty, MAX_JSON)?)
     }
-    fn upload(&self, request: &Request, file: Option<File>) -> TransferResult<Metadata> {
+    fn upload(&self, request: &Request, file: Option<UploadFile>) -> TransferResult<Metadata> {
         let upload = request.upload();
         let bytes = match request.operation() {
             Operation::Reserve => {
@@ -115,17 +179,82 @@ impl Origin {
             Operation::Put(id) => {
                 validate(id, "upl_")?;
                 let mut file = file.ok_or(Failure::Interrupted)?;
+                #[cfg(target_os = "ios")]
+                let (meta, path) = (
+                    file.file.metadata().map_err(interrupted)?,
+                    file.path.clone(),
+                );
+                #[cfg(not(target_os = "ios"))]
                 let meta = file.metadata().map_err(interrupted)?;
                 let n = upload.file.size_bytes;
                 if !meta.is_file() || meta.len() != n || !(1..=MAX_MEDIA as u64).contains(&n) {
                     return Err(Failure::Interrupted);
                 }
-                file.rewind().map_err(interrupted)?;
-                self.exchange(&format!("uploads/{id}"), Body::Put(file, n), MAX_JSON)?
+                #[cfg(target_os = "ios")]
+                {
+                    if let Endpoint::Tcp(url) = &self.endpoint
+                        && url.scheme() == "wss"
+                    {
+                        return self
+                            .background_put(id, url, &path, n)
+                            .and_then(|b| metadata(&b));
+                    }
+                    file.file.rewind().map_err(interrupted)?;
+                    self.exchange(&format!("uploads/{id}"), Body::Put(file.file, n), MAX_JSON)?
+                }
+                #[cfg(not(target_os = "ios"))]
+                {
+                    file.rewind().map_err(interrupted)?;
+                    self.exchange(&format!("uploads/{id}"), Body::Put(file, n), MAX_JSON)?
+                }
             }
         };
         metadata(&bytes)
     }
+
+    #[cfg(target_os = "ios")]
+    fn background_put(
+        &self,
+        upload_id: &str,
+        endpoint: &url::Url,
+        path: &std::path::Path,
+        size: u64,
+    ) -> TransferResult<Vec<u8>> {
+        use std::{ffi::CString, os::unix::ffi::OsStrExt, sync::atomic::Ordering};
+        let url = upload_url(endpoint, upload_id).ok_or(Failure::Interrupted)?;
+        let upload_id = CString::new(upload_id).map_err(interrupted)?;
+        let url = CString::new(url.as_str()).map_err(interrupted)?;
+        let path = CString::new(path.as_os_str().as_bytes()).map_err(interrupted)?;
+        let task_id = NEXT_BACKGROUND_TASK.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = mpsc::channel();
+        BACKGROUND_WAITERS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(task_id, tx);
+        // SAFETY: C strings stay alive for the call; the Swift shell copies them.
+        let accepted = unsafe {
+            derby_ios_background_put(
+                task_id,
+                upload_id.as_ptr(),
+                url.as_ptr(),
+                path.as_ptr(),
+                size,
+            )
+        };
+        if !accepted {
+            BACKGROUND_WAITERS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&task_id);
+            return Err(Failure::Interrupted);
+        }
+        let (status, body) = rx
+            .recv()
+            .map_err(interrupted)?
+            .map_err(|_| Failure::Interrupted)?;
+        decode("PUT", status, body)
+    }
+
     fn stream(&self) -> TransferResult<Box<dyn Stream>> {
         let endpoint = self.endpoint.clone();
         let stream = dial(
@@ -292,5 +421,21 @@ fn bounds_apply_before_allocating_or_reading_http_bodies() {
         .unwrap()
         .1,
         b"abc"
+    );
+}
+
+#[test]
+fn background_uploads_use_the_tailnet_origin_and_upload_path() {
+    let endpoint = url::Url::parse("wss://derby.example.ts.net/ws?x=1#frag").unwrap();
+    assert_eq!(
+        upload_url(&endpoint, "upl_1234567890abcdef")
+            .unwrap()
+            .as_str(),
+        "https://derby.example.ts.net/api/v1/uploads/upl_1234567890abcdef"
+    );
+    let port = url::Url::parse("wss://derby.example.ts.net:8443/ws").unwrap();
+    assert_eq!(
+        upload_url(&port, "upl_1234567890abcdef").unwrap().as_str(),
+        "https://derby.example.ts.net:8443/api/v1/uploads/upl_1234567890abcdef"
     );
 }
