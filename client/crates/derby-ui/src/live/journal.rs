@@ -38,9 +38,6 @@ pub(super) struct Journal {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn state_root() -> Option<PathBuf> {
-    #[cfg(target_os = "macos")]
-    let base = std::env::home_dir()?.join("Library/Application Support");
-    #[cfg(not(target_os = "macos"))]
     let base = std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())

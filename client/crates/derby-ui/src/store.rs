@@ -1,6 +1,6 @@
 use derby_theme::Appearance;
 use serde::{Deserialize, Serialize};
-use std::{env, fs, io, path::PathBuf};
+use std::{fs, io, path::PathBuf};
 
 #[derive(Serialize, Deserialize)]
 struct File {
@@ -17,14 +17,9 @@ impl AppearanceStore {
     }
 
     pub fn user() -> Option<Self> {
-        #[cfg(target_os = "macos")]
-        let base = env::home_dir()?.join("Library/Application Support");
-        #[cfg(not(target_os = "macos"))]
-        let base = env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .or_else(|| env::home_dir().map(|path| path.join(".config")))?;
-        Some(Self(base.join("derby/appearance.json")))
+        Some(Self(
+            derby_hosts::user_config_dir()?.join("appearance.json"),
+        ))
     }
 
     pub fn load(&self) -> Appearance {

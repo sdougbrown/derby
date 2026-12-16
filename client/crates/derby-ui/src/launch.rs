@@ -65,6 +65,7 @@ pub(crate) struct Launch {
 }
 
 pub fn boot(wake: impl Fn() + Send + Sync + 'static) -> State {
+    derby_hosts::migrate_legacy_macos_layout();
     let mut s = State::new(Model::load(vec![], vec![], Default::default()));
     s.store = AppearanceStore::user();
     if let Some(store) = &s.store {

@@ -155,21 +155,77 @@ impl PlacesStore {
 
 pub(crate) fn app_config() -> Option<PathBuf> {
     config_dir(
-        cfg!(target_os = "macos"),
         env::home_dir(),
         env::var_os("XDG_CONFIG_HOME").map(PathBuf::from),
     )
 }
 
-fn config_dir(mac: bool, home: Option<PathBuf>, xdg: Option<PathBuf>) -> Option<PathBuf> {
+fn config_dir(home: Option<PathBuf>, xdg: Option<PathBuf>) -> Option<PathBuf> {
     let home = home.filter(|p| p.is_absolute());
-    if mac {
-        return Some(home?.join("Library/Application Support/derby"));
-    }
     let base = xdg
         .filter(|p| p.is_absolute())
         .or_else(|| home.map(|p| p.join(".config")))?;
     Some(base.join("derby"))
+}
+
+/// Move the macOS Application Support files to the XDG locations used on
+/// every platform. Existing files at the new paths always win.
+#[cfg(target_os = "macos")]
+pub fn migrate_legacy_macos_layout() {
+    let Some(home) = env::home_dir().filter(|p| p.is_absolute()) else {
+        return;
+    };
+    let Some(config) = app_config() else {
+        return;
+    };
+    let state_base = env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| home.join(".local/state"));
+    migrate_layout(
+        &home.join("Library/Application Support/derby"),
+        &config,
+        &state_base.join("derby/hosts"),
+    );
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn migrate_legacy_macos_layout() {}
+
+#[cfg(any(target_os = "macos", test))]
+fn migrate_layout(old: &Path, config: &Path, hosts: &Path) {
+    if !old.is_dir() {
+        return;
+    }
+    for name in ["places.json", "local-service.json", "appearance.json"] {
+        move_if_missing(&old.join(name), &config.join(name));
+    }
+    move_if_missing(&old.join("hosts"), hosts);
+    let _ = fs::remove_dir(old);
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn move_if_missing(old: &Path, new: &Path) {
+    if !old.exists() || new.exists() {
+        return;
+    }
+    if let Some(parent) = new.parent() {
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        if builder.recursive(true).create(parent).is_err() {
+            return;
+        }
+    }
+    if fs::rename(old, new).is_ok() {
+        return;
+    }
+    if old.is_file() && fs::copy(old, new).is_ok() {
+        let _ = fs::remove_file(old);
+    }
 }
 
 #[cfg(test)]
@@ -177,14 +233,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn places_use_app_config_not_service_config() {
-        let dir =
-            |mac, xdg: &str| config_dir(mac, Some("/home/me".into()), Some(xdg.into())).unwrap();
-        assert_eq!(dir(false, "/xdg"), Path::new("/xdg/derby"));
-        assert_eq!(dir(false, "rel"), Path::new("/home/me/.config/derby"));
+    fn places_use_xdg_config_on_every_platform() {
+        let dir = |xdg: &str| config_dir(Some("/home/me".into()), Some(xdg.into())).unwrap();
+        assert_eq!(dir("/xdg"), Path::new("/xdg/derby"));
+        assert_eq!(dir("rel"), Path::new("/home/me/.config/derby"));
+    }
+
+    #[test]
+    fn legacy_layout_moves_into_xdg_paths_without_overwriting() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("old");
+        let config = dir.path().join("config/derby");
+        let hosts = dir.path().join("state/derby/hosts");
+        fs::create_dir_all(old.join("hosts")).unwrap();
+        fs::write(old.join("places.json"), b"old places").unwrap();
+        fs::write(old.join("local-service.json"), b"old config").unwrap();
+        fs::write(old.join("appearance.json"), b"old appearance").unwrap();
+        fs::write(old.join("hosts/state.json"), b"old hosts").unwrap();
+        fs::create_dir_all(&config).unwrap();
+        fs::write(config.join("places.json"), b"new places").unwrap();
+        migrate_layout(&old, &config, &hosts);
+        assert_eq!(fs::read(config.join("places.json")).unwrap(), b"new places");
         assert_eq!(
-            dir(true, "/xdg"),
-            Path::new("/home/me/Library/Application Support/derby")
+            fs::read(config.join("local-service.json")).unwrap(),
+            b"old config"
         );
+        assert_eq!(
+            fs::read(config.join("appearance.json")).unwrap(),
+            b"old appearance"
+        );
+        assert_eq!(fs::read(hosts.join("state.json")).unwrap(), b"old hosts");
+        assert_eq!(fs::read(old.join("places.json")).unwrap(), b"old places");
+        assert!(!old.join("local-service.json").exists());
+        assert!(!old.join("appearance.json").exists());
+        assert!(!old.join("hosts").exists());
     }
 }

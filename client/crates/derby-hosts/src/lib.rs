@@ -12,6 +12,16 @@ pub use local::{
 };
 pub use places::{Places, PlacesStore};
 
+/// Derby's per-user configuration directory, shared by every platform.
+pub fn user_config_dir() -> Option<std::path::PathBuf> {
+    places::app_config()
+}
+
+/// Move legacy macOS Application Support files to the XDG locations.
+pub fn migrate_legacy_macos_layout() {
+    places::migrate_legacy_macos_layout()
+}
+
 // Derived struct deserializers also accept positional arrays; neither on-disk
 // format supports positional fields. Keep duplicate-field checks in serde.
 struct Object<T>(T);

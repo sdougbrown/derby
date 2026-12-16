@@ -4,14 +4,18 @@ package platform
 
 import "path/filepath"
 
-func defaultRoots(home string, _ LookupEnv) Roots {
-	appSupport := filepath.Join(home, "Library", "Application Support", "Derby")
+func defaultRoots(home string, lookup LookupEnv) Roots {
+	configBase := envOr(lookup, "XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	stateBase := envOr(lookup, "XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
+	cacheBase := envOr(lookup, "XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+
+	derbyState := filepath.Join(stateBase, "derby")
 	return Roots{
 		Workspace: filepath.Join(home, "Code"),
-		Config:    filepath.Join(appSupport, "config"),
-		State:     filepath.Join(appSupport, "state"),
-		Backups:   filepath.Join(appSupport, "backups"),
-		Cache:     filepath.Join(home, "Library", "Caches", "Derby"),
-		Log:       filepath.Join(home, "Library", "Logs", "Derby"),
+		Config:    filepath.Join(configBase, "derby"),
+		State:     derbyState,
+		Backups:   filepath.Join(derbyState, "backups"),
+		Cache:     filepath.Join(cacheBase, "derby"),
+		Log:       filepath.Join(derbyState, "log"),
 	}
 }

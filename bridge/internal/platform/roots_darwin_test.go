@@ -19,19 +19,19 @@ func TestResolveRootsDarwinDefaults(t *testing.T) {
 	if roots.Workspace != "/Users/example/Code" {
 		t.Fatalf("unexpected workspace root: %q", roots.Workspace)
 	}
-	if roots.Config != "/Users/example/Library/Application Support/Derby/config" {
+	if roots.Config != "/Users/example/.config/derby" {
 		t.Fatalf("unexpected config root: %q", roots.Config)
 	}
-	if roots.State != "/Users/example/Library/Application Support/Derby/state" {
+	if roots.State != "/Users/example/.local/state/derby" {
 		t.Fatalf("unexpected state root: %q", roots.State)
 	}
-	if roots.Backups != "/Users/example/Library/Application Support/Derby/backups" {
+	if roots.Backups != "/Users/example/.local/state/derby/backups" {
 		t.Fatalf("unexpected backup root: %q", roots.Backups)
 	}
-	if roots.Cache != "/Users/example/Library/Caches/Derby" {
+	if roots.Cache != "/Users/example/.cache/derby" {
 		t.Fatalf("unexpected cache root: %q", roots.Cache)
 	}
-	if roots.Log != "/Users/example/Library/Logs/Derby" {
+	if roots.Log != "/Users/example/.local/state/derby/log" {
 		t.Fatalf("unexpected log root: %q", roots.Log)
 	}
 }
