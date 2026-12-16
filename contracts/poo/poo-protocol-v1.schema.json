@@ -1346,6 +1346,9 @@
         "text": {
           "type": "string"
         },
+        "thinking": {
+          "type": "string"
+        },
         "tool": {
           "type": "string"
         },
@@ -1367,6 +1370,9 @@
       "properties": {
         "before_seq": {
           "type": "integer"
+        },
+        "include_thinking": {
+          "type": "boolean"
         },
         "limit": {
           "type": "integer"

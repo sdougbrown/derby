@@ -11,6 +11,7 @@ pub(super) struct Tail {
     attempts: u32,
     retry: Option<Duration>,
     accepted: Option<String>,
+    include_thinking: bool,
 }
 
 pub(super) fn input_run(event: &Event) -> Option<&str> {
@@ -84,8 +85,19 @@ impl Tail {
                 session_id: id.into(),
                 before_seq: self.pages.before,
                 limit: Some(LIMIT),
+                include_thinking: self.include_thinking.then_some(true),
             },
         )
+    }
+
+    pub(super) fn retry_without_thinking(&mut self, id: &str, call: RequestId) -> Option<Command> {
+        if self.pending != Some(call) {
+            return None;
+        }
+        self.pending = None;
+        self.pages = Pages::default();
+        self.include_thinking = false;
+        Some(self.request(id))
     }
 
     pub(super) fn reply(
@@ -183,7 +195,9 @@ impl Store {
             s.tail.retry = None;
             return None;
         }
+        let include_thinking = !s.skip_thinking;
         let tail = &mut s.tail;
+        tail.include_thinking = include_thinking;
         tail.retry = Some(now.saturating_add(Duration::from_millis(250 << tail.attempts)));
         tail.attempts += 1;
         Some(tail.request(id))

@@ -207,7 +207,11 @@ fn attach_buffers_overlap_and_a_gap_rebuilds_without_advancing() {
     assert!(c.session().subscribed());
     assert_eq!((c.session().seq(), c.session().rows().len()), (3, 3));
     let commands = c.event(5, "extension.test", json!({}));
-    let history = c.expect(commands, Method::SessionHistory, json!({"session_id":"s"}));
+    let history = c.expect(
+        commands,
+        Method::SessionHistory,
+        json!({"session_id":"s","include_thinking":true}),
+    );
     assert_eq!((c.session().seq(), c.session().rows().len()), (3, 3));
     assert!(!c.session().subscribed());
     assert!(
@@ -287,7 +291,7 @@ fn load_pages_below_boundary_and_merges_resumed_calls_and_asks() {
     let page = c.expect(
         commands,
         Method::SessionHistory,
-        json!({"session_id":"s","before_seq":30}),
+        json!({"session_id":"s","before_seq":30,"include_thinking":true}),
     );
     assert_eq!((c.session().opening(), c.session().seq()), (Some(2), 1));
     c.ask(json!(91));
@@ -300,7 +304,7 @@ fn load_pages_below_boundary_and_merges_resumed_calls_and_asks() {
     let page = c.expect(
         commands,
         Method::SessionHistory,
-        json!({"session_id":"s","before_seq":22}),
+        json!({"session_id":"s","before_seq":22,"include_thinking":true}),
     );
     assert!(
         c.result(
@@ -333,7 +337,11 @@ fn attach_reset_with_recovery_omitted_stays_blocked() {
         json!({"session_id":"s","after_seq":0}),
     );
     let commands = c.error(attach, "attach_reset");
-    let page = c.expect(commands, Method::SessionHistory, json!({"session_id":"s"}));
+    let page = c.expect(
+        commands,
+        Method::SessionHistory,
+        json!({"session_id":"s","include_thinking":true}),
+    );
     let commands = c.result(
         page,
         json!({"has_more":false,"items":[{"seq":47,"type":"message","text":"saved"}]}),
@@ -384,7 +392,7 @@ fn rebuild(c: &mut Client, attach: RequestId, opening: i64, before: i64, after: 
     let page = c.expect(
         commands,
         Method::SessionHistory,
-        json!({"session_id":"s","before_seq":before}),
+        json!({"session_id":"s","before_seq":before,"include_thinking":true}),
     );
     let commands = c.result(
         page,
@@ -393,7 +401,7 @@ fn rebuild(c: &mut Client, attach: RequestId, opening: i64, before: i64, after: 
     let page = c.expect(
         commands,
         Method::SessionHistory,
-        json!({"session_id":"s","before_seq":before-1}),
+        json!({"session_id":"s","before_seq":before-1,"include_thinking":true}),
     );
     let commands = c.result(
         page,
@@ -471,7 +479,7 @@ fn late_reply_cannot_replace_recovery_history() {
     let attach = reconnect_attach(&mut c);
     let late = c.send(
         Method::SessionHistory,
-        json!({"session_id":"s","before_seq":48}),
+        json!({"session_id":"s","before_seq":48,"include_thinking":true}),
     );
     let retry = rebuild(&mut c, attach, 2, 48, 100);
     assert!(
@@ -510,7 +518,7 @@ fn review_reset_unrelated_detach_refusal_does_not_cancel_rebuild() {
     let page = c.expect(
         commands,
         Method::SessionHistory,
-        json!({"session_id":"s","before_seq":48}),
+        json!({"session_id":"s","before_seq":48,"include_thinking":true}),
     );
     let detach = c.send(Method::SessionDetach, json!({"session_id":"s"}));
     let commands = c.result(page, json!({"has_more":false,"items":[]}));
@@ -547,7 +555,7 @@ fn review_reset_durable_session_gone_during_reconnect_can_be_loaded() {
     let history = c.expect(
         commands,
         Method::SessionHistory,
-        json!({"session_id":"s","before_seq":48}),
+        json!({"session_id":"s","before_seq":48,"include_thinking":true}),
     );
     assert!(c.store.reply(retired, late).is_empty());
     assert!(c.error(history, "session_not_found").is_empty());
@@ -586,7 +594,7 @@ fn replay_across_reset(items: Value, events: &[(&str, Value)]) -> Client {
     let page = c.expect(
         commands,
         Method::SessionHistory,
-        json!({"session_id":"s","before_seq":48}),
+        json!({"session_id":"s","before_seq":48,"include_thinking":true}),
     );
     let commands = c.result(page, json!({"has_more":false,"items":items}));
     let pull = c.expect(
@@ -783,7 +791,7 @@ fn reset_waiting_for_history() -> (Client, RequestId) {
     let page = c.expect(
         commands,
         Method::SessionHistory,
-        json!({"session_id":"s","before_seq":48}),
+        json!({"session_id":"s","before_seq":48,"include_thinking":true}),
     );
     (c, page)
 }
@@ -1241,7 +1249,7 @@ fn changed_opening_detaches_then_replays_from_zero() {
     let page = c.expect(
         commands,
         Method::SessionHistory,
-        json!({"session_id":"s","before_seq":30}),
+        json!({"session_id":"s","before_seq":30,"include_thinking":true}),
     );
     assert!(
         c.result(
@@ -1306,7 +1314,11 @@ fn incomplete_replay_never_publishes_a_subscription() {
         );
         assert_eq!((c.session().seq(), c.session().rows().len()), (0, 0));
         assert_eq!(c.session().fault(), Some(&Fault::ReplayGap));
-        c.expect(commands, Method::SessionHistory, json!({"session_id":"s"}));
+        c.expect(
+            commands,
+            Method::SessionHistory,
+            json!({"session_id":"s","include_thinking":true}),
+        );
     }
 }
 
@@ -1450,7 +1462,11 @@ fn replay_gap_recovery_uses_the_confirmed_opening() {
     );
     c.event(1, "extension.one", json!({}));
     let commands = c.result(attach, attached(3, 2));
-    let page = c.expect(commands, Method::SessionHistory, json!({"session_id":"s"}));
+    let page = c.expect(
+        commands,
+        Method::SessionHistory,
+        json!({"session_id":"s","include_thinking":true}),
+    );
     let commands = c.result(
         page,
         json!({"items":[{"seq":12,"type":"message"}],"has_more":false}),
@@ -1488,6 +1504,53 @@ fn close_marks_the_session_closed_and_drops_its_live_projection() {
     assert!(c.session().live().snapshot().is_none());
     assert!(c.session().live().avenor().is_none());
     assert!(c.store.load("s").is_some());
+}
+
+#[test]
+fn older_history_server_falls_back_without_thinking_and_keeps_it_off() {
+    let mut c = Client::new();
+    c.initialize(true);
+    let create = c.send(Method::SessionCreate, json!({}));
+    let mut created = info(2);
+    created["history_before_seq"] = json!(50);
+    let commands = c.result(create, created);
+    let history = c.dispatch(&commands[0]);
+    assert!(
+        c.session().rows().is_empty(),
+        "history must not apply before its reply"
+    );
+    let commands = c.error_data(
+        history,
+        json!({"code":"unknown_field","detail":"json: unknown field \"include_thinking\""}),
+    );
+    let retry = c.expect(
+        commands,
+        Method::SessionHistory,
+        json!({"session_id":"s","before_seq":50}),
+    );
+    let commands = c.result(
+        retry,
+        json!({"has_more":true,"items":[
+            {"seq":49,"type":"message","role":"assistant","thinking":"weighing","text":"answer"}]}),
+    );
+    let next = c.expect(
+        commands,
+        Method::SessionHistory,
+        json!({"session_id":"s","before_seq":49}),
+    );
+    c.result(
+        next,
+        json!({"has_more":false,"items":[{"seq":48,"type":"message","role":"user","text":"question"}]}),
+    );
+    assert!(
+        c.session().rows().iter().flatten().any(|entry| matches!(
+            entry,
+            Entry::History(item)
+                if item.thinking.as_deref() == Some("weighing")
+                    && item.text.as_deref() == Some("answer")
+        )),
+        "the fallback page lost recorded reasoning"
+    );
 }
 
 #[test]
@@ -1620,9 +1683,16 @@ fn unrelated_history_failure_cannot_consume_recovery_page() {
     c.create();
     c.event(1, "extension.one", json!({}));
     let commands = c.event(3, "extension.three", json!({}));
-    let page = c.expect(commands, Method::SessionHistory, json!({"session_id":"s"}));
+    let page = c.expect(
+        commands,
+        Method::SessionHistory,
+        json!({"session_id":"s","include_thinking":true}),
+    );
     // Match the generated wire parameters exactly: ownership is not inferred from them.
-    let other = c.send(Method::SessionHistory, json!({"session_id":"s"}));
+    let other = c.send(
+        Method::SessionHistory,
+        json!({"session_id":"s","include_thinking":true}),
+    );
     assert!(c.error(other, "invalid_params").is_empty());
     assert!(c.store.is_pending(c.connection, page));
     c.result(

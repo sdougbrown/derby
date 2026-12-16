@@ -221,6 +221,11 @@ impl Projection {
                     let text = h.text.as_deref().unwrap_or_default();
                     match h.type_.as_str() {
                         "message" if h.role.as_deref() == Some("assistant") => {
+                            if let Some(thinking) =
+                                h.thinking.as_deref().filter(|text| !text.is_empty())
+                            {
+                                self.entries.push(Entry::reasoning(thinking, false));
+                            }
                             self.entries.push(Entry::message(text, false))
                         }
                         "message" | "input" | "prompt" => {
@@ -434,6 +439,22 @@ fn children(p: &mut Projection, feed: &derby_state::AvenorStatus) {
                 .unwrap_or_default() as usize,
         });
     }
+}
+
+#[test]
+fn history_projects_reasoning_before_its_reply() {
+    use serde_json::json;
+    let history = |v| Row::History(Box::new(serde_json::from_value(v).unwrap()));
+    let mut p = Projection::default();
+    p.row(
+        &[history(json!({"seq":1,"type":"message","role":"assistant","thinking":"weighing","text":"answer"}))],
+        &mut None,
+    );
+    assert!(matches!(
+        &p.entries[..],
+        [Entry::Reasoning { source: reasoning, streaming: false, .. }, Entry::Message { source: reply, streaming: false }]
+            if reasoning.as_str() == "weighing" && reply.as_str() == "answer"
+    ));
 }
 
 #[test]

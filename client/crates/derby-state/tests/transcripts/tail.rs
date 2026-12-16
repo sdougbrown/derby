@@ -105,10 +105,38 @@ fn tail_pages_back_exclusively_and_backs_off_on_refusal_or_early_read() {
     let (method, params) = commands[0].request_parts().unwrap();
     assert_eq!(method, Method::SessionHistory);
     assert_eq!(params["before_seq"], 100);
+    assert_eq!(params["include_thinking"], true);
     let id = c.dispatch(&commands[0]);
     c.result(id, page("prompt"));
     assert_eq!(texts(&c), ["prompt", "live"]);
     assert!(c.store.history_deadline().is_none());
+}
+
+#[test]
+fn tail_falls_back_without_thinking_on_older_servers() {
+    let mut c = attached_run();
+    let request = c.store.refresh_history(Duration::ZERO).unwrap();
+    assert_eq!(
+        request
+            .request_parts()
+            .map(|(method, params)| (method, params.clone())),
+        Some((
+            Method::SessionHistory,
+            json!({"session_id":"s","limit":64,"include_thinking":true})
+        ))
+    );
+    let id = c.dispatch(&request);
+    let commands = c.error_data(
+        id,
+        json!({"code":"unknown_field","detail":"json: unknown field \"include_thinking\""}),
+    );
+    let retry = c.expect(
+        commands,
+        Method::SessionHistory,
+        json!({"session_id":"s","limit":64}),
+    );
+    assert!(c.result(retry, page("prompt")).is_empty());
+    assert_eq!(texts(&c), ["prompt"]);
 }
 
 #[test]

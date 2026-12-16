@@ -140,6 +140,7 @@ pub struct Session {
     phase: Phase,
     reconnect: bool,
     durable: bool,
+    skip_thinking: bool,
     pages: Option<Pages>,
     tail: tail::Tail,
     transcript: Transcript,
@@ -261,6 +262,7 @@ impl Session {
                 session_id: id.into(),
                 before_seq: self.pages.as_ref()?.before,
                 limit: None,
+                include_thinking: (!self.skip_thinking).then_some(true),
             },
         ))
     }
@@ -1379,7 +1381,16 @@ fn session_reply(
         {
             detached(s, id, call, true, live)
         }
-        (OperationKind::HistoryTail, outcome) => s.tail.reply(id, call, outcome, &mut s.transcript),
+        (OperationKind::HistoryTail, outcome) => {
+            if !s.skip_thinking && matches!(&outcome, Err(error) if history_refused_thinking(error))
+            {
+                s.skip_thinking = true;
+                if let Some(command) = s.tail.retry_without_thinking(id, call) {
+                    return vec![command];
+                }
+            }
+            s.tail.reply(id, call, outcome, &mut s.transcript)
+        }
         (OperationKind::History { before, recovery }, outcome) => {
             if recovery != s.recovering()
                 || !s.pages.as_ref().is_some_and(|pages| pages.before == before)
@@ -1391,6 +1402,10 @@ fn session_reply(
                     history_reply(s, id, result, live, operations)
                 }
                 Err(error) => {
+                    if !s.skip_thinking && history_refused_thinking(&error) {
+                        s.skip_thinking = true;
+                        return s.history(id).into_iter().collect();
+                    }
                     if recovery && server_code(&error) == Some("session_not_found") {
                         s.close(call);
                         return vec![];
@@ -1692,6 +1707,17 @@ fn live_reply(
         s.block(id);
     }
     vec![]
+}
+
+fn history_refused_thinking(error: &ReplyError) -> bool {
+    matches!(error, ReplyError::Server(server)
+    if server.data.as_ref().is_some_and(|data| {
+        data.code == "unknown_field"
+            && data
+                .detail
+                .as_deref()
+                .is_some_and(|detail| detail.contains("include_thinking"))
+    }))
 }
 
 fn server_code(error: &ReplyError) -> Option<&str> {
