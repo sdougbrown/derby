@@ -53,6 +53,31 @@ func TestPooSettingsDiscoveryAndOverride(t *testing.T) {
 	}
 }
 
+func TestInteractiveSessionProfileResolution(t *testing.T) {
+	text := func(value string) *string { return &value }
+	for _, tc := range []struct {
+		name             string
+		tui, interactive *string
+		want             string
+	}{
+		{name: "tui_profile wins", tui: text("tui"), interactive: text("both"), want: "tui"},
+		{name: "interactive_profile falls back", interactive: text("both"), want: "both"},
+		{name: "empty keys count as unset", tui: text(""), interactive: text("both"), want: "both"},
+		{name: "profile uses serve fallback", want: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			settings := &config.Settings{
+				Profile:            "code",
+				TUIProfile:         tc.tui,
+				InteractiveProfile: tc.interactive,
+			}
+			if got := interactiveSessionProfile(settings); got != tc.want {
+				t.Errorf("interactiveSessionProfile = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestPooSettingsAcceptsObserverVisibilityAndEmbeddingPrefixes(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "settings.yaml")
@@ -191,13 +216,14 @@ func TestDerbySessionProfilePrecedence(t *testing.T) {
 		name, configured, requested, defaultProfile string
 		wantRead                                    bool
 	}{
-		{name: "poo default ignores CLI profiles", defaultProfile: "owner", wantRead: true},
-		{name: "Derby default", configured: "interactive", defaultProfile: "interactive"},
+		{name: "Derby follows tui_profile", defaultProfile: "interactive"},
+		{name: "Derby profile override", configured: "interactive", defaultProfile: "interactive"},
 		{name: "explicit choice", configured: "interactive", requested: "owner", defaultProfile: "interactive", wantRead: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := privateTestRoot(t)
-			srv, err := server.New(pooServerOptions(settings, config.Overrides{}, root, "test"))
+			overrides := sessionOverrides(tc.configured, settings, config.Overrides{})
+			srv, err := server.New(pooServerOptions(settings, overrides, root, "test"))
 			if err != nil {
 				t.Fatal(err)
 			}

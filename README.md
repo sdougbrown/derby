@@ -84,7 +84,7 @@ Edit `$cfg`. Merge these top-level fields into the [defaults](contracts/fixtures
 }
 ```
 
-Omit `service.poo_settings` to use poo’s normal settings discovery in the service environment. New sessions use the default profile from `poo serve` unless you override it. For example, if `interactive` is available, add `"sessions": {"profile": "interactive"}` to the top level of the [Derby config](contracts/config.schema.json), not poo’s `settings.yaml`.
+Omit `service.poo_settings` to use poo’s normal settings discovery in the service environment. New sessions follow the TUI’s interactive profile resolution (`tui_profile`, then `interactive_profile`, then `profile`) so Derby and the CLI share Avenor delegation tooling. Add `"sessions": {"profile": "..."}` to the top level of the [Derby config](contracts/config.schema.json) to force a different profile for Derby sessions; leave it out to follow poo’s interactive profile.
 
 Install and check the service in the same shell:
 
