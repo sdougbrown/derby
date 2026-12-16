@@ -194,6 +194,14 @@ impl Session {
     pub fn active_run(&self) -> Option<bool> {
         self.run_phase().map(|phase| phase == "active")
     }
+    /// Admission carried by the last confirmed live snapshot, if any.
+    pub fn live_admission(&self) -> Option<&str> {
+        Some(match self.live.confirmed_snapshot()? {
+            poo::LiveState::Full(state) => state.admission.as_str(),
+            poo::LiveState::Summary(state) => state.admission.as_str(),
+            poo::LiveState::Minimal(state) => state.admission.as_str(),
+        })
+    }
     pub fn submission(&self) -> &submission::Submission {
         &self.submission
     }
@@ -1070,7 +1078,13 @@ impl Store {
                         && !result.run_id.is_empty() {
                         s.tail.accept(&result.run_id);
                     }
-                    commands.extend(s.submission.send_reply(&submission_id, (connection, reply.id), reply));
+                    let scope = (connection, s.confirmed_by);
+                    commands.extend(s.submission.send_reply(
+                        &submission_id,
+                        (connection, reply.id),
+                        scope,
+                        reply,
+                    ));
                 }
                 commands.extend(self.resolve_submissions(Some(&target.session), Some(&submission_id)));
                 commands

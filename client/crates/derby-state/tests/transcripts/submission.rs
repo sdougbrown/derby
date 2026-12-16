@@ -297,31 +297,103 @@ fn stale_consent_never_targets_the_newer_draft() {
 }
 
 #[test]
-fn steer_refused_after_its_run_ended_keeps_draft_for_a_new_prompt() {
+fn steer_refused_after_its_run_ended_becomes_a_prompt_transparently() {
     let mut c = open();
-    let command = prepare(
+    let steer = prepare(
         &mut c,
         Command::Request {
             method: Method::RunMessage,
-            params: json!({"session_id":"s","text":"late steer"}),
+            params: json!({"session_id":"s","text":"late steer","mode":"steer"}),
         },
     );
-    let id = submission_id(&command).to_owned();
-    let sent = c.dispatch(&command);
+    let id = submission_id(&steer).to_owned();
+    let sent = c.dispatch(&steer);
     let reply = c.resolve(json!({"jsonrpc":"2.0","id":sent,"error":{
         "code":-32000,"message":"poo: the session is not running","data":{"code":"not_running"}
     }}));
     let commands = c.store.reply(c.connection, reply);
-    assert_forget(&commands, &id);
-    let submission = c.session().submission();
-    assert_eq!(
-        submission.status(),
-        Some(Status::Refused(Refusal::Server {
-            code: Some("not_running".into())
-        }))
+    let [effect] = commands.try_into().expect("one persisted translation");
+    let record = persistence(effect);
+    assert_eq!(record.submission_id(), id);
+    assert_eq!(record.method(), Method::RunPrompt);
+    assert_eq!(record.params()["text"], "late steer");
+    assert!(record.params().get("mode").is_none());
+
+    let send = c
+        .store
+        .submission_persisted(&record.persistence_id())
+        .expect("persisted translation sends");
+    let (method, params) = send.request_parts().unwrap();
+    assert_eq!(method, Method::RunPrompt);
+    assert_eq!(params["submission_id"], id);
+    assert!(params.get("mode").is_none());
+    let sent = c.dispatch(&send);
+    assert_forget(&c.result(sent, json!({"run_id":"r"})), &id);
+    assert!(c.session().submission().draft().is_none());
+}
+
+#[test]
+fn translated_steer_waits_for_admission_to_open_after_busy() {
+    let mut c = Client::new();
+    assert!(c.initialize_features(true, None, true).is_empty());
+    let commands = c.create();
+    let pull = c.expect(
+        commands,
+        Method::SessionLiveState,
+        json!({"session_id":"s"}),
     );
-    assert!(submission.unresolved(&id).is_none());
-    assert_eq!(submission.draft().unwrap().params()["text"], "late steer");
+    assert!(
+        c.result(
+            pull,
+            json!({"opening":2,"state":{"rev":1,"truncated":true,"admission":"busy","session":{"id":"s"}}})
+        )
+        .is_empty()
+    );
+    let steer = prepare(
+        &mut c,
+        Command::Request {
+            method: Method::RunMessage,
+            params: json!({"session_id":"s","text":"late steer","mode":"follow_up"}),
+        },
+    );
+    let id = submission_id(&steer).to_owned();
+    let sent = c.dispatch(&steer);
+    let reply = c.resolve(json!({"jsonrpc":"2.0","id":sent,"error":{
+        "code":-32000,"message":"not running","data":{"code":"not_running"}
+    }}));
+    let commands = c.store.reply(c.connection, reply);
+    let [effect] = commands.try_into().expect("one translation");
+    let record = persistence(effect);
+    let send = c
+        .store
+        .submission_persisted(&record.persistence_id())
+        .expect("persisted translation sends");
+    let prompt = c.dispatch(&send);
+    assert!(c.error(prompt, "busy").is_empty());
+    assert!(matches!(
+        c.session().submission().status(),
+        Some(Status::Sending)
+    ));
+    assert!(c.store.retry_due(c.connection).is_empty());
+
+    let hint = c.hint(2, 2);
+    let pull = c.expect(hint, Method::SessionLiveState, json!({"session_id":"s"}));
+    assert!(
+        c.result(
+            pull,
+            json!({"opening":2,"state":{"rev":2,"truncated":true,"admission":"open","session":{"id":"s"}}})
+        )
+        .is_empty()
+    );
+    let commands = c.store.retry_due(c.connection);
+    let [resend] = commands.try_into().expect("prompt retried once open");
+    let (method, params) = resend.request_parts().unwrap();
+    assert_eq!(method, Method::RunPrompt);
+    assert_eq!(params["submission_id"], id);
+    assert_eq!(params["text"], "late steer");
+    let sent = c.dispatch(&resend);
+    assert_forget(&c.result(sent, json!({"run_id":"r"})), &id);
+    assert!(c.session().submission().draft().is_none());
 }
 
 #[test]

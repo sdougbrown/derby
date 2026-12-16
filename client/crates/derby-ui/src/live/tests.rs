@@ -645,6 +645,46 @@ fn opening_the_model_picker_refreshes_the_catalog_options() {
 }
 
 #[test]
+fn late_steer_is_retried_as_a_prompt_transparently() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.open(&mut ui);
+    p.put(json!({"jsonrpc":"2.0","method":"session/live_state_changed","params":{"session_id":"s","opening":2,"rev":2}}));
+    p.reply(
+        "session/live_state",
+        json!({"opening":2,"state":{"rev":2,"truncated":true,"admission":"closed","run":{"id":"r","phase":"active"},"session":{"id":"s"}}}),
+    );
+    p.until(&mut ui, Model::working);
+    click(&mut ui, "message");
+    ui.key(KeyEvent::from(Key::Text("late steer".into())));
+    ui.frame(2.);
+    click(&mut ui, "send");
+    let steer = p.take();
+    assert_eq!(steer["method"], "run/message");
+    let submission_id = steer["params"]["submission_id"].clone();
+    p.put(json!({
+        "jsonrpc":"2.0",
+        "id":steer["id"],
+        "error":{"code":-32000,"message":"poo: the session is not running","data":{"code":"not_running"}}
+    }));
+    let prompt = p.take();
+    assert_eq!(prompt["method"], "run/prompt");
+    assert_eq!(prompt["params"]["text"], "late steer");
+    assert_eq!(prompt["params"]["submission_id"], submission_id);
+    assert!(prompt["params"].get("mode").is_none());
+    p.put(json!({
+        "jsonrpc":"2.0",
+        "id":prompt["id"],
+        "result":{"run_id":"r2"}
+    }));
+    p.until(&mut ui, |m| {
+        m.draft().is_none_or(|draft| draft.edit.text.is_empty())
+    });
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
 fn settling_run_waits_instead_of_offering_a_steer_or_stop() {
     let dir = tempfile::tempdir().unwrap();
     let (mut ui, p) = Peer::start(&dir);

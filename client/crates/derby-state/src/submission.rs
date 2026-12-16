@@ -193,6 +193,8 @@ enum Lifecycle {
     Uncertain {
         cause: Cause,
     },
+    /// A persisted prompt waiting for the session to finish settling.
+    WaitingAdmission,
     Settled {
         outcome: Outcome,
     },
@@ -241,6 +243,7 @@ enum Step {
     Retire,
     Unconfirmed(Call),
     Unknown,
+    Admit,
     Resolve(Outcome),
     Missing,
     Resume,
@@ -252,12 +255,14 @@ struct Entry {
     record: Record,
     lifecycle: Lifecycle,
     transfer: Weak<()>,
+    /// This record was translated from a steer after its run ended.
+    translated: bool,
 }
 
 impl Entry {
     fn step(&mut self, step: Step) -> bool {
         use Cause::{Unconfirmed, Unknown};
-        use Lifecycle::{Draft, InFlight, Persisting, Ready, Settled, Uncertain};
+        use Lifecycle::{Draft, InFlight, Persisting, Ready, Settled, Uncertain, WaitingAdmission};
 
         self.lifecycle = match (&self.lifecycle, step) {
             (Persisting { scope: Some(scope) }, Step::Persisted(Some(live))) if *scope == live => {
@@ -385,6 +390,7 @@ impl Entry {
                     },
                 }
             }
+            (WaitingAdmission, Step::Admit) => Ready { retry: None },
             (InFlight { .. } | Uncertain { .. }, Step::Resolve(outcome)) => Settled { outcome },
             (Uncertain { cause }, Step::Missing) => Uncertain {
                 cause: Cause::SessionMissing {
@@ -412,14 +418,29 @@ impl Entry {
                     original_request: *original_request,
                 },
             },
-            (Draft { .. } | Uncertain { .. } | Ready { .. } | Persisting { .. }, Step::Discard) => {
-                Settled {
-                    outcome: Outcome::Discarded,
-                }
-            }
+            (
+                Draft { .. }
+                | Uncertain { .. }
+                | Ready { .. }
+                | Persisting { .. }
+                | WaitingAdmission,
+                Step::Discard,
+            ) => Settled {
+                outcome: Outcome::Discarded,
+            },
             _ => return false,
         };
         true
+    }
+
+    fn translate_to_prompt(&mut self, scope: Scope) {
+        self.record.kind = InputKind::Prompt;
+        if let Some(params) = self.record.params.as_object_mut() {
+            params.remove("mode");
+        }
+        self.record.revision += 1;
+        self.translated = true;
+        self.lifecycle = Lifecycle::Persisting { scope: Some(scope) };
     }
 
     fn status(&self) -> Option<Status> {
@@ -438,7 +459,7 @@ impl Entry {
                 .unwrap_or(Status::Draft),
             Lifecycle::Persisting { .. } => Status::Persisting,
             Lifecycle::Ready { .. } => Status::Ready,
-            Lifecycle::InFlight { .. } => Status::Sending,
+            Lifecycle::InFlight { .. } | Lifecycle::WaitingAdmission => Status::Sending,
             Lifecycle::Uncertain { cause } => {
                 let (original_request, resolution) = match cause {
                     Cause::Unconfirmed { original_request } => {
@@ -527,9 +548,13 @@ impl Submission {
     }
 
     pub(crate) fn needs_attachment(&self) -> bool {
-        self.journal
-            .values()
-            .any(|entry| entry.needs_lookup() || matches!(entry.lifecycle, Lifecycle::Ready { .. }))
+        self.journal.values().any(|entry| {
+            entry.needs_lookup()
+                || matches!(
+                    entry.lifecycle,
+                    Lifecycle::Ready { .. } | Lifecycle::WaitingAdmission
+                )
+        })
     }
 
     fn insert(&mut self, record: Record, scope: Option<Scope>) {
@@ -552,6 +577,7 @@ impl Submission {
                 record,
                 lifecycle,
                 transfer: Weak::new(),
+                translated: false,
             },
         );
     }
@@ -665,7 +691,13 @@ impl Submission {
         self.accept(id, acceptance)
     }
 
-    pub(crate) fn send_reply(&mut self, id: &str, call: Call, reply: Reply) -> Option<Command> {
+    pub(crate) fn send_reply(
+        &mut self,
+        id: &str,
+        call: Call,
+        scope: Scope,
+        reply: Reply,
+    ) -> Option<Command> {
         match reply.outcome {
             Ok(CallResult::RunPrompt(r)) if !r.run_id.is_empty() => {
                 self.accept(id, Acceptance::Prompt { run_id: r.run_id })
@@ -694,9 +726,9 @@ impl Submission {
                 )
             }
             // A steer refused because its run ended never entered the retained
-            // window, so reconciliation would only return unknown. A first
-            // attempt can surface the refusal directly and let the draft go out
-            // as a fresh prompt. Resends must still reconcile.
+            // window. Re-save the input as a prompt under the same submission
+            // ID: a transient refusal does not reserve the ID, and the person's
+            // draft should still start a run once the session is idle.
             Err(ReplyError::Server(error))
                 if error
                     .data
@@ -704,6 +736,7 @@ impl Submission {
                     .is_some_and(|data| data.code == "not_running")
                     && self.journal.get(id).is_some_and(|entry| {
                         entry.record.method() == Method::RunMessage
+                            && !entry.translated
                             && matches!(
                                 entry.lifecycle,
                                 Lifecycle::InFlight {
@@ -714,12 +747,31 @@ impl Submission {
                             )
                     }) =>
             {
-                self.advance(
-                    id,
-                    Step::Resolve(Outcome::Refused(Refusal::Server {
-                        code: Some("not_running".into()),
-                    })),
-                )
+                let entry = self.journal.get_mut(id)?;
+                entry.translate_to_prompt(scope);
+                Some(Command::SubmissionEffect(Effect::PersistSubmission(
+                    entry.record.clone(),
+                )))
+            }
+            // The translated prompt raced a settling run. Wait for the next
+            // confirmed open admission instead of surfacing a refusal.
+            Err(ReplyError::Server(error))
+                if error.data.as_ref().is_some_and(|data| data.code == "busy")
+                    && self.journal.get(id).is_some_and(|entry| {
+                        entry.translated
+                            && matches!(
+                                entry.lifecycle,
+                                Lifecycle::InFlight {
+                                    connection,
+                                    request,
+                                    direct: true,
+                                } if (connection, request) == call
+                            )
+                    }) =>
+            {
+                let entry = self.journal.get_mut(id)?;
+                entry.lifecycle = Lifecycle::WaitingAdmission;
+                None
             }
             // Poo exposes terminality through lookup, not the direct error.
             _ => self.advance(id, Step::Unconfirmed(call)),
@@ -958,8 +1010,14 @@ impl Store {
             if s.subscribed() {
                 let confirmation = s.confirmation();
                 let scope = (connection, s.confirmed_by);
+                let admission_open = !live || s.live_admission() == Some("open");
                 for (submission_id, entry) in &mut s.submission.journal {
                     if record.is_some_and(|only| only != submission_id) {
+                        continue;
+                    }
+                    if matches!(entry.lifecycle, Lifecycle::WaitingAdmission)
+                        && (!admission_open || !entry.step(Step::Admit))
+                    {
                         continue;
                     }
                     if matches!(entry.lifecycle, Lifecycle::Ready { .. }) {

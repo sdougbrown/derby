@@ -163,7 +163,6 @@ fn refusal(reason: &Refusal) -> String {
         }
         Refusal::InvalidParams => "Invalid message. Check the text and attachments.".into(),
         Refusal::Server { code: Some(code) } => match code.as_str() {
-            "not_running" => "That run already ended. Send as a new prompt.".into(),
             "busy" => "The session is busy. Try again.".into(),
             "session_closed" => "The session is closed.".into(),
             "session_not_found" => "The session no longer exists.".into(),
