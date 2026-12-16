@@ -15,17 +15,17 @@ esac
 export GOTOOLCHAIN="${GOTOOLCHAIN:-auto}"
 mkdir -p "$(dirname "$app")"
 rm -rf "$app"
+ready=0
+trap 'if [ "$ready" -ne 1 ]; then rm -rf "$app"; fi' EXIT
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 echo "Building derbyd ..." >&2
 go build -tags ts_omit_peerapiserver -o "$app/Contents/MacOS/derbyd" ./bridge/cmd/derbyd
 version="$("$app/Contents/MacOS/derbyd" version)"
-case "$version" in
-  *'"has_peer_api_server":false'*) ;;
-  *)
-    echo "derbyd was built with the PeerAPI server; refusing to package" >&2
-    exit 1
-    ;;
-esac
+compact="$(printf '%s' "$version" | tr -d '[:space:]')"
+if [ "$compact" != '{"has_peer_api_server":false}' ]; then
+  echo "derbyd did not report a PeerAPI-free build: $version" >&2
+  exit 1
+fi
 echo "Building Derby ..." >&2
 (cd client && cargo build --release --locked -p derby-ui --bin derby)
 cp client/target/release/derby "$app/Contents/MacOS/derby"
@@ -67,5 +67,6 @@ if command -v codesign >/dev/null 2>&1; then
   codesign --force --sign - "$app/Contents/MacOS/derbyd"
   codesign --force --sign - "$app"
 fi
+ready=1
 echo "Built $app" >&2
 printf '%s\n' "$app"
