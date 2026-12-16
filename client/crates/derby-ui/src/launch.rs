@@ -282,6 +282,15 @@ impl Launch {
     fn connected(&self, id: &HostId) -> bool {
         self.current.as_ref() == Some(id) || self.inactive.contains_key(id)
     }
+
+    fn local_config_path(&self) -> Option<PathBuf> {
+        let path = self
+            .store
+            .as_ref()?
+            .path()
+            .with_file_name("local-service.json");
+        path.is_file().then_some(path)
+    }
 }
 
 fn switch_host(s: &mut State, host: HostDescriptor) {

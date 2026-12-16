@@ -110,6 +110,40 @@ fn local_boot_moves_a_saved_place_to_the_configured_socket() {
 }
 
 #[test]
+fn local_host_menu_opens_the_derby_config_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let config = tmp.path().join("local-service.json");
+    fs::write(&config, b"{}").unwrap();
+    let mut places = Places::new();
+    places
+        .upsert(
+            HostDescriptor::local(
+                HostId::local(),
+                "This computer",
+                &tmp.path().join("derbyd.sock"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    places.set_active(Some(&HostId::local())).unwrap();
+    store(tmp.path()).save(&places).unwrap();
+    let (mut s, wake) = start(tmp.path(), |_| local(true, true));
+    wait(&wake);
+    assert!(poll(&mut s));
+    let mut rt = ui(s);
+    click(&mut rt, "host-trigger");
+    assert!(rt.find("host-config").is_some());
+    click(&mut rt, "host-config");
+    assert_eq!(
+        rt.take_path_requests(),
+        [rune::PathRequest {
+            path: config,
+            action: rune::PathAction::Open
+        }]
+    );
+}
+
+#[test]
 fn first_run_and_local_retry_wake_the_chooser_and_connect_only_on_success() {
     for (installed, running, expected) in [
         (false, false, Task::Install),

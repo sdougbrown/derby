@@ -104,6 +104,7 @@ pub(crate) fn menu(s: &State, f: Frame) -> Option<El> {
         _ => return None,
     };
     let current = l.places.get(l.current.as_ref()?)?;
+    let config = l.local_config_path();
     let k = f.k;
     let status = s.model.status.as_deref().unwrap_or("Offline");
     let mut card = col()
@@ -224,14 +225,33 @@ pub(crate) fn menu(s: &State, f: Frame) -> Option<El> {
                 action(f, "host-places", "Manage places", false, chooser)
                     .role("menuitem")
                     .w_full(),
-            )
-            .child(
-                action(f, "host-close", "Close", false, move |s, tx| {
-                    dismiss(s, f, tx)
-                })
+            );
+        if let Some(path) = config {
+            card = card.child(
+                action(
+                    f,
+                    "host-config",
+                    "Open Derby config…",
+                    false,
+                    move |s, tx| {
+                        let opened = tx.open_path(&path);
+                        dismiss(s, f, tx);
+                        if opened.is_err() {
+                            s.model.notice = Some("Cannot open Derby config file".into());
+                        }
+                    },
+                )
                 .role("menuitem")
                 .w_full(),
             );
+        }
+        card = card.child(
+            action(f, "host-close", "Close", false, move |s, tx| {
+                dismiss(s, f, tx)
+            })
+            .role("menuitem")
+            .w_full(),
+        );
     }
     Some(if f.compact() {
         f.scrim()
