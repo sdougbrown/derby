@@ -532,6 +532,51 @@ pub(super) fn reopen_session(c: &mut Client, level: &str) -> RequestId {
 }
 
 #[test]
+fn forced_settings_refresh_ignores_an_older_pending_form_reply() {
+    let mut c = initialized();
+    let open = start_view(&mut c);
+    let commands = c.result(open, view_open(1, 1, "low"));
+    let first = c.expect(
+        commands,
+        Method::ViewForm,
+        json!({"session_id":"s","form":"session"}),
+    );
+    let commands = c.store.refresh_settings();
+    let second = c.expect(
+        commands,
+        Method::ViewForm,
+        json!({"session_id":"s","form":"session"}),
+    );
+    let updated = json!({"form":"session","values":{"models.chat":"fresh","reasoning":"low"},
+        "fields":[{"name":"models.chat","kind":"select","label":"Chat model","options":["fixture","fresh"]},
+                  {"name":"reasoning","kind":"select","label":"Reasoning","options":["low","high"]}]});
+    assert!(c.result(second, updated).is_empty());
+    assert_eq!(
+        c.session()
+            .settings()
+            .snapshot()
+            .unwrap()
+            .fields
+            .as_ref()
+            .unwrap()[0]
+            .options,
+        Some(vec!["fixture".into(), "fresh".into()])
+    );
+    assert!(c.result(first, form("low")).is_empty());
+    assert_eq!(
+        c.session()
+            .settings()
+            .snapshot()
+            .unwrap()
+            .fields
+            .as_ref()
+            .unwrap()[0]
+            .options,
+        Some(vec!["fixture".into(), "fresh".into()])
+    );
+}
+
+#[test]
 fn late_success_settles_the_draft_and_refreshes_the_reopened_form() {
     for read_pending in [false, true] {
         let mut c = initialized();

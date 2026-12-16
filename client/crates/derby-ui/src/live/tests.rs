@@ -561,6 +561,22 @@ fn rune_live_permissions_stream_and_settings() {
     }
     click(&mut ui, "model-chip");
     assert!(ui.find("model-search").is_some());
+    let refresh = p.take();
+    assert_eq!(refresh["method"], "models/list");
+    assert_eq!(refresh["params"], json!({"refresh": true}));
+    p.put(json!({
+        "jsonrpc":"2.0",
+        "id":refresh["id"],
+        "result":{"models":[{"name":"fixture","model_id":"fixture","ops":["chat"]}]}
+    }));
+    p.reply(
+        "view/form",
+        json!({"form":"session","values":{"models.chat":"fixture","reasoning":"low"},"fields":[{"name":"models.chat","kind":"select","label":"Model","options":["fixture","second"]},{"name":"reasoning","kind":"select","label":"Reasoning","options":["low","high"]}]}),
+    );
+    p.until(&mut ui, |m| {
+        m.settings()
+            .is_some_and(|f| f.fields.iter().any(|field| !field.options.is_empty()))
+    });
     ui.key(KeyEvent::from(Key::Escape));
     ui.frame(2.);
     ui.update(|s, _| crate::settings::cycle(s));
@@ -580,6 +596,82 @@ fn rune_live_permissions_stream_and_settings() {
     drop(ui);
     p.thread.join().unwrap();
 }
+#[test]
+fn opening_the_model_picker_refreshes_the_catalog_options() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.open(&mut ui);
+    click(&mut ui, "model-chip");
+    assert!(ui.find("model-search").is_some());
+    let refresh = p.take();
+    assert_eq!(refresh["method"], "models/list");
+    assert_eq!(refresh["params"], json!({"refresh": true}));
+    p.put(json!({
+        "jsonrpc":"2.0",
+        "id":refresh["id"],
+        "result":{"models":[
+            {"name":"fixture","model_id":"fixture","ops":["chat"]},
+            {"name":"ollama-cloud/deepseek-v4.1-flash:1214","model_id":"deepseek-v4.1-flash:1214","ops":["chat"]}
+        ]}
+    }));
+    p.reply(
+        "view/form",
+        json!({"form":"session","values":{"models.chat":"fixture","reasoning":"low"},"fields":[
+            {"name":"models.chat","kind":"select","label":"Model","options":["fixture","ollama-cloud/deepseek-v4.1-flash:1214"]},
+            {"name":"reasoning","kind":"select","label":"Reasoning","options":["low","high"]}
+        ]}),
+    );
+    p.until(&mut ui, |m| {
+        m.settings().is_some_and(|f| {
+            f.fields.iter().any(|field| {
+                field
+                    .options
+                    .iter()
+                    .any(|option| option == "ollama-cloud/deepseek-v4.1-flash:1214")
+            })
+        })
+    });
+    click(
+        &mut ui,
+        "setting-option-ollama-cloud/deepseek-v4.1-flash:1214",
+    );
+    let submit = p.reply("view/form_submit", json!({}));
+    assert_eq!(
+        submit["values"]["models.chat"],
+        "ollama-cloud/deepseek-v4.1-flash:1214"
+    );
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
+fn settling_run_waits_instead_of_offering_a_steer_or_stop() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.open(&mut ui);
+    p.put(json!({"jsonrpc":"2.0","method":"session/live_state_changed","params":{"session_id":"s","opening":2,"rev":2}}));
+    p.reply(
+        "session/live_state",
+        json!({"opening":2,"state":{"rev":2,"truncated":true,"admission":"closed","run":{"id":"r","phase":"active"},"session":{"id":"s"}}}),
+    );
+    p.until(&mut ui, Model::working);
+    p.put(json!({"jsonrpc":"2.0","method":"session/live_state_changed","params":{"session_id":"s","opening":2,"rev":3}}));
+    p.reply(
+        "session/live_state",
+        json!({"opening":2,"state":{"rev":3,"truncated":true,"admission":"busy","run":{"id":"r","phase":"settling"},"session":{"id":"s"}}}),
+    );
+    p.until(&mut ui, |m| !m.working());
+    assert!(ui.find("stop").is_none());
+    click(&mut ui, "message");
+    ui.key(KeyEvent::from(Key::Text("after the run".into())));
+    ui.frame(2.);
+    let tree = ui.accessibility_json().to_string();
+    assert!(!tree.contains("no run is under way"));
+    assert!(tree.contains("Wait for the run to finish."));
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
 #[test]
 fn image_prompt_survives_disconnect_in_only_its_host_journal() {
     let dir = tempfile::tempdir().unwrap();

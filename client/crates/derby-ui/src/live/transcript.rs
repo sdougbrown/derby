@@ -296,15 +296,8 @@ pub(super) fn project(s: &Session) -> Projection {
     for row in s.rows() {
         p.row(row, &mut message)
     }
-    if let Some(live) = s.live().snapshot() {
-        let run = match live {
-            poo::LiveState::Full(v) => v.run.as_ref(),
-            poo::LiveState::Summary(v) => v.run.as_ref(),
-            poo::LiveState::Minimal(v) => v.run.as_ref(),
-        };
-        if run.is_some() || s.live().authoritative().is_some() {
-            p.active = run.is_some()
-        }
+    if let Some(active) = s.active_run() {
+        p.active = active;
     }
     for entry in &mut p.entries {
         match entry {

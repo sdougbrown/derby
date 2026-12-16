@@ -144,6 +144,7 @@ impl Launch {
     fn open(mut self, s: &mut State) {
         match self.load() {
             Ok(mut places) => {
+                let mut changed = false;
                 if let Some(name) = crate::local_host_name() {
                     let legacy: Vec<_> = places
                         .hosts()
@@ -155,12 +156,20 @@ impl Launch {
                         .collect();
                     for mut host in legacy {
                         host.name.clone_from(&name);
-                        if places.upsert(host).is_ok()
-                            && let Some(store) = &self.store
-                        {
-                            let _ = store.save(&places);
-                        }
+                        changed |= places.upsert(host).is_ok();
                     }
+                }
+                if let Some(socket) = &self.socket
+                    && let Some(local) = places.local().cloned()
+                    && let Ok(endpoint) = derby_hosts::local_endpoint(socket)
+                    && local.endpoint != endpoint
+                {
+                    let mut host = local;
+                    host.endpoint = endpoint;
+                    changed |= places.upsert(host).is_ok();
+                }
+                if changed && let Some(store) = &self.store {
+                    let _ = store.save(&places);
                 }
                 self.places = places;
             }

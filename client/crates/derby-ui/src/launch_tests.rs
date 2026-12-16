@@ -87,6 +87,29 @@ fn local_boot_probes_before_reopening_the_active_place() {
 }
 
 #[test]
+fn local_boot_moves_a_saved_place_to_the_configured_socket() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut places = Places::new();
+    places
+        .upsert(
+            HostDescriptor::local(
+                HostId::local(),
+                "This computer",
+                &tmp.path().join("old.sock"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    places.set_active(Some(&HostId::local())).unwrap();
+    store(tmp.path()).save(&places).unwrap();
+    let (_s, _wake) = start(tmp.path(), |_| local(true, true));
+    assert_eq!(
+        store(tmp.path()).load().unwrap().local().unwrap().endpoint,
+        format!("unix:{}", tmp.path().join("derbyd.sock").display())
+    );
+}
+
+#[test]
 fn first_run_and_local_retry_wake_the_chooser_and_connect_only_on_success() {
     for (installed, running, expected) in [
         (false, false, Task::Install),

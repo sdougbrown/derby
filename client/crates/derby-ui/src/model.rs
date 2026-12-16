@@ -316,6 +316,11 @@ impl Model {
             live.host().edit(session.id.clone(), d.edit.text.clone())
         }
     }
+    pub(crate) fn refresh_models(&self) {
+        if let Some(live) = &self.live {
+            live.host().refresh_models();
+        }
+    }
     pub(crate) fn attach(&self, id: String, files: Vec<crate::live::PickedFile>) {
         if let Some(live) = &self.live
             && self.active(&id, Mode::Browse)

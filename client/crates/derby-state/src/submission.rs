@@ -188,6 +188,7 @@ enum Lifecycle {
     InFlight {
         connection: Connection,
         request: RequestId,
+        direct: bool,
     },
     Uncertain {
         cause: Cause,
@@ -298,6 +299,7 @@ impl Entry {
             ) => InFlight {
                 connection,
                 request,
+                direct: true,
             },
             (
                 Uncertain {
@@ -328,6 +330,7 @@ impl Entry {
             ) if *expected == consent => InFlight {
                 connection,
                 request,
+                direct: false,
             },
             (
                 Uncertain {
@@ -348,6 +351,7 @@ impl Entry {
                 InFlight {
                     connection,
                     request,
+                    ..
                 },
                 Step::Retire,
             ) => Uncertain {
@@ -359,6 +363,7 @@ impl Entry {
                 InFlight {
                     connection,
                     request,
+                    ..
                 },
                 Step::Unconfirmed(call),
             ) if (*connection, *request) == call => Uncertain {
@@ -679,13 +684,41 @@ impl Submission {
             // retain this outcome; only an explicit send may spend the ID again.
             Err(e) if server_code(&e) == Some("unsupported_attachment") => {
                 let entry = self.journal.get_mut(id)?;
-                if !matches!(entry.lifecycle, Lifecycle::InFlight { connection, request } if (connection,request)==call)
+                if !matches!(entry.lifecycle, Lifecycle::InFlight { connection, request, .. } if (connection,request)==call)
                 {
                     return None;
                 }
                 self.advance(
                     id,
                     Step::Resolve(Outcome::Refused(Refusal::UnsupportedAttachment)),
+                )
+            }
+            // A steer refused because its run ended never entered the retained
+            // window, so reconciliation would only return unknown. A first
+            // attempt can surface the refusal directly and let the draft go out
+            // as a fresh prompt. Resends must still reconcile.
+            Err(ReplyError::Server(error))
+                if error
+                    .data
+                    .as_ref()
+                    .is_some_and(|data| data.code == "not_running")
+                    && self.journal.get(id).is_some_and(|entry| {
+                        entry.record.method() == Method::RunMessage
+                            && matches!(
+                                entry.lifecycle,
+                                Lifecycle::InFlight {
+                                    connection,
+                                    request,
+                                    direct: true,
+                                } if (connection, request) == call
+                            )
+                    }) =>
+            {
+                self.advance(
+                    id,
+                    Step::Resolve(Outcome::Refused(Refusal::Server {
+                        code: Some("not_running".into()),
+                    })),
                 )
             }
             // Poo exposes terminality through lookup, not the direct error.

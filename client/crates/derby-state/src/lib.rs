@@ -185,6 +185,15 @@ impl Session {
     pub fn settings(&self) -> &Settings {
         &self.settings
     }
+    /// Phase of the run carried by the last confirmed live snapshot, if any.
+    pub fn run_phase(&self) -> Option<&str> {
+        let state = self.live.confirmed_snapshot()?;
+        live::run(state).map(|run| run.phase.as_str())
+    }
+    /// Whether a confirmed live snapshot says a run is active.
+    pub fn active_run(&self) -> Option<bool> {
+        self.run_phase().map(|phase| phase == "active")
+    }
     pub fn submission(&self) -> &submission::Submission {
         &self.submission
     }

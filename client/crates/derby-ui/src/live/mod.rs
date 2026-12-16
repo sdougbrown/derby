@@ -12,12 +12,14 @@ mod web;
 pub use web::LiveHost;
 pub(crate) mod work;
 use crate::model::Action;
-use derby_link::{Driver, Link, Refusal, State, Timing, Transfer};
+use derby_link::{CallError, Driver, Link, Refusal, State, Ticket, Timing, Transfer};
 use derby_state::Store;
+use derby_wire::{CallResult, Method};
 use journal::Journal;
 #[cfg(not(target_arch = "wasm32"))]
 pub use journal::state_root;
 use rune::time::Instant;
+use serde_json::json;
 use std::{
     collections::BTreeMap,
     num::NonZeroUsize,
@@ -108,6 +110,7 @@ enum Input {
         serde_json::Value,
     ),
     Action(Action),
+    RefreshModels,
     AutoTitle(String, String),
     #[cfg(not(target_arch = "wasm32"))]
     Stop,
@@ -209,6 +212,9 @@ impl LiveHost {
     pub(crate) fn settings(&self, r: crate::settings::Request) {
         self.send(Input::Settings(r))
     }
+    pub(crate) fn refresh_models(&self) {
+        self.send(Input::RefreshModels)
+    }
     pub(crate) fn edit(&self, id: String, text: String) {
         self.send(Input::Edit(id, text))
     }
@@ -299,6 +305,7 @@ fn pump<L: Link, T: Transfer>(
     let mut status = Status::Connecting;
     let mut sidebar = sidebar::Sidebar::default();
     let mut composer = composer::Composer::new()?;
+    let mut models_refresh: Option<Ticket> = None;
     #[cfg(not(target_arch = "wasm32"))]
     let mut through = 0;
     let mut metadata = std::collections::BTreeSet::new();
@@ -307,6 +314,20 @@ fn pump<L: Link, T: Transfer>(
         composer.complete(&mut driver);
         if let Some(notice) = composer.notice.take() {
             sidebar.notice = Some(notice);
+        }
+        if let Some(ticket) = models_refresh.take() {
+            match ticket.result.try_recv() {
+                Ok(Ok(CallResult::ModelsList(_))) => {
+                    let _ = driver.dispatch(|s, _| ((), s.refresh_settings()));
+                }
+                Ok(Ok(_)) => {}
+                Ok(Err(CallError::Server(error))) => {
+                    sidebar.notice = Some(format!("Could not refresh models: {}", error.message));
+                }
+                Ok(Err(_)) => sidebar.notice = Some("Could not refresh models.".into()),
+                Err(mpsc::TryRecvError::Empty) => models_refresh = Some(ticket),
+                Err(mpsc::TryRecvError::Disconnected) => {}
+            }
         }
         let previous = status;
         status = status.observe(driver.state());
@@ -369,6 +390,15 @@ fn pump<L: Link, T: Transfer>(
                 }
                 Input::Action(a) if status == Status::Connected => sidebar.action(a, &mut journal),
                 Input::Action(_) => sidebar.notice = Some("Not connected".into()),
+                Input::RefreshModels if status == Status::Connected => {
+                    if models_refresh.is_none() {
+                        match driver.request(Method::ModelsList, json!({"refresh": true})) {
+                            Ok(ticket) => models_refresh = Some(ticket),
+                            Err(_) => sidebar.notice = Some("Could not refresh models.".into()),
+                        }
+                    }
+                }
+                Input::RefreshModels => {}
                 Input::AutoTitle(id, title) if status == Status::Connected => {
                     sidebar.auto_title(id, title)
                 }

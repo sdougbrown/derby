@@ -89,7 +89,12 @@ pub(super) fn work(task: Task, socket: Option<PathBuf>) -> Local {
     } else {
         start(task).err()
     };
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let started = Instant::now();
+    let deadline = started + Duration::from_secs(30);
+    // A service that was just restarted (for example by the desktop launcher)
+    // may take a moment to listen; let an installed service settle before
+    // asking the chooser to intervene.
+    let check_grace = started + Duration::from_secs(2);
     loop {
         let probe = probe_local_service(socket.clone());
         if probe.running || error.is_some() {
@@ -100,21 +105,22 @@ pub(super) fn work(task: Task, socket: Option<PathBuf>) -> Local {
             };
         }
         if task == Task::Check {
-            let missing_binary = !probe.installed && binary().is_none();
-            return Local {
-                probe,
-                error: None,
-                missing_binary,
-            };
-        }
-        if Instant::now() >= deadline {
+            if !probe.installed || Instant::now() >= check_grace {
+                let missing_binary = !probe.installed && binary().is_none();
+                return Local {
+                    probe,
+                    error: None,
+                    missing_binary,
+                };
+            }
+        } else if Instant::now() >= deadline {
             return Local {
                 probe,
                 missing_binary: false,
                 error: Some("Derby did not become ready within 30 seconds.".into()),
             };
         }
-        thread::sleep(Duration::from_millis(250));
+        thread::sleep(Duration::from_millis(100));
     }
 }
 

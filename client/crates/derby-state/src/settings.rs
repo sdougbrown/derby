@@ -265,6 +265,20 @@ impl Store {
         Ok(form_request(id))
     }
 
+    /// Request a fresh form read even when an older one is in flight. The older
+    /// request is forgotten so its late reply cannot overwrite the fresh fields.
+    pub fn refresh_settings(&mut self) -> Commands {
+        let Ok(id) = self.view_session().map(str::to_owned) else {
+            return vec![];
+        };
+        if self.form_scope(&id).is_none() {
+            return vec![];
+        }
+        self.operations
+            .retain(|_, op| !(op.method == Method::ViewForm && op.targets(&id)));
+        vec![form_request(&id)]
+    }
+
     pub fn edit_settings(&mut self, draft: Values) -> Result<(), Unavailable> {
         let id = self.view_session()?;
         self.view()?;

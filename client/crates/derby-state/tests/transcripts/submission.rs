@@ -297,6 +297,34 @@ fn stale_consent_never_targets_the_newer_draft() {
 }
 
 #[test]
+fn steer_refused_after_its_run_ended_keeps_draft_for_a_new_prompt() {
+    let mut c = open();
+    let command = prepare(
+        &mut c,
+        Command::Request {
+            method: Method::RunMessage,
+            params: json!({"session_id":"s","text":"late steer"}),
+        },
+    );
+    let id = submission_id(&command).to_owned();
+    let sent = c.dispatch(&command);
+    let reply = c.resolve(json!({"jsonrpc":"2.0","id":sent,"error":{
+        "code":-32000,"message":"poo: the session is not running","data":{"code":"not_running"}
+    }}));
+    let commands = c.store.reply(c.connection, reply);
+    assert_forget(&commands, &id);
+    let submission = c.session().submission();
+    assert_eq!(
+        submission.status(),
+        Some(Status::Refused(Refusal::Server {
+            code: Some("not_running".into())
+        }))
+    );
+    assert!(submission.unresolved(&id).is_none());
+    assert_eq!(submission.draft().unwrap().params()["text"], "late steer");
+}
+
+#[test]
 fn transient_resend_refusal_does_not_prove_original_refused() {
     for code in ["not_running", "busy", "session_not_found", "internal_error"] {
         let mut c = open();

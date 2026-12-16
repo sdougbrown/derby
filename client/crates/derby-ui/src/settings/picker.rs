@@ -335,6 +335,9 @@ pub(crate) fn chips(s: &State, frame: Frame) -> El {
                 )
                 .invalid(form.is_some_and(|f| invalid(f, field)))
                 .on_press(move |s: &mut State, tx: &mut Tx| {
+                    if field == Field::ChatModel {
+                        s.model.refresh_models();
+                    }
                     if let Some(form) = current(s) {
                         form.open(field, "");
                         tx.focus_when_shown(

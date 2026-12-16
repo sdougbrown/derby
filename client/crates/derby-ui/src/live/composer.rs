@@ -111,6 +111,8 @@ impl Composer {
             .is_some_and(|c| c.input_submissions == Some(true))
         {
             Some("Submissions unavailable".into())
+        } else if session.run_phase().is_some_and(|phase| phase != "active") {
+            Some("Wait for the run to finish.".into())
         } else {
             self.actions
                 .availability(s, id, None)

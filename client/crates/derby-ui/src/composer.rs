@@ -162,7 +162,13 @@ fn refusal(reason: &Refusal) -> String {
             "Submission conflict. Check the transcript before sending again.".into()
         }
         Refusal::InvalidParams => "Invalid message. Check the text and attachments.".into(),
-        Refusal::Server { code: Some(code) } => format!("Send refused ({code}). Try again."),
+        Refusal::Server { code: Some(code) } => match code.as_str() {
+            "not_running" => "That run already ended. Send as a new prompt.".into(),
+            "busy" => "The session is busy. Try again.".into(),
+            "session_closed" => "The session is closed.".into(),
+            "session_not_found" => "The session no longer exists.".into(),
+            _ => format!("Send refused ({code}). Try again."),
+        },
         Refusal::Server { code: None } => "Send refused. Try again.".into(),
     }
 }
@@ -363,8 +369,11 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
     if let Some(reason) = &draft.attachment_refusal {
         panel = panel.child(banner(reason.message(), style.refusal));
     }
+    let has_draft = !draft.edit.text.trim().is_empty() || !draft.attachments.is_empty();
     if let Some(reason) = &draft.disabled
         && !reason.is_empty()
+        && draft.editable()
+        && has_draft
         && s.model.blocked.is_none()
     {
         panel = panel.child(banner(reason, k.c.text_muted));
