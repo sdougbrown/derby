@@ -460,11 +460,10 @@ fn kill_closes_the_session_and_keeps_it_listed() {
     p.until(&mut ui, |m| {
         m.session("s").is_some() && m.blocked == Some("Session closed") && !m.working()
     });
-    assert!(
-        !ui.accessibility_json()
-            .to_string()
-            .contains("Session not attached")
-    );
+    let tree = ui.accessibility_json().to_string();
+    assert!(!tree.contains("Session not attached"));
+    assert!(!tree.contains("Opening the session"));
+    assert!(!tree.contains("Reasoning isn’t available"));
     drop(ui);
     p.thread.join().unwrap();
 }

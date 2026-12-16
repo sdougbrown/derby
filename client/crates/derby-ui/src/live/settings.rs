@@ -37,7 +37,9 @@ pub(super) fn project(store: &Store, id: &str, actions: &Actions) -> Form {
             reasoning: v.reasoning.clone(),
         };
     }
-    form.unavailable = if let Some(u) = settings.uncertain() {
+    form.unavailable = if s.closed() {
+        None
+    } else if let Some(u) = settings.uncertain() {
         Some(Unavailable::Reconciling(u))
     } else if let Err(reason) = store.view() {
         Some(unavailable(reason))

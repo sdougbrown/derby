@@ -30,7 +30,7 @@ echo "Building Derby ..." >&2
 (cd client && cargo build --release --locked -p derby-ui --bin derby)
 cp client/target/release/derby "$app/Contents/MacOS/derby"
 chmod 755 "$app/Contents/MacOS/derby" "$app/Contents/MacOS/derbyd"
-icon="ios/DerbyApp/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
+icon="client/crates/derby-ui/assets/AppIcon-macOS.png"
 iconset="$app/Contents/Resources/AppIcon.iconset"
 mkdir -p "$iconset"
 for size in 16 32 128 256 512; do

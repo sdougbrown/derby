@@ -23,7 +23,9 @@ mod tray;
 pub mod work;
 use derby_theme::{Appearance, FAMILIES, FONTS, HEADING};
 pub use fixtures::SCENES;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub const ICON: &[u8] = include_bytes!("../assets/AppIcon-macOS.png");
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "macos")))]
 pub const ICON: &[u8] =
     include_bytes!("../../../../ios/DerbyApp/Assets.xcassets/AppIcon.appiconset/AppIcon.png");
 use frame::Frame;

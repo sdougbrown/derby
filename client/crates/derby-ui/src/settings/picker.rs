@@ -265,7 +265,7 @@ fn reasoning_color(k: &rune_kit_core::Kit, value: Option<&str>) -> Color {
 
 pub(crate) fn notice(s: &State, frame: Frame) -> Option<El> {
     let form = s.model.settings()?;
-    if form.picker.is_some() {
+    if s.model.blocked == Some("Session closed") || form.picker.is_some() {
         return None;
     }
     notice_form(frame, form, s.model.working())
