@@ -32,12 +32,20 @@ fn start(
 fn local(installed: bool, running: bool) -> Local {
     Local {
         missing_binary: false,
+        update_available: false,
         probe: LocalProbe {
             installed,
             running,
             ..Default::default()
         },
         error: None,
+    }
+}
+
+fn outdated(installed: bool, running: bool) -> Local {
+    Local {
+        update_available: true,
+        ..local(installed, running)
     }
 }
 fn ui(s: State) -> Runtime<State> {
@@ -191,6 +199,74 @@ fn first_run_and_local_retry_wake_the_chooser_and_connect_only_on_success() {
         );
         assert!(rt.find("host-trigger").is_some());
     }
+}
+
+#[test]
+fn a_newer_bundled_binary_offers_an_update_before_connecting() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut places = Places::new();
+    places
+        .upsert(
+            HostDescriptor::local(
+                HostId::local(),
+                "This computer",
+                &tmp.path().join("derbyd.sock"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    places.set_active(Some(&HostId::local())).unwrap();
+    store(tmp.path()).save(&places).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let attempts = std::sync::atomic::AtomicUsize::new(0);
+    let (mut s, wake) = start(tmp.path(), move |task| {
+        tx.send(task).unwrap();
+        if attempts.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+            outdated(true, true)
+        } else {
+            local(true, true)
+        }
+    });
+    wait(&wake);
+    assert!(poll(&mut s));
+    let mut rt = ui(s);
+    assert_eq!(rx.recv().unwrap(), Task::Check);
+    assert!(rt.find("host-trigger").is_none());
+    assert!(rt.find("local-action").is_some());
+    assert!(
+        rt.accessibility_json()
+            .to_string()
+            .contains("Update available")
+    );
+    click(&mut rt, "local-action");
+    wait(&wake);
+    rt.frame(0.1);
+    assert_eq!(rx.recv().unwrap(), Task::Update);
+    assert!(rt.find("host-trigger").is_some());
+}
+
+#[test]
+fn an_update_can_be_skipped_to_connect_to_the_running_service() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut places = Places::new();
+    places
+        .upsert(
+            HostDescriptor::local(
+                HostId::local(),
+                "This computer",
+                &tmp.path().join("derbyd.sock"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    places.set_active(Some(&HostId::local())).unwrap();
+    store(tmp.path()).save(&places).unwrap();
+    let (mut s, wake) = start(tmp.path(), |_| outdated(true, true));
+    wait(&wake);
+    assert!(poll(&mut s));
+    let mut rt = ui(s);
+    click(&mut rt, "local-connect");
+    assert!(rt.find("host-trigger").is_some());
 }
 
 #[test]

@@ -4,6 +4,7 @@ use derby_hosts::{
     probe_local,
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     env, fs,
     io::{self, Read},
@@ -19,6 +20,7 @@ pub(super) enum Task {
     Check,
     Install,
     Start,
+    Update,
 }
 
 pub(super) const MISSING: &str = "Could not find derbyd. Set DERBY_DERYBD to its path, place derbyd beside Derby, or add it to PATH.";
@@ -27,6 +29,7 @@ pub(super) struct Local {
     pub probe: LocalProbe,
     #[cfg_attr(target_os = "ios", allow(dead_code))]
     pub missing_binary: bool,
+    pub update_available: bool,
     pub error: Option<String>,
 }
 
@@ -100,30 +103,96 @@ pub(super) fn work(task: Task, socket: Option<PathBuf>) -> Local {
     loop {
         let probe = probe_local_service(socket.clone());
         if probe.running || error.is_some() {
-            return Local {
-                probe,
-                error,
-                missing_binary: false,
-            };
+            return done(probe, error, false);
         }
         if task == Task::Check {
             if !probe.installed || Instant::now() >= check_grace {
                 let missing_binary = !probe.installed && binary().is_none();
-                return Local {
-                    probe,
-                    error: None,
-                    missing_binary,
-                };
+                return done(probe, None, missing_binary);
             }
         } else if Instant::now() >= deadline {
-            return Local {
+            return done(
                 probe,
-                missing_binary: false,
-                error: Some("Derby did not become ready within 30 seconds.".into()),
-            };
+                Some("Derby did not become ready within 30 seconds.".into()),
+                false,
+            );
         }
         thread::sleep(Duration::from_millis(100));
     }
+}
+
+fn done(probe: LocalProbe, error: Option<String>, missing_binary: bool) -> Local {
+    let update_available = probe.installed && update_available();
+    Local {
+        probe,
+        error,
+        missing_binary,
+        update_available,
+    }
+}
+
+fn packaged_binary() -> Option<PathBuf> {
+    env::var_os("DERBY_DERYBD")
+        .map(PathBuf::from)
+        .into_iter()
+        .chain(env::current_exe().ok().map(|p| p.with_file_name("derbyd")))
+        .find(|p| {
+            p.metadata().is_ok_and(|m| {
+                m.is_file()
+                    && (!cfg!(unix) || {
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::PermissionsExt;
+                            m.permissions().mode() & 0o111 != 0
+                        }
+                        #[cfg(not(unix))]
+                        {
+                            true
+                        }
+                    })
+            })
+        })
+}
+
+fn file_digest(path: &Path) -> Option<[u8; 32]> {
+    let mut file = fs::File::open(path).ok()?;
+    let mut hash = Sha256::new();
+    let mut buffer = [0u8; 8192];
+    loop {
+        let read = file.read(&mut buffer).ok()?;
+        if read == 0 {
+            break;
+        }
+        hash.update(&buffer[..read]);
+    }
+    Some(hash.finalize().into())
+}
+
+fn binaries_differ(bundled: &Path, managed: &Path) -> bool {
+    if let (Ok(a), Ok(b)) = (bundled.canonicalize(), managed.canonicalize())
+        && a == b
+    {
+        return false;
+    }
+    match (file_digest(bundled), file_digest(managed)) {
+        (Some(a), Some(b)) => a != b,
+        _ => false,
+    }
+}
+
+fn update_available() -> bool {
+    let Some(bundled) = packaged_binary() else {
+        return false;
+    };
+    let Some(home) = env::home_dir().filter(|p| p.is_absolute()) else {
+        return false;
+    };
+    let managed = managed_binary(
+        &home,
+        configured().as_ref(),
+        env::var_os("DERBY_CONFIG_ROOT").map(PathBuf::from),
+    );
+    managed.is_file() && binaries_differ(&bundled, &managed)
 }
 
 fn binary() -> Option<PathBuf> {
@@ -209,7 +278,10 @@ fn service(
         .arg("--config")
         .arg(config)
         .arg("service");
-    if task == Task::Install || (task == Task::Start && installed) {
+    if task == Task::Update && !installed {
+        return Err("Derby is not installed on this computer".into());
+    }
+    if task == Task::Update || task == Task::Install || (task == Task::Start && installed) {
         if installed {
             cmd.args(["update", "--binary"]).arg(bin);
         } else {
@@ -544,6 +616,63 @@ mod tests {
                 bin.to_str().unwrap(),
             ]
         );
+    }
+
+    #[test]
+    fn updating_an_installed_service_replaces_its_binary() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let config = home.join("config/local-service.json");
+        fs::create_dir_all(config.parent().unwrap()).unwrap();
+        let socket = home.join("runtime/derbyd.sock");
+        let existing = json!({"service": {"local_socket": socket}, "roots": local_roots(home)});
+        fs::write(&config, serde_json::to_vec(&existing).unwrap()).unwrap();
+        let managed = home.join(".derby-v2/config/service-v2/derbyd");
+        fs::create_dir_all(managed.parent().unwrap()).unwrap();
+        fs::write(&managed, "").unwrap();
+        let bin = home.join("local/derbyd");
+        let mut calls = vec![];
+        service(Task::Update, home, &config, &socket, &bin, |cmd, _| {
+            calls.push(
+                cmd.get_args()
+                    .map(|s| s.to_str().unwrap().to_owned())
+                    .collect::<Vec<_>>(),
+            );
+            Ok(br#"{"has_peer_api_server":false}"#.to_vec())
+        })
+        .unwrap();
+        assert_eq!(
+            calls[1],
+            [
+                "--home",
+                home.to_str().unwrap(),
+                "--config",
+                config.to_str().unwrap(),
+                "service",
+                "update",
+                "--binary",
+                bin.to_str().unwrap(),
+            ]
+        );
+        fs::remove_file(&managed).unwrap();
+        let error = service(Task::Update, home, &config, &socket, &bin, |_, _| {
+            Ok(br#"{"has_peer_api_server":false}"#.to_vec())
+        })
+        .unwrap_err();
+        assert!(error.contains("not installed"));
+    }
+
+    #[test]
+    fn service_binary_comparison_ignores_identical_or_shared_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a");
+        let b = dir.path().join("b");
+        fs::write(&a, "first").unwrap();
+        fs::write(&b, "first").unwrap();
+        assert!(!binaries_differ(&a, &a));
+        assert!(!binaries_differ(&a, &b));
+        fs::write(&b, "second").unwrap();
+        assert!(binaries_differ(&a, &b));
     }
 
     #[test]

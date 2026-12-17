@@ -502,7 +502,7 @@ fn poll_launch(s: &mut State) -> bool {
         return changed;
     };
     let job = l.pending.take().unwrap();
-    let ready = local.probe.running && local.error.is_none();
+    let ready = local.probe.running && local.error.is_none() && !local.update_available;
     if let Some(host) = &job.connect
         && !ready
         && l.default_host().is_ok_and(|h| h.endpoint != host.endpoint)
@@ -528,6 +528,7 @@ fn poll_launch(s: &mut State) -> bool {
 pub(crate) fn chooser_scene(s: &mut State) {
     let stopped = || Local {
         missing_binary: false,
+        update_available: false,
         probe: derby_hosts::LocalProbe {
             installed: true,
             ..Default::default()

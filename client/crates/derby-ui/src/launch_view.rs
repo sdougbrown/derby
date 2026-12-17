@@ -63,6 +63,7 @@ fn local(l: &Launch, f: Frame) -> El {
             Task::Check => "Checking…",
             Task::Start => "Starting Derby…",
             Task::Install => "Installing Derby on this computer…",
+            Task::Update => "Updating Derby on this computer…",
         };
         return body.child(
             text(status)
@@ -76,14 +77,31 @@ fn local(l: &Launch, f: Frame) -> El {
         return body;
     };
     let p = &local.probe;
-    let (status, label, task) = if p.running {
+    let (status, label, task) = if p.running && local.update_available {
+        (
+            format!(
+                "Update available · Running · {}",
+                p.version.as_deref().unwrap_or("Derby")
+            ),
+            "Update and connect",
+            Task::Update,
+        )
+    } else if p.running {
         (
             format!("Running · {}", p.version.as_deref().unwrap_or("Derby")),
             "Connect",
             Task::Check,
         )
     } else if p.installed {
-        ("Installed, not running".into(), "Start Derby", Task::Start)
+        (
+            "Installed, not running".into(),
+            if local.update_available {
+                "Update and start Derby"
+            } else {
+                "Start Derby"
+            },
+            Task::Start,
+        )
     } else {
         (
             "Not installed".into(),
@@ -114,6 +132,15 @@ fn local(l: &Launch, f: Frame) -> El {
                 .color(k.c.text_muted)
                 .wrap(),
         );
+    } else if local.update_available {
+        body = body.child(
+            text(
+                "This app includes a newer derbyd. Updating replaces the local service and restarts it, which may interrupt active runs.",
+            )
+            .font(k.ty.ui)
+            .color(k.c.text_muted)
+            .wrap(),
+        );
     }
     let reason = p
         .reason
@@ -135,6 +162,24 @@ fn local(l: &Launch, f: Frame) -> El {
                     Err(e) => l.message = Some(e),
                 }
             })
+            .w_full(),
+        );
+    }
+    if p.running && local.update_available && local.error.is_none() {
+        body = body.child(
+            action(
+                f,
+                "local-connect",
+                "Connect without updating",
+                false,
+                |s, _| {
+                    let host = launch(s).default_host();
+                    match host {
+                        Ok(host) => super::connect(s, host),
+                        Err(e) => launch(s).message = Some(e),
+                    }
+                },
+            )
             .w_full(),
         );
     }
