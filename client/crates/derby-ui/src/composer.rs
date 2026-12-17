@@ -1,3 +1,5 @@
+#[cfg(target_os = "ios")]
+use crate::Frame;
 use crate::{
     State,
     draft::{AttachmentAction, MessageMode, Recovery, Refusal, Resolution, Status},
@@ -5,6 +7,8 @@ use crate::{
 };
 use derby_theme::ComposerStyle;
 use rune::{El, Key, Tx, col, el, icon, row, text};
+#[cfg(target_os = "ios")]
+use rune_kit_core::{Button, ButtonVariant, Dialog};
 use rune_kit_core::{Kit, SegmentedControl, TextArea};
 
 #[cfg(target_arch = "wasm32")]
@@ -133,9 +137,14 @@ fn pick_attachment(s: &mut State, tx: &mut Tx, id: String) {
             .dispatch(Action::Attachment(id, AttachmentAction::Add));
         return;
     }
+    #[cfg(target_os = "ios")]
+    {
+        s.attach_picker = Some(id);
+        tx.focus_when_shown("attach-photos", true);
+    }
     #[cfg(target_arch = "wasm32")]
     return web::pick(tx, id);
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "ios")))]
     {
         let host = s.active_host().cloned();
         let options = rune::FileDialogOptions::default()
@@ -210,6 +219,143 @@ fn copy(s: &mut State, id: &str) -> Option<rune::ClipboardContent> {
         return None;
     }
     Some(rune::ClipboardContent::new(draft.selected_text()))
+}
+
+#[cfg(target_os = "ios")]
+fn pick_photos(tx: &mut Tx, host: Option<crate::live::HostId>, id: String) {
+    let options = rune::PhotoPickerOptions::new()
+        .filter(rune::PhotoFilter::Images)
+        .selection_limit(std::num::NonZeroUsize::new(10));
+    tx.pick_photos(options, move |s: &mut State, result, _| {
+        let Some(model) = s.host_model_mut(host.as_ref()) else {
+            return;
+        };
+        match result {
+            Ok(Some(handles)) => model.attach(
+                id,
+                handles
+                    .into_iter()
+                    .map(crate::live::PickedFile::picked)
+                    .collect(),
+            ),
+            Err(rune::PhotoPickerError::Unsupported) => {
+                model.notice = Some("Photo library is unavailable here".into())
+            }
+            Err(rune::PhotoPickerError::Failed(_)) => {
+                model.notice = Some("Cannot open photo library".into())
+            }
+            Ok(None) => {}
+        }
+    });
+}
+
+#[cfg(target_os = "ios")]
+fn pick_files(tx: &mut Tx, host: Option<crate::live::HostId>, id: String) {
+    let options =
+        rune::FileDialogOptions::default().filter("Images", &["png", "jpg", "jpeg", "webp", "gif"]);
+    tx.pick_files(options, move |s: &mut State, result, _| {
+        let Some(model) = s.host_model_mut(host.as_ref()) else {
+            return;
+        };
+        match result {
+            Ok(Some(handles)) => model.attach(
+                id,
+                handles
+                    .into_iter()
+                    .map(crate::live::PickedFile::picked)
+                    .collect(),
+            ),
+            Err(_) => model.notice = Some("Cannot open file picker".into()),
+            _ => {}
+        }
+    });
+}
+
+#[cfg(target_os = "ios")]
+fn source_button(
+    k: &Kit,
+    key: &'static str,
+    label: &str,
+    enabled: bool,
+    press: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    let button = Button::new(label)
+        .variant(ButtonVariant::Ghost)
+        .on_press(move |s: &mut State, tx: &mut Tx| press(s, tx))
+        .build(k)
+        .key(key)
+        .press_on_return();
+    if enabled {
+        button
+    } else {
+        button.disabled(true)
+    }
+}
+
+#[cfg(target_os = "ios")]
+pub(crate) fn picker_dialog(s: &State, frame: Frame, layer: &mut Vec<El>) {
+    let Some(id) = s.attach_picker.clone() else {
+        return;
+    };
+    let k = frame.k;
+    let host = s.active_host().cloned();
+    let (photo_host, file_host) = (host.clone(), host.clone());
+    let (photo_id, file_id) = (id.clone(), id.clone());
+    let files = source_button(k, "attach-files", "Files", true, move |s, tx| {
+        s.attach_picker = None;
+        pick_files(tx, file_host.clone(), file_id.clone());
+    });
+    let photos = source_button(k, "attach-photos", "Photo library", true, move |s, tx| {
+        s.attach_picker = None;
+        pick_photos(tx, photo_host.clone(), photo_id.clone());
+    });
+    let camera_available = crate::ios::available(crate::ios::SourceKind::Camera);
+    let camera = source_button(k, "attach-camera", "Camera", camera_available, {
+        let id = id.clone();
+        move |s, _| {
+            s.attach_picker = None;
+            if let Err(reason) = crate::ios::request(s, id.clone(), crate::ios::SourceKind::Camera)
+            {
+                s.model.notice = Some(reason.into());
+            }
+        }
+    });
+    let scanner_available = crate::ios::available(crate::ios::SourceKind::Scanner);
+    let scanner = source_button(k, "attach-scanner", "Scan document", scanner_available, {
+        let id = id.clone();
+        move |s, _| {
+            s.attach_picker = None;
+            if let Err(reason) = crate::ios::request(s, id.clone(), crate::ios::SourceKind::Scanner)
+            {
+                s.model.notice = Some(reason.into());
+            }
+        }
+    });
+    let body = col()
+        .key("attach-options")
+        .px(16.0)
+        .pb(16.0)
+        .gap(8.0)
+        .child(
+            text("Add an image or document to this message.")
+                .font(k.ty.ui)
+                .color(k.c.text_muted)
+                .wrap(),
+        )
+        .child(photos)
+        .child(files)
+        .child(camera)
+        .child(scanner);
+    Dialog::new("attach-dialog", "Add attachment")
+        .width(416.0f32.min(frame.width - 24.0))
+        .fit()
+        .open(true)
+        .on_close_tx(move |s: &mut State, tx| {
+            s.attach_picker = None;
+            tx.focus_when_shown("attach", true);
+        })
+        .child(body)
+        .build(k, layer);
 }
 
 fn refusal(reason: &Refusal) -> String {

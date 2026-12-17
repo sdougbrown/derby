@@ -17,8 +17,13 @@ pub use native::{NativeLink, NativeTransfer};
 pub use web::{WebLink, WebTransfer};
 
 use derby_state::submission::upload;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "ios")))]
 pub type UploadFile = std::fs::File;
+#[cfg(all(not(target_arch = "wasm32"), target_os = "ios"))]
+pub struct UploadFile {
+    pub file: std::fs::File,
+    pub path: std::path::PathBuf,
+}
 #[cfg(target_arch = "wasm32")]
 pub type UploadFile = web_sys::File;
 pub type TransferResult<T> = Result<T, upload::Failure>;

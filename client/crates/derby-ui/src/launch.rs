@@ -41,6 +41,7 @@ enum Page {
 }
 
 struct Pending {
+    #[cfg_attr(target_os = "ios", allow(dead_code))]
     task: Task,
     connect: Option<HostDescriptor>,
     result: mpsc::Receiver<Local>,
@@ -65,6 +66,7 @@ pub(crate) struct Launch {
 }
 
 pub fn boot(wake: impl Fn() + Send + Sync + 'static) -> State {
+    #[cfg(not(target_os = "ios"))]
     derby_hosts::migrate_legacy_macos_layout();
     let mut s = State::new(Model::load(vec![], vec![], Default::default()));
     s.store = AppearanceStore::user();
@@ -76,10 +78,14 @@ pub fn boot(wake: impl Fn() + Send + Sync + 'static) -> State {
         let host = development(endpoint, env::var("DERBY_HOST_ID").ok());
         s.model = live(host, state_root().expect("host state directory"), wake);
     } else {
+        #[cfg(not(target_os = "ios"))]
+        let socket = service::local_socket();
+        #[cfg(target_os = "ios")]
+        let socket = None;
         Launch::new(
             PlacesStore::user(),
             state_root(),
-            service::local_socket(),
+            socket,
             wake,
             Arc::new(service::work),
         )
@@ -181,9 +187,11 @@ impl Launch {
             .active()
             .and_then(|id| self.places.get(id))
             .or_else(|| self.places.hosts().first())
+            .filter(|host| cfg!(not(target_os = "ios")) || host.kind == HostKind::Remote)
             .cloned();
         s.launch = Some(Box::new(self));
         let Some(active) = active else {
+            #[cfg(not(target_os = "ios"))]
             launch(s).begin(Task::Check, None);
             return;
         };
@@ -284,6 +292,7 @@ impl Launch {
         self.current.as_ref() == Some(id) || self.inactive.contains_key(id)
     }
 
+    #[cfg_attr(target_os = "ios", allow(dead_code))]
     fn local_config_path(&self) -> Option<PathBuf> {
         let path = self
             .store

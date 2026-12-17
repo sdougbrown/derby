@@ -40,6 +40,13 @@
 		000000000000000000000263 /* WorkModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000253 /* WorkModels.swift */; };
 		000000000000000000000264 /* WorkStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000254 /* WorkStore.swift */; };
 		000000000000000000000265 /* WorkTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000255 /* WorkTransport.swift */; };
+		000000000000000000000301 /* DerbyRuneApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000311 /* DerbyRuneApp.swift */; };
+		000000000000000000000303 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000313 /* Assets.xcassets */; };
+		000000000000000000000304 /* RuneView in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000402 /* RuneView */; };
+		000000000000000000000306 /* DerbyRuneTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000317 /* DerbyRuneTests.swift */; };
+		000000000000000000000307 /* AttachmentCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000318 /* AttachmentCapture.swift */; };
+		000000000000000000000305 /* BackgroundUploads.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000319 /* BackgroundUploads.swift */; };
+		000000000000000000000310 /* DerbyRuneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000320 /* DerbyRuneUITests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -63,6 +70,20 @@
 			proxyType = 1;
 			remoteGlobalIDString = 000000000000000000000051;
 			remoteInfo = DerbyApp;
+		};
+		000000000000000000000367 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 000000000000000000000351;
+			remoteInfo = DerbyRune;
+		};
+		000000000000000000000374 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 000000000000000000000351;
+			remoteInfo = DerbyRune;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -115,6 +136,16 @@
 		000000000000000000000117 /* AttachmentTransfers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentTransfers.swift; sourceTree = "<group>"; };
 		000000000000000000000118 /* AttachmentTransferTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentTransferTests.swift; sourceTree = "<group>"; };
 		000000000000000000000119 /* AttachmentSources.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentSources.swift; sourceTree = "<group>"; };
+		000000000000000000000311 /* DerbyRuneApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DerbyRuneApp.swift; sourceTree = "<group>"; };
+		000000000000000000000312 /* DerbyRune-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "DerbyRune-Bridging-Header.h"; sourceTree = "<group>"; };
+		000000000000000000000313 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		000000000000000000000314 /* DerbyRune.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DerbyRune.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		000000000000000000000315 /* DerbyRuneTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DerbyRuneTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		000000000000000000000317 /* DerbyRuneTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DerbyRuneTests.swift; sourceTree = "<group>"; };
+		000000000000000000000318 /* AttachmentCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentCapture.swift; sourceTree = "<group>"; };
+		000000000000000000000319 /* BackgroundUploads.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundUploads.swift; sourceTree = "<group>"; };
+		000000000000000000000320 /* DerbyRuneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DerbyRuneUITests.swift; sourceTree = "<group>"; };
+		000000000000000000000321 /* DerbyRuneUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DerbyRuneUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -141,6 +172,28 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		000000000000000000000362 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				000000000000000000000304 /* RuneView in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000365 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000372 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -150,6 +203,9 @@
 				000000000000000000000004 /* DerbyApp */,
 				000000000000000000000005 /* DerbyCore */,
 				000000000000000000000006 /* DerbyCoreTests */,
+				000000000000000000000308 /* DerbyRune */,
+				000000000000000000000309 /* DerbyRuneTests */,
+				000000000000000000000322 /* DerbyRuneUITests */,
 				000000000000000000000007 /* Config */,
 				000000000000000000000003 /* Products */,
 			);
@@ -161,6 +217,9 @@
 				000000000000000000000016 /* DerbyApp.app */,
 				000000000000000000000017 /* DerbyCore.framework */,
 				000000000000000000000018 /* DerbyCoreTests.xctest */,
+				000000000000000000000314 /* DerbyRune.app */,
+				000000000000000000000315 /* DerbyRuneTests.xctest */,
+				000000000000000000000321 /* DerbyRuneUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -224,6 +283,34 @@
 			path = Config;
 			sourceTree = "<group>";
 		};
+		000000000000000000000308 /* DerbyRune */ = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000313 /* Assets.xcassets */,
+				000000000000000000000311 /* DerbyRuneApp.swift */,
+				000000000000000000000318 /* AttachmentCapture.swift */,
+				000000000000000000000319 /* BackgroundUploads.swift */,
+				000000000000000000000312 /* DerbyRune-Bridging-Header.h */,
+			);
+			path = DerbyRune;
+			sourceTree = "<group>";
+		};
+		000000000000000000000309 /* DerbyRuneTests */ = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000317 /* DerbyRuneTests.swift */,
+			);
+			path = DerbyRuneTests;
+			sourceTree = "<group>";
+		};
+		000000000000000000000322 /* DerbyRuneUITests */ = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000320 /* DerbyRuneUITests.swift */,
+			);
+			path = DerbyRuneUITests;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -282,6 +369,62 @@
 			productReference = 000000000000000000000018 /* DerbyCoreTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		000000000000000000000351 /* DerbyRune */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 000000000000000000000391 /* Build configuration list for PBXNativeTarget "DerbyRune" */;
+			buildPhases = (
+				000000000000000000000361 /* Sources */,
+				000000000000000000000362 /* Frameworks */,
+				000000000000000000000363 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = DerbyRune;
+			packageProductDependencies = (
+				000000000000000000000402 /* RuneView */,
+			);
+			productName = DerbyRune;
+			productReference = 000000000000000000000314 /* DerbyRune.app */;
+			productType = "com.apple.product-type.application";
+		};
+		000000000000000000000352 /* DerbyRuneTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 000000000000000000000392 /* Build configuration list for PBXNativeTarget "DerbyRuneTests" */;
+			buildPhases = (
+				000000000000000000000364 /* Sources */,
+				000000000000000000000365 /* Frameworks */,
+				000000000000000000000366 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				000000000000000000000369 /* PBXTargetDependency */,
+			);
+			name = DerbyRuneTests;
+			productName = DerbyRuneTests;
+			productReference = 000000000000000000000315 /* DerbyRuneTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		000000000000000000000353 /* DerbyRuneUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 000000000000000000000393 /* Build configuration list for PBXNativeTarget "DerbyRuneUITests" */;
+			buildPhases = (
+				000000000000000000000371 /* Sources */,
+				000000000000000000000372 /* Frameworks */,
+				000000000000000000000373 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				000000000000000000000375 /* PBXTargetDependency */,
+			);
+			name = DerbyRuneUITests;
+			productName = DerbyRuneUITests;
+			productReference = 000000000000000000000321 /* DerbyRuneUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -302,6 +445,17 @@
 						CreatedOnToolsVersion = 16.2;
 						TestTargetID = 000000000000000000000051;
 					};
+					000000000000000000000351 = {
+						CreatedOnToolsVersion = 16.2;
+					};
+					000000000000000000000352 = {
+						CreatedOnToolsVersion = 16.2;
+						TestTargetID = 000000000000000000000351;
+					};
+					000000000000000000000353 = {
+						CreatedOnToolsVersion = 16.2;
+						TestTargetID = 000000000000000000000351;
+					};
 				};
 			};
 			buildConfigurationList = 000000000000000000000071 /* Build configuration list for PBXProject "Derby" */;
@@ -313,6 +467,9 @@
 				Base,
 			);
 			mainGroup = 000000000000000000000002;
+			packageReferences = (
+				000000000000000000000401 /* XCLocalSwiftPackageReference "RuneView" */,
+			);
 			productRefGroup = 000000000000000000000003 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
@@ -320,6 +477,9 @@
 				000000000000000000000051 /* DerbyApp */,
 				000000000000000000000052 /* DerbyCore */,
 				000000000000000000000053 /* DerbyCoreTests */,
+				000000000000000000000351 /* DerbyRune */,
+				000000000000000000000352 /* DerbyRuneTests */,
+				000000000000000000000353 /* DerbyRuneUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -345,6 +505,28 @@
 			buildActionMask = 2147483647;
 			files = (
 				000000000000000000000211 /* fixtures in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000363 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				000000000000000000000303 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000366 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000373 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -400,6 +582,32 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		000000000000000000000361 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				000000000000000000000301 /* DerbyRuneApp.swift in Sources */,
+				000000000000000000000307 /* AttachmentCapture.swift in Sources */,
+				000000000000000000000305 /* BackgroundUploads.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000364 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				000000000000000000000306 /* DerbyRuneTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000371 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				000000000000000000000310 /* DerbyRuneUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -417,6 +625,16 @@
 			isa = PBXTargetDependency;
 			target = 000000000000000000000051 /* DerbyApp */;
 			targetProxy = 000000000000000000000066 /* PBXContainerItemProxy */;
+		};
+		000000000000000000000369 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 000000000000000000000351 /* DerbyRune */;
+			targetProxy = 000000000000000000000367 /* PBXContainerItemProxy */;
+		};
+		000000000000000000000375 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 000000000000000000000351 /* DerbyRune */;
+			targetProxy = 000000000000000000000374 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -593,6 +811,152 @@
 			};
 			name = Release;
 		};
+		000000000000000000000381 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = Derby;
+				INFOPLIST_KEY_NSCameraUsageDescription = "Capture photos and scanned documents for Derby conversations.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Choose photos for Derby conversations.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				ONLY_ACTIVE_ARCH = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sdougbrown.derby;
+				PRODUCT_NAME = DerbyRune;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = DerbyRune/DerbyRune-Bridging-Header.h;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		000000000000000000000382 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = Derby;
+				INFOPLIST_KEY_NSCameraUsageDescription = "Capture photos and scanned documents for Derby conversations.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Choose photos for Derby conversations.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				ONLY_ACTIVE_ARCH = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sdougbrown.derby;
+				PRODUCT_NAME = DerbyRune;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = DerbyRune/DerbyRune-Bridging-Header.h;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		000000000000000000000383 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				ONLY_ACTIVE_ARCH = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sdougbrown.derby.runetests;
+				PRODUCT_NAME = DerbyRuneTests;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DerbyRune.app/DerbyRune";
+				TEST_TARGET_NAME = DerbyRune;
+			};
+			name = Debug;
+		};
+		000000000000000000000384 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				ONLY_ACTIVE_ARCH = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sdougbrown.derby.runetests;
+				PRODUCT_NAME = DerbyRuneTests;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DerbyRune.app/DerbyRune";
+				TEST_TARGET_NAME = DerbyRune;
+			};
+			name = Release;
+		};
+		000000000000000000000385 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MARKETING_VERSION = 1.0;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sdougbrown.derby.runetests.ui;
+				PRODUCT_NAME = DerbyRuneUITests;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = DerbyRune;
+			};
+			name = Debug;
+		};
+		000000000000000000000386 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MARKETING_VERSION = 1.0;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sdougbrown.derby.runetests.ui;
+				PRODUCT_NAME = DerbyRuneUITests;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = DerbyRune;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -632,7 +996,49 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		000000000000000000000391 /* Build configuration list for PBXNativeTarget "DerbyRune" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				000000000000000000000381 /* Debug */,
+				000000000000000000000382 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		000000000000000000000392 /* Build configuration list for PBXNativeTarget "DerbyRuneTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				000000000000000000000383 /* Debug */,
+				000000000000000000000384 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		000000000000000000000393 /* Build configuration list for PBXNativeTarget "DerbyRuneUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				000000000000000000000385 /* Debug */,
+				000000000000000000000386 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		000000000000000000000401 /* XCLocalSwiftPackageReference "RuneView" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = RuneView;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		000000000000000000000402 /* RuneView */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 000000000000000000000401 /* XCLocalSwiftPackageReference "RuneView" */;
+			productName = RuneView;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 000000000000000000000001 /* Project object */;
 }
