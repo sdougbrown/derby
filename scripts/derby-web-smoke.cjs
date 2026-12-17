@@ -294,8 +294,8 @@ async function openSession(browser, origin, mode, errors, sessionID) {
     await button(page, 'Add attachment').waitFor();
     const methods = frames.map(f => f.method);
     assert(methods.includes('poo/initialize') && methods.includes('session/list'));
-    assert(methods.includes(sessionID ? 'session/attach' : 'session/create'));
-    if (sessionID) assert(frames.some(f => f.method === 'session/attach' && f.params.session_id === sessionID));
+    assert(methods.includes(sessionID ? 'session/load' : 'session/create'));
+    if (sessionID) assert(frames.some(f => f.method === 'session/load' && f.params.session_id === sessionID));
     return { page, frames, asks, sockets };
 }
 

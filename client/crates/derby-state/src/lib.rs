@@ -888,20 +888,31 @@ impl Store {
         session.attach(id, live)
     }
 
-    /// Open a closed durable session, explicitly retry a lock, or probe storage for a journaled input.
+    /// Open a listed session, explicitly retry a lock, or probe storage for a journaled input.
     pub fn load(&mut self, id: &str) -> Option<Command> {
-        self.capabilities.as_ref()?;
+        let capabilities = self.capabilities.as_ref()?;
         if self.establishing(id).is_some() {
             return None;
         }
         let session = self.sessions.get(id)?;
-        if !(session.durable || session.submission.has_unresolved())
-            || session.uncertain_load.is_some()
-            || !matches!(session.phase, Phase::Closed | Phase::Locked)
-        {
+        if session.uncertain_load.is_some() {
             return None;
         }
-        Some(load_session(id))
+        let unresolved = session.submission.has_unresolved();
+        let eligible = match session.phase {
+            // On a live session load attaches with replay and returns SessionInfo
+            // (including skills). Only attach can resume from an existing cursor.
+            Phase::Idle => {
+                capabilities.attach == Some(true)
+                    && session.opening.is_none()
+                    && !session.reconnect
+                    && session.seq == 0
+                    && !unresolved
+            }
+            Phase::Closed | Phase::Locked => session.durable || unresolved,
+            _ => false,
+        };
+        eligible.then(|| load_session(id))
     }
 
     /// Start or explicitly resume an attachment metadata read. Dispatch the

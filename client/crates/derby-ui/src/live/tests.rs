@@ -91,7 +91,7 @@ type Ui = Runtime<crate::State>;
 const WAIT: Duration = Duration::from_secs(20);
 struct Peer {
     inbox: Inbox,
-    _reconnections: mpsc::Receiver<Inbox>,
+    reconnections: mpsc::Receiver<Inbox>,
     frames: mpsc::Receiver<Value>,
     wake: mpsc::Receiver<()>,
     thread: std::thread::JoinHandle<()>,
@@ -133,7 +133,7 @@ impl Peer {
             ui,
             Self {
                 inbox: rx.recv_timeout(WAIT).unwrap(),
-                _reconnections: rx,
+                reconnections: rx,
                 frames,
                 wake,
                 thread,
@@ -165,7 +165,7 @@ impl Peer {
     fn initialize(&self) {
         self.reply("poo/initialize",json!({"protocol_version":1,"build":{"name":"fake","version":"1","poo_version":"v0.27.3"},"capabilities":{"compaction":false,"decider":false,"feeds":false,"history_origin":false,"jobs":false,"attach":true,"input_submissions":true,"attachment_refs":true,"live_state":true,"view":{"version":1}},"models":{}}));
     }
-    fn open(&self, ui: &mut Ui) {
+    fn select_live(&self, ui: &mut Ui) {
         self.initialize();
         self.reply(
             "derby/projects.list",
@@ -181,10 +181,16 @@ impl Peer {
         );
         self.until(ui, |m| m.session("s").is_some());
         click(ui, "session-s");
+    }
+    fn open(&self, ui: &mut Ui) {
+        self.select_live(ui);
         self.reply(
-            "session/attach",
-            json!({"session_id":"s","opening":2,"replayed":0}),
+            "session/load",
+            json!({"session_id":"s","mode":"logged","models":{},"opening":2}),
         );
+        self.finish_open(ui);
+    }
+    fn finish_open(&self, ui: &mut Ui) {
         self.reply("session/live_state",json!({"opening":2,"state":{"rev":1,"truncated":true,"admission":"open","session":{"id":"s"}}}));
         self.reply("view/open",json!({"view":1,"rev":1,"theme":{},"state":{"session":{"id":"s"},"rev":1,"model":{"chat":"fixture","reasoning":"low"}}}));
         self.reply("view/form",json!({"form":"session","values":{"models.chat":"fixture","reasoning":"low"},"fields":[{"name":"models.chat","kind":"select","label":"Model","options":["fixture","second"]},{"name":"reasoning","kind":"select","label":"Reasoning","options":["low","high"]}]}));
@@ -239,8 +245,8 @@ fn first_prompt_renames_an_untitled_session() {
     assert_eq!(ui.state.model.session("s").unwrap().title, "Untitled");
     click(&mut ui, "session-s");
     p.reply(
-        "session/attach",
-        json!({"session_id":"s","opening":2,"replayed":0}),
+        "session/load",
+        json!({"session_id":"s","mode":"logged","models":{},"opening":2}),
     );
     p.reply("session/live_state",json!({"opening":2,"state":{"rev":1,"truncated":true,"admission":"open","session":{"id":"s"}}}));
     p.reply("view/open",json!({"view":1,"rev":1,"theme":{},"state":{"session":{"id":"s"},"rev":1,"model":{"chat":"fixture"}}}));
@@ -332,6 +338,73 @@ fn pasted_draft_pills_survive_in_the_host_journal() {
     assert_eq!(j.saved().drafts["s"], "[Pasted 3 lines]");
     assert_eq!(j.saved().draft_pills["s"].len(), 1);
     assert_eq!(j.saved().draft_pills["s"][0].text, "first\nsecond\nthird");
+}
+
+#[test]
+fn live_session_skills_mark_a_restored_draft_and_complete_after_reattach() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.open(&mut ui);
+    click(&mut ui, "message");
+    ui.key(KeyEvent::from(Key::Text("/release-checklist".into())));
+    ui.frame(2.);
+    drop(ui);
+    p.thread.join().unwrap();
+
+    let (mut ui, mut p) = Peer::start(&dir);
+    p.select_live(&mut ui);
+    p.until(&mut ui, |m| {
+        m.draft()
+            .is_some_and(|d| d.edit.text == "/release-checklist")
+    });
+    let load = p.take();
+    assert_eq!(load["method"], "session/load");
+    p.put(json!({"jsonrpc":"2.0","method":"event","params":{"type":"message.delta","session_id":"s","run_id":"r","seq":1,"message_id":"m","kind":"text","attempt":1,"text":"answer"}}));
+    p.put(json!({"jsonrpc":"2.0","id":load["id"],"result":{
+        "session_id":"s","mode":"logged","models":{},"opening":2,
+        "skills":[{"name":"release-checklist","description":"Run the release checklist."}]
+    }}));
+    p.finish_open(&mut ui);
+    let edit = &ui.state.model.draft().unwrap().edit;
+    assert_eq!(
+        edit.marks(),
+        &[rune::MarkRange::new(
+            0..edit.text.len(),
+            rune::Mark::Underline
+        )]
+    );
+
+    p.inbox.fail(Failure::Transport("EOF".into()));
+    p.inbox = p.reconnections.recv_timeout(WAIT).unwrap();
+    p.until(&mut ui, |m| m.status.as_deref() == Some("Reconnecting"));
+    p.initialize();
+    assert_eq!(
+        p.reply(
+            "session/attach",
+            json!({"session_id":"s","opening":2,"replayed":0})
+        ),
+        json!({"session_id":"s","after_seq":1})
+    );
+    p.until(&mut ui, |m| {
+        m.status.as_deref() == Some("Connected") && m.blocked.is_none()
+    });
+    click(&mut ui, "message");
+    ui.key(KeyEvent::from(Key::End));
+    ui.key(KeyEvent::from(Key::Text(" /re".into())));
+    ui.frame(3.);
+    assert!(
+        ui.accessibility_json()
+            .to_string()
+            .contains("Run the release checklist.")
+    );
+    ui.key(KeyEvent::from(Key::Tab));
+    ui.frame(4.);
+    assert_eq!(
+        ui.state.model.draft().unwrap().edit.text,
+        "/release-checklist /release-checklist"
+    );
+    drop(ui);
+    p.thread.join().unwrap();
 }
 
 #[test]
