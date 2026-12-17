@@ -12,11 +12,15 @@ import (
 	"time"
 
 	"github.com/sdougbrown/derby/bridge/internal/config"
+	"github.com/sdougbrown/derby/bridge/internal/platform"
 	"github.com/sdougbrown/derby/bridge/internal/store"
 	"tailscale.com/feature/buildfeatures"
 )
 
 func main() {
+	if err := os.Setenv("PATH", platform.AugmentPath(os.Getenv("PATH"), os.Getenv("HOME"))); err != nil {
+		fmt.Fprintf(os.Stderr, "set PATH: %v\n", err)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr, os.LookupEnv)
 	stop()
