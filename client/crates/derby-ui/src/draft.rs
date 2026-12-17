@@ -150,6 +150,19 @@ impl Draft {
         true
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn attach_file(&mut self, label: &str, reference: &str) {
+        let next = self
+            .pills
+            .keys()
+            .filter_map(|k| k.strip_prefix("file-")?.parse::<u64>().ok())
+            .max()
+            .map_or(1, |n| n + 1);
+        let id = format!("file-{next}");
+        self.edit.insert_pill(id.clone(), label);
+        self.pills.insert(id, reference.to_owned());
+    }
+
     pub(crate) fn saved_pills(&self) -> Vec<SavedPill> {
         self.edit
             .pills()

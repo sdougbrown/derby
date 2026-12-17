@@ -324,6 +324,14 @@ impl Model {
     pub(crate) fn skills(&self) -> &[crate::completion::Skill] {
         &self.skills
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn local_files(&self) -> bool {
+        self.live.as_ref().is_none_or(|live| {
+            live.manager
+                .host(&live.id)
+                .is_some_and(|host| host.descriptor.kind == crate::live::HostKind::Local)
+        })
+    }
     pub(crate) fn edit(&mut self) {
         if let Some(id) = self.selected().map(|session| session.id.clone()) {
             let skills = self.skills.clone();

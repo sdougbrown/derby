@@ -14,6 +14,8 @@ pub mod live;
 mod mention;
 mod menu;
 pub mod model;
+#[cfg(not(target_arch = "wasm32"))]
+mod paste_file;
 pub mod settings;
 mod sidebar;
 mod silks;

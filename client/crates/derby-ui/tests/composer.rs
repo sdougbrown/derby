@@ -291,6 +291,61 @@ fn mentions_are_underlined_using_the_shared_rules() {
 }
 
 #[test]
+fn pasted_local_file_becomes_a_pill_and_lands_in_attachments() {
+    use derby_ui::model::{Action, Model, Session};
+    let base = std::env::temp_dir().join(format!("derby-paste-file-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let work = base.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let source = base.join("shot.png");
+    std::fs::write(&source, "png").unwrap();
+    let work_str = work.to_string_lossy().into_owned();
+    let mut rt = app()
+        .with_state(State::default())
+        .headless_runtime((1280.0, 800.0), Env::new(true, 1.0));
+    rt.update(|s, _| {
+        s.model = Model::load(
+            vec![],
+            vec![Session {
+                id: "b".into(),
+                title: "Test".into(),
+                project_id: None,
+                can_fork: false,
+                working_dir: work_str.clone(),
+                untitled: false,
+            }],
+            Default::default(),
+        );
+        s.model.dispatch(Action::Select("b".into()));
+    });
+    rt.frame(0.0);
+    click(&mut rt, "message");
+    rt.paste(source.to_string_lossy().into_owned());
+    rt.frame(0.3);
+    assert_eq!(draft(&rt).edit.text, "[shot.png]");
+    assert_eq!(draft(&rt).edit.pills().count(), 1);
+    key(&mut rt, Key::Enter);
+    assert_eq!(
+        rt.state.model.requests[0].1,
+        Request::Send {
+            mode: None,
+            text: "[Pasted file: attachments/shot.png]".into(),
+            blob_ids: vec![]
+        }
+    );
+    assert_eq!(
+        std::fs::read(work.join("attachments/shot.png")).unwrap(),
+        b"png"
+    );
+    assert_eq!(
+        std::fs::read_to_string(work.join("attachments/.gitignore")).unwrap(),
+        "*\n"
+    );
+    drop(rt);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
 fn ctrl_j_inserts_a_newline_without_sending() {
     let mut rt = scene("sidebar-selected", 1280.0);
     click(&mut rt, "message");

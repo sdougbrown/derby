@@ -158,6 +158,41 @@ fn paste(s: &mut State, id: &str, content: &rune::ClipboardContent) -> bool {
     if s.model.status.is_some() && !content.web_files().is_empty() {
         return web::paste(s, id, content);
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    if s.model.local_files()
+        && let Some(source) = crate::paste_file::candidate(content.text())
+            .and_then(|c| crate::paste_file::confirm(&c).map(|path| (c, path)))
+        && let Some(working_dir) = s
+            .model
+            .selected()
+            .map(|session| std::path::PathBuf::from(&session.working_dir))
+        && s.model.draft().is_some_and(|draft| draft.editable())
+    {
+        match crate::paste_file::land(&working_dir, &source.1) {
+            Ok(path) => {
+                let label = crate::paste_file::label(&source.1);
+                let reference = crate::paste_file::reference(&path);
+                let handled = s
+                    .model
+                    .draft_mut(id)
+                    .filter(|draft| draft.editable())
+                    .is_some_and(|draft| {
+                        draft.attach_file(&label, &reference);
+                        true
+                    });
+                if handled {
+                    s.model.edit();
+                }
+                return handled;
+            }
+            Err(error) => {
+                s.model.notice = Some(format!(
+                    "Pasted file was not attached, so the draft keeps its path as text: {error}"
+                ));
+                return false;
+            }
+        }
+    }
     let handled = s
         .model
         .draft_mut(id)
