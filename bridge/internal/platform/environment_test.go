@@ -31,11 +31,11 @@ func TestSubprocessEnvironmentRemovesOwnerTokenOnly(t *testing.T) {
 func TestAugmentPathAddsUserAndPackageDirectoriesWithoutDuplicates(t *testing.T) {
 	t.Parallel()
 	got := AugmentPath("/usr/bin:/Users/test/.local/bin:/bin", "/Users/test")
-	want := "/Users/test/.local/bin:/Users/test/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+	want := "/Users/test/.local/bin:/Users/test/.local/share/mise/shims:/Users/test/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 	if got != want {
 		t.Fatalf("PATH=%q want %q", got, want)
 	}
-	if got := AugmentPath("", "/Users/test"); got != "/Users/test/.local/bin:/Users/test/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" {
+	if got := AugmentPath("", "/Users/test"); got != "/Users/test/.local/bin:/Users/test/.local/share/mise/shims:/Users/test/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" {
 		t.Fatalf("empty PATH became %q", got)
 	}
 	if got := AugmentPath("/custom/bin", ""); got != "/opt/homebrew/bin:/usr/local/bin:/custom/bin:/usr/bin:/bin:/usr/sbin:/sbin" {

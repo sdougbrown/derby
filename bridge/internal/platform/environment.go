@@ -29,6 +29,7 @@ func AugmentPath(current, home string) string {
 	if home != "" {
 		wanted = append(wanted,
 			filepath.Join(home, ".local", "bin"),
+			filepath.Join(home, ".local", "share", "mise", "shims"),
 			filepath.Join(home, "bin"),
 		)
 	}
