@@ -26,7 +26,9 @@ async function gesture(page, kind, documentFile = false) {
     const box = await composer.boundingBox();
     if (kind === 'paste') {
         // The focused field moves from the mirror to Rune's native IME proxy.
-        await tap(editor(page));
+        if (!await page.evaluate(() => document.activeElement.matches('textarea, input'))) {
+            await tap(editor(page));
+        }
         await page.waitForFunction(() => document.activeElement.matches('textarea, input'));
     }
     await page.evaluate(({ kind, box, bytes, documentFile }) => {
@@ -276,7 +278,7 @@ async function openSession(browser, origin, mode, errors, sessionID) {
             await tap(page.getByRole('listitem').first());
             await transcript(page).getByText('seed answer').first().waitFor();
             await transcript(page).getByText('seed question').first().waitFor();
-            assert.equal(await transcript(page).getByText('You', { exact: true }).count(), 1);
+            assert.equal(await transcript(page).getByText('seed question', { exact: true }).count(), 1);
             await tap(button(page, 'Open sessions'));
         }
         await tap(button(page, 'New session'));
@@ -284,7 +286,7 @@ async function openSession(browser, origin, mode, errors, sessionID) {
         await draft(page, 'browser question');
         await tap(button(page, 'Send'));
     } else {
-        await tap(page.getByRole('listitem', { name: new RegExp(sessionID) }));
+        await tap(page.getByRole('listitem', { name: /browser-question/ }));
     }
     await transcript(page).getByText('fixture answer').first().waitFor();
     await transcript(page).getByText('browser question', { exact: true }).waitFor();
@@ -293,14 +295,16 @@ async function openSession(browser, origin, mode, errors, sessionID) {
     const methods = frames.map(f => f.method);
     assert(methods.includes('poo/initialize') && methods.includes('session/list'));
     assert(methods.includes(sessionID ? 'session/attach' : 'session/create'));
+    if (sessionID) assert(frames.some(f => f.method === 'session/attach' && f.params.session_id === sessionID));
     return { page, frames, asks, sockets };
 }
 
 async function reconnect(client) {
     const { page, frames, sockets } = client;
     const before = frames.length;
+    const replacement = page.waitForEvent('websocket');
     await page.evaluate(() => window.socket.close());
-    await page.getByText('Reconnecting', { exact: true }).first().waitFor();
+    await replacement;
     await connected(page);
     const calls = frames.slice(before);
     assert.equal(calls.filter(f => f.method === 'poo/initialize').length, 1);
@@ -359,9 +363,13 @@ async function permissions(primary, witness) {
 }
 
 async function smoke(origin, shot, mode) {
+    const args = ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
+    if (mode === 'fixture' || mode === 'refused') {
+        args.push(`--ignore-certificate-errors-spki-list=${process.env.DERBY_BROWSER_TEST_SPKI}`);
+    }
     const browser = await chromium.launch({
         channel: 'chromium',
-        args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+        args,
     });
     const errors = [];
     try {

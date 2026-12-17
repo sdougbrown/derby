@@ -5,7 +5,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"image/png"
@@ -97,6 +99,9 @@ func TestWebBrowser(t *testing.T) {
 	// Reuse httptest's throwaway certificate. Only this test binary uses TCP.
 	cert := httptest.NewTLSServer(http.NotFoundHandler())
 	cert.Close()
+	// Chromium's service worker loader does not inherit page-level TLS exceptions.
+	key := sha256.Sum256(cert.Certificate().RawSubjectPublicKeyInfo)
+	t.Setenv("DERBY_BROWSER_TEST_SPKI", base64.StdEncoding.EncodeToString(key[:]))
 	ln, err := tls.Listen("tcp4", "127.0.0.1:0", &tls.Config{Certificates: cert.TLS.Certificates})
 	mustReadFixture(t, err)
 	host := ln.Addr().String()
