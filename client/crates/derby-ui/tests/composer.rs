@@ -166,6 +166,96 @@ fn typing_paste_lookalikes_stay_literal_and_delete_removes_a_pill_whole() {
     );
 }
 
+fn composer_with_history() -> Ui {
+    let mut rt = scene("composer-completion", 1280.0);
+    clear_draft(&mut rt);
+    rt.update(|s, _| {
+        let transcript = s.model.transcript_mut("b").unwrap();
+        transcript.append(&"Earlier message.\n\n".repeat(80));
+        transcript.finish();
+    });
+    rt.frame(0.3);
+    click(&mut rt, "message");
+    rt
+}
+
+fn transcript_y(rt: &Ui) -> f64 {
+    rt.scroll_offset_f64("messages-b").unwrap().1
+}
+
+#[test]
+fn draft_edges_scroll_by_step_or_page_without_moving_focus() {
+    let mut rt = composer_with_history();
+    let bottom = transcript_y(&rt);
+    key(&mut rt, Key::Up);
+    let step = bottom - transcript_y(&rt);
+    assert!(step > 0.0);
+    key(&mut rt, Key::PageUp);
+    assert!(bottom - transcript_y(&rt) > 2.0 * step);
+    key(&mut rt, Key::PageDown);
+    assert_eq!(transcript_y(&rt), bottom - step);
+    key(&mut rt, Key::Down);
+    assert_eq!(rt.scroll_at_bottom("messages-b"), Some(true));
+    key(&mut rt, Key::Text("draft".into()));
+    assert_eq!(draft(&rt).edit.text, "draft");
+    let mut select = KeyEvent::from(Key::Up);
+    select.mods.shift = true;
+    rt.key(select);
+    rt.frame(0.3);
+    assert_eq!(transcript_y(&rt), bottom);
+}
+
+#[test]
+fn arrows_move_through_hard_and_soft_lines_before_scrolling_history() {
+    let mut rt = composer_with_history();
+    update(&mut rt, |d| d.edit.insert("one\ntwo\nthree"));
+    let bottom = transcript_y(&rt);
+    key(&mut rt, Key::Up);
+    assert_eq!(draft(&rt).edit.range(), (7, 7));
+    key(&mut rt, Key::Up);
+    assert_eq!(transcript_y(&rt), bottom);
+    key(&mut rt, Key::Up);
+    let above = transcript_y(&rt);
+    assert!(above < bottom);
+    key(&mut rt, Key::Down);
+    key(&mut rt, Key::Down);
+    assert_eq!(transcript_y(&rt), above);
+    key(&mut rt, Key::Down);
+    assert_eq!(transcript_y(&rt), bottom);
+
+    clear_draft(&mut rt);
+    key(&mut rt, Key::Text("word ".repeat(90)));
+    let bottom = transcript_y(&rt);
+    let end = draft(&rt).edit.range();
+    key(&mut rt, Key::Up);
+    assert!(draft(&rt).edit.range() < end);
+    assert_eq!(transcript_y(&rt), bottom);
+    key(&mut rt, Key::PageUp);
+    assert_eq!(transcript_y(&rt), bottom);
+    assert_eq!(draft(&rt).edit.range(), (0, 0));
+    key(&mut rt, Key::PageUp);
+    let above = transcript_y(&rt);
+    assert!(above < bottom);
+    key(&mut rt, Key::PageDown);
+    assert_eq!(draft(&rt).edit.range(), end);
+    assert_eq!(transcript_y(&rt), above);
+}
+
+#[test]
+fn completion_owns_both_arrows_until_dismissed() {
+    let mut rt = composer_with_history();
+    key(&mut rt, Key::PageUp);
+    let above = transcript_y(&rt);
+    key(&mut rt, Key::Text("/".into()));
+    key(&mut rt, Key::Down);
+    assert_eq!(transcript_y(&rt), above);
+    key(&mut rt, Key::Up);
+    assert_eq!(transcript_y(&rt), above);
+    key(&mut rt, Key::Escape);
+    key(&mut rt, Key::Down);
+    assert!(transcript_y(&rt) > above);
+}
+
 #[test]
 fn slash_and_inline_popups_filter_complete_and_submit_skills() {
     let mut rt = scene("composer-completion", 1280.0);

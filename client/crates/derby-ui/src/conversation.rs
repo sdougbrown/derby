@@ -3,6 +3,10 @@ use derby_theme::{CODE, Layout, TranscriptStyle};
 use rune::{Color, El, ScrollSpec, SurfaceFit, Tx, col, el, icon, row, text};
 use rune_kit_core::{Kit, Markdown, Spinner};
 
+pub(super) fn scroll_key(session: &str) -> String {
+    format!("messages-{session}")
+}
+
 pub fn view(s: &State, frame: crate::Frame, session: &str, path: &str) -> El {
     let k = frame.k;
     let style = TranscriptStyle::new(k, s.appearance.density, frame.layout);
@@ -35,9 +39,9 @@ pub fn view(s: &State, frame: crate::Frame, session: &str, path: &str) -> El {
                     .color(k.c.text_base),
             );
     };
-    let scroll_key = format!("messages-{session}");
+    let scroll_key = scroll_key(session);
     // Rune keys scroll state by tree path, which changes when the split view mounts.
-    let last_position = t.scroll_y.clone();
+    let last_position = t.scroll.clone();
     let restore = last_position.get();
     let target = scroll_key.clone();
     let id = session.to_owned();
@@ -49,12 +53,10 @@ pub fn view(s: &State, frame: crate::Frame, session: &str, path: &str) -> El {
         .scroll(ScrollSpec::stick_bottom())
         .scroll_anchor()
         .selection_group(true)
-        .on_scroll_offset(move |at| {
-            last_position.set((at.max[1] - at.offset[1] > 1.0).then_some(at.offset[1]))
-        })
+        .on_scroll_offset(move |at| last_position.set(at))
         .on_mount(move |_: &mut State, tx| {
-            if let Some(y) = restore {
-                tx.scroll_to_instant(target.clone(), 0.0, y);
+            if restore.max[1] - restore.offset[1] > 1.0 {
+                tx.scroll_to_instant(target.clone(), 0.0, restore.offset[1]);
             } else {
                 tx.live_only();
             }

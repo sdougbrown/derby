@@ -231,6 +231,53 @@ fn refusal(reason: &Refusal) -> String {
     }
 }
 
+fn navigate(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx, max_rows: usize) -> bool {
+    let top = match event.key {
+        Key::Up | Key::PageUp => true,
+        Key::Down | Key::PageDown => false,
+        _ => return false,
+    };
+    let Some(session) = s.model.selected() else {
+        return false;
+    };
+    let Some(edge) = tx.input_at_visual_edge("input", top) else {
+        return false;
+    };
+    let page = matches!(event.key, Key::PageUp | Key::PageDown);
+    if !edge {
+        // Rune pages another viewport when the entire draft fits in the editor.
+        if page
+            && tx
+                .input_visual_line("input")
+                .is_some_and(|(_, total)| total <= max_rows)
+        {
+            let id = session.id.clone();
+            if let Some(draft) = s.model.draft_mut(&id).filter(|d| d.editable()) {
+                draft
+                    .edit
+                    .set_caret(if top { 0 } else { draft.edit.text.len() });
+                return true;
+            }
+        }
+        return false;
+    }
+    let Some(t) = s.model.transcript(&session.id) else {
+        return false;
+    };
+    let at = t.scroll.get();
+    if at.max[1] <= 0.0 {
+        return false;
+    }
+    let key = crate::conversation::scroll_key(&session.id);
+    let direction = if top { -1 } else { 1 };
+    if page {
+        tx.scroll_page(key, direction);
+    } else {
+        tx.scroll_to_y(key, at.offset[1] + direction as f32 * 40.0);
+    }
+    true
+}
+
 pub fn view(s: &State, frame: crate::Frame) -> El {
     let k = frame.k;
     let stacked = frame.layout != derby_theme::Layout::Wide;
@@ -243,6 +290,14 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
     let editor = id.to_owned();
     let mut field_kit = k.clone();
     field_kit.c.text_faint = k.c.text_muted;
+    let touch = frame.touch;
+    let max_rows = if frame.height < 320.0 {
+        1
+    } else if frame.height < 500.0 {
+        2
+    } else {
+        6
+    };
     let field = TextArea::new(&draft.edit)
         .plain()
         .label("Message")
@@ -274,16 +329,7 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
         })
         .placeholder("Message")
         .width(None)
-        .auto_grow(
-            1,
-            if frame.height < 320.0 {
-                1
-            } else if frame.height < 500.0 {
-                2
-            } else {
-                6
-            },
-        )
+        .auto_grow(1, max_rows)
         .wrap_anywhere()
         .read_only(!draft.editable() || id.is_empty())
         .on_edit_opt(move |s: &mut State| {
@@ -362,8 +408,11 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
         .role("group")
         .label("Composer")
         .w_full()
-        .on_key_preview(|s: &mut State, event, tx: &mut Tx| {
+        .on_key_preview(move |s: &mut State, event, tx: &mut Tx| {
             if crate::completion::key(s, event, tx) {
+                return true;
+            }
+            if !touch && event.mods == rune::Mods::NONE && navigate(s, event, tx, max_rows) {
                 return true;
             }
             if event.key != Key::Escape {
