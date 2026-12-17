@@ -54,6 +54,56 @@ impl Transfer for WebTransfer {
 }
 
 impl WebTransfer {
+    pub fn pasted_files(
+        &self,
+        session: String,
+        files: Vec<UploadFile>,
+        done: impl FnOnce(Vec<TransferResult<String>>) + 'static,
+    ) {
+        let origin = self.clone();
+        spawn_local(async move {
+            let mut results = Vec::new();
+            for file in files {
+                results.push(origin.pasted_file(&session, file).await);
+            }
+            done(results);
+        });
+    }
+
+    async fn pasted_file(&self, session: &str, file: UploadFile) -> TransferResult<String> {
+        if file.size() > MAX_MEDIA as f64 {
+            return Err(Failure::Interrupted);
+        }
+        let route = format!(
+            "pasted-files?session_id={}&filename={}",
+            js_sys::encode_uri_component(session),
+            js_sys::encode_uri_component(&file.name())
+        );
+        let init = RequestInit::new();
+        let headers = Headers::new().map_err(interrupted)?;
+        headers
+            .set("Content-Type", "application/octet-stream")
+            .map_err(interrupted)?;
+        init.set_headers(&headers);
+        init.set_body_opt_blob(Some(&file));
+        let bytes = self.exchange("POST", &route, init, MAX_JSON).await?;
+        let envelope: serde_json::Value = serde_json::from_slice(&bytes).map_err(interrupted)?;
+        let path = envelope["data"]["path"]
+            .as_str()
+            .ok_or(Failure::Interrupted)?;
+        let name = path
+            .strip_prefix("attachments/")
+            .ok_or(Failure::Interrupted)?;
+        if name.trim_matches('.').is_empty()
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        {
+            return Err(Failure::Interrupted);
+        }
+        Ok(path.to_owned())
+    }
+
     pub fn artifact(&self, id: &str) -> TransferTicket<Vec<u8>> {
         self.download("artifacts", "art_", id, 50 * 1024 * 1024)
     }

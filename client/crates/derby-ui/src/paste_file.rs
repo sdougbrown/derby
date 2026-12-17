@@ -175,10 +175,6 @@ fn unique(dir: &Path, name: &str) -> io::Result<(fs::File, PathBuf)> {
     unreachable!()
 }
 
-pub(crate) fn reference(path: &str) -> String {
-    format!("[Pasted file: {path}]")
-}
-
 pub(crate) fn label(source: &Path) -> String {
     let name = source
         .file_name()

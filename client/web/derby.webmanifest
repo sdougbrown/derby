@@ -1,0 +1,15 @@
+{
+  "name": "Derby",
+  "short_name": "Derby",
+  "start_url": "/",
+  "display": "standalone",
+  "icons": [
+    { "src": "/icon.png", "sizes": "1024x1024", "type": "image/png" }
+  ],
+  "share_target": {
+    "action": "/share",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": { "files": [{ "name": "files", "accept": ["*/*"] }] }
+  }
+}

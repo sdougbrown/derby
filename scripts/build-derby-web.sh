@@ -13,8 +13,12 @@ mkdir -p target
 out=$(mktemp -d "$PWD/target/web.XXXXXXXX")
 trap 'rm -rf "$out"' EXIT
 bash "$rune/scripts/web-build.sh" derby-ui --dual-gpu --out "$out"
-sed -i 's|<title>Rune</title>|<title>Derby</title><link rel="icon" href="data:,">|' "$out/index.html"
+cp web/* "$out/"
+cp ../ios/DerbyApp/Assets.xcassets/AppIcon.appiconset/AppIcon.png "$out/icon.png"
+sed -i 's|<title>Rune</title>|<title>Derby</title><link rel="icon" href="/icon.png"><link rel="manifest" href="/derby.webmanifest">|;
+    s|await bootRune();|await import("./share.js"); await bootRune();|' "$out/index.html"
 grep -q '<title>Derby</title>' "$out/index.html"
+grep -q 'share.js' "$out/index.html"
 cp -R crates/derby-theme/assets/fonts "$out/derby-fonts"
 rm -rf target/derby-web
 mv "$out" target/derby-web

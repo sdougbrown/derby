@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: Derby HTTPS blobs
   version: 1.0.0
-  description: Only the five blob transfers retain /api/v1 URLs. All use the same private HTTPS identity
+  description: Blob and pasted file transfers use the same private HTTPS identity
     gate as WSS; no v1 control-plane routes, app bearer authentication, or forwarding-header trust. Blob
     errors keep their HTTP status and typed JSON error envelope.
 servers:
@@ -19,6 +19,48 @@ x-derby-identity:
     Refuse foreign or null origins on reads and writes. Native clients without Origin still require
     the owner check. No wildcard CORS.
 paths:
+  /api/v1/pasted-files:
+    post:
+      operationId: uploadPastedFile
+      summary: Save a file in the visible session's attachments directory
+      description: |
+        The host resolves the working directory and normalizes the basename. Returns a
+        unique relative path for the composer, not a model image blob. Each successful
+        request creates a new file. The configured per-upload limit applies up to 25 MiB.
+      parameters:
+      - $ref: '#/components/parameters/X-Request-ID'
+      - in: query
+        name: session_id
+        required: true
+        schema: {type: string, minLength: 1}
+      - in: query
+        name: filename
+        required: true
+        schema: {type: string, minLength: 1, maxLength: 255}
+      requestBody:
+        required: true
+        content:
+          application/octet-stream: {}
+      responses:
+        '201':
+          description: File saved
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [path]
+                    properties:
+                      path: {type: string, pattern: '^attachments/[A-Za-z0-9_.-]+$'}
+        default:
+          description: Invalid request, unauthorized peer or origin, unknown session, oversized file, unsupported content type or unavailable storage.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
   /api/v1/uploads:
     post:
       tags:

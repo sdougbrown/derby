@@ -268,6 +268,7 @@ func serveHTTP(ctx context.Context, opts serveOptions, stdout io.Writer, entry i
 	if catalog != nil {
 		transfers := http.NewServeMux()
 		catalog.BindUploadRoutes(transfers)
+		catalog.BindPastedFiles(transfers, factory.sessionDirectory)
 		catalog.BindArtifactRoute(transfers)
 		mux.Handle("/api/v1/", catalog.BoundTransfers(transfers))
 	}

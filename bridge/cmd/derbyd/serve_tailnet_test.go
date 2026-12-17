@@ -311,6 +311,7 @@ func TestTailnetOwnerGuardsHTTPAndWebSocket(t *testing.T) {
 	}
 	const artifact = "/api/v1/artifacts/art_0123456789abcdef"
 	for _, route := range []struct{ method, path string }{
+		{"POST", "/api/v1/pasted-files"},
 		{"POST", "/api/v1/uploads"},
 		{"PUT", "/api/v1/uploads/upl_0123456789abcdef"},
 		{"GET", "/api/v1/uploads/upl_0123456789abcdef"},

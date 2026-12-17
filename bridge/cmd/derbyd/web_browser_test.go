@@ -42,6 +42,8 @@ func browserSettings(t *testing.T, seed bool) string {
 		write("first.txt"), conformance.ScriptedAnswer{Text: "first turn complete"},
 		write("second.txt"), conformance.ScriptedAnswer{Text: "second turn complete"},
 		{Text: "received image"},
+		{Text: "received files"},
+		{Text: "received share"},
 	}
 	if seed {
 		answers = append([]conformance.ScriptedAnswer{{Text: "seed answer"}}, answers...)
@@ -166,7 +168,7 @@ func checkBrowserRefusals(t *testing.T, ctx context.Context, client *http.Client
 	for _, source := range sources {
 		for _, route := range []struct{ method, path string }{
 			{"GET", "/"}, {"GET", "/app_bg.wasm"}, {"GET", "/ws"}, {"GET", "/health"},
-			{"POST", "/api/v1/uploads"}, {"PUT", "/api/v1/uploads/test"}, {"GET", "/api/v1/media/test"},
+			{"POST", "/api/v1/pasted-files"}, {"POST", "/api/v1/uploads"}, {"PUT", "/api/v1/uploads/test"}, {"GET", "/api/v1/media/test"},
 		} {
 			r, err := http.NewRequestWithContext(ctx, route.method, origin+route.path, nil)
 			mustReadFixture(t, err)

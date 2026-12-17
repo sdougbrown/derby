@@ -334,16 +334,24 @@ impl Model {
     }
     pub(crate) fn edit(&mut self) {
         if let Some(id) = self.selected().map(|session| session.id.clone()) {
-            let skills = self.skills.clone();
-            if let Some(draft) = self.drafts.get_mut(&id) {
+            self.edit_session(&id);
+        }
+    }
+    pub(crate) fn edit_session(&mut self, id: &str) {
+        if let Some(draft) = self.drafts.get_mut(id) {
+            if self.selected.as_deref() == Some(id) {
                 crate::completion::sync(draft);
-                draft.refresh_mentions(&skills);
+                draft.refresh_mentions(&self.skills);
+            }
+            if let Some(live) = &self.live {
+                live.host()
+                    .edit(id.into(), draft.edit.text.clone(), draft.saved_pills());
             }
         }
-        if let (Some(live), Some(session), Some(d)) = (&self.live, self.selected(), self.draft()) {
-            live.host()
-                .edit(session.id.clone(), d.edit.text.clone(), d.saved_pills())
-        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn web_host(&self) -> Option<&crate::live::LiveHost> {
+        self.live.as_ref().map(Live::host)
     }
     pub(crate) fn refresh_models(&self) {
         if let Some(live) = &self.live {

@@ -96,7 +96,9 @@ service_cmd check
 
 The first certificate can take several minutes. Look for a healthy check and open the exact HTTPS URL in `checks.endpoint` on your phone. For example, use `https://derby.example.ts.net` only if that’s the assigned URL. The browser connects to `/ws` on that same host without a host chooser.
 
-Use **Attach** to pick images, drop them on the composer or paste into **Message**. Wait for **Ready**, then send. The browser accepts PNG, JPEG, WebP and GIF: **10 images and 5 MiB total per message**. Web drafts live only in memory. Reloading clears them, so check the transcript before resending.
+Pick files with **Attach**, drop them on the composer or paste into **Message**. On phones that support Web Share Target, install Derby from the browser, share files to Derby, open a session and tap **Attach shared files**.
+
+PNG, JPEG, WebP and GIF go to the model as images (**10 images and 5 MiB total per message**). Wait for **Ready** before sending. Other files upload immediately to `attachments/` in the session directory (**up to 25 MiB each**, subject to the host limit). The composer inserts a file pill and sends its relative path. Removing a pill leaves the file on the host. Web drafts live only in memory. Reloading clears them, so check the transcript before resending.
 
 For logs or a restart, run `service_cmd logs --lines 100` or `service_cmd restart`. To update, build separately with `scripts/build-derbyd.sh "$base/candidate"`, then run `service_cmd update --binary "$base/candidate"`. A failed health check triggers rollback. `service_cmd uninstall` removes the service but keeps your original config, data, sessions and node identity.
 

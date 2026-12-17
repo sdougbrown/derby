@@ -97,6 +97,8 @@ func webApp(root fs.FS) http.Handler {
 		w.Header().Set("X-Frame-Options", "DENY")
 		// Font extensions are not in Go's built-in MIME table.
 		switch ext := path.Ext(name); ext {
+		case ".webmanifest":
+			w.Header().Set("Content-Type", "application/manifest+json")
 		case ".ttf", ".woff", ".woff2", ".otf":
 			w.Header().Set("Content-Type", "font/"+ext[1:])
 		}

@@ -7,6 +7,8 @@ use std::{cell::Cell, rc::Rc};
 // Rune owns projection and all changes to the model, including timed retries.
 pub struct LiveHost {
     pub descriptor: HostDescriptor,
+    pub(crate) transfer: derby_link::WebTransfer,
+    pub(crate) handle: rune::AppHandle<crate::State>,
     signal: Waker,
     tx: mpsc::Sender<Input>,
     poll: Box<dyn FnMut(&mut rune::Tx) -> Option<Snapshot>>,
@@ -21,6 +23,7 @@ impl LiveHost {
             .map_err(|_| "Invalid host")?;
         let ready = Rc::new(Cell::new(true));
         let signal: Waker = {
+            let handle = handle.clone();
             let ready = ready.clone();
             Rc::new(move || {
                 if !ready.replace(true) {
@@ -30,7 +33,13 @@ impl LiveHost {
         };
         let journal = Journal::memory(link.endpoint());
         let transfer = link.transfer();
-        let mut step = pump(link, transfer, Store::default(), journal, signal.clone())?;
+        let mut step = pump(
+            link,
+            transfer.clone(),
+            Store::default(),
+            journal,
+            signal.clone(),
+        )?;
         let (tx, rx) = mpsc::channel();
         let mut deadline = None;
         let poll = Box::new(move |tx: &mut rune::Tx| {
@@ -61,6 +70,8 @@ impl LiveHost {
             id.clone(),
             Self {
                 descriptor,
+                transfer,
+                handle,
                 signal,
                 tx,
                 poll,

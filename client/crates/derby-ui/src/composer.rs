@@ -171,13 +171,12 @@ fn paste(s: &mut State, id: &str, content: &rune::ClipboardContent) -> bool {
         match crate::paste_file::land(&working_dir, &source.1) {
             Ok(path) => {
                 let label = crate::paste_file::label(&source.1);
-                let reference = crate::paste_file::reference(&path);
                 let handled = s
                     .model
                     .draft_mut(id)
                     .filter(|draft| draft.editable())
                     .is_some_and(|draft| {
-                        draft.attach_file(&label, &reference);
+                        draft.attach_file(&label, &path);
                         true
                     });
                 if handled {
@@ -449,6 +448,20 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
     #[cfg(target_arch = "wasm32")]
     if let Some(reason) = &draft.attachment_refusal {
         panel = panel.child(banner(reason.message(), style.refusal));
+    }
+    #[cfg(target_arch = "wasm32")]
+    if draft.pending_files > 0 {
+        panel = panel.child(banner("Uploading files…", style.busy));
+    }
+    #[cfg(target_arch = "wasm32")]
+    if draft.editable() && !id.is_empty() && !s.shared_files.is_empty() {
+        let session = id.to_owned();
+        panel = panel.child(
+            rune_kit_core::Button::new("Attach shared files")
+                .on_press(move |s: &mut State| web::share(s, &session))
+                .build(k)
+                .key("attach-shared"),
+        );
     }
     let has_draft = !draft.edit.text.trim().is_empty() || !draft.attachments.is_empty();
     if let Some(reason) = &draft.disabled

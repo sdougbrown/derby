@@ -41,22 +41,33 @@ use rune_kit_core::{Button, ButtonVariant, Dialog, SheetState, shell::PaneState}
 pub use store::AppearanceStore;
 
 #[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen::prelude::wasm_bindgen(js_name = takeDerbyShare)]
+    fn take_derby_share() -> Vec<wasm_bindgen::JsValue>;
+}
+
+#[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
     let app = app();
     let handle = app.handle();
     app.init(move || {
-        State::new(live::LiveHost::boot(handle).unwrap_or_else(|reason| {
+        let mut state = State::new(live::LiveHost::boot(handle).unwrap_or_else(|reason| {
             let mut model = Model::load(vec![], vec![], Default::default());
             model.notice = Some(reason.into());
             model.status = Some("Offline".into());
             model
-        }))
+        }));
+        state.shared_files = take_derby_share();
+        state
     })
     .run();
 }
 
 pub struct State {
+    #[cfg(target_arch = "wasm32")]
+    shared_files: Vec<wasm_bindgen::JsValue>,
     #[cfg(not(target_arch = "wasm32"))]
     launch: Option<Box<launch::Launch>>,
     pub model: Model,
@@ -86,6 +97,8 @@ impl Default for State {
 impl State {
     fn new(model: Model) -> Self {
         Self {
+            #[cfg(target_arch = "wasm32")]
+            shared_files: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             launch: None,
             model,

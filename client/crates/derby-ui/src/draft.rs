@@ -102,6 +102,8 @@ pub struct Draft {
     pub(crate) completion: crate::completion::Completion,
     #[cfg(target_arch = "wasm32")]
     pub(crate) attachment_refusal: Option<crate::composer::web::Refusal>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) pending_files: usize,
     status: Status,
     pub(crate) confirming: bool,
     pub(crate) disabled: Option<String>,
@@ -150,8 +152,7 @@ impl Draft {
         true
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn attach_file(&mut self, label: &str, reference: &str) {
+    pub(crate) fn attach_file(&mut self, label: &str, path: &str) {
         let next = self
             .pills
             .keys()
@@ -160,7 +161,7 @@ impl Draft {
             .map_or(1, |n| n + 1);
         let id = format!("file-{next}");
         self.edit.insert_pill(id.clone(), label);
-        self.pills.insert(id, reference.to_owned());
+        self.pills.insert(id, format!("[Pasted file: {path}]"));
     }
 
     pub(crate) fn saved_pills(&self) -> Vec<SavedPill> {
@@ -265,6 +266,10 @@ impl Draft {
     }
 
     pub(crate) fn ready(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        if self.pending_files > 0 {
+            return false;
+        }
         self.attachments
             .iter()
             .all(|a| !self.unsupported() && a.upload.reference().is_some())

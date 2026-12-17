@@ -21,21 +21,22 @@ async function choose(page, files) {
     await page.locator('input[type=file]').waitFor({ state: 'detached' });
 }
 
-async function gesture(page, kind) {
+async function gesture(page, kind, documentFile = false) {
     const composer = page.getByRole('group', { name: 'Composer' });
     const box = await composer.boundingBox();
     if (kind === 'paste') {
         // The focused field moves from the mirror to Rune's native IME proxy.
-        await page.touchscreen.tap(box.x + box.width / 2, box.y + 22);
+        await tap(editor(page));
         await page.waitForFunction(() => document.activeElement.matches('textarea, input'));
     }
-    await page.evaluate(({ kind, box, bytes }) => {
+    await page.evaluate(({ kind, box, bytes, documentFile }) => {
         const data = new DataTransfer();
-        const file = new File([new Uint8Array(bytes)], 'photo.png', { type: 'image/png' });
+        const file = documentFile ? new File(['notes'], 'notes.txt')
+            : new File([new Uint8Array(bytes)], 'photo.png', { type: 'image/png' });
         data.items.add(file);
-        data.items.add(file);
+        if (!documentFile) data.items.add(file);
         if (kind === 'paste') {
-            data.setData('text/plain', 'not part of the draft');
+            data.setData('text/plain', documentFile ? 'fallback text' : 'not part of the draft');
             document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
         } else {
             const canvas = document.querySelector('canvas[data-rune-canvas]');
@@ -46,7 +47,7 @@ async function gesture(page, kind) {
                 }));
             }
         }
-    }, { kind, box, bytes: [...png] });
+    }, { kind, box, bytes: [...png], documentFile });
 }
 
 async function rejectedChoices(page, ready) {
@@ -54,7 +55,7 @@ async function rejectedChoices(page, ready) {
     await ready.first().waitFor();
     for (const [files, reason] of [
         [{ ...image, buffer: Buffer.alloc(26 << 20) }, /too large/],
-        [[image, { ...image, name: 'text.txt', mimeType: 'text/plain' }], /Unsupported file type/],
+        [{ name: 'big.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(26 << 20) }, /too large/],
         [{ ...image, buffer: Buffer.alloc(5 << 20) }, /too large/],
         [{ ...image, buffer: Buffer.alloc(0) }, /Empty file/],
         [Array.from({ length: 10 }, (_, i) => ({ ...image, name: `${i}.png` })), /at most 10/],
@@ -131,6 +132,58 @@ async function uploads(page, origin, frames, errors, mode) {
     await ready.nth(2).waitFor();
     assert.deepEqual(writes.slice(9).map(r => r.method()), ['POST', 'PUT', 'POST', 'PUT']);
     assert.deepEqual(errors, []);
+
+    const route = `${origin}/api/v1/pasted-files?*`;
+    await page.route(route, r => r.abort('failed'), { times: 1 });
+    await gesture(page, 'paste', true);
+    await page.getByText(/File upload failed/).first().waitFor();
+    for (const kind of ['paste', 'drop']) {
+        const response = page.waitForResponse(route);
+        await gesture(page, kind, true);
+        assert.equal((await response).status(), 201);
+        await page.getByRole('button', { name: 'Send', exact: true, disabled: false }).waitFor();
+    }
+    await tap(button(page, 'Send'));
+    await transcript(page).getByText('received files').first().waitFor();
+    const mixed = frames.filter(f => f.method === 'run/prompt').at(-1).params;
+    assert.equal(mixed.attachments.length, 3);
+    assert.equal(mixed.text.match(/fallback text/g)?.length, 1);
+    assert(mixed.text.includes('[Pasted file: attachments/notes.txt]'));
+    assert(mixed.text.includes('[Pasted file: attachments/notes-1.txt]'));
+    assert.deepEqual(errors.filter(e => !e.includes('net::ERR_FAILED')), []);
+    errors.length = 0;
+    await shareSheet(page, frames, origin);
+    assert.deepEqual(errors, []);
+}
+
+async function shareSheet(page, frames, origin) {
+    // Installed web share targets receive a multipart navigation from the OS.
+    const navigation = page.waitForEvent('framenavigated', { predicate: frame => frame === page.mainFrame() });
+    await page.evaluate(async () => {
+        await navigator.serviceWorker.ready;
+        const manifest = await (await fetch(document.querySelector('link[rel=manifest]').href)).json();
+        const { action, method, enctype, params } = manifest.share_target;
+        const form = Object.assign(document.createElement('form'), { action, method, enctype });
+        const data = new DataTransfer();
+        data.items.add(new File(['report'], 'report.pdf', { type: 'application/pdf' }));
+        const input = Object.assign(document.createElement('input'), {
+            type: 'file', name: params.files[0].name, files: data.files,
+        });
+        form.append(input);
+        document.body.append(form);
+        form.submit();
+    });
+    await navigation;
+    await connected(page);
+    await tap(button(page, 'Open sessions'));
+    await tap(button(page, 'New session'));
+    const response = page.waitForResponse(`${origin}/api/v1/pasted-files?*`);
+    await tap(button(page, 'Attach shared files'));
+    assert.equal((await response).status(), 201);
+    await tap(page.getByRole('button', { name: 'Send', exact: true, disabled: false }));
+    await transcript(page).getByText('received share').first().waitFor();
+    assert.equal(frames.filter(f => f.method === 'run/prompt').at(-1).params.text,
+        '[Pasted file: attachments/report.pdf]');
 }
 
 // Touch the real canvas at the bounds of Rune's click-through accessibility mirror.

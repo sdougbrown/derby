@@ -179,6 +179,23 @@ func (f *sessionFactory) ListSessions(ctx context.Context, p protocol.ListParams
 	return protocol.ListResult{Sessions: visible}, nil
 }
 
+func (f *sessionFactory) sessionDirectory(ctx context.Context, id string) (string, error) {
+	page, err := f.ListSessions(ctx, protocol.ListParams{Limit: math.MaxInt})
+	if err != nil {
+		return "", err
+	}
+	for _, row := range page.Sessions {
+		if row.SessionID == id && filepath.IsAbs(row.WorkingDir) {
+			root, err := ledger.CanonicalRoot(row.WorkingDir)
+			if err == nil && root == row.WorkingDir {
+				return root, nil
+			}
+			return "", ledger.ErrUnsafe
+		}
+	}
+	return "", os.ErrNotExist
+}
+
 func (f *sessionFactory) Fork(ctx context.Context, p protocol.ForkParams, env wire.FactoryEnv) (*core.Session, *wire.Info, error) {
 	done, admitted := f.requests.begin()
 	if !admitted {
