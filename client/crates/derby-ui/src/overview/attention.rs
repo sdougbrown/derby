@@ -352,34 +352,36 @@ mod tests {
     use super::*;
     use serde_json::{Value, json};
 
-    #[allow(clippy::too_many_arguments)]
-    fn row(
-        id: &str,
-        parent: Option<&str>,
-        node: &str,
-        dir: Option<&str>,
-        backend: &str,
-        session: Option<&str>,
+    #[derive(Default)]
+    struct Conv<'a> {
+        id: &'a str,
+        parent: Option<&'a str>,
+        node: &'a str,
+        dir: Option<&'a str>,
+        backend: &'a str,
+        session: Option<&'a str>,
         waiting: bool,
         activity: u64,
-    ) -> derby::AvenorConversation {
+    }
+
+    fn conversation(conv: Conv<'_>) -> derby::AvenorConversation {
         let mut value = json!({
-            "conversation_id": id,
-            "label": format!("Label {id}"),
-            "node": node,
+            "conversation_id": conv.id,
+            "label": format!("Label {}", conv.id),
+            "node": conv.node,
             "kind": "poo",
-            "backend": backend,
+            "backend": if conv.backend.is_empty() { "poo" } else { conv.backend },
             "model": "horse",
             "status": "running",
             "working_on": "wiring the surface",
-            "pending_permission": waiting,
-            "activity_at": activity,
+            "pending_permission": conv.waiting,
+            "activity_at": conv.activity,
         });
         let map = value.as_object_mut().unwrap();
         for (key, field) in [
-            ("parent_conversation_id", parent),
-            ("dir", dir),
-            ("session_id", session),
+            ("parent_conversation_id", conv.parent),
+            ("dir", conv.dir),
+            ("session_id", conv.session),
         ] {
             if let Some(field) = field {
                 map.insert(key.into(), Value::from(field));
@@ -391,66 +393,51 @@ mod tests {
     #[test]
     fn conversations_group_by_node_then_dir_and_nest_children() {
         let rows = vec![
-            row(
-                "root",
-                None,
-                "rocky",
-                Some("/home/me/Code/derby"),
-                "poo",
-                None,
-                false,
-                40,
-            ),
-            row(
-                "child",
-                Some("root"),
-                "rocky",
-                Some("/home/me/Code/derby"),
-                "poo",
-                None,
-                false,
-                30,
-            ),
-            row(
-                "grandchild",
-                Some("child"),
-                "rocky",
-                Some("/home/me/Code/derby"),
-                "poo",
-                None,
-                false,
-                20,
-            ),
-            row(
-                "orphan",
-                Some("elsewhere"),
-                "rocky",
-                Some("/home/me/Code/derby"),
-                "poo",
-                None,
-                false,
-                10,
-            ),
-            row(
-                "other",
-                None,
-                "scenty",
-                Some("/home/me/Code/derby"),
-                "poo",
-                None,
-                false,
-                50,
-            ),
-            row(
-                "tyre",
-                None,
-                "rocky",
-                Some("/home/me/Code/tyre"),
-                "poo",
-                None,
-                false,
-                5,
-            ),
+            conversation(Conv {
+                id: "root",
+                node: "rocky",
+                dir: Some("/home/me/Code/derby"),
+                activity: 40,
+                ..Default::default()
+            }),
+            conversation(Conv {
+                id: "child",
+                parent: Some("root"),
+                node: "rocky",
+                dir: Some("/home/me/Code/derby"),
+                activity: 30,
+                ..Default::default()
+            }),
+            conversation(Conv {
+                id: "grandchild",
+                parent: Some("child"),
+                node: "rocky",
+                dir: Some("/home/me/Code/derby"),
+                activity: 20,
+                ..Default::default()
+            }),
+            conversation(Conv {
+                id: "orphan",
+                parent: Some("elsewhere"),
+                node: "rocky",
+                dir: Some("/home/me/Code/derby"),
+                activity: 10,
+                ..Default::default()
+            }),
+            conversation(Conv {
+                id: "other",
+                node: "scenty",
+                dir: Some("/home/me/Code/derby"),
+                activity: 50,
+                ..Default::default()
+            }),
+            conversation(Conv {
+                id: "tyre",
+                node: "rocky",
+                dir: Some("/home/me/Code/tyre"),
+                activity: 5,
+                ..Default::default()
+            }),
         ];
         let groups = grouped(&rows, Some("/home/me"));
         let shape: Vec<_> = groups
@@ -504,19 +491,30 @@ mod tests {
     #[test]
     fn a_row_opens_only_a_poo_session_that_exists_here() {
         let existing = |id: &str| id == "s1";
-        let ours = row("a", None, "rocky", None, "poo", Some("s1"), false, 1);
-        let away = row("b", None, "rocky", None, "poo", Some("s2"), false, 1);
-        let harness = row(
-            "c",
-            None,
-            "rocky",
-            None,
-            "claude-code",
-            Some("s1"),
-            false,
-            1,
-        );
-        let sessionless = row("d", None, "rocky", None, "poo", None, false, 1);
+        let ours = conversation(Conv {
+            id: "a",
+            node: "rocky",
+            session: Some("s1"),
+            ..Default::default()
+        });
+        let away = conversation(Conv {
+            id: "b",
+            node: "rocky",
+            session: Some("s2"),
+            ..Default::default()
+        });
+        let harness = conversation(Conv {
+            id: "c",
+            node: "rocky",
+            backend: "claude-code",
+            session: Some("s1"),
+            ..Default::default()
+        });
+        let sessionless = conversation(Conv {
+            id: "d",
+            node: "rocky",
+            ..Default::default()
+        });
         assert_eq!(opens_session(&ours, &existing), Some("s1".into()));
         assert_eq!(opens_session(&away, &existing), None);
         assert_eq!(opens_session(&harness, &existing), None);
