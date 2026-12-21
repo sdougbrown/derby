@@ -27,15 +27,19 @@ impl Request {
     }
 }
 
-enum Pending {
+pub(super) enum Pending {
     Submitted(mpsc::Receiver<Result<Ticket, SubmitError>>),
     Sent(Ticket),
 }
 
 impl LiveHost {
-    fn request(&self, method: Method, params: impl serde::Serialize + Send + 'static) -> Pending {
+    pub(super) fn request(
+        &self,
+        method: Method,
+        params: impl serde::Serialize + Send + 'static,
+    ) -> Pending {
         let (reply, rx) = mpsc::channel();
-        self.send(Input::Work(Request {
+        self.send(Input::Request(Request {
             method,
             params: Box::new(move || serde_json::to_value(params).expect("wire params")),
             reply,
@@ -44,14 +48,14 @@ impl LiveHost {
     }
 }
 
-enum Failure {
+pub(super) enum Failure {
     Server { code: String, detail: String },
     Unavailable,
     Unconfirmed,
 }
 
 impl Pending {
-    fn poll(&mut self) -> Option<Result<CallResult, Failure>> {
+    pub(super) fn poll(&mut self) -> Option<Result<CallResult, Failure>> {
         if let Self::Submitted(rx) = self {
             match rx.try_recv() {
                 Ok(Ok(ticket)) => *self = Self::Sent(ticket),
@@ -256,7 +260,7 @@ fn page<T>(pages: &mut Pages<T>, append: bool, data: wire::Page, items: impl Ite
 }
 
 impl Failure {
-    fn read(self) -> ReadError {
+    pub(super) fn read(self) -> ReadError {
         use ReadError::*;
         let Self::Server { code, detail } = self else {
             return ServiceUnavailable("Check the connection and try again.".into());

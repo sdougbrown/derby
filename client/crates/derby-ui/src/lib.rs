@@ -453,13 +453,18 @@ fn main_pane(s: &State, frame: Frame) -> El {
                 )),
         );
     }
-    let transcript = conversation::view(
-        s,
-        frame,
-        &session.id,
-        project.map_or("Isolated workspace", |p| &p.path),
-    );
-    let composer = composer::view(s, frame);
+    let mut body = col().h_full().w_full().max_w(derby_theme::COLUMN).gap(14.0);
+    body = match conversation::run_view(s, frame) {
+        Some(inspector) => body.child(inspector),
+        None => body
+            .child(conversation::view(
+                s,
+                frame,
+                &session.id,
+                project.map_or("Isolated workspace", |p| &p.path),
+            ))
+            .child(composer::view(s, frame)),
+    };
     main.child(
         row()
             .key("session-body")
@@ -468,15 +473,7 @@ fn main_pane(s: &State, frame: Frame) -> El {
             .center()
             .px(gutter)
             .pb(gutter)
-            .child(
-                col()
-                    .h_full()
-                    .w_full()
-                    .max_w(derby_theme::COLUMN)
-                    .gap(14.0)
-                    .child(transcript)
-                    .child(composer),
-            ),
+            .child(body),
     )
 }
 

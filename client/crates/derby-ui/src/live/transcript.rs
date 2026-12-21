@@ -1,6 +1,6 @@
 use crate::transcript::*;
 use derby_state::{Entry as Row, MetadataStatus, Session};
-use derby_wire::{Event, poo};
+use derby_wire::{Event, derby, poo};
 use serde_json::Value;
 
 // The store continues paging. Never loop on a refused read in the same opening.
@@ -95,6 +95,18 @@ impl Projection {
                 {
                     std::mem::swap(&mut n.disclosure, &mut o.disclosure)
                 }
+                (
+                    Entry::RunGroup {
+                        parent: n,
+                        disclosure: dn,
+                        ..
+                    },
+                    Entry::RunGroup {
+                        parent: o,
+                        disclosure: do_,
+                        ..
+                    },
+                ) if n == o => std::mem::swap(dn, do_),
                 _ => {}
             }
         }
@@ -375,43 +387,139 @@ pub(super) fn project(s: &Session) -> Projection {
             }
         }
     }
-    if let Some(feed) = s.live().avenor() {
-        if let Some(children) = &feed.children {
-            for child in children.values() {
-                let value = |key: &str| child[key].as_str().unwrap_or_default().to_owned();
-                p.activity.push(Activity {
-                    kind: ActivityKind::Avenor,
-                    label: value("label"),
-                    detail: format!("{} · {}", value("backend"), value("status")),
-                    waiting: child["pending_permission"].as_bool() == Some(true),
-                });
-            }
-        } else {
-            let running = feed.value["nested_total"].as_u64().unwrap_or_default();
-            if running > 0 {
-                p.activity.push(Activity {
-                    kind: ActivityKind::Avenor,
-                    label: format!("{running} avenor runs"),
-                    detail: if feed.value["pending_permission"]
-                        .as_u64()
-                        .unwrap_or_default()
-                        > 0
-                    {
-                        "waiting for permission".into()
-                    } else {
-                        "active".into()
-                    },
-                    waiting: feed.value["pending_permission"]
-                        .as_u64()
-                        .unwrap_or_default()
-                        > 0,
-                });
-            }
-        }
-        children(&mut p, feed)
-    }
+    run_rows(&mut p, s.live().avenor(), s.live().runs().tree());
     p
 }
+
+/// The live supervisor tree wins. The `avenor-status` feed is the fallback for a
+/// session whose supervisor is absent, or when the connection never advertised one.
+fn run_rows(
+    p: &mut Projection,
+    feed: Option<&derby_state::AvenorStatus>,
+    tree: Option<&derby::AvenorRunsResult>,
+) {
+    if let Some(tree) = tree {
+        return level(p, &tree.runs, 0, "");
+    }
+    let Some(feed) = feed else {
+        return;
+    };
+    avenor_activity(p, feed);
+    children(p, feed);
+}
+
+fn avenor_activity(p: &mut Projection, feed: &derby_state::AvenorStatus) {
+    if let Some(children) = &feed.children {
+        for child in children.values() {
+            let value = |key: &str| child[key].as_str().unwrap_or_default().to_owned();
+            p.activity.push(Activity {
+                kind: ActivityKind::Avenor,
+                label: value("label"),
+                detail: format!("{} · {}", value("backend"), value("status")),
+                waiting: child["pending_permission"].as_bool() == Some(true),
+            });
+        }
+    } else {
+        let running = feed.value["nested_total"].as_u64().unwrap_or_default();
+        if running > 0 {
+            p.activity.push(Activity {
+                kind: ActivityKind::Avenor,
+                label: format!("{running} avenor runs"),
+                detail: if feed.value["pending_permission"]
+                    .as_u64()
+                    .unwrap_or_default()
+                    > 0
+                {
+                    "waiting for permission".into()
+                } else {
+                    "active".into()
+                },
+                waiting: feed.value["pending_permission"]
+                    .as_u64()
+                    .unwrap_or_default()
+                    > 0,
+            });
+        }
+    }
+}
+
+/// A run and everything under it has finished, so the subtree can collapse.
+fn subtree_finished(run: &derby::AvenorRun) -> bool {
+    run_state(run).finished() && run.children.iter().all(subtree_finished)
+}
+
+fn run_state(run: &derby::AvenorRun) -> RunState {
+    use RunState::*;
+    if run.pending_permission {
+        return Permission;
+    }
+    match run.status.as_str() {
+        "done" | "ended" => Done,
+        "failed" | "timeout" | "blocked" => Failed,
+        "killed" | "cancelled" => Cancelled,
+        "waiting" => Waiting,
+        _ if run.phase == "waiting" => Waiting,
+        _ if run.phase == "done" => Done,
+        _ => Working,
+    }
+}
+
+fn short_model(model: &str) -> String {
+    model.rsplit('/').next().unwrap_or_default().to_owned()
+}
+
+fn run_row(run: &derby::AvenorRun, depth: usize) -> RunRow {
+    RunRow {
+        runtime_id: run.runtime_id.as_str().to_owned(),
+        label: if run.label.is_empty() {
+            run.agent.clone()
+        } else {
+            run.label.clone()
+        },
+        agent: run.agent.clone(),
+        model: short_model(&run.model),
+        state: run_state(run),
+        latest_seq: run.latest_seq,
+        usage: run.usage.as_ref().map(|usage| RunUsage {
+            input: usage.input_tokens,
+            output: usage.output_tokens,
+            total: usage.total_tokens,
+        }),
+        current_tool: run
+            .current_tool
+            .as_ref()
+            .map(|tool| tool.as_str().to_owned()),
+        depth,
+    }
+}
+
+/// Live rows keep their order; one finished group collects the terminal subtrees.
+fn level(p: &mut Projection, runs: &[derby::AvenorRun], depth: usize, parent: &str) {
+    let mut finished = Vec::new();
+    for run in runs {
+        if subtree_finished(run) {
+            fold(run, depth, &mut finished);
+        } else {
+            p.entries.push(Entry::Run(run_row(run, depth)));
+            level(p, &run.children, depth + 1, run.runtime_id.as_str());
+        }
+    }
+    if !finished.is_empty() {
+        p.entries.push(Entry::RunGroup {
+            parent: parent.to_owned(),
+            rows: finished,
+            disclosure: Default::default(),
+        });
+    }
+}
+
+fn fold(run: &derby::AvenorRun, depth: usize, out: &mut Vec<RunRow>) {
+    out.push(run_row(run, depth));
+    for child in &run.children {
+        fold(child, depth + 1, out);
+    }
+}
+
 fn children(p: &mut Projection, feed: &derby_state::AvenorStatus) {
     if let Some(children) = &feed.children {
         for child in children.values() {
@@ -503,4 +611,147 @@ fn history_is_inert_and_child_details_replace_totals() {
         matches!(&p.entries[..],[Entry::Tool(call),Entry::Compaction(_),Entry::Unknown(kind),Entry::Child{waiting:true,..}] if call.result.as_ref().unwrap().as_deref()==Ok("data") && kind=="future")
     );
     assert!(p.asks.is_empty());
+}
+
+#[cfg(test)]
+fn run(id: &str, status: &str, phase: &str, children: Vec<Value>) -> Value {
+    serde_json::json!({
+        "runtime_id": id,
+        "label": id,
+        "agent": "horse",
+        "backend": "poo",
+        "model": "qwen/qwen3-coder",
+        "status": status,
+        "phase": phase,
+        "phase_label": "",
+        "pending_permission": false,
+        "parent_id": "",
+        "dir": "/tmp",
+        "session_id": "s",
+        "started_at": 1,
+        "latest_seq": 4,
+        "children": children,
+    })
+}
+
+#[cfg(test)]
+fn tree(runs: Vec<Value>) -> derby::AvenorRunsResult {
+    serde_json::from_value(serde_json::json!({
+        "session_id": "s",
+        "supervisor": "available",
+        "truncated": false,
+        "runs": runs,
+    }))
+    .unwrap()
+}
+
+#[test]
+fn the_run_tree_replaces_the_feed_rows() {
+    let feed = derby_state::AvenorStatus {
+        value: serde_json::json!({"nested_total": 1, "pending_permission": 0}),
+        children: None,
+    };
+    let tree = tree(vec![run(
+        "rt-1",
+        "running",
+        "working",
+        vec![run("rt-2", "done", "done", vec![])],
+    )]);
+    let mut p = Projection::default();
+    run_rows(&mut p, Some(&feed), Some(&tree));
+    assert!(matches!(
+        &p.entries[..],
+        [Entry::Run(parent), Entry::RunGroup { rows, .. }]
+            if parent.runtime_id == "rt-1" && rows.len() == 1 && rows[0].runtime_id == "rt-2"
+    ));
+    assert!(p.activity.is_empty(), "the tree owns the activity rows too");
+}
+
+#[test]
+fn the_feed_rows_stand_in_without_a_tree() {
+    let feed = derby_state::AvenorStatus {
+        value: serde_json::json!({"nested_total": 1, "pending_permission": 0}),
+        children: None,
+    };
+    let mut p = Projection::default();
+    run_rows(&mut p, Some(&feed), None);
+    assert!(matches!(&p.entries[..], [Entry::Counts { running: 1, .. }]));
+    assert!(matches!(
+        &p.activity[..],
+        [Activity {
+            kind: ActivityKind::Avenor,
+            ..
+        }]
+    ));
+}
+
+#[test]
+fn a_finished_group_counts_every_folded_run() {
+    let mut done = run("rt-done", "done", "done", vec![]);
+    done["children"] = serde_json::json!([run("rt-leaf", "failed", "done", vec![])]);
+    let tree = tree(vec![run(
+        "rt-live",
+        "running",
+        "working",
+        vec![run("rt-a", "done", "done", vec![]), done],
+    )]);
+    let feed = derby_state::AvenorStatus {
+        value: Value::Null,
+        children: None,
+    };
+    let mut p = Projection::default();
+    run_rows(&mut p, Some(&feed), Some(&tree));
+    assert!(matches!(
+        &p.entries[..],
+        [Entry::Run(parent), Entry::RunGroup { parent: group, rows, .. }]
+            if parent.runtime_id == "rt-live"
+                && group == "rt-live"
+                && rows.len() == 3
+                && rows[1].state == RunState::Done
+                && rows[2].state == RunState::Failed
+    ));
+}
+
+#[test]
+fn a_live_child_keeps_its_finished_parent_visible() {
+    let tree = tree(vec![run(
+        "rt-1",
+        "done",
+        "done",
+        vec![run("rt-2", "running", "working", vec![])],
+    )]);
+    let feed = derby_state::AvenorStatus {
+        value: Value::Null,
+        children: None,
+    };
+    let mut p = Projection::default();
+    run_rows(&mut p, Some(&feed), Some(&tree));
+    assert!(matches!(
+        &p.entries[..],
+        [Entry::Run(parent), Entry::Run(child)]
+            if parent.runtime_id == "rt-1" && child.runtime_id == "rt-2"
+    ));
+}
+
+#[test]
+fn run_states_follow_permission_status_and_phase() {
+    let state = |value: Value| {
+        let parsed: derby::AvenorRun = serde_json::from_value(value).unwrap();
+        run_state(&parsed)
+    };
+    assert_eq!(
+        state(run("a", "running", "working", vec![])),
+        RunState::Working
+    );
+    assert_eq!(state(run("a", "waiting", "", vec![])), RunState::Waiting);
+    assert_eq!(
+        state(run("a", "running", "waiting", vec![])),
+        RunState::Waiting
+    );
+    assert_eq!(state(run("a", "ended", "", vec![])), RunState::Done);
+    assert_eq!(state(run("a", "timeout", "", vec![])), RunState::Failed);
+    assert_eq!(state(run("a", "killed", "", vec![])), RunState::Cancelled);
+    let mut asking = run("a", "running", "waiting", vec![]);
+    asking["pending_permission"] = Value::Bool(true);
+    assert_eq!(state(asking), RunState::Permission);
 }

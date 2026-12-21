@@ -107,7 +107,7 @@ pub enum ReadError {
 }
 
 impl ReadError {
-    pub(super) fn message(&self) -> String {
+    pub(crate) fn message(&self) -> String {
         let (reason, message) = match self {
             Self::ServiceUnavailable(m) => ("Service unavailable", m),
             Self::NotFound(m) => ("Not found", m),

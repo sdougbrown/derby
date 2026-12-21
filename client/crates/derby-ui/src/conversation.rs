@@ -183,6 +183,32 @@ fn status(k: &Kit, label: &str, color: Color, active: bool) -> El {
     line.child(text(label).font(k.ty.ui).color(color))
 }
 
+fn run_pill(k: &Kit, state: RunState) -> El {
+    let c = &k.c;
+    let mut pill = row()
+        .center_y()
+        .h(22.0)
+        .px(8.0)
+        .radius(11.0)
+        .role("status")
+        .label(state.label())
+        .shrink();
+    pill = if state == RunState::Permission {
+        pill.fill(derby_theme::yellow())
+    } else {
+        pill.border(1.0, c.border_base)
+    };
+    let color = match state {
+        RunState::Working => c.text_muted,
+        RunState::Waiting => c.warning.fg,
+        RunState::Permission => derby_theme::on_yellow(),
+        RunState::Done => c.success.fg,
+        RunState::Failed => c.danger.fg,
+        RunState::Cancelled => c.text_muted,
+    };
+    pill.child(text(state.label()).font(k.ty.small_medium).color(color))
+}
+
 struct Card<'a> {
     k: &'a Kit,
     style: &'a TranscriptStyle,
@@ -384,6 +410,44 @@ impl Card<'_> {
             Entry::Counts { running, waiting } => {
                 quiet(format!("Children · {running} running · {waiting} waiting"))
             }
+            Entry::Run(run) => self.run_row(run),
+            Entry::RunGroup {
+                parent,
+                rows,
+                disclosure,
+            } => {
+                let k = self.k;
+                let header = row()
+                    .key(format!("run-group-{parent}"))
+                    .expanded(disclosure.expanded)
+                    .label(format!("{} finished", rows.len()))
+                    .w_full()
+                    .gap(6.0)
+                    .center_y()
+                    .radius(k.radius.md)
+                    .hover_fill(k.c.hover)
+                    .child(
+                        icon(
+                            if disclosure.expanded {
+                                k.glyph.chevron_down
+                            } else {
+                                k.glyph.caret_right
+                            },
+                            12.0,
+                        )
+                        .color(k.c.icon_muted),
+                    )
+                    .child(
+                        text(format!("{} finished", rows.len()))
+                            .font(k.ty.small_medium)
+                            .color(k.c.text_muted),
+                    );
+                let mut body = col().w_full().gap(4.0).child(self.toggle(header, false));
+                if disclosure.expanded {
+                    body = body.children(rows.iter().map(|run| self.run_row(run)));
+                }
+                body
+            }
             Entry::Compaction(n) | Entry::Handoff(n) => {
                 let label = if matches!(entry, Entry::Compaction(_)) {
                     "Compaction"
@@ -418,6 +482,62 @@ impl Card<'_> {
                 ),
             Entry::Unknown(kind) => quiet(format!("Session event · {kind}")),
         }
+    }
+
+    fn run_row(&self, run: &RunRow) -> El {
+        let k = self.k;
+        let c = &k.c;
+        let detail = if run.model.is_empty() {
+            run.agent.clone()
+        } else {
+            format!("{} · {}", run.agent, run.model)
+        };
+        let label = format!("{}, {}, {}", run.label, detail, run.state.label());
+        let mut body = col().w_full().gap(3.0).child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(
+                    text(&run.label)
+                        .font(k.ty.ui_medium)
+                        .color(c.text_base)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
+                )
+                .child(
+                    text(detail)
+                        .font(k.ty.small)
+                        .color(c.text_muted)
+                        .shrink()
+                        .truncate(),
+                )
+                .child(run_pill(k, run.state)),
+        );
+        if let Some(tool) = &run.current_tool {
+            body = body.child(text(tool).font(k.ty.small).color(c.text_muted).truncate());
+        }
+        let session = self.session.to_owned();
+        let runtime_id = run.runtime_id.clone();
+        self.panel(self.style.tool)
+            .key(format!("run-{}-{}", self.session, run.runtime_id))
+            .role("button")
+            .label(label)
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(1.0, -1.0, c.bg_accent)
+            .hover_fill(c.hover)
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                s.model
+                    .dispatch(Action::OpenRun(session.clone(), runtime_id.clone()));
+                tx.focus_when_shown("run-back", true);
+            })
+            .child(
+                body.px(12.0)
+                    .py(self.style.gap)
+                    .pl(12.0 + run.depth as f32 * 14.0),
+            )
     }
 
     fn panel(&self, fill: Color) -> El {
@@ -632,4 +752,201 @@ impl Card<'_> {
                 .child(decision("Allow", Decision::Allow)),
         )
     }
+}
+
+/// The run inspector: one supervisor runtime's events and terminal output. It
+/// replaces the conversation pane, so a phone shows it full width.
+pub fn run_view(s: &State, frame: crate::Frame) -> Option<El> {
+    let runs = s.model.inspecting()?;
+    let run = runs.row()?;
+    let k = frame.k;
+    let c = &k.c;
+    let style = TranscriptStyle::new(k, s.appearance.density, frame.layout);
+    let gutter = frame.layout.gutter();
+    let back = row()
+        .key("run-back")
+        .role("button")
+        .label("Back")
+        .description("Close the run")
+        .focusable(true)
+        .press_on_return()
+        .focus_ring(2.0, 1.0, c.bg_accent)
+        .h(32.0)
+        .px(12.0)
+        .center()
+        .radius(k.radius.md)
+        .border(1.0, c.border_base)
+        .hover_fill(c.hover)
+        .child(text("Back").font(k.ty.ui_medium).color(c.text_base))
+        .on_press(|s: &mut State, _: &mut Tx| s.model.dispatch(Action::CloseRun))
+        .on_key(|s: &mut State, ev: &rune::KeyEvent, _: &mut Tx| {
+            if ev.key != rune::Key::Escape {
+                return false;
+            }
+            s.model.dispatch(Action::CloseRun);
+            true
+        });
+    let detail = if run.model.is_empty() {
+        run.agent.clone()
+    } else {
+        format!("{} · {}", run.agent, run.model)
+    };
+    let mut header = col()
+        .w_full()
+        .gap(6.0)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(back)
+                .child(
+                    text(&run.label)
+                        .font(k.text(derby_theme::HEADING))
+                        .color(c.text_base)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
+                )
+                .child(run_pill(k, run.state)),
+        )
+        .child(text(detail).font(k.ty.small).color(c.text_muted).truncate());
+    if let Some(usage) = run.usage {
+        header = header.child(
+            text(format!(
+                "{} in · {} out · {} total tokens",
+                usage.input, usage.output, usage.total
+            ))
+            .font(k.ty.small)
+            .color(c.text_muted)
+            .wrap(),
+        );
+    }
+    let mut body = col()
+        .w_full()
+        .gap(6.0)
+        .child(header)
+        .child(el().w_full().h(1.0).fill(c.border_base));
+    if let Some(error) = runs.error() {
+        body = body.child(
+            text(error)
+                .role("alert")
+                .font(k.ty.ui)
+                .color(c.danger.fg)
+                .wrap(),
+        );
+    }
+    let events = runs.events();
+    if runs.window_full() {
+        body = body.child(
+            text("Showing the latest 200 events. Earlier events are not available.")
+                .font(k.ty.small)
+                .color(c.text_muted)
+                .wrap(),
+        );
+    }
+    for event in events {
+        body = body.child(run_event(k, &style, event));
+    }
+    if events.is_empty() {
+        body = body.child(
+            text("No events yet.")
+                .font(k.ty.ui)
+                .color(c.text_muted)
+                .wrap(),
+        );
+    }
+    if let Some(output) = runs.output().filter(|output| !output.trim().is_empty()) {
+        body = body
+            .child(el().w_full().h(1.0).fill(c.border_base))
+            .child(text("Final output").font(k.ty.ui_medium).color(c.text_base))
+            .child(
+                Markdown::borrowed()
+                    .style(style.markdown.clone())
+                    .scroll_wide(frame.layout != Layout::Wide)
+                    .wrap_anywhere(true)
+                    .tasks_read_only()
+                    .selectable(true)
+                    .build_str(k, output),
+            );
+        if runs.truncated_output() {
+            body = body.child(
+                text("The final output was truncated.")
+                    .font(k.ty.small)
+                    .color(c.text_muted),
+            );
+        }
+    }
+    Some(
+        col()
+            .key("run-inspector")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .gap(8.0)
+            .on_key(|s: &mut State, ev: &rune::KeyEvent, _: &mut Tx| {
+                if ev.key != rune::Key::Escape {
+                    return false;
+                }
+                s.model.dispatch(Action::CloseRun);
+                true
+            })
+            .child(
+                col()
+                    .key("run-inspector-body")
+                    .w_full()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .scroll(Default::default())
+                    .px(gutter)
+                    .py(12.0)
+                    .child(body),
+            ),
+    )
+}
+
+fn run_event(k: &Kit, style: &TranscriptStyle, event: &derby_wire::derby::AvenorRunEvent) -> El {
+    let c = &k.c;
+    let summary = event.summary.as_str();
+    let name = event.event.as_str();
+    if matches!(name, "agent.message_chunk" | "avenor.message.delta") {
+        return text(summary)
+            .font(style.prose)
+            .color(c.text_base)
+            .wrap_anywhere()
+            .selectable(true);
+    }
+    let (label, color) = match name {
+        "agent.thought_chunk" => ("reasoning", c.text_muted),
+        "permission.request" => ("permission", c.warning.fg),
+        "tool.call" | "avenor.tool.start" => ("tool", c.text_base),
+        "tool.call_update" | "avenor.tool.update" | "avenor.tool.end" => ("tool", c.text_muted),
+        "session.end" => ("end", c.text_muted),
+        "agent.status" => ("status", c.text_muted),
+        _ => (name, c.text_muted),
+    };
+    let status = event.status.as_deref().unwrap_or_default();
+    row()
+        .w_full()
+        .gap(8.0)
+        .child(
+            text(label)
+                .font(k.ty.small)
+                .color(c.icon_muted)
+                .w(84.0)
+                .shrink()
+                .truncate(),
+        )
+        .child(
+            text(if status.is_empty() {
+                summary.to_owned()
+            } else {
+                format!("{summary} · {status}")
+            })
+            .font(k.ty.small)
+            .color(color)
+            .grow(1.0)
+            .min_w(0.0)
+            .wrap_anywhere(),
+        )
 }

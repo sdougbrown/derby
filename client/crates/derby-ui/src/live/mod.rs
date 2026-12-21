@@ -1,6 +1,7 @@
 //! Each host has one owner. Rune only sees complete, replaceable projections.
 mod composer;
 mod journal;
+pub(crate) mod run;
 pub(crate) mod settings;
 mod sidebar;
 #[cfg(test)]
@@ -137,7 +138,7 @@ pub(crate) struct Snapshot {
     pub new_project: Option<String>,
 }
 enum Input {
-    Work(work::Request),
+    Request(work::Request),
     Settings(crate::settings::Request),
     Edit(String, String, Vec<crate::draft::SavedPill>),
     Compose(String, crate::draft::Request, Vec<PickedFile>),
@@ -382,7 +383,7 @@ fn pump<L: Link, T: Transfer>(
             match input {
                 #[cfg(not(target_arch = "wasm32"))]
                 Input::Stop => stop = true,
-                Input::Work(request) => request.submit(&mut driver),
+                Input::Request(request) => request.submit(&mut driver),
                 Input::Settings(req) => {
                     if !settings::submit(&mut driver, req) {
                         sidebar.notice = Some("Cannot change settings right now".into())
@@ -462,6 +463,11 @@ fn pump<L: Link, T: Transfer>(
             composer.start(&mut driver, &journal, &transfer)
         }
         let selected = journal.saved().selected.clone();
+        if status == Status::Connected
+            && let Some(id) = selected.as_deref()
+        {
+            let _ = driver.dispatch(|s, c| ((), s.focus_runs(c, id).into_iter().collect()));
+        }
         let session = selected.as_ref().and_then(|id| driver.store().session(id));
         let blocked = session.and_then(|s| {
             if s.locked() {

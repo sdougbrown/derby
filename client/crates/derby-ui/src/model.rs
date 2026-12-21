@@ -57,6 +57,9 @@ pub enum Action {
     Recover(String, String, Recovery),
     SetNewProject(Option<String>),
     ToggleReasoning,
+    /// Open the run inspector for one supervisor runtime in a session.
+    OpenRun(String, String),
+    CloseRun,
     RegisterProject {
         project_id: String,
         root_path: String,
@@ -113,6 +116,7 @@ pub struct Model {
     selected: Option<String>,
     work_id: Option<String>,
     mode: Mode,
+    pub(crate) runs: crate::live::run::Inspector,
     pub(crate) rows: Vec<Row>,
 }
 
@@ -126,6 +130,23 @@ impl Live {
     fn host(&self) -> &crate::live::LiveHost {
         self.manager.host(&self.id).unwrap()
     }
+}
+
+/// The tree's row for one runtime, live or folded under a finished group.
+fn run_row(
+    transcripts: &BTreeMap<String, Transcript>,
+    session: &str,
+    runtime_id: &str,
+) -> Option<crate::transcript::RunRow> {
+    let entries = &transcripts.get(session)?.entries;
+    entries.iter().find_map(|entry| match entry {
+        crate::transcript::Entry::Run(run) if run.runtime_id == runtime_id => Some(run.clone()),
+        crate::transcript::Entry::RunGroup { rows, .. } => rows
+            .iter()
+            .find(|run| run.runtime_id == runtime_id)
+            .cloned(),
+        _ => None,
+    })
 }
 
 impl Model {
@@ -149,13 +170,22 @@ impl Model {
         let Some(live) = &mut self.live else {
             return false;
         };
+        let row = match (self.runs.session(), self.runs.row()) {
+            (Some(session), Some(row)) => run_row(&self.transcripts, session, &row.runtime_id),
+            _ => None,
+        };
+        let host = live.manager.host(&live.id).unwrap();
+        self.runs.poll(host, row.as_ref());
         let project = self
             .work_id
             .as_ref()
             .and_then(|id| self.projects.get_mut(id));
-        live.work
-            .poll(live.manager.host(&live.id).unwrap(), project)
-            || changed
+        live.work.poll(host, project) || changed
+    }
+
+    /// The open run inspector, if any. It belongs to the conversation pane.
+    pub(crate) fn inspecting(&self) -> Option<&crate::live::run::Inspector> {
+        Some(&self.runs).filter(|runs| runs.row().is_some())
     }
     fn poll_host(&mut self, #[cfg(target_arch = "wasm32")] tx: &mut rune::Tx) -> bool {
         let Some(live) = &mut self.live else {
@@ -273,6 +303,7 @@ impl Model {
             selected: None,
             work_id: None,
             mode: Mode::Browse,
+            runs: Default::default(),
             rows: vec![],
         };
         model.page(sessions);
@@ -457,6 +488,9 @@ impl Model {
             .then_some(Primary::Send)
     }
     fn select(&mut self, id: String) {
+        if self.runs.session() != Some(id.as_str()) {
+            self.runs.close();
+        }
         self.work_id = None;
         self.drafts.entry(id.clone()).or_default();
         if self.status.is_none() {
@@ -726,6 +760,17 @@ impl Model {
                 if !self.collapsed.remove(&id) {
                     self.collapsed.insert(id);
                 }
+            }
+            OpenRun(session, runtime_id) => {
+                let Some(row) = run_row(&self.transcripts, &session, &runtime_id) else {
+                    return;
+                };
+                self.runs.open(&session, row);
+                return;
+            }
+            CloseRun => {
+                self.runs.close();
+                return;
             }
             Filter(query) => self.filter = query.trim().to_lowercase(),
             _ => return,

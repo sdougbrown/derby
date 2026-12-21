@@ -56,6 +56,13 @@ pub enum Entry {
         running: usize,
         waiting: usize,
     },
+    Run(RunRow),
+    /// Finished rows folded under one disclosure, per parent.
+    RunGroup {
+        parent: String,
+        rows: Vec<RunRow>,
+        disclosure: Disclosure,
+    },
     Compaction(Notice),
     Handoff(Notice),
     Generated(SavedOutput),
@@ -99,6 +106,57 @@ pub enum AttachmentMetadata {
 pub struct Disclosure {
     pub expanded: bool,
     pub more: bool,
+}
+
+/// One row of the Avenor run tree in the conversation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunRow {
+    pub runtime_id: String,
+    pub label: String,
+    pub agent: String,
+    /// The short model id: everything after the last `/`.
+    pub model: String,
+    pub state: RunState,
+    /// The run's newest event sequence, for the inspector's incremental reads.
+    pub latest_seq: u64,
+    pub usage: Option<RunUsage>,
+    pub current_tool: Option<String>,
+    pub depth: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RunUsage {
+    pub input: u64,
+    pub output: u64,
+    pub total: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunState {
+    Working,
+    Waiting,
+    Permission,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+impl RunState {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Working => "working",
+            Self::Waiting => "waiting",
+            Self::Permission => "needs permission",
+            Self::Done => "done",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+
+    /// A finished run collapses; the group still shows its state per row.
+    pub fn finished(self) -> bool {
+        matches!(self, Self::Done | Self::Failed | Self::Cancelled)
+    }
 }
 
 pub struct Notice {
@@ -291,6 +349,7 @@ impl Transcript {
             Entry::Reasoning { disclosure, .. } => Some(disclosure),
             Entry::Tool(call) => Some(&mut call.disclosure),
             Entry::Compaction(n) | Entry::Handoff(n) => Some(&mut n.disclosure),
+            Entry::RunGroup { disclosure, .. } => Some(disclosure),
             _ => None,
         }
     }

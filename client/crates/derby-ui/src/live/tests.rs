@@ -93,6 +93,8 @@ struct Peer {
     inbox: Inbox,
     reconnections: mpsc::Receiver<Inbox>,
     frames: mpsc::Receiver<Value>,
+    /// Requests read while looking for another one still need their replies.
+    defer: std::cell::RefCell<std::collections::VecDeque<Value>>,
     wake: mpsc::Receiver<()>,
     thread: std::thread::JoinHandle<()>,
 }
@@ -135,6 +137,7 @@ impl Peer {
                 inbox: rx.recv_timeout(WAIT).unwrap(),
                 reconnections: rx,
                 frames,
+                defer: Default::default(),
                 wake,
                 thread,
             },
@@ -144,7 +147,76 @@ impl Peer {
         assert!(self.inbox.push(Inbound::Text(v.to_string())))
     }
     fn take(&self) -> Value {
+        if let Some(msg) = self.defer.borrow_mut().pop_front() {
+            return msg;
+        }
         self.frames.recv_timeout(WAIT).expect("no outgoing RPC")
+    }
+    /// Read frames until `method` appears, keeping the others for `reply`.
+    fn wait_for(&self, method: &str) -> Value {
+        let found = {
+            let mut known = self.defer.borrow_mut();
+            known
+                .iter()
+                .position(|msg| msg["method"] == method)
+                .and_then(|index| known.remove(index))
+        };
+        if let Some(msg) = found {
+            return msg;
+        }
+        let mut seen = vec![];
+        let msg = loop {
+            let msg = self.frames.recv_timeout(WAIT).expect("no outgoing RPC");
+            if msg["method"] == method {
+                break msg;
+            }
+            seen.push(msg);
+        };
+        self.defer.borrow_mut().extend(seen);
+        msg
+    }
+    /// Every frame read so far and every frame already waiting.
+    fn drain(&self) -> Vec<Value> {
+        let mut out: Vec<Value> = self.defer.borrow_mut().drain(..).collect();
+        while let Ok(msg) = self.frames.try_recv() {
+            out.push(msg);
+        }
+        out
+    }
+    /// Answer a request already read with `wait_for`.
+    fn answer(&self, msg: &Value, result: Value) {
+        self.put(json!({"jsonrpc":"2.0","id":msg["id"],"result":result}));
+    }
+    fn wait_reply(&self, method: &str, result: Value) -> Value {
+        let msg = self.wait_for(method);
+        self.answer(&msg, result);
+        msg
+    }
+    /// Read frames while pumping the UI: a reply only frees its ticket after the
+    /// pump thread processes it, and the model asks for the follow-up on a frame.
+    fn wait_pump(&self, ui: &mut Ui, method: &str) -> Value {
+        let start = Instant::now();
+        loop {
+            let known = {
+                let mut known = self.defer.borrow_mut();
+                known
+                    .iter()
+                    .position(|msg| msg["method"] == method)
+                    .and_then(|index| known.remove(index))
+            };
+            if let Some(msg) = known {
+                return msg;
+            }
+            match self.frames.try_recv() {
+                Ok(msg) if msg["method"] == method => return msg,
+                Ok(msg) => self.defer.borrow_mut().push_back(msg),
+                Err(_) => {
+                    assert!(start.elapsed() < WAIT, "no {method} request");
+                    ui.frame(start.elapsed().as_secs_f64() + 1.);
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+        }
     }
     fn reply(&self, method: &str, result: Value) -> Value {
         let msg = self.take();
@@ -161,6 +233,9 @@ impl Peer {
                 .expect("host projection did not settle");
             ui.frame(start.elapsed().as_secs_f64() + 1.);
         }
+    }
+    fn initialize_avenor(&self) {
+        self.reply("poo/initialize",json!({"protocol_version":1,"build":{"name":"fake","version":"1","poo_version":"v0.27.3"},"capabilities":{"compaction":false,"decider":false,"feeds":false,"history_origin":false,"jobs":false,"attach":true,"input_submissions":true,"attachment_refs":true,"live_state":true,"view":{"version":1},"derby":{"version":1},"derby.avenor":{"version":1,"hub":false,"operator":false,"workflows":false}},"models":{}}));
     }
     fn initialize(&self) {
         self.reply("poo/initialize",json!({"protocol_version":1,"build":{"name":"fake","version":"1","poo_version":"v0.27.3"},"capabilities":{"compaction":false,"decider":false,"feeds":false,"history_origin":false,"jobs":false,"attach":true,"input_submissions":true,"attachment_refs":true,"live_state":true,"view":{"version":1}},"models":{}}));
@@ -904,4 +979,207 @@ fn image_prompt_survives_disconnect_in_only_its_host_journal() {
     ));
     let other = Journal::open(dir.path(), &host("local"), &mut Store::default()).unwrap();
     assert!(other.saved().records.is_empty() && other.saved().drafts.is_empty());
+}
+
+fn runs_available() -> Value {
+    json!({
+        "session_id": "s",
+        "supervisor": "available",
+        "truncated": false,
+        "runs": [{
+            "runtime_id": "rt-1",
+            "label": "Cache audit",
+            "agent": "horse",
+            "backend": "poo",
+            "model": "qwen/qwen3-coder",
+            "status": "running",
+            "phase": "working",
+            "phase_label": "",
+            "pending_permission": false,
+            "parent_id": "",
+            "dir": "/tmp",
+            "session_id": "s",
+            "started_at": 1,
+            "latest_seq": 4,
+            "children": [],
+        }],
+    })
+}
+
+/// Open a selected session whose server advertises `derby.avenor`.
+fn open_avenor(ui: &mut Ui, p: &Peer) {
+    p.initialize_avenor();
+    p.reply(
+        "derby/projects.list",
+        json!({"items":[],"page":{"page_size":50}}),
+    );
+    p.reply("session/list", json!({"sessions":[{"session_id":"s","mode":"logged","name":"Selected","created_at":"today","open":true,"working_dir":"-"}],"has_more":false}));
+    assert_eq!(
+        p.reply(
+            "derby/conversations.bindings",
+            json!({"bindings":[{"session_id":"s"}]})
+        )["session_ids"],
+        json!(["s"])
+    );
+    p.until(ui, |m| m.session("s").is_some());
+    click(ui, "session-s");
+    p.reply(
+        "session/load",
+        json!({"session_id":"s","mode":"logged","models":{},"opening":2}),
+    );
+    p.wait_reply(
+        "session/live_state",
+        json!({"opening":2,"state":{"rev":1,"truncated":true,"admission":"open","session":{"id":"s"}}}),
+    );
+    p.wait_reply(
+        "view/open",
+        json!({"view":1,"rev":1,"theme":{},"state":{"session":{"id":"s"},"rev":1,"model":{"chat":"fixture","reasoning":"low"}}}),
+    );
+    p.wait_reply(
+        "view/form",
+        json!({"form":"session","values":{"models.chat":"fixture","reasoning":"low"},"fields":[{"name":"models.chat","kind":"select","label":"Model","options":["fixture","second"]},{"name":"reasoning","kind":"select","label":"Reasoning","options":["low","high"]}]}),
+    );
+}
+
+#[test]
+fn a_run_tree_pull_coalesces_two_hints_into_one_follow_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    open_avenor(&mut ui, &p);
+    let first = p.wait_for("derby/avenor.runs");
+    assert_eq!(first["params"], json!({"session_id":"s","watch":true}));
+    for _ in 0..2 {
+        p.put(json!({"jsonrpc":"2.0","method":"derby/avenor.changed","params":{"session_id":"s"}}));
+    }
+    ui.frame(1.);
+    p.answer(&first, runs_available());
+    ui.frame(2.);
+    let again = p.wait_for("derby/avenor.runs");
+    assert_eq!(again["params"], json!({"session_id":"s","watch":false}));
+    p.answer(&again, runs_available());
+    ui.frame(3.);
+    p.until(&mut ui, |m| {
+        m.transcript("s").is_some_and(|t| {
+            t.entries.iter().any(
+                |entry| matches!(entry, crate::transcript::Entry::Run(row) if row.runtime_id == "rt-1"),
+            )
+        })
+    });
+    assert!(
+        !p.drain()
+            .iter()
+            .any(|msg| msg["method"] == "derby/avenor.runs"),
+        "two hints during one pull coalesce into exactly one follow-up"
+    );
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
+fn a_supervisor_that_goes_away_drops_the_run_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    open_avenor(&mut ui, &p);
+    let first = p.wait_for("derby/avenor.runs");
+    p.answer(&first, runs_available());
+    ui.frame(2.);
+    p.until(&mut ui, |m| {
+        m.transcript("s").is_some_and(|t| {
+            t.entries.iter().any(
+                |entry| matches!(entry, crate::transcript::Entry::Run(row) if row.runtime_id == "rt-1"),
+            )
+        })
+    });
+    p.put(json!({"jsonrpc":"2.0","method":"derby/avenor.changed","params":{"session_id":"s"}}));
+    ui.frame(3.);
+    let gone = p.wait_for("derby/avenor.runs");
+    assert_eq!(gone["params"], json!({"session_id":"s","watch":false}));
+    p.answer(
+        &gone,
+        json!({"session_id":"s","supervisor":"none","runs":[],"truncated":false}),
+    );
+    ui.frame(4.);
+    p.until(&mut ui, |m| {
+        m.transcript("s").is_some_and(|t| {
+            !t.entries
+                .iter()
+                .any(|entry| matches!(entry, crate::transcript::Entry::Run(_)))
+        })
+    });
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+fn runs_finished(latest_seq: i64) -> Value {
+    let mut runs = runs_available();
+    runs["runs"][0]["status"] = json!("done");
+    runs["runs"][0]["phase"] = json!("done");
+    runs["runs"][0]["latest_seq"] = json!(latest_seq);
+    runs
+}
+
+#[test]
+fn the_run_inspector_reads_the_window_then_follows_latest_seq() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    open_avenor(&mut ui, &p);
+    let first = p.wait_for("derby/avenor.runs");
+    p.answer(&first, runs_finished(1));
+    ui.frame(2.);
+    p.until(&mut ui, |m| {
+        m.transcript("s").is_some_and(|t| {
+            t.entries.iter().any(|entry| match entry {
+                crate::transcript::Entry::Run(row) => row.runtime_id == "rt-1",
+                crate::transcript::Entry::RunGroup { rows, .. } => {
+                    rows.iter().any(|row| row.runtime_id == "rt-1")
+                }
+                _ => false,
+            })
+        })
+    });
+    ui.state
+        .model
+        .dispatch(crate::model::Action::OpenRun("s".into(), "rt-1".into()));
+    ui.frame(3.);
+    let window = p.wait_for("derby/avenor.run_events");
+    assert_eq!(
+        window["params"],
+        json!({"session_id":"s","runtime_id":"rt-1","after_seq":0,"limit":200})
+    );
+    p.answer(
+        &window,
+        json!({
+            "runtime_id": "rt-1",
+            "events": [
+                {"seq": 1, "ts": 10, "event": "agent.status", "summary": "working"},
+                {"seq": 2, "ts": 11, "event": "agent.message_chunk", "summary": "Both indexes share the table."}
+            ],
+            "latest_seq": 2,
+            "has_more": false,
+        }),
+    );
+    let output = p.wait_pump(&mut ui, "derby/avenor.run_result");
+    assert_eq!(
+        output["params"],
+        json!({"session_id":"s","runtime_id":"rt-1"})
+    );
+    p.answer(
+        &output,
+        json!({"runtime_id":"rt-1","status":"done","final_output":"All 12 routes checked.","truncated":false}),
+    );
+    p.until(&mut ui, |m| {
+        m.inspecting()
+            .is_some_and(|runs| runs.output() == Some("All 12 routes checked."))
+    });
+    assert_eq!(ui.state.model.inspecting().unwrap().events().len(), 2);
+    p.put(json!({"jsonrpc":"2.0","method":"derby/avenor.changed","params":{"session_id":"s"}}));
+    let tree = p.wait_pump(&mut ui, "derby/avenor.runs");
+    p.answer(&tree, runs_finished(4));
+    let more = p.wait_pump(&mut ui, "derby/avenor.run_events");
+    assert_eq!(
+        more["params"],
+        json!({"session_id":"s","runtime_id":"rt-1","after_seq":2,"limit":200})
+    );
+    drop(ui);
+    p.thread.join().unwrap();
 }
