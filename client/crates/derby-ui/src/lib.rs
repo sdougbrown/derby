@@ -16,6 +16,7 @@ pub mod live;
 mod mention;
 mod menu;
 pub mod model;
+mod overview;
 #[cfg(not(target_arch = "wasm32"))]
 mod paste_file;
 pub mod settings;
@@ -342,6 +343,9 @@ fn overlay(s: &State, frame: Frame, layer: &mut Vec<El>) {
 }
 
 fn main_pane(s: &State, frame: Frame) -> El {
+    if s.model.overview().is_some() {
+        return overview::view(s, frame);
+    }
     if let Some(project) = s.model.work_project() {
         return work::view(s, frame, project);
     }
@@ -519,6 +523,7 @@ pub fn app() -> App<State> {
             #[cfg(target_os = "ios")]
             let ios = ios::poll(s);
             let work = work::source::poll(s, now, tx);
+            let overview = s.model.poll_overview(now, tx);
             #[cfg(not(target_arch = "wasm32"))]
             if launch::poll(s) {
                 return true;
@@ -527,13 +532,15 @@ pub fn app() -> App<State> {
             if s.model.poll(tx) {
                 return true;
             }
-            #[cfg(target_os = "ios")]
-            {
-                work || ios
-            }
-            #[cfg(not(target_os = "ios"))]
-            {
-                work
+            work || overview || {
+                #[cfg(target_os = "ios")]
+                {
+                    ios
+                }
+                #[cfg(not(target_os = "ios"))]
+                {
+                    false
+                }
             }
         }),
         ..AppSpec::new("Derby", (1280.0, 800.0), State::default, view)

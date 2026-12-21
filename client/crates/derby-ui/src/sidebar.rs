@@ -114,7 +114,8 @@ impl State {
     fn navigate(&mut self, frame: Frame, ev: &KeyEvent, tx: &mut Tx) -> bool {
         let current = self.selection_index();
         let len: usize = self.groups().map(|g| g.model.rows.len()).sum();
-        let mut items = (0..len).filter(|&i| matches!(self.row_at(i).1, Row::Session(_)));
+        let mut items =
+            (0..len).filter(|&i| matches!(self.row_at(i).1, Row::Session(_) | Row::Overview));
         let target = match ev.key {
             Key::Down => items.find(|i| current.is_none_or(|c| *i > c)),
             Key::Up => items.rfind(|i| current.is_none_or(|c| *i < c)),
@@ -123,10 +124,13 @@ impl State {
             _ => return false,
         };
         if let Some(i) = target {
-            let (group, Row::Session(id)) = self.row_at(i) else {
-                unreachable!()
+            let (group, row) = self.row_at(i);
+            let action = match row {
+                Row::Session(id) => Action::Select(id.clone()),
+                Row::Overview => Action::OpenOverview,
+                Row::Heading { .. } => unreachable!(),
             };
-            let (host, id) = (group.id().cloned(), id.clone());
+            let host = group.id().cloned();
             if matches!(ev.key, Key::Home | Key::End) {
                 tx.scroll_to_instant(
                     "sidebar-scroll",
@@ -135,7 +139,7 @@ impl State {
                 );
             }
             if self.activate_host(host.as_ref()) {
-                self.perform(frame, Action::Select(id), tx);
+                self.perform(frame, action, tx);
             }
         }
         true
@@ -152,6 +156,42 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
     let key = group.key(item.key());
     let height = frame.layout.target(s.appearance.density.row_height());
     match item {
+        Row::Overview => {
+            let active = current && model.overview().is_some();
+            row()
+                .key(key.clone())
+                .role("button")
+                .label("Overview")
+                .description("Avenor conversations, groups and workflows")
+                .focusable(true)
+                .press_on_return()
+                .w_full()
+                .h(height)
+                .center_y()
+                .gap(4.0)
+                .px(8.0)
+                .radius(k.radius.md)
+                .focus_ring(1.0, -1.0, c.bg_accent)
+                .hover_fill(c.hover)
+                .child(icon(&glyphs::EYE, 14.0).color(if active {
+                    c.bg_accent
+                } else {
+                    c.icon_muted
+                }))
+                .child(
+                    text("Overview")
+                        .font(k.ty.ui_medium)
+                        .color(if active { c.bg_accent } else { c.text_muted })
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
+                )
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    if s.activate_host(owner.as_ref()) {
+                        s.perform(frame, Action::OpenOverview, tx)
+                    }
+                })
+        }
         Row::Heading { project_id, count } => {
             let name = model
                 .project(project_id.as_deref())

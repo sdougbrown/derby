@@ -558,6 +558,12 @@ impl Store {
         self.capabilities.as_ref()
     }
 
+    /// The extension's `derby.avenor` capability for this connection, when the
+    /// server advertised one.
+    pub fn avenor(&self) -> Option<AvenorCapability> {
+        self.avenor
+    }
+
     pub fn session(&self, id: &str) -> Option<&Session> {
         self.sessions.get(id)
     }

@@ -1,6 +1,7 @@
 //! Each host has one owner. Rune only sees complete, replaceable projections.
 mod composer;
 mod journal;
+pub(crate) mod overview;
 pub(crate) mod run;
 pub(crate) mod settings;
 mod sidebar;
@@ -136,6 +137,8 @@ pub(crate) struct Snapshot {
     pub notice: Option<String>,
     pub blocked: Option<&'static str>,
     pub new_project: Option<String>,
+    /// The `derby.avenor` capability this connection advertised.
+    pub avenor: Option<derby_wire::AvenorCapability>,
 }
 enum Input {
     Request(work::Request),
@@ -489,6 +492,7 @@ fn pump<L: Link, T: Transfer>(
             status,
             #[cfg(not(target_arch = "wasm32"))]
             through,
+            avenor: driver.store().avenor(),
             form: selected
                 .as_ref()
                 .map(|id| settings::project(driver.store(), id, &composer.actions))

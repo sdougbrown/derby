@@ -1,0 +1,525 @@
+use super::*;
+use derby_theme::{HEADING, Layout};
+use derby_wire::derby;
+use rune::Tx;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The hub's conversation list, or the local supervisors' rows when no hub is
+/// configured. Every row is peer-authored data and renders as text.
+#[derive(Default)]
+pub struct Attention {
+    /// `hub` when the rows came from the broker, `local` when they came from
+    /// this host's supervisors.
+    pub source: Option<String>,
+    /// Set when the hub was configured but did not answer. The rows then come
+    /// from local supervisors.
+    pub hub_error: Option<String>,
+    pub rows: Vec<derby::AvenorConversation>,
+    /// The row a press highlighted without opening anything.
+    pub selected: Option<String>,
+    pub load: Load,
+}
+
+/// The session a row opens. Only a `poo` conversation whose session exists on
+/// this host has one; anything else lives in another harness.
+pub(crate) fn opens_session(
+    row: &derby::AvenorConversation,
+    exists: &dyn Fn(&str) -> bool,
+) -> Option<String> {
+    if row.backend.as_deref().map(String::as_str) != Some("poo") {
+        return None;
+    }
+    let session = row.session_id.as_deref()?;
+    exists(session).then(|| session.to_owned())
+}
+
+/// One conversation placed under its parent. `depth` is the nesting level.
+pub(crate) struct Placed<'a> {
+    pub row: &'a derby::AvenorConversation,
+    pub depth: usize,
+}
+
+/// One node and directory's conversations, parents before children.
+pub(crate) struct Group<'a> {
+    pub node: String,
+    pub dir: String,
+    pub rows: Vec<Placed<'a>>,
+}
+
+fn present(value: Option<&str>) -> &str {
+    value.unwrap_or("—")
+}
+
+/// `$HOME` and everything below it read as `~`, so two machines' rows line up.
+pub(crate) fn display_dir(dir: Option<&str>, home: Option<&str>) -> String {
+    let Some(dir) = dir else {
+        return "—".into();
+    };
+    let Some(home) = home.filter(|home| !home.is_empty()) else {
+        return dir.into();
+    };
+    if dir == home {
+        return "~".into();
+    }
+    match dir
+        .strip_prefix(home)
+        .and_then(|rest| rest.strip_prefix('/'))
+    {
+        Some(rest) => format!("~/{rest}"),
+        None => dir.into(),
+    }
+}
+
+pub(crate) fn home() -> Option<String> {
+    std::env::var("HOME").ok().filter(|home| !home.is_empty())
+}
+
+/// Group conversations by node, then directory, nesting each under its parent.
+/// A parent outside the group leaves its row at the top; a cycle stops at the
+/// rows already placed.
+pub(crate) fn grouped<'a>(
+    rows: &'a [derby::AvenorConversation],
+    home: Option<&str>,
+) -> Vec<Group<'a>> {
+    let mut buckets: BTreeMap<(String, String), Vec<&'a derby::AvenorConversation>> =
+        BTreeMap::new();
+    for row in rows {
+        let key = (
+            row.node
+                .as_deref()
+                .map_or("local", String::as_str)
+                .to_owned(),
+            display_dir(row.dir.as_deref().map(String::as_str), home),
+        );
+        buckets.entry(key).or_default().push(row);
+    }
+    buckets
+        .into_iter()
+        .map(|((node, dir), rows)| Group {
+            node,
+            dir,
+            rows: nest(rows),
+        })
+        .collect()
+}
+
+fn nest(mut rows: Vec<&derby::AvenorConversation>) -> Vec<Placed<'_>> {
+    let ids: BTreeSet<String> = rows
+        .iter()
+        .map(|row| row.conversation_id.to_string())
+        .collect();
+    let mut children: BTreeMap<String, Vec<&derby::AvenorConversation>> = BTreeMap::new();
+    let mut roots = vec![];
+    for row in rows.drain(..) {
+        let id = row.conversation_id.to_string();
+        match row.parent_conversation_id.as_deref() {
+            Some(parent) if parent.as_str() != id && ids.contains(parent.as_str()) => {
+                children.entry(parent.clone()).or_default().push(row)
+            }
+            _ => roots.push(row),
+        }
+    }
+    rows.clear();
+    let mut placed = vec![];
+    let mut seen = BTreeSet::new();
+    roots.sort_by_key(|row| {
+        (
+            std::cmp::Reverse(row.activity_at.unwrap_or(0)),
+            row.label.clone(),
+        )
+    });
+    for root in roots {
+        place(root, 0, &mut children, &mut seen, &mut placed);
+    }
+    placed
+}
+
+fn place<'a>(
+    row: &'a derby::AvenorConversation,
+    depth: usize,
+    children: &mut BTreeMap<String, Vec<&'a derby::AvenorConversation>>,
+    seen: &mut BTreeSet<String>,
+    placed: &mut Vec<Placed<'a>>,
+) {
+    if depth > 8 || !seen.insert(row.conversation_id.to_string()) {
+        return;
+    }
+    placed.push(Placed { row, depth });
+    let mut kids = children
+        .remove(&row.conversation_id.to_string())
+        .unwrap_or_default();
+    kids.sort_by_key(|row| {
+        (
+            std::cmp::Reverse(row.activity_at.unwrap_or(0)),
+            row.label.clone(),
+        )
+    });
+    for kid in kids {
+        place(kid, depth + 1, children, seen, placed);
+    }
+}
+
+pub(super) fn view(s: &State, frame: Frame, attention: &Attention, style: WorkStyle) -> El {
+    let k = frame.k;
+    let mut body = col().w_full().gap(10.0);
+    if let Some(message) = attention.load.message() {
+        body = body.child(failure(style, message));
+    }
+    if let Some(message) = attention.hub_error.as_deref() {
+        body = body.child(
+            text(format!(
+                "The hub did not answer, so these rows come from local supervisors: {message}"
+            ))
+            .key("overview-hub-error")
+            .role("alert")
+            .font(style.cell)
+            .color(style.header)
+            .px(8.0)
+            .py(6.0)
+            .radius(k.radius.md)
+            .fill(k.c.layer_01)
+            .wrap(),
+        );
+    }
+    let mut urgent: Vec<&derby::AvenorConversation> = attention
+        .rows
+        .iter()
+        .filter(|row| row.pending_permission)
+        .collect();
+    urgent.sort_by_key(|row| std::cmp::Reverse(row.activity_at.unwrap_or(0)));
+    body = body.child(section(style, "Needs attention"));
+    if urgent.is_empty() {
+        body = body.child(muted(style, "Nothing is waiting for a decision."));
+    } else {
+        body = body.children(
+            urgent
+                .into_iter()
+                .map(|row| conversation(s, frame, attention, row, 0, style)),
+        );
+    }
+    body = body.child(rule(style));
+    let source = match attention.source.as_deref() {
+        Some("hub") => "Avenor hub",
+        Some("local") => "Local supervisors",
+        _ => "Avenor conversations",
+    };
+    body = body.child(section(style, source));
+    if attention.rows.is_empty() && attention.load == Load::Ready {
+        body = body.child(muted(style, "No conversations are known to this host."));
+    }
+    for group in grouped(&attention.rows, home().as_deref()) {
+        body = body.child(
+            row()
+                .w_full()
+                .pt(6.0)
+                .center_y()
+                .gap(8.0)
+                .child(text(&group.node).font(k.text(HEADING)).color(k.c.text_base))
+                .child(
+                    text(&group.dir)
+                        .font(style.cell)
+                        .color(style.header)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
+                ),
+        );
+        body = body.children(
+            group
+                .rows
+                .into_iter()
+                .map(|placed| conversation(s, frame, attention, placed.row, placed.depth, style)),
+        );
+    }
+    body
+}
+
+fn conversation(
+    s: &State,
+    frame: Frame,
+    attention: &Attention,
+    entry: &derby::AvenorConversation,
+    depth: usize,
+    style: WorkStyle,
+) -> El {
+    let k = frame.k;
+    let id = entry.conversation_id.to_string();
+    let target = opens_session(entry, &|id| s.model.session(id).is_some());
+    let selected = attention.selected.as_deref() == Some(id.as_str());
+    let backend = present(entry.backend.as_deref().map(String::as_str));
+    let model = present(entry.model.as_deref().map(String::as_str));
+    let status = present(entry.status.as_deref().map(String::as_str));
+    let working = entry.working_on.as_deref().map_or("", String::as_str);
+    let waiting = entry.pending_permission;
+    let mut label = format!("{id}, {backend}, {model}");
+    if !status.is_empty() && status != "—" {
+        label.push_str(", ");
+        label.push_str(status);
+    }
+    if waiting {
+        label.push_str(", waiting for a decision");
+    }
+    if !working.is_empty() {
+        label.push_str(", ");
+        label.push_str(working);
+    }
+    let key = format!("overview-conversation-{id}");
+    let highlight = id.clone();
+    let press = move |s: &mut State, tx: &mut Tx| match &target {
+        Some(session) => s.perform(frame, Action::Select(session.clone()), tx),
+        None => {
+            if let Some(overview) = s.model.overview_mut() {
+                overview.attention.selected = Some(highlight.clone());
+            }
+        }
+    };
+    let marker = waiting.then(|| {
+        el().size(6.0, 6.0)
+            .radius(3.0)
+            .fill(style.waiting)
+            .a11y_hidden()
+    });
+    let name = text(&entry.label)
+        .font(k.ty.ui_medium)
+        .color(if selected {
+            k.c.bg_accent
+        } else {
+            k.c.text_base
+        })
+        .truncate()
+        .min_w(0.0)
+        .shrink();
+    let meta = format!("{backend} · {model} · {status}");
+    let hint = entry
+        .working_on
+        .as_deref()
+        .map(String::as_str)
+        .filter(|text| !text.is_empty());
+    let detail = if frame.layout == Layout::Wide {
+        row()
+            .w_full()
+            .h(style.row_height)
+            .center_y()
+            .gap(8.0)
+            .pl(12.0 + depth as f32 * 14.0)
+            .pr(8.0)
+            .radius(k.radius.md)
+            .children(marker)
+            .child(name.grow(1.0))
+            .child(text(&meta).font(style.cell).color(style.header).shrink())
+            .children(hint.map(|hint| {
+                text(hint)
+                    .font(style.cell)
+                    .color(k.c.text_muted)
+                    .max_w(280.0)
+                    .truncate()
+                    .a11y_hidden()
+            }))
+    } else {
+        col()
+            .w_full()
+            .py(6.0)
+            .gap(2.0)
+            .pl(12.0 + depth as f32 * 14.0)
+            .pr(8.0)
+            .child(
+                row()
+                    .gap(8.0)
+                    .center_y()
+                    .children(marker)
+                    .child(name.grow(1.0)),
+            )
+            .child(text(&meta).font(k.ty.small).color(style.header).wrap())
+    };
+    detail
+        .key(key)
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .press_on_return()
+        .focus_ring(1.0, -1.0, k.c.bg_accent)
+        .hover_fill(k.c.hover)
+        .fill(if selected {
+            k.c.pressed
+        } else {
+            rune::Color::TRANSPARENT
+        })
+        .on_press(press)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    #[allow(clippy::too_many_arguments)]
+    fn row(
+        id: &str,
+        parent: Option<&str>,
+        node: &str,
+        dir: Option<&str>,
+        backend: &str,
+        session: Option<&str>,
+        waiting: bool,
+        activity: u64,
+    ) -> derby::AvenorConversation {
+        let mut value = json!({
+            "conversation_id": id,
+            "label": format!("Label {id}"),
+            "node": node,
+            "kind": "poo",
+            "backend": backend,
+            "model": "horse",
+            "status": "running",
+            "working_on": "wiring the surface",
+            "pending_permission": waiting,
+            "activity_at": activity,
+        });
+        let map = value.as_object_mut().unwrap();
+        for (key, field) in [
+            ("parent_conversation_id", parent),
+            ("dir", dir),
+            ("session_id", session),
+        ] {
+            if let Some(field) = field {
+                map.insert(key.into(), Value::from(field));
+            }
+        }
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn conversations_group_by_node_then_dir_and_nest_children() {
+        let rows = vec![
+            row(
+                "root",
+                None,
+                "rocky",
+                Some("/home/me/Code/derby"),
+                "poo",
+                None,
+                false,
+                40,
+            ),
+            row(
+                "child",
+                Some("root"),
+                "rocky",
+                Some("/home/me/Code/derby"),
+                "poo",
+                None,
+                false,
+                30,
+            ),
+            row(
+                "grandchild",
+                Some("child"),
+                "rocky",
+                Some("/home/me/Code/derby"),
+                "poo",
+                None,
+                false,
+                20,
+            ),
+            row(
+                "orphan",
+                Some("elsewhere"),
+                "rocky",
+                Some("/home/me/Code/derby"),
+                "poo",
+                None,
+                false,
+                10,
+            ),
+            row(
+                "other",
+                None,
+                "scenty",
+                Some("/home/me/Code/derby"),
+                "poo",
+                None,
+                false,
+                50,
+            ),
+            row(
+                "tyre",
+                None,
+                "rocky",
+                Some("/home/me/Code/tyre"),
+                "poo",
+                None,
+                false,
+                5,
+            ),
+        ];
+        let groups = grouped(&rows, Some("/home/me"));
+        let shape: Vec<_> = groups
+            .iter()
+            .map(|group| {
+                (
+                    group.node.as_str(),
+                    group.dir.as_str(),
+                    group
+                        .rows
+                        .iter()
+                        .map(|placed| (placed.row.conversation_id.to_string(), placed.depth))
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            shape,
+            vec![
+                (
+                    "rocky",
+                    "~/Code/derby",
+                    vec![
+                        ("root".to_owned(), 0),
+                        ("child".to_owned(), 1),
+                        ("grandchild".to_owned(), 2),
+                        ("orphan".to_owned(), 0),
+                    ],
+                ),
+                ("rocky", "~/Code/tyre", vec![("tyre".to_owned(), 0)]),
+                ("scenty", "~/Code/derby", vec![("other".to_owned(), 0)]),
+            ]
+        );
+    }
+
+    #[test]
+    fn directories_collapse_home_and_unknowns_stay_put() {
+        assert_eq!(display_dir(Some("/home/me"), Some("/home/me")), "~");
+        assert_eq!(
+            display_dir(Some("/home/me/Code/derby"), Some("/home/me")),
+            "~/Code/derby"
+        );
+        assert_eq!(
+            display_dir(Some("/home/melon/Code"), Some("/home/me")),
+            "/home/melon/Code"
+        );
+        assert_eq!(display_dir(Some("/srv/derby"), None), "/srv/derby");
+        assert_eq!(display_dir(None, Some("/home/me")), "—");
+    }
+
+    #[test]
+    fn a_row_opens_only_a_poo_session_that_exists_here() {
+        let existing = |id: &str| id == "s1";
+        let ours = row("a", None, "rocky", None, "poo", Some("s1"), false, 1);
+        let away = row("b", None, "rocky", None, "poo", Some("s2"), false, 1);
+        let harness = row(
+            "c",
+            None,
+            "rocky",
+            None,
+            "claude-code",
+            Some("s1"),
+            false,
+            1,
+        );
+        let sessionless = row("d", None, "rocky", None, "poo", None, false, 1);
+        assert_eq!(opens_session(&ours, &existing), Some("s1".into()));
+        assert_eq!(opens_session(&away, &existing), None);
+        assert_eq!(opens_session(&harness, &existing), None);
+        assert_eq!(opens_session(&sessionless, &existing), None);
+    }
+}

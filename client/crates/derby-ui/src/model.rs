@@ -36,6 +36,8 @@ pub enum Mode {
 #[derive(Clone, Debug)]
 pub enum Action {
     OpenWork(String),
+    /// Open the Avenor overview for this host.
+    OpenOverview,
     BackToSessions,
     NewIn(String),
     Select(String),
@@ -79,6 +81,9 @@ pub(crate) enum Row {
         project_id: Option<String>,
         count: usize,
     },
+    /// The Avenor overview entry, present only when the host advertises
+    /// `derby.avenor`. It sits above the project list.
+    Overview,
     Session(String),
 }
 
@@ -92,6 +97,7 @@ impl Row {
             Self::Heading {
                 project_id: None, ..
             } => "unbound".into(),
+            Self::Overview => "overview".into(),
             Self::Session(id) => format!("session-{id}"),
         }
     }
@@ -115,8 +121,11 @@ pub struct Model {
     filter: String,
     selected: Option<String>,
     work_id: Option<String>,
+    pub(crate) avenor: Option<derby_wire::AvenorCapability>,
+    pub(crate) overview: Option<crate::overview::Overview>,
     mode: Mode,
     pub(crate) runs: crate::live::run::Inspector,
+    pub(crate) overview_poll: crate::live::overview::Poller,
     pub(crate) rows: Vec<Row>,
 }
 
@@ -186,6 +195,21 @@ impl Model {
     /// The open run inspector, if any. It belongs to the conversation pane.
     pub(crate) fn inspecting(&self) -> Option<&crate::live::run::Inspector> {
         Some(&self.runs).filter(|runs| runs.row().is_some())
+    }
+
+    /// Drive the overview's reads. `now` is the app clock in seconds.
+    pub(crate) fn poll_overview(&mut self, now: f64, tx: &mut rune::Tx) -> bool {
+        let Self {
+            live,
+            overview,
+            overview_poll,
+            ..
+        } = self;
+        let (Some(live), Some(overview)) = (live, overview) else {
+            overview_poll.reset();
+            return false;
+        };
+        overview_poll.poll(live.host(), overview, now, tx)
     }
     fn poll_host(&mut self, #[cfg(target_arch = "wasm32")] tx: &mut rune::Tx) -> bool {
         let Some(live) = &mut self.live else {
@@ -266,7 +290,15 @@ impl Model {
         {
             draft.refresh_mentions(&self.skills);
         }
+        let avenor = next.avenor;
         live.current = next;
+        if self.avenor != avenor {
+            self.avenor = avenor;
+            if self.avenor.is_none() {
+                self.overview = None;
+            }
+            self.group();
+        }
         if (selection_changed || changed) && self.selected != selected {
             self.selected = None;
             self.mode = Mode::Browse;
@@ -302,8 +334,11 @@ impl Model {
             filter: String::new(),
             selected: None,
             work_id: None,
+            avenor: None,
+            overview: None,
             mode: Mode::Browse,
             runs: Default::default(),
+            overview_poll: Default::default(),
             rows: vec![],
         };
         model.page(sessions);
@@ -331,11 +366,18 @@ impl Model {
     pub fn work_project(&self) -> Option<&Project> {
         self.project(self.work_id.as_deref())
     }
+    /// The Avenor overview screen, when it is open.
+    pub fn overview(&self) -> Option<&crate::overview::Overview> {
+        self.overview.as_ref()
+    }
+    pub(crate) fn overview_mut(&mut self) -> Option<&mut crate::overview::Overview> {
+        self.overview.as_mut()
+    }
     pub fn work_mut(&mut self) -> Option<&mut crate::work::Work> {
         Some(&mut self.projects.get_mut(self.work_id.as_ref()?)?.work)
     }
     pub fn selected(&self) -> Option<&Session> {
-        if self.work_id.is_some() {
+        if self.work_id.is_some() || self.overview.is_some() {
             return None;
         }
         self.session(self.selected.as_deref()?)
@@ -492,6 +534,7 @@ impl Model {
             self.runs.close();
         }
         self.work_id = None;
+        self.overview = None;
         self.drafts.entry(id.clone()).or_default();
         if self.status.is_none() {
             self.settings
@@ -536,6 +579,9 @@ impl Model {
             }
         }
         self.rows.clear();
+        if self.avenor.is_some() {
+            self.rows.push(Row::Overview);
+        }
         for (project_id, ids) in groups
             .iter()
             .filter(|(id, _)| id.is_some())
@@ -639,10 +685,20 @@ impl Model {
             }
         }
         match action {
+            OpenOverview if self.avenor.is_some() => {
+                self.mode = Mode::Browse;
+                self.work_id = None;
+                self.overview = Some(crate::overview::Overview::default());
+                return;
+            }
             OpenWork(id) if self.projects.contains_key(&id) => {
                 self.mode = Mode::Browse;
+                self.overview = None;
                 self.work_id = Some(id);
                 return;
+            }
+            BackToSessions if self.overview.is_some() => {
+                self.overview = None;
             }
             BackToSessions if self.work_id.is_some() => {
                 let project = self.work_id.take();

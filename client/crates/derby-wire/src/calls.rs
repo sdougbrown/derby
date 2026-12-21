@@ -69,7 +69,7 @@ macro_rules! methods {
 
 /// The extension's optional `derby.avenor` capability. The server advertises it
 /// beside `derby`, which the closed poo `Capabilities` type cannot carry.
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 pub struct AvenorCapability {
     pub version: i64,
     #[serde(default)]
