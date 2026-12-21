@@ -1,0 +1,2232 @@
+{
+  "bounds": [
+    0.0,
+    0.0,
+    1280.0,
+    800.0
+  ],
+  "children": [
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1280.0,
+        800.0
+      ],
+      "children": [
+        {
+          "bounds": [
+            0.0,
+            0.0,
+            1280.0,
+            776.0
+          ],
+          "children": [
+            {
+              "bounds": [
+                0.0,
+                0.0,
+                1280.0,
+                776.0
+              ],
+              "children": [
+                {
+                  "bounds": [
+                    0.0,
+                    0.0,
+                    288.0,
+                    776.0
+                  ],
+                  "children": [
+                    {
+                      "bounds": [
+                        0.0,
+                        0.0,
+                        288.0,
+                        776.0
+                      ],
+                      "children": [
+                        {
+                          "bounds": [
+                            0.0,
+                            0.0,
+                            288.0,
+                            48.0
+                          ],
+                          "key": "sidebar-titlebar",
+                          "role": "group"
+                        },
+                        {
+                          "bounds": [
+                            0.0,
+                            48.0,
+                            288.0,
+                            728.0
+                          ],
+                          "children": [
+                            {
+                              "bounds": [
+                                0.0,
+                                48.0,
+                                288.0,
+                                728.0
+                              ],
+                              "children": [
+                                {
+                                  "bounds": [
+                                    0.0,
+                                    48.0,
+                                    288.0,
+                                    104.0
+                                  ],
+                                  "children": [
+                                    {
+                                      "bounds": [
+                                        16.0,
+                                        64.0,
+                                        190.3,
+                                        20.0
+                                      ],
+                                      "name": "workstation",
+                                      "role": "label"
+                                    },
+                                    {
+                                      "bounds": [
+                                        228.3,
+                                        64.0,
+                                        43.8,
+                                        20.0
+                                      ],
+                                      "name": "Offline",
+                                      "role": "label"
+                                    },
+                                    {
+                                      "bounds": [
+                                        8.0,
+                                        96.0,
+                                        272.0,
+                                        12.0
+                                      ],
+                                      "name": "NEW SESSION",
+                                      "role": "label"
+                                    },
+                                    {
+                                      "actions": [
+                                        "click",
+                                        "focus"
+                                      ],
+                                      "bounds": [
+                                        8.0,
+                                        112.0,
+                                        32.0,
+                                        32.0
+                                      ],
+                                      "description": "Start a new session in the chosen location",
+                                      "key": "new",
+                                      "name": "New session",
+                                      "role": "button"
+                                    },
+                                    {
+                                      "actions": [
+                                        "click",
+                                        "focus",
+                                        "expand"
+                                      ],
+                                      "bounds": [
+                                        46.0,
+                                        112.0,
+                                        234.0,
+                                        32.0
+                                      ],
+                                      "description": "Choose where new sessions start",
+                                      "hasPopup": "menu",
+                                      "key": "new-location",
+                                      "name": "New session location: Isolated workspace",
+                                      "role": "button",
+                                      "states": [
+                                        "collapsed"
+                                      ]
+                                    }
+                                  ],
+                                  "key": "sidebar-header",
+                                  "role": "group"
+                                },
+                                {
+                                  "actions": [
+                                    "scroll-up",
+                                    "scroll-down",
+                                    "set-scroll-offset"
+                                  ],
+                                  "bounds": [
+                                    0.0,
+                                    152.0,
+                                    288.0,
+                                    576.0
+                                  ],
+                                  "children": [
+                                    {
+                                      "actions": [
+                                        "scroll-into-view"
+                                      ],
+                                      "bounds": [
+                                        0.0,
+                                        152.0,
+                                        288.0,
+                                        336.0
+                                      ],
+                                      "children": [
+                                        {
+                                          "actions": [
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            8.0,
+                                            152.0,
+                                            272.0,
+                                            28.0
+                                          ],
+                                          "children": [
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "collapse",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                8.0,
+                                                152.0,
+                                                28.0,
+                                                28.0
+                                              ],
+                                              "key": "project-atlas",
+                                              "name": "atlas sessions, 3",
+                                              "role": "button",
+                                              "states": [
+                                                "expanded"
+                                              ]
+                                            },
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                36.0,
+                                                152.0,
+                                                212.0,
+                                                28.0
+                                              ],
+                                              "children": [
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    239.3,
+                                                    156.0,
+                                                    8.7,
+                                                    20.0
+                                                  ],
+                                                  "name": "3",
+                                                  "role": "label"
+                                                }
+                                              ],
+                                              "key": "work-atlas",
+                                              "name": "Open work for atlas",
+                                              "role": "button"
+                                            },
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "expand",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                248.0,
+                                                152.0,
+                                                32.0,
+                                                28.0
+                                              ],
+                                              "hasPopup": "menu",
+                                              "key": "project-actions-atlas",
+                                              "name": "Project actions",
+                                              "role": "button",
+                                              "states": [
+                                                "collapsed"
+                                              ]
+                                            }
+                                          ],
+                                          "key": "group-atlas",
+                                          "role": "group"
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "context-menu",
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            8.0,
+                                            180.0,
+                                            272.0,
+                                            28.0
+                                          ],
+                                          "key": "session-a",
+                                          "name": "Index the route table",
+                                          "position": 2,
+                                          "role": "list-item",
+                                          "states": [
+                                            "unselected"
+                                          ]
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "context-menu",
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            8.0,
+                                            208.0,
+                                            272.0,
+                                            28.0
+                                          ],
+                                          "key": "session-b",
+                                          "name": "Review cache invalidation",
+                                          "position": 3,
+                                          "role": "list-item",
+                                          "states": [
+                                            "unselected"
+                                          ]
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "context-menu",
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            8.0,
+                                            236.0,
+                                            272.0,
+                                            28.0
+                                          ],
+                                          "key": "session-c",
+                                          "name": "Update the setup guide",
+                                          "position": 4,
+                                          "role": "list-item",
+                                          "states": [
+                                            "unselected"
+                                          ]
+                                        },
+                                        {
+                                          "actions": [
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            8.0,
+                                            264.0,
+                                            272.0,
+                                            28.0
+                                          ],
+                                          "children": [
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "collapse",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                8.0,
+                                                264.0,
+                                                28.0,
+                                                28.0
+                                              ],
+                                              "key": "project-quarry",
+                                              "name": "quarry sessions, 2",
+                                              "role": "button",
+                                              "states": [
+                                                "expanded"
+                                              ]
+                                            },
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                36.0,
+                                                264.0,
+                                                212.0,
+                                                28.0
+                                              ],
+                                              "children": [
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    239.5,
+                                                    268.0,
+                                                    8.6,
+                                                    20.0
+                                                  ],
+                                                  "name": "2",
+                                                  "role": "label"
+                                                }
+                                              ],
+                                              "key": "work-quarry",
+                                              "name": "Open work for quarry",
+                                              "role": "button"
+                                            },
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "expand",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                248.0,
+                                                264.0,
+                                                32.0,
+                                                28.0
+                                              ],
+                                              "hasPopup": "menu",
+                                              "key": "project-actions-quarry",
+                                              "name": "Project actions",
+                                              "role": "button",
+                                              "states": [
+                                                "collapsed"
+                                              ]
+                                            }
+                                          ],
+                                          "key": "group-quarry",
+                                          "role": "group"
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "context-menu",
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            8.0,
+                                            292.0,
+                                            272.0,
+                                            28.0
+                                          ],
+                                          "key": "session-d",
+                                          "name": "Trace a flaky migration",
+                                          "position": 6,
+                                          "role": "list-item",
+                                          "states": [
+                                            "unselected"
+                                          ]
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "context-menu",
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            8.0,
+                                            320.0,
+                                            272.0,
+                                            28.0
+                                          ],
+                                          "key": "session-e",
+                                          "name": "Extract the SQL parser",
+                                          "position": 7,
+                                          "role": "list-item",
+                                          "states": [
+                                            "unselected"
+                                          ]
+                                        },
+                                        {
+                                          "actions": [
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            8.0,
+                                            348.0,
+                                            272.0,
+                                            28.0
+                                          ],
+                                          "children": [
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "collapse",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                8.0,
+                                                348.0,
+                                                28.0,
+                                                28.0
+                                              ],
+                                              "key": "project-tide",
+                                              "name": "tide sessions, 1",
+                                              "role": "button",
+                                              "states": [
+                                                "expanded"
+                                              ]
+                                            },
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                36.0,
+                                                348.0,
+                                                212.0,
+                                                28.0
+                                              ],
+                                              "children": [
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    242.3,
+                                                    352.0,
+                                                    5.7,
+                                                    20.0
+                                                  ],
+                                                  "name": "1",
+                                                  "role": "label"
+                                                }
+                                              ],
+                                              "key": "work-tide",
+                                              "name": "Open work for tide",
+                                              "role": "button"
+                                            },
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "expand",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                248.0,
+                                                348.0,
+                                                32.0,
+                                                28.0
+                                              ],
+                                              "hasPopup": "menu",
+                                              "key": "project-actions-tide",
+                                              "name": "Project actions",
+                                              "role": "button",
+                                              "states": [
+                                                "collapsed"
+                                              ]
+                                            }
+                                          ],
+                                          "key": "group-tide",
+                                          "role": "group"
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "context-menu",
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            8.0,
+                                            376.0,
+                                            272.0,
+                                            28.0
+                                          ],
+                                          "key": "session-f",
+                                          "name": "Compare tide forecasts",
+                                          "position": 9,
+                                          "role": "list-item",
+                                          "states": [
+                                            "unselected"
+                                          ]
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "collapse",
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            8.0,
+                                            404.0,
+                                            272.0,
+                                            28.0
+                                          ],
+                                          "key": "unbound",
+                                          "name": "Isolated, 2",
+                                          "role": "button",
+                                          "states": [
+                                            "expanded"
+                                          ]
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "context-menu",
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            8.0,
+                                            432.0,
+                                            272.0,
+                                            28.0
+                                          ],
+                                          "key": "session-g",
+                                          "name": "Check shell startup time",
+                                          "position": 11,
+                                          "role": "list-item",
+                                          "states": [
+                                            "unselected"
+                                          ]
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "context-menu",
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            8.0,
+                                            460.0,
+                                            272.0,
+                                            28.0
+                                          ],
+                                          "key": "session-h",
+                                          "name": "Triage build warnings",
+                                          "position": 12,
+                                          "role": "list-item",
+                                          "states": [
+                                            "unselected"
+                                          ]
+                                        }
+                                      ],
+                                      "key": "sidebar-list",
+                                      "name": "Sessions",
+                                      "role": "list",
+                                      "setSize": 12
+                                    }
+                                  ],
+                                  "key": "sidebar-scroll",
+                                  "role": "scroll-view",
+                                  "scroll": [
+                                    0.0,
+                                    0.0,
+                                    0.0
+                                  ],
+                                  "states": [
+                                    "clips"
+                                  ]
+                                },
+                                {
+                                  "bounds": [
+                                    0.0,
+                                    728.0,
+                                    288.0,
+                                    48.0
+                                  ],
+                                  "children": [
+                                    {
+                                      "actions": [
+                                        "click",
+                                        "focus"
+                                      ],
+                                      "bounds": [
+                                        8.0,
+                                        736.0,
+                                        32.0,
+                                        32.0
+                                      ],
+                                      "description": "Appearance",
+                                      "hasPopup": "dialog",
+                                      "key": "appearance",
+                                      "name": "Appearance",
+                                      "role": "button"
+                                    },
+                                    {
+                                      "actions": [
+                                        "click",
+                                        "focus",
+                                        "expand"
+                                      ],
+                                      "bounds": [
+                                        44.0,
+                                        736.0,
+                                        32.0,
+                                        32.0
+                                      ],
+                                      "description": "Filter sessions",
+                                      "key": "open-filter",
+                                      "name": "Filter sessions",
+                                      "role": "button",
+                                      "states": [
+                                        "collapsed"
+                                      ]
+                                    }
+                                  ],
+                                  "key": "sidebar-footer",
+                                  "role": "group"
+                                }
+                              ],
+                              "key": "sidebar",
+                              "role": "group"
+                            }
+                          ],
+                          "key": "pane-body",
+                          "role": "group"
+                        }
+                      ],
+                      "key": "pane-content",
+                      "role": "group"
+                    },
+                    {
+                      "actions": [
+                        "focus",
+                        "increment",
+                        "decrement",
+                        "set-value"
+                      ],
+                      "bounds": [
+                        282.0,
+                        0.0,
+                        6.0,
+                        776.0
+                      ],
+                      "key": "sidebar-grip",
+                      "name": "Resize sessions",
+                      "range": [
+                        288.0,
+                        220.0,
+                        380.0,
+                        8.0
+                      ],
+                      "role": "splitter"
+                    }
+                  ],
+                  "key": "sidebar-pane",
+                  "name": "Sidebar",
+                  "role": "region"
+                },
+                {
+                  "bounds": [
+                    288.0,
+                    0.0,
+                    992.0,
+                    776.0
+                  ],
+                  "children": [
+                    {
+                      "bounds": [
+                        288.0,
+                        0.0,
+                        992.0,
+                        48.0
+                      ],
+                      "children": [
+                        {
+                          "bounds": [
+                            288.0,
+                            0.0,
+                            992.0,
+                            48.0
+                          ],
+                          "children": [
+                            {
+                              "bounds": [
+                                763.8,
+                                14.0,
+                                40.4,
+                                20.0
+                              ],
+                              "key": "title",
+                              "name": "Derby",
+                              "role": "label"
+                            }
+                          ],
+                          "key": "center",
+                          "role": "group"
+                        },
+                        {
+                          "bounds": [
+                            300.0,
+                            24.0,
+                            0.0,
+                            0.0
+                          ],
+                          "key": "leading",
+                          "role": "group"
+                        },
+                        {
+                          "bounds": [
+                            1268.0,
+                            24.0,
+                            0.0,
+                            0.0
+                          ],
+                          "key": "trailing",
+                          "role": "group"
+                        }
+                      ],
+                      "key": "toolbar",
+                      "name": "Derby",
+                      "role": "toolbar"
+                    },
+                    {
+                      "bounds": [
+                        288.0,
+                        48.0,
+                        992.0,
+                        728.0
+                      ],
+                      "children": [
+                        {
+                          "bounds": [
+                            288.0,
+                            48.0,
+                            992.0,
+                            728.0
+                          ],
+                          "children": [
+                            {
+                              "bounds": [
+                                288.0,
+                                48.0,
+                                992.0,
+                                728.0
+                              ],
+                              "children": [
+                                {
+                                  "actions": [
+                                    "click",
+                                    "focus"
+                                  ],
+                                  "bounds": [
+                                    300.0,
+                                    60.0,
+                                    84.3,
+                                    28.0
+                                  ],
+                                  "key": "back-sessions",
+                                  "name": "Back to sessions",
+                                  "role": "button"
+                                },
+                                {
+                                  "bounds": [
+                                    392.3,
+                                    64.0,
+                                    5.1,
+                                    20.0
+                                  ],
+                                  "name": "/",
+                                  "role": "label"
+                                },
+                                {
+                                  "bounds": [
+                                    405.3,
+                                    62.0,
+                                    778.9,
+                                    24.0
+                                  ],
+                                  "name": "Overview",
+                                  "role": "label"
+                                },
+                                {
+                                  "actions": [
+                                    "click",
+                                    "focus"
+                                  ],
+                                  "bounds": [
+                                    1192.3,
+                                    60.0,
+                                    75.8,
+                                    28.0
+                                  ],
+                                  "key": "overview-refresh",
+                                  "name": "Refresh",
+                                  "role": "button"
+                                },
+                                {
+                                  "actions": [
+                                    "scroll-up",
+                                    "scroll-down",
+                                    "set-scroll-offset"
+                                  ],
+                                  "bounds": [
+                                    288.0,
+                                    100.0,
+                                    992.0,
+                                    36.0
+                                  ],
+                                  "children": [
+                                    {
+                                      "actions": [
+                                        "click",
+                                        "focus",
+                                        "scroll-into-view"
+                                      ],
+                                      "bounds": [
+                                        296.0,
+                                        100.0,
+                                        84.8,
+                                        36.0
+                                      ],
+                                      "key": "overview-tab-attention",
+                                      "name": "Attention",
+                                      "position": 1,
+                                      "role": "tab",
+                                      "states": [
+                                        "unselected"
+                                      ]
+                                    },
+                                    {
+                                      "actions": [
+                                        "click",
+                                        "focus",
+                                        "scroll-into-view"
+                                      ],
+                                      "bounds": [
+                                        380.8,
+                                        100.0,
+                                        72.7,
+                                        36.0
+                                      ],
+                                      "controls": [
+                                        "overview-panel-1"
+                                      ],
+                                      "key": "overview-tab-groups",
+                                      "name": "Groups",
+                                      "position": 2,
+                                      "role": "tab",
+                                      "states": [
+                                        "selected"
+                                      ]
+                                    },
+                                    {
+                                      "actions": [
+                                        "click",
+                                        "focus",
+                                        "scroll-into-view"
+                                      ],
+                                      "bounds": [
+                                        453.5,
+                                        100.0,
+                                        95.5,
+                                        36.0
+                                      ],
+                                      "key": "overview-tab-workflows",
+                                      "name": "Workflows",
+                                      "position": 3,
+                                      "role": "tab",
+                                      "states": [
+                                        "unselected"
+                                      ]
+                                    }
+                                  ],
+                                  "key": "overview-tablist",
+                                  "name": "Avenor overview",
+                                  "orientation": "horizontal",
+                                  "role": "tab-list",
+                                  "scroll": [
+                                    0.0,
+                                    0.0,
+                                    0.0
+                                  ],
+                                  "setSize": 3,
+                                  "states": [
+                                    "clips"
+                                  ]
+                                },
+                                {
+                                  "bounds": [
+                                    288.0,
+                                    137.0,
+                                    992.0,
+                                    639.0
+                                  ],
+                                  "children": [
+                                    {
+                                      "actions": [
+                                        "scroll-up",
+                                        "scroll-down",
+                                        "set-scroll-offset"
+                                      ],
+                                      "bounds": [
+                                        288.0,
+                                        137.0,
+                                        992.0,
+                                        639.0
+                                      ],
+                                      "children": [
+                                        {
+                                          "actions": [
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            416.0,
+                                            157.0,
+                                            736.0,
+                                            1203.0
+                                          ],
+                                          "children": [
+                                            {
+                                              "actions": [
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                416.0,
+                                                157.0,
+                                                736.0,
+                                                1203.0
+                                              ],
+                                              "children": [
+                                                {
+                                                  "actions": [
+                                                    "click",
+                                                    "focus",
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    416.0,
+                                                    157.0,
+                                                    57.1,
+                                                    28.0
+                                                  ],
+                                                  "key": "group-back",
+                                                  "name": "Back",
+                                                  "role": "button"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    481.1,
+                                                    161.0,
+                                                    639.6,
+                                                    20.0
+                                                  ],
+                                                  "name": "derby-build",
+                                                  "role": "label"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    1128.7,
+                                                    161.0,
+                                                    23.3,
+                                                    20.0
+                                                  ],
+                                                  "name": "hub",
+                                                  "role": "label"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    416.0,
+                                                    197.0,
+                                                    670.9,
+                                                    20.0
+                                                  ],
+                                                  "name": "Pinned summary",
+                                                  "role": "label"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    1094.9,
+                                                    197.0,
+                                                    57.1,
+                                                    20.0
+                                                  ],
+                                                  "name": "version 4",
+                                                  "role": "label"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    416.0,
+                                                    225.0,
+                                                    736.0,
+                                                    190.0
+                                                  ],
+                                                  "children": [
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view",
+                                                        "scroll-up",
+                                                        "scroll-down",
+                                                        "set-scroll-offset"
+                                                      ],
+                                                      "bounds": [
+                                                        427.0,
+                                                        236.0,
+                                                        714.0,
+                                                        168.0
+                                                      ],
+                                                      "children": [
+                                                        {
+                                                          "actions": [
+                                                            "click",
+                                                            "focus",
+                                                            "set-value",
+                                                            "replace-selected-text",
+                                                            "set-text-selection",
+                                                            "scroll-into-view"
+                                                          ],
+                                                          "bounds": [
+                                                            427.0,
+                                                            236.0,
+                                                            714.0,
+                                                            168.0
+                                                          ],
+                                                          "key": "input",
+                                                          "name": "Pinned summary",
+                                                          "role": "multiline-text-input",
+                                                          "selection": [
+                                                            7,
+                                                            37,
+                                                            7,
+                                                            37
+                                                          ],
+                                                          "value": "## Derby build\n\nWire the Avenor surface into `derbyd`.\n\n- schema and fixtures are in\n- the groups board posts through the operator token\n- the workflows tab inspects the root"
+                                                        }
+                                                      ],
+                                                      "key": "scroll",
+                                                      "role": "scroll-view",
+                                                      "scroll": [
+                                                        0.0,
+                                                        0.0,
+                                                        0.0
+                                                      ],
+                                                      "states": [
+                                                        "clips"
+                                                      ]
+                                                    }
+                                                  ],
+                                                  "key": "group-summary",
+                                                  "role": "group"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "click",
+                                                    "focus",
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    416.0,
+                                                    423.0,
+                                                    56.8,
+                                                    28.0
+                                                  ],
+                                                  "key": "group-save",
+                                                  "name": "Save",
+                                                  "role": "button"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "click",
+                                                    "focus",
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    480.8,
+                                                    423.0,
+                                                    70.5,
+                                                    28.0
+                                                  ],
+                                                  "key": "group-cancel-edit",
+                                                  "name": "Cancel",
+                                                  "role": "button"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    416.0,
+                                                    476.0,
+                                                    736.0,
+                                                    20.0
+                                                  ],
+                                                  "name": "Roster",
+                                                  "role": "label"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    416.0,
+                                                    500.0,
+                                                    736.0,
+                                                    28.0
+                                                  ],
+                                                  "children": [
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        430.0,
+                                                        504.0,
+                                                        35.7,
+                                                        20.0
+                                                      ],
+                                                      "name": "derby",
+                                                      "role": "label"
+                                                    },
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        473.7,
+                                                        504.0,
+                                                        34.3,
+                                                        20.0
+                                                      ],
+                                                      "name": "rocky",
+                                                      "role": "label"
+                                                    },
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        516.0,
+                                                        504.0,
+                                                        46.8,
+                                                        20.0
+                                                      ],
+                                                      "name": "running",
+                                                      "role": "label"
+                                                    },
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        570.8,
+                                                        504.0,
+                                                        52.3,
+                                                        20.0
+                                                      ],
+                                                      "name": "operator",
+                                                      "role": "label"
+                                                    },
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        631.1,
+                                                        504.0,
+                                                        520.9,
+                                                        20.0
+                                                      ],
+                                                      "name": "the groups board",
+                                                      "role": "label"
+                                                    }
+                                                  ],
+                                                  "key": "group-member-derby",
+                                                  "name": "derby, rocky, running, operator",
+                                                  "role": "group"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    416.0,
+                                                    532.0,
+                                                    736.0,
+                                                    28.0
+                                                  ],
+                                                  "children": [
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        430.0,
+                                                        536.0,
+                                                        34.8,
+                                                        20.0
+                                                      ],
+                                                      "name": "horse",
+                                                      "role": "label"
+                                                    },
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        472.8,
+                                                        536.0,
+                                                        34.3,
+                                                        20.0
+                                                      ],
+                                                      "name": "rocky",
+                                                      "role": "label"
+                                                    },
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        515.2,
+                                                        536.0,
+                                                        46.8,
+                                                        20.0
+                                                      ],
+                                                      "name": "running",
+                                                      "role": "label"
+                                                    },
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        569.9,
+                                                        536.0,
+                                                        50.8,
+                                                        20.0
+                                                      ],
+                                                      "name": "member",
+                                                      "role": "label"
+                                                    },
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        628.7,
+                                                        536.0,
+                                                        523.3,
+                                                        20.0
+                                                      ],
+                                                      "name": "the overview screen",
+                                                      "role": "label"
+                                                    }
+                                                  ],
+                                                  "key": "group-member-horse",
+                                                  "name": "horse, rocky, running, member",
+                                                  "role": "group"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    416.0,
+                                                    564.0,
+                                                    736.0,
+                                                    28.0
+                                                  ],
+                                                  "children": [
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        430.0,
+                                                        568.0,
+                                                        29.8,
+                                                        20.0
+                                                      ],
+                                                      "name": "mule",
+                                                      "role": "label"
+                                                    },
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        467.8,
+                                                        568.0,
+                                                        41.4,
+                                                        20.0
+                                                      ],
+                                                      "name": "scenty",
+                                                      "role": "label"
+                                                    },
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        517.2,
+                                                        568.0,
+                                                        38.8,
+                                                        20.0
+                                                      ],
+                                                      "name": "ended",
+                                                      "role": "label"
+                                                    },
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        564.0,
+                                                        568.0,
+                                                        50.8,
+                                                        20.0
+                                                      ],
+                                                      "name": "member",
+                                                      "role": "label"
+                                                    },
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        622.8,
+                                                        568.0,
+                                                        529.3,
+                                                        20.0
+                                                      ],
+                                                      "name": "the config schema",
+                                                      "role": "label"
+                                                    }
+                                                  ],
+                                                  "key": "group-member-mule",
+                                                  "name": "mule, scenty, ended, member",
+                                                  "role": "group"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    416.0,
+                                                    617.0,
+                                                    736.0,
+                                                    20.0
+                                                  ],
+                                                  "name": "Post log",
+                                                  "role": "label"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    416.0,
+                                                    645.0,
+                                                    736.0,
+                                                    48.0
+                                                  ],
+                                                  "children": [
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        416.0,
+                                                        645.0,
+                                                        34.8,
+                                                        20.0
+                                                      ],
+                                                      "name": "horse",
+                                                      "role": "label"
+                                                    },
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        458.8,
+                                                        645.0,
+                                                        34.3,
+                                                        20.0
+                                                      ],
+                                                      "name": "rocky",
+                                                      "role": "label"
+                                                    },
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        501.2,
+                                                        645.0,
+                                                        492.0,
+                                                        20.0
+                                                      ],
+                                                      "name": "#14",
+                                                      "role": "label"
+                                                    },
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        1001.1,
+                                                        645.0,
+                                                        150.9,
+                                                        20.0
+                                                      ],
+                                                      "name": "21 Dec 2025, 20:43 UTC",
+                                                      "role": "label"
+                                                    },
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        416.0,
+                                                        669.0,
+                                                        736.0,
+                                                        24.0
+                                                      ],
+                                                      "key": "b0",
+                                                      "name": "The overview reads derby/avenor.conversations; the board comes from the hub.",
+                                                      "role": "label"
+                                                    }
+                                                  ],
+                                                  "key": "group-post-14",
+                                                  "name": "horse, 21 Dec 2025, 20:43 UTC",
+                                                  "role": "group"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    416.0,
+                                                    701.0,
+                                                    736.0,
+                                                    48.0
+                                                  ],
+                                                  "children": [
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        416.0,
+                                                        701.0,
+                                                        29.8,
+                                                        20.0
+                                                      ],
+                                                      "name": "mule",
+                                                      "role": "label"
+                                                    },
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        453.8,
+                                                        701.0,
+                                                        41.4,
+                                                        20.0
+                                                      ],
+                                                      "name": "scenty",
+                                                      "role": "label"
+                                                    },
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        503.2,
+                                                        701.0,
+                                                        490.3,
+                                                        20.0
+                                                      ],
+                                                      "name": "#15",
+                                                      "role": "label"
+                                                    },
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        1001.4,
+                                                        701.0,
+                                                        150.6,
+                                                        20.0
+                                                      ],
+                                                      "name": "21 Dec 2025, 20:45 UTC",
+                                                      "role": "label"
+                                                    },
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        416.0,
+                                                        725.0,
+                                                        736.0,
+                                                        24.0
+                                                      ],
+                                                      "key": "b0",
+                                                      "name": "Schema fixtures match the hub's body for groups, group_read and workflow_inspect.",
+                                                      "role": "label"
+                                                    }
+                                                  ],
+                                                  "key": "group-post-15",
+                                                  "name": "mule, 21 Dec 2025, 20:45 UTC",
+                                                  "role": "group"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    416.0,
+                                                    757.0,
+                                                    736.0,
+                                                    107.0
+                                                  ],
+                                                  "children": [
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        416.0,
+                                                        757.0,
+                                                        35.7,
+                                                        20.0
+                                                      ],
+                                                      "name": "derby",
+                                                      "role": "label"
+                                                    },
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        459.7,
+                                                        757.0,
+                                                        34.3,
+                                                        20.0
+                                                      ],
+                                                      "name": "rocky",
+                                                      "role": "label"
+                                                    },
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        502.0,
+                                                        757.0,
+                                                        491.1,
+                                                        20.0
+                                                      ],
+                                                      "name": "#16",
+                                                      "role": "label"
+                                                    },
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        1001.1,
+                                                        757.0,
+                                                        150.9,
+                                                        20.0
+                                                      ],
+                                                      "name": "21 Dec 2025, 20:46 UTC",
+                                                      "role": "label"
+                                                    },
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        416.0,
+                                                        781.0,
+                                                        736.0,
+                                                        24.0
+                                                      ],
+                                                      "key": "b0",
+                                                      "name": "Writes go through the operator credential.",
+                                                      "role": "label"
+                                                    },
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        416.0,
+                                                        817.0,
+                                                        736.0,
+                                                        47.0
+                                                      ],
+                                                      "children": [
+                                                        {
+                                                          "actions": [
+                                                            "scroll-into-view"
+                                                          ],
+                                                          "bounds": [
+                                                            429.0,
+                                                            830.0,
+                                                            710.0,
+                                                            21.0
+                                                          ],
+                                                          "name": "group_update · expected_version 4",
+                                                          "role": "label"
+                                                        }
+                                                      ],
+                                                      "key": "b1",
+                                                      "role": "code"
+                                                    }
+                                                  ],
+                                                  "key": "group-post-16",
+                                                  "name": "derby, 21 Dec 2025, 20:46 UTC",
+                                                  "role": "group"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    416.0,
+                                                    872.0,
+                                                    736.0,
+                                                    48.0
+                                                  ],
+                                                  "children": [
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        416.0,
+                                                        872.0,
+                                                        34.8,
+                                                        20.0
+                                                      ],
+                                                      "name": "horse",
+                                                      "role": "label"
+                                                    },
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        458.8,
+                                                        872.0,
+                                                        34.3,
+                                                        20.0
+                                                      ],
+                                                      "name": "rocky",
+                                                      "role": "label"
+                                                    },
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        501.2,
+                                                        872.0,
+                                                        491.9,
+                                                        20.0
+                                                      ],
+                                                      "name": "#17",
+                                                      "role": "label"
+                                                    },
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        1001.1,
+                                                        872.0,
+                                                        150.9,
+                                                        20.0
+                                                      ],
+                                                      "name": "21 Dec 2025, 20:46 UTC",
+                                                      "role": "label"
+                                                    },
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        416.0,
+                                                        896.0,
+                                                        736.0,
+                                                        24.0
+                                                      ],
+                                                      "key": "b0",
+                                                      "name": "Reading the supervisor sockets next.",
+                                                      "role": "label"
+                                                    }
+                                                  ],
+                                                  "key": "group-post-17",
+                                                  "name": "horse, 21 Dec 2025, 20:46 UTC",
+                                                  "role": "group"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    428.0,
+                                                    944.0,
+                                                    712.0,
+                                                    20.0
+                                                  ],
+                                                  "key": "group-conflict",
+                                                  "name": "Someone else saved a new summary. Your draft is still here.",
+                                                  "role": "alert",
+                                                  "states": [
+                                                    "live-assertive"
+                                                  ]
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    428.0,
+                                                    972.0,
+                                                    712.0,
+                                                    24.0
+                                                  ],
+                                                  "key": "b0",
+                                                  "level": 2,
+                                                  "name": "Derby build",
+                                                  "role": "heading"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    428.0,
+                                                    1006.0,
+                                                    712.0,
+                                                    24.0
+                                                  ],
+                                                  "key": "b1",
+                                                  "name": "Wire the Avenor surface into derbyd.",
+                                                  "role": "label"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    428.0,
+                                                    1042.0,
+                                                    712.0,
+                                                    80.0
+                                                  ],
+                                                  "children": [
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        428.0,
+                                                        1042.0,
+                                                        712.0,
+                                                        24.0
+                                                      ],
+                                                      "children": [
+                                                        {
+                                                          "actions": [
+                                                            "scroll-into-view"
+                                                          ],
+                                                          "bounds": [
+                                                            448.0,
+                                                            1042.0,
+                                                            692.0,
+                                                            24.0
+                                                          ],
+                                                          "key": "b0",
+                                                          "name": "schema and fixtures are in",
+                                                          "role": "label"
+                                                        }
+                                                      ],
+                                                      "key": "i0",
+                                                      "position": 1,
+                                                      "role": "list-item"
+                                                    },
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        428.0,
+                                                        1070.0,
+                                                        712.0,
+                                                        24.0
+                                                      ],
+                                                      "children": [
+                                                        {
+                                                          "actions": [
+                                                            "scroll-into-view"
+                                                          ],
+                                                          "bounds": [
+                                                            448.0,
+                                                            1070.0,
+                                                            692.0,
+                                                            24.0
+                                                          ],
+                                                          "key": "b0",
+                                                          "name": "the groups board posts through the operator token",
+                                                          "role": "label"
+                                                        }
+                                                      ],
+                                                      "key": "i1",
+                                                      "position": 2,
+                                                      "role": "list-item"
+                                                    },
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        428.0,
+                                                        1098.0,
+                                                        712.0,
+                                                        24.0
+                                                      ],
+                                                      "children": [
+                                                        {
+                                                          "actions": [
+                                                            "scroll-into-view"
+                                                          ],
+                                                          "bounds": [
+                                                            448.0,
+                                                            1098.0,
+                                                            692.0,
+                                                            24.0
+                                                          ],
+                                                          "key": "b0",
+                                                          "name": "overnight handoff at 06:00",
+                                                          "role": "label"
+                                                        }
+                                                      ],
+                                                      "key": "i2",
+                                                      "position": 3,
+                                                      "role": "list-item"
+                                                    }
+                                                  ],
+                                                  "key": "b2",
+                                                  "role": "list",
+                                                  "setSize": 3
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "click",
+                                                    "focus",
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    428.0,
+                                                    1130.0,
+                                                    91.8,
+                                                    28.0
+                                                  ],
+                                                  "key": "group-conflict-use-theirs",
+                                                  "name": "Use theirs",
+                                                  "role": "button"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "click",
+                                                    "focus",
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    527.8,
+                                                    1130.0,
+                                                    89.8,
+                                                    28.0
+                                                  ],
+                                                  "key": "group-conflict-overwrite",
+                                                  "name": "Overwrite",
+                                                  "role": "button"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    416.0,
+                                                    1182.0,
+                                                    736.0,
+                                                    20.0
+                                                  ],
+                                                  "name": "Post to the group",
+                                                  "role": "label"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    416.0,
+                                                    1210.0,
+                                                    736.0,
+                                                    70.0
+                                                  ],
+                                                  "children": [
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view",
+                                                        "scroll-up",
+                                                        "scroll-down",
+                                                        "set-scroll-offset"
+                                                      ],
+                                                      "bounds": [
+                                                        427.0,
+                                                        1221.0,
+                                                        714.0,
+                                                        48.0
+                                                      ],
+                                                      "children": [
+                                                        {
+                                                          "actions": [
+                                                            "click",
+                                                            "focus",
+                                                            "set-value",
+                                                            "replace-selected-text",
+                                                            "set-text-selection",
+                                                            "scroll-into-view"
+                                                          ],
+                                                          "bounds": [
+                                                            427.0,
+                                                            1221.0,
+                                                            714.0,
+                                                            24.0
+                                                          ],
+                                                          "key": "input",
+                                                          "name": "Post to the group",
+                                                          "role": "multiline-text-input",
+                                                          "value": ""
+                                                        }
+                                                      ],
+                                                      "key": "scroll",
+                                                      "role": "scroll-view",
+                                                      "scroll": [
+                                                        0.0,
+                                                        0.0,
+                                                        0.0
+                                                      ],
+                                                      "states": [
+                                                        "clips"
+                                                      ]
+                                                    }
+                                                  ],
+                                                  "key": "group-post",
+                                                  "role": "group"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "click",
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    416.0,
+                                                    1288.0,
+                                                    120.4,
+                                                    32.0
+                                                  ],
+                                                  "key": "group-notify-members",
+                                                  "name": "Notify members",
+                                                  "role": "switch",
+                                                  "states": [
+                                                    "unchecked"
+                                                  ]
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    1098.3,
+                                                    1290.0,
+                                                    53.7,
+                                                    28.0
+                                                  ],
+                                                  "key": "group-send",
+                                                  "name": "Post",
+                                                  "role": "button",
+                                                  "states": [
+                                                    "disabled"
+                                                  ]
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "click",
+                                                    "focus",
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    416.0,
+                                                    1332.0,
+                                                    736.0,
+                                                    28.0
+                                                  ],
+                                                  "key": "group-close",
+                                                  "name": "Close group",
+                                                  "role": "button"
+                                                }
+                                              ],
+                                              "key": "group-detail",
+                                              "role": "group"
+                                            }
+                                          ],
+                                          "key": "groups-tab",
+                                          "role": "group"
+                                        }
+                                      ],
+                                      "key": "overview-overview-tab-groups",
+                                      "role": "scroll-view",
+                                      "scroll": [
+                                        0.0,
+                                        0.0,
+                                        584.0
+                                      ],
+                                      "states": [
+                                        "clips"
+                                      ]
+                                    }
+                                  ],
+                                  "key": "overview-panel-1",
+                                  "name": "Groups",
+                                  "role": "tab-panel"
+                                }
+                              ],
+                              "key": "main",
+                              "name": "Overview",
+                              "role": "group"
+                            }
+                          ],
+                          "key": "main-pane",
+                          "role": "main"
+                        }
+                      ],
+                      "key": "main-row",
+                      "role": "group"
+                    }
+                  ],
+                  "key": "main-column",
+                  "role": "group"
+                }
+              ],
+              "key": "split",
+              "role": "group"
+            },
+            {
+              "actions": [
+                "click",
+                "focus",
+                "collapse"
+              ],
+              "bounds": [
+                88.0,
+                12.0,
+                24.0,
+                24.0
+              ],
+              "description": "Hide sidebar",
+              "key": "sidebar-toggle",
+              "name": "Hide sidebar",
+              "role": "button",
+              "shortcut": "Ctrl+Shift+B",
+              "states": [
+                "expanded"
+              ]
+            }
+          ],
+          "key": "shell",
+          "role": "group"
+        },
+        {
+          "bounds": [
+            0.0,
+            776.0,
+            1280.0,
+            24.0
+          ],
+          "children": [
+            {
+              "bounds": [
+                12.0,
+                778.0,
+                1147.2,
+                20.0
+              ],
+              "name": "",
+              "role": "label"
+            },
+            {
+              "bounds": [
+                1181.2,
+                778.0,
+                86.8,
+                20.0
+              ],
+              "name": "Offline · local",
+              "role": "label"
+            }
+          ],
+          "name": "Workspace",
+          "role": "status",
+          "states": [
+            "live-polite"
+          ]
+        }
+      ],
+      "key": "kit-root",
+      "role": "group"
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1.0,
+        1.0
+      ],
+      "role": "status",
+      "states": [
+        "live-polite"
+      ]
+    }
+  ],
+  "name": "Derby",
+  "role": "window"
+}

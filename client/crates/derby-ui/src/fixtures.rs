@@ -1,4 +1,5 @@
 mod git;
+mod overview;
 mod source;
 mod work;
 use crate::work::Tab;
@@ -605,6 +606,15 @@ pub const SCENES: &[Scene] = &[
     ("transcript-avenor-runs", avenor_runs),
     ("phone-transcript-avenor-runs", avenor_runs),
     ("avenor-run-inspector", run_inspector),
+    ("overview-attention", overview::attention),
+    ("phone-overview-attention", overview::attention),
+    ("overview-groups", overview::groups_list),
+    ("overview-group-detail", overview::group_detail),
+    ("phone-overview-group-detail", overview::group_detail),
+    ("overview-group-conflict", overview::group_conflict),
+    ("overview-groups-readonly", overview::groups_readonly),
+    ("overview-workflows", overview::workflows_list),
+    ("overview-workflow-detail", overview::workflow_detail),
     ("transcript-children", |s| {
         let t = transcript(s, "Check storage and routing in parallel.");
         for (label, backend, status, waiting) in [

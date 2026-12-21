@@ -1,0 +1,764 @@
+{
+  "bounds": [
+    0.0,
+    0.0,
+    390.0,
+    844.0
+  ],
+  "children": [
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        390.0,
+        844.0
+      ],
+      "children": [
+        {
+          "bounds": [
+            0.0,
+            0.0,
+            390.0,
+            820.0
+          ],
+          "children": [
+            {
+              "actions": [
+                "click",
+                "focus",
+                "expand"
+              ],
+              "bounds": [
+                8.0,
+                4.0,
+                44.0,
+                44.0
+              ],
+              "key": "open-sessions",
+              "name": "Open sessions",
+              "role": "button",
+              "states": [
+                "collapsed"
+              ]
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                56.0,
+                4.0,
+                84.3,
+                44.0
+              ],
+              "key": "back-sessions",
+              "name": "Back to sessions",
+              "role": "button"
+            },
+            {
+              "bounds": [
+                144.3,
+                16.0,
+                5.1,
+                20.0
+              ],
+              "name": "/",
+              "role": "label"
+            },
+            {
+              "bounds": [
+                153.3,
+                14.0,
+                148.9,
+                24.0
+              ],
+              "name": "Overview",
+              "role": "label"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                306.3,
+                4.0,
+                75.8,
+                44.0
+              ],
+              "key": "overview-refresh",
+              "name": "Refresh",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "scroll-up",
+                "scroll-down",
+                "set-scroll-offset"
+              ],
+              "bounds": [
+                0.0,
+                52.0,
+                390.0,
+                44.0
+              ],
+              "children": [
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    8.0,
+                    52.0,
+                    78.8,
+                    44.0
+                  ],
+                  "controls": [
+                    "overview-panel-0"
+                  ],
+                  "key": "overview-tab-attention",
+                  "name": "Attention",
+                  "position": 1,
+                  "role": "tab",
+                  "states": [
+                    "selected"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    86.8,
+                    52.0,
+                    66.7,
+                    44.0
+                  ],
+                  "key": "overview-tab-groups",
+                  "name": "Groups",
+                  "position": 2,
+                  "role": "tab",
+                  "states": [
+                    "unselected"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "scroll-into-view"
+                  ],
+                  "bounds": [
+                    153.5,
+                    52.0,
+                    89.5,
+                    44.0
+                  ],
+                  "key": "overview-tab-workflows",
+                  "name": "Workflows",
+                  "position": 3,
+                  "role": "tab",
+                  "states": [
+                    "unselected"
+                  ]
+                }
+              ],
+              "key": "overview-tablist",
+              "name": "Avenor overview",
+              "orientation": "horizontal",
+              "role": "tab-list",
+              "scroll": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "setSize": 3,
+              "states": [
+                "clips"
+              ]
+            },
+            {
+              "bounds": [
+                0.0,
+                97.0,
+                390.0,
+                723.0
+              ],
+              "children": [
+                {
+                  "actions": [
+                    "scroll-up",
+                    "scroll-down",
+                    "set-scroll-offset"
+                  ],
+                  "bounds": [
+                    0.0,
+                    97.0,
+                    390.0,
+                    723.0
+                  ],
+                  "children": [
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        117.0,
+                        358.0,
+                        20.0
+                      ],
+                      "name": "Needs attention",
+                      "role": "label"
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        147.0,
+                        358.0,
+                        46.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            42.0,
+                            153.0,
+                            324.0,
+                            20.0
+                          ],
+                          "name": "Status feed children",
+                          "role": "label"
+                        },
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            28.0,
+                            175.0,
+                            338.0,
+                            12.0
+                          ],
+                          "name": "poo · deepseek-v4.1-flash · waiting",
+                          "role": "label"
+                        }
+                      ],
+                      "key": "overview-conversation-conv_status_children",
+                      "name": "conv_status_children, poo, deepseek-v4.1-flash, waiting, waiting for a decision, the child roll-up",
+                      "role": "button"
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        203.0,
+                        358.0,
+                        46.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            42.0,
+                            209.0,
+                            324.0,
+                            20.0
+                          ],
+                          "name": "Route cache review",
+                          "role": "label"
+                        },
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            28.0,
+                            231.0,
+                            338.0,
+                            12.0
+                          ],
+                          "name": "poo · qwen3-coder · running",
+                          "role": "label"
+                        }
+                      ],
+                      "key": "overview-conversation-conv_here",
+                      "name": "conv_here, poo, qwen3-coder, running, waiting for a decision, the reverse index",
+                      "role": "button"
+                    },
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        270.0,
+                        358.0,
+                        20.0
+                      ],
+                      "name": "Avenor hub",
+                      "role": "label"
+                    },
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        306.0,
+                        34.3,
+                        20.0
+                      ],
+                      "name": "local",
+                      "role": "label"
+                    },
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        58.3,
+                        306.0,
+                        315.7,
+                        20.0
+                      ],
+                      "name": "~/Code/atlas",
+                      "role": "label"
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        336.0,
+                        358.0,
+                        46.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            42.0,
+                            342.0,
+                            324.0,
+                            20.0
+                          ],
+                          "name": "Route cache review",
+                          "role": "label"
+                        },
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            28.0,
+                            364.0,
+                            338.0,
+                            12.0
+                          ],
+                          "name": "poo · qwen3-coder · running",
+                          "role": "label"
+                        }
+                      ],
+                      "key": "overview-conversation-conv_here#dup1",
+                      "name": "conv_here, poo, qwen3-coder, running, waiting for a decision, the reverse index",
+                      "role": "button"
+                    },
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        398.0,
+                        40.8,
+                        20.0
+                      ],
+                      "name": "rocky",
+                      "role": "label"
+                    },
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        64.8,
+                        398.0,
+                        309.2,
+                        20.0
+                      ],
+                      "name": "/srv/release",
+                      "role": "label"
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        428.0,
+                        358.0,
+                        46.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            28.0,
+                            434.0,
+                            338.0,
+                            20.0
+                          ],
+                          "name": "Release checklist",
+                          "role": "label"
+                        },
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            28.0,
+                            456.0,
+                            338.0,
+                            12.0
+                          ],
+                          "name": "claude-code · claude-sonnet-4.5 · idle",
+                          "role": "label"
+                        }
+                      ],
+                      "key": "overview-conversation-conv_release",
+                      "name": "conv_release, claude-code, claude-sonnet-4.5, idle, waiting for a tag",
+                      "role": "button"
+                    },
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        490.0,
+                        40.8,
+                        20.0
+                      ],
+                      "name": "rocky",
+                      "role": "label"
+                    },
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        64.8,
+                        490.0,
+                        309.2,
+                        20.0
+                      ],
+                      "name": "~/Code/derby",
+                      "role": "label"
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        520.0,
+                        358.0,
+                        46.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            28.0,
+                            526.0,
+                            338.0,
+                            20.0
+                          ],
+                          "name": "Avenor surface",
+                          "role": "label"
+                        },
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            28.0,
+                            548.0,
+                            338.0,
+                            12.0
+                          ],
+                          "name": "poo · deepseek-v4.1-flash · running",
+                          "role": "label"
+                        }
+                      ],
+                      "key": "overview-conversation-conv_avenor_surface",
+                      "name": "conv_avenor_surface, poo, deepseek-v4.1-flash, running, the overview and groups board",
+                      "role": "button"
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        576.0,
+                        358.0,
+                        46.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            56.0,
+                            582.0,
+                            310.0,
+                            20.0
+                          ],
+                          "name": "Status feed children",
+                          "role": "label"
+                        },
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            42.0,
+                            604.0,
+                            324.0,
+                            12.0
+                          ],
+                          "name": "poo · deepseek-v4.1-flash · waiting",
+                          "role": "label"
+                        }
+                      ],
+                      "key": "overview-conversation-conv_status_children#dup1",
+                      "name": "conv_status_children, poo, deepseek-v4.1-flash, waiting, waiting for a decision, the child roll-up",
+                      "role": "button"
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        632.0,
+                        358.0,
+                        46.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            42.0,
+                            638.0,
+                            324.0,
+                            20.0
+                          ],
+                          "name": "Group operator credential",
+                          "role": "label"
+                        },
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            42.0,
+                            660.0,
+                            324.0,
+                            12.0
+                          ],
+                          "name": "poo · deepseek-v4.1-flash · running",
+                          "role": "label"
+                        }
+                      ],
+                      "key": "overview-conversation-conv_group_operator",
+                      "name": "conv_group_operator, poo, deepseek-v4.1-flash, running, the operator token file",
+                      "role": "button"
+                    },
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        694.0,
+                        49.3,
+                        20.0
+                      ],
+                      "name": "scenty",
+                      "role": "label"
+                    },
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        73.3,
+                        694.0,
+                        300.7,
+                        20.0
+                      ],
+                      "name": "~/Code/tide",
+                      "role": "label"
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        724.0,
+                        358.0,
+                        46.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            28.0,
+                            730.0,
+                            338.0,
+                            20.0
+                          ],
+                          "name": "Tide forecast review",
+                          "role": "label"
+                        },
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            28.0,
+                            752.0,
+                            338.0,
+                            12.0
+                          ],
+                          "name": "poo · claude-haiku-4.5 · running",
+                          "role": "label"
+                        }
+                      ],
+                      "key": "overview-conversation-conv_forecast",
+                      "name": "conv_forecast, poo, claude-haiku-4.5, running, the station merge",
+                      "role": "button"
+                    }
+                  ],
+                  "key": "overview-overview-tab-attention",
+                  "role": "scroll-view",
+                  "scroll": [
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "states": [
+                    "clips"
+                  ]
+                }
+              ],
+              "key": "overview-panel-0",
+              "name": "Attention",
+              "role": "tab-panel"
+            }
+          ],
+          "key": "main",
+          "name": "Overview",
+          "role": "group"
+        },
+        {
+          "bounds": [
+            0.0,
+            820.0,
+            390.0,
+            24.0
+          ],
+          "children": [
+            {
+              "bounds": [
+                12.0,
+                822.0,
+                257.2,
+                20.0
+              ],
+              "name": "",
+              "role": "label"
+            },
+            {
+              "bounds": [
+                291.2,
+                822.0,
+                86.8,
+                20.0
+              ],
+              "name": "Offline · local",
+              "role": "label"
+            }
+          ],
+          "name": "Workspace",
+          "role": "status",
+          "states": [
+            "live-polite"
+          ]
+        }
+      ],
+      "key": "kit-root",
+      "role": "group"
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1.0,
+        1.0
+      ],
+      "role": "status",
+      "states": [
+        "live-polite"
+      ]
+    }
+  ],
+  "name": "Derby",
+  "role": "window"
+}
