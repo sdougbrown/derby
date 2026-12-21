@@ -8,6 +8,9 @@
       "$ref": "#/$defs/DerbyRequest"
     },
     {
+      "$ref": "#/$defs/DerbyNotification"
+    },
+    {
       "$ref": "#/$defs/ErrorResponse"
     },
     {
@@ -44,6 +47,1588 @@
             "disabled",
             "paused"
           ]
+        }
+      }
+    },
+    "AvenorChangedNotification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/avenor.changed"
+        },
+        "params": {
+          "$ref": "#/$defs/AvenorChangedParams"
+        }
+      },
+      "description": "A hint, not the data: the client re-pulls derby/avenor.runs for this session and debounces the pull at 250 ms per session. Rides the connection's own watcher; a repeat runs call with watch true on the same connection and session reuses one registration."
+    },
+    "AvenorChangedParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session_id"
+      ],
+      "properties": {
+        "session_id": {
+          "$ref": "#/$defs/SessionId"
+        }
+      }
+    },
+    "AvenorConversation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "conversation_id",
+        "label",
+        "pending_permission"
+      ],
+      "properties": {
+        "conversation_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "parent_conversation_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "label": {
+          "type": "string"
+        },
+        "node": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "type": "string",
+          "minLength": 1
+        },
+        "backend": {
+          "type": "string",
+          "minLength": 1
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "dir": {
+          "type": "string",
+          "minLength": 1
+        },
+        "session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "working_on": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "pending_permission": {
+          "type": "boolean"
+        },
+        "activity_at": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix seconds."
+        },
+        "last_seen": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix seconds."
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 64
+        }
+      },
+      "description": "One allowlisted conversation row. A local fallback row uses the poo session ID as its conversation ID and carries no node or groups."
+    },
+    "AvenorConversationsParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {}
+    },
+    "AvenorConversationsRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/avenor.conversations"
+        },
+        "params": {
+          "$ref": "#/$defs/AvenorConversationsParams"
+        }
+      }
+    },
+    "AvenorConversationsErrorCode": {
+      "type": "string",
+      "enum": [
+        "unavailable"
+      ]
+    },
+    "AvenorConversationsResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "conversations"
+      ],
+      "properties": {
+        "source": {
+          "type": "string",
+          "enum": [
+            "hub",
+            "local"
+          ]
+        },
+        "hub_error": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "conversations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AvenorConversation"
+          }
+        }
+      },
+      "description": "With a hub configured the rows come from GET /sessions. A hub failure falls back to local supervisors and reports hub_error instead of failing the call."
+    },
+    "AvenorGroupCloseParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "group"
+      ],
+      "properties": {
+        "group": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 512
+        }
+      }
+    },
+    "AvenorGroupCloseRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/avenor.group_close"
+        },
+        "params": {
+          "$ref": "#/$defs/AvenorGroupCloseParams"
+        }
+      }
+    },
+    "AvenorGroupCloseErrorCode": {
+      "type": "string",
+      "enum": [
+        "not_found",
+        "unavailable"
+      ]
+    },
+    "AvenorGroupListParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "scope": {
+          "type": "string",
+          "minLength": 1
+        },
+        "include_closed": {
+          "type": "boolean"
+        },
+        "cursor": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        }
+      }
+    },
+    "AvenorGroupsRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/avenor.groups"
+        },
+        "params": {
+          "$ref": "#/$defs/AvenorGroupListParams"
+        }
+      }
+    },
+    "AvenorGroupsErrorCode": {
+      "type": "string",
+      "enum": [
+        "not_found",
+        "unavailable"
+      ]
+    },
+    "AvenorGroupsResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "groups",
+        "has_more"
+      ],
+      "properties": {
+        "groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AvenorGroupSummary"
+          }
+        },
+        "next_cursor": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "has_more": {
+          "type": "boolean"
+        }
+      },
+      "description": "The hub's GET /groups body, allowlisted."
+    },
+    "AvenorGroupMember": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pending_permission",
+        "live"
+      ],
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "node": {
+          "type": "string"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "working_on": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "pending_permission": {
+          "type": "boolean"
+        },
+        "role": {
+          "type": "string"
+        },
+        "joined_at": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix seconds."
+        },
+        "live": {
+          "type": "boolean"
+        }
+      }
+    },
+    "AvenorGroupPost": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "at",
+        "body"
+      ],
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "at": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix seconds."
+        },
+        "from_label": {
+          "type": "string"
+        },
+        "from_node": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string",
+          "maxLength": 65536
+        }
+      }
+    },
+    "AvenorGroupPostParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "group",
+        "message"
+      ],
+      "properties": {
+        "group": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 65536
+        },
+        "notify": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 32
+        },
+        "notify_members": {
+          "type": "boolean"
+        }
+      }
+    },
+    "AvenorGroupPostRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/avenor.group_post"
+        },
+        "params": {
+          "$ref": "#/$defs/AvenorGroupPostParams"
+        }
+      }
+    },
+    "AvenorGroupPostErrorCode": {
+      "type": "string",
+      "enum": [
+        "not_found",
+        "unavailable"
+      ]
+    },
+    "AvenorGroupPostResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "group"
+      ],
+      "properties": {
+        "group": {
+          "$ref": "#/$defs/AvenorGroupRead"
+        },
+        "post": {
+          "$ref": "#/$defs/AvenorGroupPost"
+        }
+      }
+    },
+    "AvenorGroupRead": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "scope",
+        "summary_version",
+        "created_at",
+        "updated_at",
+        "earliest_seq",
+        "latest_seq",
+        "members",
+        "posts",
+        "next_seq",
+        "has_more",
+        "truncated"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scope": {
+          "type": "string",
+          "minLength": 1
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 65536
+        },
+        "summary_version": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "summary_updated_by": {
+          "type": "string"
+        },
+        "summary_updated_at": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix seconds."
+        },
+        "created_at": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix seconds."
+        },
+        "updated_at": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix seconds."
+        },
+        "closed_at": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix seconds."
+        },
+        "earliest_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "latest_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AvenorGroupMember"
+          }
+        },
+        "posts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AvenorGroupPost"
+          }
+        },
+        "next_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "description": "The group snapshot with its roster and one page of posts."
+    },
+    "AvenorGroupReadParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "group"
+      ],
+      "properties": {
+        "group": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scope": {
+          "type": "string",
+          "minLength": 1
+        },
+        "after_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "tail": {
+          "type": "boolean"
+        }
+      }
+    },
+    "AvenorGroupReadRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/avenor.group_read"
+        },
+        "params": {
+          "$ref": "#/$defs/AvenorGroupReadParams"
+        }
+      }
+    },
+    "AvenorGroupReadErrorCode": {
+      "type": "string",
+      "enum": [
+        "not_found",
+        "unavailable"
+      ]
+    },
+    "AvenorGroupSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "scope",
+        "summary_version",
+        "member_count",
+        "post_count",
+        "latest_seq",
+        "updated_at"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scope": {
+          "type": "string",
+          "minLength": 1
+        },
+        "summary_preview": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "summary_version": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "member_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "member_labels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 64
+        },
+        "post_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "latest_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "updated_at": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix seconds."
+        },
+        "closed_at": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix seconds."
+        }
+      }
+    },
+    "AvenorGroupUpdateParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "group",
+        "summary",
+        "expected_version"
+      ],
+      "properties": {
+        "group": {
+          "type": "string",
+          "minLength": 1
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 65536
+        },
+        "expected_version": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "AvenorGroupUpdateRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/avenor.group_update"
+        },
+        "params": {
+          "$ref": "#/$defs/AvenorGroupUpdateParams"
+        }
+      }
+    },
+    "AvenorGroupUpdateErrorCode": {
+      "type": "string",
+      "enum": [
+        "not_found",
+        "unavailable",
+        "version_conflict"
+      ]
+    },
+    "AvenorRun": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "runtime_id",
+        "label",
+        "agent",
+        "backend",
+        "model",
+        "status",
+        "phase",
+        "phase_label",
+        "pending_permission",
+        "parent_id",
+        "dir",
+        "session_id",
+        "started_at",
+        "latest_seq",
+        "children"
+      ],
+      "properties": {
+        "runtime_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "label": {
+          "type": "string"
+        },
+        "agent": {
+          "type": "string"
+        },
+        "backend": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "phase_label": {
+          "type": "string"
+        },
+        "pending_permission": {
+          "type": "boolean"
+        },
+        "parent_id": {
+          "type": "string"
+        },
+        "dir": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "started_at": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix seconds."
+        },
+        "latest_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "exit_code": {
+          "type": "integer"
+        },
+        "usage": {
+          "$ref": "#/$defs/AvenorRunUsage"
+        },
+        "current_tool": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AvenorRun"
+          }
+        }
+      },
+      "description": "One allowlisted supervisor runtime row. children nests runs found on a poo child's own conversation supervisor, depth at most four and 200 runs in total. current_tool is filled only while a watch is live."
+    },
+    "AvenorRunEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "ts",
+        "event",
+        "summary"
+      ],
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ts": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix seconds."
+        },
+        "event": {
+          "type": "string",
+          "minLength": 1
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "tool_call_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "description": "One summarized, allowlisted runtime event: message chunk text, tool title and status, or a permission question."
+    },
+    "AvenorRunEventsParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session_id",
+        "runtime_id"
+      ],
+      "properties": {
+        "session_id": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "runtime_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "after_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        }
+      }
+    },
+    "AvenorRunEventsRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/avenor.run_events"
+        },
+        "params": {
+          "$ref": "#/$defs/AvenorRunEventsParams"
+        }
+      }
+    },
+    "AvenorRunEventsErrorCode": {
+      "type": "string",
+      "enum": [
+        "not_found",
+        "unavailable"
+      ]
+    },
+    "AvenorRunEventsResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "runtime_id",
+        "events",
+        "latest_seq",
+        "has_more"
+      ],
+      "properties": {
+        "runtime_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AvenorRunEvent"
+          },
+          "maxItems": 200
+        },
+        "latest_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "has_more": {
+          "type": "boolean"
+        }
+      }
+    },
+    "AvenorRunResultParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session_id",
+        "runtime_id"
+      ],
+      "properties": {
+        "session_id": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "runtime_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "AvenorRunResultRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/avenor.run_result"
+        },
+        "params": {
+          "$ref": "#/$defs/AvenorRunResultParams"
+        }
+      }
+    },
+    "AvenorRunResultErrorCode": {
+      "type": "string",
+      "enum": [
+        "not_found",
+        "unavailable"
+      ]
+    },
+    "AvenorRunResultResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "runtime_id",
+        "status",
+        "final_output",
+        "truncated"
+      ],
+      "properties": {
+        "runtime_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "type": "string"
+        },
+        "final_output": {
+          "type": "string",
+          "maxLength": 65536
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "description": "The terminal reply, capped at 64 KiB of text."
+    },
+    "AvenorRunsParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session_id"
+      ],
+      "properties": {
+        "session_id": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "watch": {
+          "type": "boolean"
+        }
+      }
+    },
+    "AvenorRunsRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/avenor.runs"
+        },
+        "params": {
+          "$ref": "#/$defs/AvenorRunsParams"
+        }
+      }
+    },
+    "AvenorRunsErrorCode": {
+      "type": "string",
+      "enum": [
+        "unavailable"
+      ]
+    },
+    "AvenorRunsResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session_id",
+        "supervisor",
+        "runs",
+        "truncated"
+      ],
+      "properties": {
+        "session_id": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "supervisor": {
+          "type": "string",
+          "enum": [
+            "available",
+            "none",
+            "error"
+          ]
+        },
+        "error": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "runs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AvenorRun"
+          }
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "description": "A missing supervisor socket is supervisor none, not a refusal. watch true registers this connection for derby/avenor.changed hints about the session until the connection goes away."
+    },
+    "AvenorRunUsage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "input_tokens",
+        "output_tokens",
+        "total_tokens"
+      ],
+      "properties": {
+        "input_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "output_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total_tokens": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "AvenorStatusParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {}
+    },
+    "AvenorStatusRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/avenor.status"
+        },
+        "params": {
+          "$ref": "#/$defs/AvenorStatusParams"
+        }
+      }
+    },
+    "AvenorStatusErrorCode": {
+      "type": "string",
+      "enum": [
+        "unavailable"
+      ]
+    },
+    "AvenorStatusResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "local",
+        "hub",
+        "operator",
+        "workflows"
+      ],
+      "properties": {
+        "local": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sockets_dir",
+            "supervisors"
+          ],
+          "properties": {
+            "sockets_dir": {
+              "type": "string"
+            },
+            "supervisors": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "hub": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "configured",
+            "reachable"
+          ],
+          "properties": {
+            "configured": {
+              "type": "boolean"
+            },
+            "reachable": {
+              "type": "boolean"
+            },
+            "error": {
+              "type": "string",
+              "maxLength": 512
+            }
+          }
+        },
+        "operator": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "configured"
+          ],
+          "properties": {
+            "configured": {
+              "type": "boolean"
+            }
+          }
+        },
+        "workflows": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "root",
+            "available"
+          ],
+          "properties": {
+            "root": {
+              "type": "string"
+            },
+            "available": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "AvenorWorkflowDetail": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "workflow_id",
+        "template_id",
+        "template_version",
+        "revision",
+        "state",
+        "nodes",
+        "gates"
+      ],
+      "properties": {
+        "workflow_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "instance_id": {
+          "type": "string"
+        },
+        "template_id": {
+          "type": "string"
+        },
+        "template_version": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "state": {
+          "type": "string"
+        },
+        "terminal_outcome": {
+          "type": "string"
+        },
+        "created_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "updated_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AvenorWorkflowNode"
+          }
+        },
+        "gates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AvenorWorkflowGate"
+          }
+        }
+      },
+      "description": "The allowlisted workflow.json snapshot: identity, state, node states and gates. Prompts, outputs and evidence are dropped."
+    },
+    "AvenorWorkflowEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sequence",
+        "kind"
+      ],
+      "properties": {
+        "sequence": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "node_id": {
+          "type": "string"
+        },
+        "attempt_id": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string",
+          "maxLength": 2048
+        }
+      }
+    },
+    "AvenorWorkflowEventsParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "workflow_id"
+      ],
+      "properties": {
+        "workflow_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        },
+        "after_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        }
+      }
+    },
+    "AvenorWorkflowEventsRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/avenor.workflow_events"
+        },
+        "params": {
+          "$ref": "#/$defs/AvenorWorkflowEventsParams"
+        }
+      }
+    },
+    "AvenorWorkflowEventsErrorCode": {
+      "type": "string",
+      "enum": [
+        "not_found",
+        "unavailable"
+      ]
+    },
+    "AvenorWorkflowEventsResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "workflow_id",
+        "events",
+        "latest_seq",
+        "has_more"
+      ],
+      "properties": {
+        "workflow_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AvenorWorkflowEvent"
+          },
+          "maxItems": 200
+        },
+        "latest_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "has_more": {
+          "type": "boolean"
+        }
+      }
+    },
+    "AvenorWorkflowGate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "gate_id",
+        "state"
+      ],
+      "properties": {
+        "gate_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "activation_id": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "outcome": {
+          "type": "string"
+        }
+      }
+    },
+    "AvenorWorkflowInspectParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "workflow_id"
+      ],
+      "properties": {
+        "workflow_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        }
+      }
+    },
+    "AvenorWorkflowInspectRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/avenor.workflow_inspect"
+        },
+        "params": {
+          "$ref": "#/$defs/AvenorWorkflowInspectParams"
+        }
+      }
+    },
+    "AvenorWorkflowInspectErrorCode": {
+      "type": "string",
+      "enum": [
+        "not_found",
+        "unavailable"
+      ]
+    },
+    "AvenorWorkflowNode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "node_id",
+        "attempt_count"
+      ],
+      "properties": {
+        "node_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "type": "string"
+        },
+        "attempt_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "latest_attempt_state": {
+          "type": "string"
+        }
+      }
+    },
+    "AvenorWorkflowsParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500
+        }
+      }
+    },
+    "AvenorWorkflowsRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/avenor.workflows"
+        },
+        "params": {
+          "$ref": "#/$defs/AvenorWorkflowsParams"
+        }
+      }
+    },
+    "AvenorWorkflowsErrorCode": {
+      "type": "string",
+      "enum": [
+        "unavailable"
+      ]
+    },
+    "AvenorWorkflowsResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "root",
+        "available",
+        "workflows"
+      ],
+      "properties": {
+        "root": {
+          "type": "string"
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "workflows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AvenorWorkflowSummary"
+          }
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "description": "Workflow instances newest first, read from <root>/instances/*/workflow.json. A missing root is available false, not a refusal."
+    },
+    "AvenorWorkflowSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "workflow_id",
+        "template_id",
+        "template_version",
+        "state",
+        "node_counts"
+      ],
+      "properties": {
+        "workflow_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "template_id": {
+          "type": "string"
+        },
+        "template_version": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "created_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "updated_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "node_counts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
         }
       }
     },
@@ -190,6 +1775,13 @@
         }
       }
     },
+    "DerbyNotification": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/AvenorChangedNotification"
+        }
+      ]
+    },
     "DerbyRequest": {
       "oneOf": [
         {
@@ -245,6 +1837,45 @@
         },
         {
           "$ref": "#/$defs/ProjectsRegisterRequest"
+        },
+        {
+          "$ref": "#/$defs/AvenorStatusRequest"
+        },
+        {
+          "$ref": "#/$defs/AvenorRunsRequest"
+        },
+        {
+          "$ref": "#/$defs/AvenorRunEventsRequest"
+        },
+        {
+          "$ref": "#/$defs/AvenorRunResultRequest"
+        },
+        {
+          "$ref": "#/$defs/AvenorConversationsRequest"
+        },
+        {
+          "$ref": "#/$defs/AvenorGroupsRequest"
+        },
+        {
+          "$ref": "#/$defs/AvenorGroupReadRequest"
+        },
+        {
+          "$ref": "#/$defs/AvenorGroupPostRequest"
+        },
+        {
+          "$ref": "#/$defs/AvenorGroupUpdateRequest"
+        },
+        {
+          "$ref": "#/$defs/AvenorGroupCloseRequest"
+        },
+        {
+          "$ref": "#/$defs/AvenorWorkflowsRequest"
+        },
+        {
+          "$ref": "#/$defs/AvenorWorkflowInspectRequest"
+        },
+        {
+          "$ref": "#/$defs/AvenorWorkflowEventsRequest"
         }
       ]
     },
@@ -412,7 +2043,9 @@
                       "path_not_allowed",
                       "request_too_large",
                       "service_unavailable",
-                      "stale_content"
+                      "stale_content",
+                      "unavailable",
+                      "version_conflict"
                     ]
                   }
                 }
@@ -450,7 +2083,9 @@
         "request_too_large",
         "service_unavailable",
         "stale_content",
-        "unknown_field"
+        "unavailable",
+        "unknown_field",
+        "version_conflict"
       ]
     },
     "ErrorData": {
@@ -464,7 +2099,8 @@
           "$ref": "#/$defs/ErrorCode"
         },
         "detail": {
-          "type": "string"
+          "type": "string",
+          "description": "For a version_conflict refusal, detail is the compact JSON of the conflict object: current_version, current_summary and, when known, summary_updated_by and summary_updated_at. Poo's error data carries a code and a detail string only, so a client reads the conflict from there."
         }
       }
     },
@@ -2049,6 +3685,45 @@
             },
             {
               "$ref": "#/$defs/ProjectSummary"
+            },
+            {
+              "$ref": "#/$defs/AvenorStatusResult"
+            },
+            {
+              "$ref": "#/$defs/AvenorRunsResult"
+            },
+            {
+              "$ref": "#/$defs/AvenorRunEventsResult"
+            },
+            {
+              "$ref": "#/$defs/AvenorRunResultResult"
+            },
+            {
+              "$ref": "#/$defs/AvenorConversationsResult"
+            },
+            {
+              "$ref": "#/$defs/AvenorGroupsResult"
+            },
+            {
+              "$ref": "#/$defs/AvenorGroupRead"
+            },
+            {
+              "$ref": "#/$defs/AvenorGroupPostResult"
+            },
+            {
+              "$ref": "#/$defs/AvenorGroupRead"
+            },
+            {
+              "$ref": "#/$defs/AvenorGroupRead"
+            },
+            {
+              "$ref": "#/$defs/AvenorWorkflowsResult"
+            },
+            {
+              "$ref": "#/$defs/AvenorWorkflowDetail"
+            },
+            {
+              "$ref": "#/$defs/AvenorWorkflowEventsResult"
             }
           ]
         }
@@ -2319,6 +3994,168 @@
         },
         "error_code": {
           "$ref": "#/$defs/ProjectsRegisterErrorCode"
+        }
+      },
+      "derby/avenor.status": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/AvenorStatusParams"
+        },
+        "result": {
+          "$ref": "#/$defs/AvenorStatusResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/AvenorStatusErrorCode"
+        }
+      },
+      "derby/avenor.runs": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/AvenorRunsParams"
+        },
+        "result": {
+          "$ref": "#/$defs/AvenorRunsResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/AvenorRunsErrorCode"
+        }
+      },
+      "derby/avenor.run_events": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/AvenorRunEventsParams"
+        },
+        "result": {
+          "$ref": "#/$defs/AvenorRunEventsResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/AvenorRunEventsErrorCode"
+        }
+      },
+      "derby/avenor.run_result": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/AvenorRunResultParams"
+        },
+        "result": {
+          "$ref": "#/$defs/AvenorRunResultResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/AvenorRunResultErrorCode"
+        }
+      },
+      "derby/avenor.conversations": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/AvenorConversationsParams"
+        },
+        "result": {
+          "$ref": "#/$defs/AvenorConversationsResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/AvenorConversationsErrorCode"
+        }
+      },
+      "derby/avenor.groups": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/AvenorGroupsParams"
+        },
+        "result": {
+          "$ref": "#/$defs/AvenorGroupsResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/AvenorGroupsErrorCode"
+        }
+      },
+      "derby/avenor.group_read": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/AvenorGroupReadParams"
+        },
+        "result": {
+          "$ref": "#/$defs/AvenorGroupRead"
+        },
+        "error_code": {
+          "$ref": "#/$defs/AvenorGroupReadErrorCode"
+        }
+      },
+      "derby/avenor.group_post": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/AvenorGroupPostParams"
+        },
+        "result": {
+          "$ref": "#/$defs/AvenorGroupPostResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/AvenorGroupPostErrorCode"
+        }
+      },
+      "derby/avenor.group_update": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/AvenorGroupUpdateParams"
+        },
+        "result": {
+          "$ref": "#/$defs/AvenorGroupRead"
+        },
+        "error_code": {
+          "$ref": "#/$defs/AvenorGroupUpdateErrorCode"
+        }
+      },
+      "derby/avenor.group_close": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/AvenorGroupCloseParams"
+        },
+        "result": {
+          "$ref": "#/$defs/AvenorGroupRead"
+        },
+        "error_code": {
+          "$ref": "#/$defs/AvenorGroupCloseErrorCode"
+        }
+      },
+      "derby/avenor.workflows": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/AvenorWorkflowsParams"
+        },
+        "result": {
+          "$ref": "#/$defs/AvenorWorkflowsResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/AvenorWorkflowsErrorCode"
+        }
+      },
+      "derby/avenor.workflow_inspect": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/AvenorWorkflowInspectParams"
+        },
+        "result": {
+          "$ref": "#/$defs/AvenorWorkflowDetail"
+        },
+        "error_code": {
+          "$ref": "#/$defs/AvenorWorkflowInspectErrorCode"
+        }
+      },
+      "derby/avenor.workflow_events": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/AvenorWorkflowEventsParams"
+        },
+        "result": {
+          "$ref": "#/$defs/AvenorWorkflowEventsResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/AvenorWorkflowEventsErrorCode"
+        }
+      },
+      "derby/avenor.changed": {
+        "direction": "server_to_client",
+        "params": {
+          "$ref": "#/$defs/AvenorChangedParams"
         }
       }
     },

@@ -119,6 +119,19 @@ methods! {
     "derby/git.diff" => GitDiff(derby::GitDiffResult),
     "derby/git.branches" => GitBranches(derby::GitBranchesResult),
     "derby/git.log" => GitLog(derby::GitLogResult),
+    "derby/avenor.status" => AvenorStatus(derby::AvenorStatusResult),
+    "derby/avenor.runs" => AvenorRuns(derby::AvenorRunsResult),
+    "derby/avenor.run_events" => AvenorRunEvents(derby::AvenorRunEventsResult),
+    "derby/avenor.run_result" => AvenorRunResult(derby::AvenorRunResultResult),
+    "derby/avenor.conversations" => AvenorConversations(derby::AvenorConversationsResult),
+    "derby/avenor.groups" => AvenorGroups(derby::AvenorGroupsResult),
+    "derby/avenor.group_read" => AvenorGroupRead(derby::AvenorGroupRead),
+    "derby/avenor.group_post" => AvenorGroupPost(derby::AvenorGroupPostResult),
+    "derby/avenor.group_update" => AvenorGroupUpdate(derby::AvenorGroupRead),
+    "derby/avenor.group_close" => AvenorGroupClose(derby::AvenorGroupRead),
+    "derby/avenor.workflows" => AvenorWorkflows(derby::AvenorWorkflowsResult),
+    "derby/avenor.workflow_inspect" => AvenorWorkflowInspect(derby::AvenorWorkflowDetail),
+    "derby/avenor.workflow_events" => AvenorWorkflowEvents(derby::AvenorWorkflowEventsResult),
 }
 
 impl Method {

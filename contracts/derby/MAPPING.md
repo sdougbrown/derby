@@ -167,3 +167,29 @@ The addendum uses poo's numeric envelopes: `-32000` for Derby domain refusals; `
 - **Data lives with its readers / one owner per piece of state / granularity matches use:** native owns sessions; admission owns bindings, read one page-sized batch at a time.
 - **Boundaries hold / consistent error boundaries:** the host owns ingress and effect reconciliation; typed RPC refusals and HTTP transfer errors stay in their respective envelopes.
 - **Test behavior, not implementation:** negative shapes, pairing, replay and page boundaries are wire evidence; v2 acceptance scenarios additionally require injected failure and observable effects.
+
+## Avenor (2026-12)
+
+Avenor's runs, conversations, groups and workflows join the addendum under one `avenor` area, so a run is not confused with poo's `run/*` turn. No v1 mapping applies: v1 had no orchestration surface, and these methods retire nothing.
+
+| Method | Reads | Writes | Refusals |
+|---|---|---|---|
+| `derby/avenor.status` | local supervisor count, hub reachability, operator and workflow availability | — | `unavailable` (`sockets-unreadable`) |
+| `derby/avenor.runs` | the session supervisor's run tree, nested through poo child supervisors; `watch` adds `derby/avenor.changed` hints | — | `unavailable` |
+| `derby/avenor.run_events` | one runtime's summarized history window | — | `not_found`, `unavailable` |
+| `derby/avenor.run_result` | one runtime's terminal reply, 64 KiB cap | — | `not_found`, `unavailable` |
+| `derby/avenor.conversations` | hub `GET /sessions`, or local supervisors when there is no hub | — | `unavailable` |
+| `derby/avenor.groups` | hub `GET /groups` | — | `not_found`, `unavailable` |
+| `derby/avenor.group_read` | hub `GET /groups/{name}/posts` | — | `not_found`, `unavailable` |
+| `derby/avenor.group_post` | — | hub group post with the operator credential | `not_found`, `unavailable` (`operator-not-configured`) |
+| `derby/avenor.group_update` | — | pinned summary at an expected version | `not_found`, `unavailable`, `version_conflict` |
+| `derby/avenor.group_close` | — | hub group close | `not_found`, `unavailable` |
+| `derby/avenor.workflows` | `<root>/instances/*/workflow.json` | — | `unavailable` |
+| `derby/avenor.workflow_inspect` | one allowlisted snapshot | — | `not_found`, `unavailable` |
+| `derby/avenor.workflow_events` | one instance's event log after a sequence | — | `not_found`, `unavailable` |
+
+`poo/initialize` advertises `derby.avenor: {version: 1, hub, operator, workflows}` beside the unchanged `derby` key. The flags say what is configured: a broker URL, an operator token file, and a workflow root. `derby/avenor.status` reports what is live.
+
+`derby/avenor.changed` is a hint, not data: the client re-pulls `derby/avenor.runs` and debounces at 250 ms per session, matching the `live_state` pull rule.
+
+Two data codes are new: `unavailable` for a feature that is switched off or unreachable (the message names the reason: `hub-not-configured`, `hub-unreachable`, `operator-not-configured`, `sockets-unreadable`, `workflow-root-unreadable`), and `version_conflict` for the hub's summary compare-and-swap. Poo's error data carries a code and a detail string only, so a `version_conflict` refusal's `detail` is the conflict object's compact JSON (`current_version`, `current_summary`, `summary_updated_by`, `summary_updated_at`). Nothing else about a hub refusal is forwarded: a client reads the group again with `derby/avenor.group_read`.

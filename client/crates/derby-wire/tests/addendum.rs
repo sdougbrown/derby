@@ -1,4 +1,4 @@
-use derby_wire::{ClientRequest, Incoming, Method, PendingCalls, ReplyError};
+use derby_wire::{ClientRequest, Incoming, Method, Notification, PendingCalls, ReplyError};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -42,6 +42,12 @@ fn routes_every_valid_derby_fixture_line() {
                     assert!(reply.outcome.is_ok(), "valid:{number}: {:?}", reply.outcome);
                 }
             }
+            // derby/avenor.changed is a hint with no result schema, so it decodes as an
+            // unknown notification whose params the client reads by name.
+            Incoming::Notification(Notification::Unknown { method, params }) => {
+                assert_eq!(method, "derby/avenor.changed", "valid:{number}");
+                assert!(params.unwrap_or_default()["session_id"].is_string(), "valid:{number}");
+            }
             other => panic!("valid:{number}: unrouted {other:?}"),
         }
     }
@@ -54,7 +60,12 @@ fn rejects_only_the_labelled_derby_frame() {
     let mut lines = INVALID.lines();
     while let Some(line) = lines.next() {
         let frame: Value = serde_json::from_str(line).unwrap();
-        let id = frame["id"].as_str().unwrap();
+        let Some(id) = frame["id"].as_str() else {
+            // The notification frame's unknown field is a schema rejection only: an
+            // unknown notification's params stay raw in the client.
+            assert!(Incoming::decode(line).is_ok(), "{line}");
+            continue;
+        };
         let expected = id.rsplit('/').next().unwrap();
         let method = Method::from_name(frame["method"].as_str().unwrap()).unwrap();
         let request = Incoming::decode(line);

@@ -78,3 +78,30 @@
 {"jsonrpc":"2.0","id":"source.read/null-path/invalid_params","error":{"code":-32602,"message":"Invalid params","data":{"code":"invalid_params"}}}
 {"jsonrpc":"2.0","id":"projects.list/out-of-range-result-page-size/invalid_reply","method":"derby/projects.list","params":{}}
 {"jsonrpc":"2.0","id":"projects.list/out-of-range-result-page-size/invalid_reply","result":{"items":[{"id":"derby","name":"Derby","source_path_display":"~/Code/derby","created_at":"2026-12-13T17:00:00Z","updated_at":"2026-12-13T17:00:00Z"}],"page":{"page_size":101}}}
+{"jsonrpc": "2.0", "id": "avenor.status/unknown_field", "method": "derby/avenor.status", "params": {"unknown_field": true}}
+{"jsonrpc": "2.0", "id": "avenor.status/unknown_field", "error": {"code": -32602, "message": "Unknown field", "data": {"code": "unknown_field"}}}
+{"jsonrpc": "2.0", "id": "avenor.runs/unknown_field", "method": "derby/avenor.runs", "params": {"session_id": "01M9NEXGEXKA2SC84PDD627SKZ", "unknown_field": true}}
+{"jsonrpc": "2.0", "id": "avenor.runs/unknown_field", "error": {"code": -32602, "message": "Unknown field", "data": {"code": "unknown_field"}}}
+{"jsonrpc": "2.0", "id": "avenor.run_events/unknown_field", "method": "derby/avenor.run_events", "params": {"session_id": "01M9NEXGEXKA2SC84PDD627SKZ", "runtime_id": "rt_horse_1", "unknown_field": true}}
+{"jsonrpc": "2.0", "id": "avenor.run_events/unknown_field", "error": {"code": -32602, "message": "Unknown field", "data": {"code": "unknown_field"}}}
+{"jsonrpc": "2.0", "id": "avenor.run_result/unknown_field", "method": "derby/avenor.run_result", "params": {"session_id": "01M9NEXGEXKA2SC84PDD627SKZ", "runtime_id": "rt_mule_1", "unknown_field": true}}
+{"jsonrpc": "2.0", "id": "avenor.run_result/unknown_field", "error": {"code": -32602, "message": "Unknown field", "data": {"code": "unknown_field"}}}
+{"jsonrpc": "2.0", "id": "avenor.conversations/unknown_field", "method": "derby/avenor.conversations", "params": {"unknown_field": true}}
+{"jsonrpc": "2.0", "id": "avenor.conversations/unknown_field", "error": {"code": -32602, "message": "Unknown field", "data": {"code": "unknown_field"}}}
+{"jsonrpc": "2.0", "id": "avenor.groups/unknown_field", "method": "derby/avenor.groups", "params": {"scope": "hub", "unknown_field": true}}
+{"jsonrpc": "2.0", "id": "avenor.groups/unknown_field", "error": {"code": -32602, "message": "Unknown field", "data": {"code": "unknown_field"}}}
+{"jsonrpc": "2.0", "id": "avenor.group_read/unknown_field", "method": "derby/avenor.group_read", "params": {"group": "derby-build", "unknown_field": true}}
+{"jsonrpc": "2.0", "id": "avenor.group_read/unknown_field", "error": {"code": -32602, "message": "Unknown field", "data": {"code": "unknown_field"}}}
+{"jsonrpc": "2.0", "id": "avenor.group_post/unknown_field", "method": "derby/avenor.group_post", "params": {"group": "derby-build", "message": "hi", "unknown_field": true}}
+{"jsonrpc": "2.0", "id": "avenor.group_post/unknown_field", "error": {"code": -32602, "message": "Unknown field", "data": {"code": "unknown_field"}}}
+{"jsonrpc": "2.0", "id": "avenor.group_update/unknown_field", "method": "derby/avenor.group_update", "params": {"group": "derby-build", "summary": "x", "expected_version": 4, "unknown_field": true}}
+{"jsonrpc": "2.0", "id": "avenor.group_update/unknown_field", "error": {"code": -32602, "message": "Unknown field", "data": {"code": "unknown_field"}}}
+{"jsonrpc": "2.0", "id": "avenor.group_close/unknown_field", "method": "derby/avenor.group_close", "params": {"group": "derby-build", "unknown_field": true}}
+{"jsonrpc": "2.0", "id": "avenor.group_close/unknown_field", "error": {"code": -32602, "message": "Unknown field", "data": {"code": "unknown_field"}}}
+{"jsonrpc": "2.0", "id": "avenor.workflows/unknown_field", "method": "derby/avenor.workflows", "params": {"unknown_field": true}}
+{"jsonrpc": "2.0", "id": "avenor.workflows/unknown_field", "error": {"code": -32602, "message": "Unknown field", "data": {"code": "unknown_field"}}}
+{"jsonrpc": "2.0", "id": "avenor.workflow_inspect/unknown_field", "method": "derby/avenor.workflow_inspect", "params": {"workflow_id": "wf_01", "unknown_field": true}}
+{"jsonrpc": "2.0", "id": "avenor.workflow_inspect/unknown_field", "error": {"code": -32602, "message": "Unknown field", "data": {"code": "unknown_field"}}}
+{"jsonrpc": "2.0", "id": "avenor.workflow_events/unknown_field", "method": "derby/avenor.workflow_events", "params": {"workflow_id": "wf_01", "unknown_field": true}}
+{"jsonrpc": "2.0", "id": "avenor.workflow_events/unknown_field", "error": {"code": -32602, "message": "Unknown field", "data": {"code": "unknown_field"}}}
+{"jsonrpc": "2.0", "method": "derby/avenor.changed", "params": {"session_id": "01M9NEXGEXKA2SC84PDD627SKZ", "unknown_field": true}}
