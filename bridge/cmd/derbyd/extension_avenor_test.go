@@ -65,6 +65,14 @@ func (n *avenorTestNotifier) NotifyEvent(string, protocol.Event) error {
 	return errors.New("this notifier records notifications only")
 }
 
+// avenorWatchCount reads the registration map the way the surface does, so a
+// test does not race the watcher goroutine that drops a dead connection.
+func avenorWatchCount(surface *avenorSurface) int {
+	surface.mu.Lock()
+	defer surface.mu.Unlock()
+	return len(surface.watches)
+}
+
 func waitForAvenor(t *testing.T, what string, done func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
@@ -138,7 +146,7 @@ func TestAvenorRunsWatchNotifiesThenDropsTheDeadConnection(t *testing.T) {
 	if got := supervisor.SubscriptionCount(); got != 1 {
 		t.Fatalf("subscriptions after repeat watch = %d, want 1", got)
 	}
-	if got := len(ext.avenor.watches); got != 1 {
+	if got := avenorWatchCount(ext.avenor); got != 1 {
 		t.Fatalf("registrations = %d, want 1", got)
 	}
 
@@ -154,7 +162,7 @@ func TestAvenorRunsWatchNotifiesThenDropsTheDeadConnection(t *testing.T) {
 
 	notifier.fail.Store(true)
 	supervisor.PushEvent(map[string]any{"event": "agent.status", "runtime_id": "rt_1", "phase": "idle"})
-	waitForAvenor(t, "registration dropped", func() bool { return len(ext.avenor.watches) == 0 })
+	waitForAvenor(t, "registration dropped", func() bool { return avenorWatchCount(ext.avenor) == 0 })
 	waitForAvenor(t, "watch connection closed", func() bool {
 		return supervisor.SubscriptionCount() == 0 && supervisor.ConnectionCount() == 0
 	})
@@ -294,5 +302,68 @@ func writeAvenorWorkflow(t *testing.T, root, id, updatedAt string) {
 	}
 	if err := os.WriteFile(filepath.Join(dir, "workflow.json"), data, 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAvenorStatusReportsConfiguredAndLiveState(t *testing.T) {
+	dir := avenorSocketsDir(t)
+	avenortest.NewAt(t, avenor.SupervisorSocket(dir, "poo", "status-session"))
+	root := t.TempDir()
+	writeAvenorWorkflow(t, root, "wf_01", "2026-12-02T12:00:00Z")
+
+	ext := avenorExtension(config.AvenorConfig{SocketsDir: dir, WorkflowRoot: root})
+	result, perr := ext.Dispatch(avenorStatusMethod, json.RawMessage(`{}`), nil)
+	if perr != nil {
+		t.Fatalf("status: %+v", perr)
+	}
+	view, ok := result.(avenorStatusView)
+	if !ok {
+		t.Fatalf("status result = %T", result)
+	}
+	if view.Local.SocketsDir != dir || view.Local.Supervisors != 1 {
+		t.Fatalf("local = %+v", view.Local)
+	}
+	if view.Hub.Configured || view.Hub.Reachable {
+		t.Fatalf("hub = %+v", view.Hub)
+	}
+	if view.Operator.Configured {
+		t.Fatalf("operator = %+v", view.Operator)
+	}
+	if !view.Workflows.Available || view.Workflows.Root != root {
+		t.Fatalf("workflows = %+v", view.Workflows)
+	}
+}
+
+func TestAvenorConversationsFallsBackToLocalSupervisors(t *testing.T) {
+	dir := avenorSocketsDir(t)
+	supervisor := avenortest.NewAt(t, avenor.SupervisorSocket(dir, "poo", "local-session"))
+	supervisor.SetRows(map[string]any{"runtime_id": "rt_1", "session_id": "local-session",
+		"label": "local", "status": "running", "started_at": float64(10)})
+
+	ext := avenorExtension(config.AvenorConfig{SocketsDir: dir})
+	result, perr := ext.Dispatch(avenorConversationsMethod, json.RawMessage(`{}`), nil)
+	if perr != nil {
+		t.Fatalf("conversations: %+v", perr)
+	}
+	view, ok := result.(avenorConversationsView)
+	if !ok {
+		t.Fatalf("conversations result = %T", result)
+	}
+	if view.Source != "local" || len(view.Conversations) != 1 ||
+		view.Conversations[0].ConversationID != "local-session" {
+		t.Fatalf("local conversations = %+v", view)
+	}
+
+	unreachable := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	unreachableURL := unreachable.URL
+	unreachable.Close()
+	ext = avenorExtension(config.AvenorConfig{SocketsDir: dir, BrokerURL: unreachableURL})
+	result, perr = ext.Dispatch(avenorConversationsMethod, json.RawMessage(`{}`), nil)
+	if perr != nil {
+		t.Fatalf("conversations with a dead hub: %+v", perr)
+	}
+	view, ok = result.(avenorConversationsView)
+	if !ok || view.Source != "local" || view.HubError == "" || len(view.Conversations) != 1 {
+		t.Fatalf("dead hub fallback = %+v", view)
 	}
 }
