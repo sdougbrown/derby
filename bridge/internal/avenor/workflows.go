@@ -240,6 +240,17 @@ func (w Workflows) List(limit int) (WorkflowList, error) {
 	return out, nil
 }
 
+// Available reports whether the root holds a real instances directory. It
+// reads one directory entry, so status can answer without walking snapshots.
+func (w Workflows) Available() bool {
+	root := w.root()
+	if root == "" {
+		return false
+	}
+	ok, err := isRealDir(filepath.Join(root, "instances"))
+	return err == nil && ok
+}
+
 // Inspect returns the allowlisted snapshot of one instance.
 func (w Workflows) Inspect(id string) (WorkflowDetail, error) {
 	dir, err := w.instanceDir(id)
