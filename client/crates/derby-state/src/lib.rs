@@ -15,11 +15,11 @@ mod transcript;
 use settings::{OwnedView, Settings, ViewOperation};
 
 use derby_wire::{
-    CallResult, Event, Incoming, Method, Notification, Reply, ReplyError, RequestId, ServerRequest,
-    poo,
+    AvenorCapability, CallResult, Event, Incoming, Method, Notification, Reply, ReplyError,
+    RequestId, ServerRequest, derby::AvenorRunsResultSupervisor, poo,
 };
 use live::Refresh;
-pub use live::{AvenorStatus, Live};
+pub use live::{AvenorStatus, Live, Runs};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 pub use transcript::{AttachmentMetadata, Entry, MetadataStatus};
@@ -409,6 +409,10 @@ pub struct Store {
     generation: u64,
     connection: Option<Connection>,
     capabilities: Option<poo::Capabilities>,
+    /// The extension's `derby.avenor` capability, when this connection advertised one.
+    avenor: Option<AvenorCapability>,
+    /// The session whose run tree the view last asked about.
+    runs_focus: Option<String>,
     operations: HashMap<RequestId, Operation>,
     sessions: BTreeMap<String, Session>,
     selected: Option<String>,
@@ -488,6 +492,7 @@ enum OperationKind {
     },
     List(HashMap<String, (Confirmation, Option<UncertainLoad>)>),
     View(ViewOperation),
+    Runs,
 }
 
 impl Operation {
@@ -533,6 +538,19 @@ fn pull_pending(
                 .as_ref()
                 .is_some_and(|t| t.session == id && t.confirmed.opening == opening)
     })
+}
+
+fn runs_pending(operations: &HashMap<RequestId, Operation>, id: &str) -> bool {
+    operations
+        .values()
+        .any(|op| matches!(op.kind, OperationKind::Runs) && op.targets(id))
+}
+
+fn runs_request(id: &str, watch: bool) -> Command {
+    request(
+        Method::AvenorRuns,
+        json!({"session_id": id, "watch": watch}),
+    )
 }
 
 impl Store {
@@ -598,6 +616,7 @@ impl Store {
             };
             session.confirmed_by = None;
             session.opened_by = None;
+            session.live.runs.reconnect();
             session.retire(phase);
         }
     }
@@ -775,6 +794,18 @@ impl Store {
                 }
             }
             Method::SessionHistory | Method::SessionLiveState => OperationKind::Other,
+            Method::AvenorRuns => {
+                let Some(s) = session.and_then(|id| self.sessions.get_mut(id)) else {
+                    return;
+                };
+                if params["watch"] == true {
+                    s.live.runs.watching = true;
+                }
+                s.live.runs.dirty = false;
+                OperationKind::Runs
+            }
+            // The run inspector owns these tickets; the store only routes them.
+            Method::AvenorRunEvents | Method::AvenorRunResult => OperationKind::Other,
             Method::RunPrompt | Method::RunMessage | Method::SessionSubmission if emitted => {
                 let (Some(command), Some(session), Some(submission_id)) =
                     (submission, session, params["submission_id"].as_str())
@@ -857,6 +888,33 @@ impl Store {
         self.operations
             .iter()
             .find_map(|(&key, op)| op.establishes(id).then_some(key))
+    }
+
+    /// Pull the run tree for the focused session, and refresh it when focus returns.
+    /// At most one pull is in flight; a hint or focus change meanwhile marks it dirty.
+    pub fn focus_runs(&mut self, connection: Connection, id: &str) -> Option<Command> {
+        if self.connection != Some(connection) || self.avenor.is_none() {
+            return None;
+        }
+        let (watch, pending) = {
+            let s = self.sessions.get(id)?;
+            if !s.subscribed() {
+                return None;
+            }
+            (!s.live.runs.watching, runs_pending(&self.operations, id))
+        };
+        let focus_changed = self.runs_focus.as_deref() != Some(id);
+        if !watch && !focus_changed {
+            return None;
+        }
+        self.runs_focus = Some(id.into());
+        if pending {
+            if let Some(s) = self.sessions.get_mut(id) {
+                s.live.runs.dirty = true;
+            }
+            return None;
+        }
+        Some(runs_request(id, watch))
     }
 
     pub fn attach(&mut self, id: &str) -> Option<Command> {
@@ -1008,6 +1066,24 @@ impl Store {
                     s.asks.remove(&resolved.ask_id);
                 }
             }
+            Incoming::Notification(Notification::Unknown { method, params })
+                if self.avenor.is_some() && method == "derby/avenor.changed" =>
+            {
+                let Some(id) = params
+                    .as_ref()
+                    .and_then(|params| params["session_id"].as_str())
+                else {
+                    return vec![];
+                };
+                let Some(s) = self.sessions.get_mut(id).filter(|s| s.live.runs.watching) else {
+                    return vec![];
+                };
+                s.live.runs.dirty = true;
+                if runs_pending(&self.operations, id) {
+                    return vec![];
+                }
+                return vec![runs_request(id, false)];
+            }
             _ => {}
         }
         vec![]
@@ -1138,7 +1214,8 @@ impl Store {
         let live = self.live_enabled();
         match (kind, reply.outcome) {
             (_, Ok(CallResult::Initialize(result))) => {
-                self.initialized(connection, result.capabilities)
+                self.avenor = result.avenor.filter(|capability| capability.version == 1);
+                self.initialized(connection, result.poo.capabilities)
             }
             (OperationKind::List(observed), Ok(CallResult::SessionList(result))) => {
                 for row in result.sessions.into_iter().flatten() {
@@ -1169,6 +1246,29 @@ impl Store {
             }
             // A fork refusal belongs to the requested child, not the source session.
             (_, Err(_)) if reply.method == Method::SessionFork => vec![],
+            (OperationKind::Runs, outcome) => {
+                let Some(target) = target else {
+                    return vec![];
+                };
+                let Some(s) = self.sessions.get_mut(&target.session) else {
+                    return vec![];
+                };
+                match outcome {
+                    Ok(CallResult::AvenorRuns(result)) => {
+                        let available = result.supervisor == AvenorRunsResultSupervisor::Available;
+                        s.live.runs.accept(result);
+                        if available && std::mem::take(&mut s.live.runs.dirty) {
+                            return vec![runs_request(&target.session, false)];
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(ReplyError::Server(error)) => s.live.runs.fail(error.message),
+                    Err(ReplyError::Decode(_)) => {
+                        s.live.runs.fail("Could not read the run tree.".into())
+                    }
+                }
+                vec![]
+            }
             (kind, outcome) => {
                 let Some(target) = target else {
                     return vec![];
@@ -1492,8 +1592,15 @@ fn session_reply(
         (OperationKind::Attachments { key, offset }, outcome) => {
             attachment_reply(s, id, key, offset, outcome)
         }
+        // View-owned reads: their tickets carry both the result and the refusal.
         (OperationKind::Other, _)
-            if matches!(method, Method::SessionHistory | Method::SessionLiveState) =>
+            if matches!(
+                method,
+                Method::SessionHistory
+                    | Method::SessionLiveState
+                    | Method::AvenorRunEvents
+                    | Method::AvenorRunResult
+            ) =>
         {
             vec![]
         }
