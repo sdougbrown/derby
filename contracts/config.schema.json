@@ -74,6 +74,30 @@
         "poo_settings": {"$ref": "#/$defs/absolutePath"}
       }
     },
+    "avenor": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Avenor's local supervisor sockets, broker and workflow state. Absent means local sockets on, hub off and workflows at the default root. Token files are owner-only regular files read at use time, never at startup.",
+      "properties": {
+        "sockets_dir": {
+          "$ref": "#/$defs/absolutePath"
+        },
+        "broker_url": {
+          "type": "string",
+          "maxLength": 2048,
+          "pattern": "^https?://[^\\s?#]+$"
+        },
+        "observer_token_file": {
+          "$ref": "#/$defs/absolutePath"
+        },
+        "operator_token_file": {
+          "$ref": "#/$defs/absolutePath"
+        },
+        "workflow_root": {
+          "$ref": "#/$defs/absolutePath"
+        }
+      }
+    },
     "sessions": {
       "type": "object",
       "additionalProperties": false,

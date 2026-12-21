@@ -258,3 +258,85 @@ func validationCode(err error) string {
 	}
 	return validationErr.Code
 }
+
+func TestAvenorDefaults(t *testing.T) {
+	t.Parallel()
+
+	home := filepath.Join(t.TempDir(), "home")
+	cfg := DefaultMust(t, home)
+	if want := filepath.Join(home, ".avenor", "sockets"); cfg.Avenor.SocketsDir != want {
+		t.Errorf("sockets_dir = %q, want %q", cfg.Avenor.SocketsDir, want)
+	}
+	if want := filepath.Join(home, ".avenor", "workflows"); cfg.Avenor.WorkflowRoot != want {
+		t.Errorf("workflow_root = %q, want %q", cfg.Avenor.WorkflowRoot, want)
+	}
+	if cfg.Avenor.HubConfigured() || cfg.Avenor.OperatorConfigured() {
+		t.Errorf("hub or operator configured by default: %#v", cfg.Avenor)
+	}
+	withState := DefaultMust(t, home)
+	state := filepath.Join(t.TempDir(), "state")
+	loaded, err := Load("", home, lookupFromMap(map[string]string{"XDG_STATE_HOME": state}))
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if want := filepath.Join(state, "avenor", "workflows"); loaded.Avenor.WorkflowRoot != want {
+		t.Errorf("xdg workflow_root = %q, want %q", loaded.Avenor.WorkflowRoot, want)
+	}
+	if loaded.Avenor.SocketsDir != withState.Avenor.SocketsDir {
+		t.Errorf("sockets_dir moved with XDG_STATE_HOME: %q", loaded.Avenor.SocketsDir)
+	}
+}
+
+func TestAvenorRejectsRelativePath(t *testing.T) {
+	t.Parallel()
+
+	home := filepath.Join(t.TempDir(), "home")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatalf("mkdir home: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "config.json")
+	writeJSON(t, path, map[string]any{
+		"schema_version": SchemaVersion,
+		"limits":         DefaultMust(t, home).Limits,
+		"pagination":     DefaultMust(t, home).Pagination,
+		"validation":     DefaultMust(t, home).Validation,
+		"avenor":         map[string]any{"workflow_root": "relative/workflows"},
+	})
+	_, err := Load(path, home, lookupFromMap(nil))
+	var refusal domain.ValidationError
+	if !errors.As(err, &refusal) || refusal.Field != "avenor.workflow_root" {
+		t.Fatalf("relative workflow_root: %v", err)
+	}
+}
+
+func TestAvenorRejectsWorldReadableTokenFile(t *testing.T) {
+	t.Parallel()
+
+	home := filepath.Join(t.TempDir(), "home")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatalf("mkdir home: %v", err)
+	}
+	token := filepath.Join(t.TempDir(), "operator-token")
+	if err := os.WriteFile(token, []byte("token\n"), 0o600); err != nil {
+		t.Fatalf("write token: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "config.json")
+	writeJSON(t, path, map[string]any{
+		"schema_version": SchemaVersion,
+		"limits":         DefaultMust(t, home).Limits,
+		"pagination":     DefaultMust(t, home).Pagination,
+		"validation":     DefaultMust(t, home).Validation,
+		"avenor":         map[string]any{"operator_token_file": token},
+	})
+	if _, err := Load(path, home, lookupFromMap(nil)); err != nil {
+		t.Fatalf("owner-only token file refused: %v", err)
+	}
+	if err := os.Chmod(token, 0o644); err != nil {
+		t.Fatalf("chmod token: %v", err)
+	}
+	_, err := Load(path, home, lookupFromMap(nil))
+	var refusal domain.ValidationError
+	if !errors.As(err, &refusal) || refusal.Field != "avenor.operator_token_file" {
+		t.Fatalf("world-readable token file: %v", err)
+	}
+}

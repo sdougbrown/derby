@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -28,6 +29,7 @@ type Config struct {
 	Roots         RootsConfig      `json:"roots,omitempty"`
 	Sessions      SessionsConfig   `json:"sessions,omitempty"`
 	Service       *ServiceConfig   `json:"service,omitempty"`
+	Avenor        AvenorConfig     `json:"avenor,omitempty"`
 	Limits        LimitsConfig     `json:"limits"`
 	Pagination    PaginationConfig `json:"pagination"`
 	Validation    ValidationConfig `json:"validation"`
@@ -58,6 +60,17 @@ type ServiceConfig struct {
 	AuthKeyFile     string `json:"auth_key_file,omitempty"`
 	TSNetStateDir   string `json:"tsnet_state_dir,omitempty"`
 	PooSettings     string `json:"poo_settings,omitempty"`
+}
+
+// AvenorConfig points Derby at Avenor's local supervisor sockets, broker and
+// workflow state. Defaults keep local sockets on, leave the hub off and read
+// workflows from the default root, so an absent object changes nothing.
+type AvenorConfig struct {
+	SocketsDir        string `json:"sockets_dir,omitempty"`
+	BrokerURL         string `json:"broker_url,omitempty"`
+	ObserverTokenFile string `json:"observer_token_file,omitempty"`
+	OperatorTokenFile string `json:"operator_token_file,omitempty"`
+	WorkflowRoot      string `json:"workflow_root,omitempty"`
 }
 
 type LimitsConfig struct {
@@ -150,9 +163,18 @@ type fileConfig struct {
 	Roots         *fileRootsConfig   `json:"roots,omitempty"`
 	Sessions      *SessionsConfig    `json:"sessions,omitempty"`
 	Service       *ServiceConfig     `json:"service,omitempty"`
+	Avenor        *fileAvenorConfig  `json:"avenor,omitempty"`
 	Limits        *LimitsConfig      `json:"limits"`
 	Pagination    *PaginationConfig  `json:"pagination"`
 	Validation    *ValidationConfig  `json:"validation"`
+}
+
+type fileAvenorConfig struct {
+	SocketsDir        *string `json:"sockets_dir,omitempty"`
+	BrokerURL         *string `json:"broker_url,omitempty"`
+	ObserverTokenFile *string `json:"observer_token_file,omitempty"`
+	OperatorTokenFile *string `json:"operator_token_file,omitempty"`
+	WorkflowRoot      *string `json:"workflow_root,omitempty"`
 }
 
 type fileNetworkConfig struct {
@@ -170,6 +192,10 @@ type fileRootsConfig struct {
 }
 
 func Default(home string) (Config, error) {
+	return defaultConfig(home, os.LookupEnv)
+}
+
+func defaultConfig(home string, lookup platform.LookupEnv) (Config, error) {
 	cfg := Config{
 		SchemaVersion: SchemaVersion,
 		Network: NetworkConfig{
@@ -248,11 +274,34 @@ func Default(home string) (Config, error) {
 		CacheRoot:     roots.Cache,
 		LogRoot:       roots.Log,
 	}
+	cfg.Avenor = defaultAvenorConfig(home, lookup)
 	return cfg, nil
 }
 
+// defaultAvenorConfig mirrors Avenor's own defaults: local supervisor sockets
+// under ~/.avenor, no hub, and workflows under $XDG_STATE_HOME when it is an
+// absolute path, else ~/.avenor/workflows.
+func defaultAvenorConfig(home string, lookup platform.LookupEnv) AvenorConfig {
+	cfg := AvenorConfig{
+		SocketsDir:   filepath.Join(home, ".avenor", "sockets"),
+		WorkflowRoot: filepath.Join(home, ".avenor", "workflows"),
+	}
+	if lookup == nil {
+		lookup = os.LookupEnv
+	}
+	if state := strings.TrimSpace(lookupValue(lookup, "XDG_STATE_HOME")); filepath.IsAbs(state) {
+		cfg.WorkflowRoot = filepath.Join(state, "avenor", "workflows")
+	}
+	return cfg
+}
+
+func lookupValue(lookup platform.LookupEnv, key string) string {
+	value, _ := lookup(key)
+	return value
+}
+
 func Load(path, home string, lookup platform.LookupEnv) (Config, error) {
-	cfg, err := Default(home)
+	cfg, err := defaultConfig(home, lookup)
 	if err != nil {
 		return Config{}, err
 	}
@@ -352,6 +401,9 @@ func (c Config) Validate() error {
 		if err := c.Service.Validate(); err != nil {
 			return err
 		}
+	}
+	if err := c.Avenor.Validate(); err != nil {
+		return err
 	}
 	if err := validateBindAddr(c.Network.BindAddr); err != nil {
 		return err
@@ -491,6 +543,23 @@ func mergeFileConfig(base Config, overlay fileConfig) Config {
 	}
 	if overlay.Service != nil {
 		base.Service = overlay.Service
+	}
+	if overlay.Avenor != nil {
+		if overlay.Avenor.SocketsDir != nil {
+			base.Avenor.SocketsDir = *overlay.Avenor.SocketsDir
+		}
+		if overlay.Avenor.BrokerURL != nil {
+			base.Avenor.BrokerURL = *overlay.Avenor.BrokerURL
+		}
+		if overlay.Avenor.ObserverTokenFile != nil {
+			base.Avenor.ObserverTokenFile = *overlay.Avenor.ObserverTokenFile
+		}
+		if overlay.Avenor.OperatorTokenFile != nil {
+			base.Avenor.OperatorTokenFile = *overlay.Avenor.OperatorTokenFile
+		}
+		if overlay.Avenor.WorkflowRoot != nil {
+			base.Avenor.WorkflowRoot = *overlay.Avenor.WorkflowRoot
+		}
 	}
 	base.Limits = *overlay.Limits
 	base.Pagination = *overlay.Pagination
