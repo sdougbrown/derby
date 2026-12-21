@@ -3,6 +3,7 @@ package avenor
 import (
 	"context"
 	"errors"
+	"github.com/sdougbrown/derby/bridge/internal/avenor/avenortest"
 	"reflect"
 	"strings"
 	"testing"
@@ -112,8 +113,8 @@ func TestSummarizeEvents(t *testing.T) {
 	t.Run("dedupe and paging", func(t *testing.T) {
 		ctx := context.Background()
 		dir := shortSocketsDir(t)
-		fs := newFakeSupervisor(t, dir, "poo", "events-session")
-		fs.setRows(runRow("rt_1", "status", "running"))
+		fs := avenortest.NewAt(t, SupervisorSocket(dir, "poo", "events-session"))
+		fs.SetRows(runRow("rt_1", "status", "running"))
 		raw := []map[string]any{
 			{"event": "agent.message_chunk", "seq": 1, "content": map[string]any{"text": "hello"}},
 			{"event": "avenor.message.delta", "seq": 2, "text": "hello"},
@@ -128,7 +129,7 @@ func TestSummarizeEvents(t *testing.T) {
 			{"event": "permission.request", "seq": 11, "question": "Allow?", "tool": "bash"},
 			{"event": "session.end", "seq": 12, "stop_reason": "end_turn"},
 		}
-		fs.setHistory("rt_1", raw, 12)
+		fs.SetHistory("rt_1", raw, 12)
 
 		page, err := RunEvents(ctx, dir, "events-session", "rt_1", 0, 50)
 		if err != nil {
@@ -165,14 +166,14 @@ func TestSummarizeEvents(t *testing.T) {
 	t.Run("nested runtime", func(t *testing.T) {
 		ctx := context.Background()
 		dir := shortSocketsDir(t)
-		root := newFakeSupervisor(t, dir, "poo", "root-session")
-		child := newFakeSupervisor(t, dir, "poo", "nested-session")
-		root.setRows(runRow("rt_parent", "backend", "poo", "session_id", "nested-session"))
-		child.setRows(runRow("rt_nested", "status", "ended"))
-		child.setHistory("rt_nested", []map[string]any{
+		root := avenortest.NewAt(t, SupervisorSocket(dir, "poo", "root-session"))
+		child := avenortest.NewAt(t, SupervisorSocket(dir, "poo", "nested-session"))
+		root.SetRows(runRow("rt_parent", "backend", "poo", "session_id", "nested-session"))
+		child.SetRows(runRow("rt_nested", "status", "ended"))
+		child.SetHistory("rt_nested", []map[string]any{
 			{"event": "agent.status", "seq": 1, "phase": "done"},
 		}, 1)
-		child.setResult("rt_nested", map[string]any{"final_output": "nested answer", "sentinel_file": "/secret"})
+		child.SetResult("rt_nested", map[string]any{"final_output": "nested answer", "sentinel_file": "/secret"})
 
 		page, err := RunEvents(ctx, dir, "root-session", "rt_nested", 0, 10)
 		if err != nil {
@@ -193,9 +194,9 @@ func TestSummarizeEvents(t *testing.T) {
 	t.Run("result cap", func(t *testing.T) {
 		ctx := context.Background()
 		dir := shortSocketsDir(t)
-		fs := newFakeSupervisor(t, dir, "poo", "result-session")
-		fs.setRows(runRow("rt_big", "status", "ended"))
-		fs.setResult("rt_big", map[string]any{
+		fs := avenortest.NewAt(t, SupervisorSocket(dir, "poo", "result-session"))
+		fs.SetRows(runRow("rt_big", "status", "ended"))
+		fs.SetResult("rt_big", map[string]any{
 			"final_output":  strings.Repeat("x", maxFinalOutputBytes+100),
 			"sentinel_file": "/secret/sentinel.env",
 		})

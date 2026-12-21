@@ -3,6 +3,7 @@ package avenor
 import (
 	"context"
 	"errors"
+	"github.com/sdougbrown/derby/bridge/internal/avenor/avenortest"
 	"net"
 	"os"
 	"syscall"
@@ -14,13 +15,13 @@ func TestControlRoundTripAndClose(t *testing.T) {
 	ctx := context.Background()
 	dir := shortSocketsDir(t)
 	sock := SupervisorSocket(dir, "poo", "ses-control")
-	fs := newFakeSupervisorAt(t, sock)
-	fs.setRows(map[string]any{"runtime_id": "rt_1", "status": "running"})
-	fs.setHistory("rt_1", []map[string]any{
+	fs := avenortest.NewAt(t, sock)
+	fs.SetRows(map[string]any{"runtime_id": "rt_1", "status": "running"})
+	fs.SetHistory("rt_1", []map[string]any{
 		{"event": "agent.status", "seq": 1, "ts": 10, "phase": "working"},
 		{"event": "session.end", "seq": 2, "ts": 20, "stop_reason": "end_turn"},
 	}, 2)
-	fs.setResult("rt_1", map[string]any{"final_output": "done"})
+	fs.SetResult("rt_1", map[string]any{"final_output": "done"})
 
 	c, err := Dial(ctx, sock)
 	if err != nil {
@@ -42,7 +43,7 @@ func TestControlRoundTripAndClose(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
-	fs.pushEvent(map[string]any{"event": "agent.status", "phase": "waiting"})
+	fs.PushEvent(map[string]any{"event": "agent.status", "phase": "waiting"})
 	select {
 	case ev := <-events:
 		if ev["event"] != "agent.status" {
@@ -55,7 +56,7 @@ func TestControlRoundTripAndClose(t *testing.T) {
 	if err := c.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	if err := fs.waitConnClosed(2 * time.Second); err != nil {
+	if err := fs.WaitConnClosed(2 * time.Second); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.List(ctx); err == nil {

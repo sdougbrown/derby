@@ -3,6 +3,7 @@ package avenor
 import (
 	"context"
 	"encoding/json"
+	"github.com/sdougbrown/derby/bridge/internal/avenor/avenortest"
 	"strings"
 	"testing"
 )
@@ -29,15 +30,15 @@ func TestRunsNestsChildSupervisor(t *testing.T) {
 
 	t.Run("nested", func(t *testing.T) {
 		dir := shortSocketsDir(t)
-		root := newFakeSupervisor(t, dir, "poo", "parent-session")
-		child := newFakeSupervisor(t, dir, "poo", "child-session")
-		root.setRows(
+		root := avenortest.NewAt(t, SupervisorSocket(dir, "poo", "parent-session"))
+		child := avenortest.NewAt(t, SupervisorSocket(dir, "poo", "child-session"))
+		root.SetRows(
 			runRow("rt_parent", "backend", "poo", "session_id", "child-session", "started_at", float64(100)),
 			runRow("rt_same", "parent_id", "rt_parent", "started_at", float64(50)),
 			runRow("rt_other", "started_at", float64(200)),
 			runRow("rt_orphan", "parent_id", "missing", "started_at", float64(150)),
 		)
-		child.setRows(
+		child.SetRows(
 			runRow("rt_grandchild", "started_at", float64(10)),
 		)
 
@@ -57,12 +58,12 @@ func TestRunsNestsChildSupervisor(t *testing.T) {
 	t.Run("depth cap", func(t *testing.T) {
 		dir := shortSocketsDir(t)
 		for level := 0; level < 5; level++ {
-			fs := newFakeSupervisor(t, dir, "poo", "depth-session-"+string(rune('0'+level)))
+			fs := avenortest.NewAt(t, SupervisorSocket(dir, "poo", "depth-session-"+string(rune('0'+level))))
 			if level == 4 {
-				fs.setRows(runRow("rt_level4"))
+				fs.SetRows(runRow("rt_level4"))
 				continue
 			}
-			fs.setRows(runRow("rt_level"+string(rune('0'+level)),
+			fs.SetRows(runRow("rt_level"+string(rune('0'+level)),
 				"backend", "poo",
 				"session_id", "depth-session-"+string(rune('0'+level+1)),
 				"started_at", float64(level),
@@ -93,12 +94,12 @@ func TestRunsNestsChildSupervisor(t *testing.T) {
 
 	t.Run("total cap", func(t *testing.T) {
 		dir := shortSocketsDir(t)
-		root := newFakeSupervisor(t, dir, "poo", "many-session")
+		root := avenortest.NewAt(t, SupervisorSocket(dir, "poo", "many-session"))
 		rows := make([]map[string]any, 0, 250)
 		for i := 0; i < 250; i++ {
 			rows = append(rows, runRow("rt_"+threeDigits(i), "started_at", float64(i)))
 		}
-		root.setRows(rows...)
+		root.SetRows(rows...)
 
 		res := Runs(ctx, dir, "many-session")
 		if res.Supervisor != "available" || !res.Truncated {
@@ -136,8 +137,8 @@ func TestRunsMissingSupervisorIsNone(t *testing.T) {
 
 func TestRunsAllowlist(t *testing.T) {
 	dir := shortSocketsDir(t)
-	root := newFakeSupervisor(t, dir, "poo", "allow-session")
-	root.setRows(map[string]any{
+	root := avenortest.NewAt(t, SupervisorSocket(dir, "poo", "allow-session"))
+	root.SetRows(map[string]any{
 		"runtime_id":         "rt_1",
 		"label":              "build",
 		"agent":              "coder",
