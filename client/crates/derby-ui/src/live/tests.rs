@@ -235,8 +235,8 @@ impl Peer {
             ui.frame(start.elapsed().as_secs_f64() + 1.);
         }
     }
-    fn initialize_avenor(&self) {
-        self.reply("poo/initialize",json!({"protocol_version":1,"build":{"name":"fake","version":"1","poo_version":"v0.27.3"},"capabilities":{"compaction":false,"decider":false,"feeds":false,"history_origin":false,"jobs":false,"attach":true,"input_submissions":true,"attachment_refs":true,"live_state":true,"view":{"version":1},"derby":{"version":1},"derby.avenor":{"version":1,"hub":false,"operator":false,"workflows":false}},"models":{}}));
+    fn initialize_avenor_with(&self, operator: bool, workflows: bool) {
+        self.reply("poo/initialize",json!({"protocol_version":1,"build":{"name":"fake","version":"1","poo_version":"v0.27.3"},"capabilities":{"compaction":false,"decider":false,"feeds":false,"history_origin":false,"jobs":false,"attach":true,"input_submissions":true,"attachment_refs":true,"live_state":true,"view":{"version":1},"derby":{"version":1},"derby.avenor":{"version":1,"hub":false,"operator":operator,"workflows":workflows}},"models":{}}));
     }
     fn initialize(&self) {
         self.reply("poo/initialize",json!({"protocol_version":1,"build":{"name":"fake","version":"1","poo_version":"v0.27.3"},"capabilities":{"compaction":false,"decider":false,"feeds":false,"history_origin":false,"jobs":false,"attach":true,"input_submissions":true,"attachment_refs":true,"live_state":true,"view":{"version":1}},"models":{}}));
@@ -1009,7 +1009,11 @@ fn runs_available() -> Value {
 
 /// Open a selected session whose server advertises `derby.avenor`.
 fn open_avenor(ui: &mut Ui, p: &Peer) {
-    p.initialize_avenor();
+    open_avenor_with(ui, p, false, false);
+}
+
+fn open_avenor_with(ui: &mut Ui, p: &Peer, operator: bool, workflows: bool) {
+    p.initialize_avenor_with(operator, workflows);
     p.reply(
         "derby/projects.list",
         json!({"items":[],"page":{"page_size":50}}),

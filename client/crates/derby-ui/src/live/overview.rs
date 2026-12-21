@@ -2,20 +2,35 @@
 //! reads on its own clock while it is visible and stops when it is hidden.
 use super::LiveHost;
 use super::work::{Failure, Pending};
-use crate::overview::{Attention, Load, Overview, Tab};
+use crate::overview::{Attention, Conflict, GroupDetail, Groups, Load, Overview, Tab, Write};
 use derby_wire::CallResult;
 use derby_wire::Method;
-use rune::Tx;
+use derby_wire::derby;
+use rune::{TextEdit, Tx};
 use serde_json::json;
 
 /// The hub has no change stream; the attention list is a timed poll.
 const ATTENTION_EVERY: f64 = 15.0;
+/// A group's post log is polled while its detail is visible.
+const POSTS_EVERY: f64 = 10.0;
+/// One hub page.
+const PAGE: u64 = 50;
 
 #[derive(Default)]
 pub(crate) struct Poller {
     attention: Option<Pending>,
-    due: Option<f64>,
-    visible: bool,
+    attention_due: Option<f64>,
+    attention_visible: bool,
+
+    /// The cursor the in-flight list read continues from, if any.
+    groups: Option<(Option<String>, Pending)>,
+    groups_visible: bool,
+
+    /// The group the in-flight read is for, its `after_seq`, and the read.
+    group: Option<(String, u64, Pending)>,
+    group_name: Option<String>,
+    group_due: Option<f64>,
+    write: Option<(Write, Pending)>,
 }
 
 impl Poller {
@@ -30,18 +45,42 @@ impl Poller {
         now: f64,
         tx: &mut Tx,
     ) -> bool {
-        let visible = overview.tab == Tab::Attention;
-        if visible != self.visible {
-            self.visible = visible;
-            self.due = visible.then_some(now);
+        let mut changed = false;
+        let attention = overview.tab == Tab::Attention;
+        if attention != self.attention_visible {
+            self.attention_visible = attention;
+            self.attention_due = attention.then_some(now);
         }
-        if visible {
-            return self.attention(host, &mut overview.attention, now, tx);
+        if attention {
+            changed |= self.read_attention(host, &mut overview.attention, now, tx);
         }
-        false
+        let groups = overview.tab == Tab::Groups;
+        if groups != self.groups_visible {
+            self.groups_visible = groups;
+            if groups {
+                // Opening the board reads it again; the items stay until the reply.
+                if overview.groups.load == Load::Ready {
+                    overview.groups.load = Load::Refresh;
+                }
+            } else {
+                self.groups = None;
+            }
+        }
+        if groups {
+            changed |= self.list_groups(host, &mut overview.groups);
+            match overview.groups.detail.as_mut() {
+                Some(detail) => changed |= self.group(host, detail, now, tx),
+                None => {
+                    self.group = None;
+                    self.group_name = None;
+                    self.group_due = None;
+                }
+            }
+        }
+        changed
     }
 
-    fn attention(
+    fn read_attention(
         &mut self,
         host: &LiveHost,
         attention: &mut Attention,
@@ -53,8 +92,8 @@ impl Poller {
             match pending.poll() {
                 None => self.attention = Some(pending),
                 Some(reply) => {
-                    receive(attention, reply);
-                    self.due = Some(now + ATTENTION_EVERY);
+                    apply_attention(attention, reply);
+                    self.attention_due = Some(now + ATTENTION_EVERY);
                     changed = true;
                 }
             }
@@ -62,7 +101,7 @@ impl Poller {
         if self.attention.is_some() {
             return changed;
         }
-        let due = *self.due.get_or_insert(now);
+        let due = *self.attention_due.get_or_insert(now);
         if attention.load == Load::Refresh || now >= due {
             attention.load = Load::Loading;
             self.attention = Some(host.request(Method::AvenorConversations, json!({})));
@@ -71,9 +110,152 @@ impl Poller {
         tx.wake_after(std::time::Duration::from_secs_f64((due - now).max(0.0)));
         changed
     }
+
+    fn list_groups(&mut self, host: &LiveHost, groups: &mut Groups) -> bool {
+        let mut changed = false;
+        if let Some((cursor, mut pending)) = self.groups.take() {
+            match pending.poll() {
+                None => self.groups = Some((cursor, pending)),
+                Some(reply) => {
+                    apply_groups(groups, cursor.clone(), reply);
+                    changed = true;
+                }
+            }
+        }
+        if groups.detail.is_some()
+            || self.groups.is_some()
+            || !matches!(groups.load, Load::Refresh | Load::Idle)
+        {
+            return changed;
+        }
+        groups.load = Load::Loading;
+        let cursor = groups.cursor.take();
+        let params = groups_params(groups, cursor.clone());
+        self.groups = Some((cursor, host.request(Method::AvenorGroups, params)));
+        true
+    }
+
+    fn group(&mut self, host: &LiveHost, detail: &mut GroupDetail, now: f64, tx: &mut Tx) -> bool {
+        let mut changed = false;
+        if self.group_name.as_deref() != Some(detail.name.as_str()) {
+            self.group = None;
+            self.write = None;
+            self.group_name = Some(detail.name.clone());
+            self.group_due = Some(now);
+        }
+        if let Some((name, after_seq, mut pending)) = self.group.take() {
+            match pending.poll() {
+                None => self.group = Some((name, after_seq, pending)),
+                Some(reply) => {
+                    if name == detail.name {
+                        apply_group(detail, after_seq == 0, reply);
+                    }
+                    self.group_due = Some(now + POSTS_EVERY);
+                    changed = true;
+                }
+            }
+        }
+        if self.write.is_none()
+            && let Some(write) = detail.queued.take()
+        {
+            let (method, params) = write.request(&detail.name);
+            self.write = Some((write, host.request(method, params)));
+            changed = true;
+        }
+        if let Some((write, mut pending)) = self.write.take() {
+            match pending.poll() {
+                None => self.write = Some((write, pending)),
+                Some(reply) => {
+                    apply_write(detail, write, reply);
+                    // A write invalidates the log: read what happened after it.
+                    self.group_due = Some(now);
+                    changed = true;
+                }
+            }
+        }
+        if self.group.is_some() || self.write.is_some() {
+            return changed;
+        }
+        let due = *self.group_due.get_or_insert(now);
+        let restart = detail.load == Load::Refresh || detail.load == Load::Idle;
+        if !restart && now < due {
+            tx.wake_after(std::time::Duration::from_secs_f64((due - now).max(0.0)));
+            return changed;
+        }
+        detail.load = Load::Loading;
+        let after_seq = if restart {
+            detail.posts.clear();
+            detail.latest = 0;
+            0
+        } else {
+            detail.latest
+        };
+        let params = group_params(&detail.name, after_seq);
+        self.group = Some((
+            detail.name.clone(),
+            after_seq,
+            host.request(Method::AvenorGroupRead, params),
+        ));
+        true
+    }
 }
 
-fn receive(attention: &mut Attention, reply: Result<CallResult, Failure>) {
+impl Write {
+    fn request(&self, group: &str) -> (Method, serde_json::Value) {
+        match self {
+            Self::Post {
+                message,
+                notify_members,
+            } => {
+                let mut params = json!({"group": group, "message": message});
+                if *notify_members {
+                    params["notify_members"] = json!(true);
+                }
+                (Method::AvenorGroupPost, params)
+            }
+            Self::Update {
+                summary,
+                expected_version,
+            } => (
+                Method::AvenorGroupUpdate,
+                json!({
+                    "group": group,
+                    "summary": summary,
+                    "expected_version": expected_version,
+                }),
+            ),
+            Self::Close { reason } => {
+                let mut params = json!({"group": group});
+                if let Some(reason) = reason {
+                    params["reason"] = json!(reason);
+                }
+                (Method::AvenorGroupClose, params)
+            }
+        }
+    }
+}
+
+fn groups_params(groups: &Groups, cursor: Option<String>) -> serde_json::Value {
+    let mut params = json!({
+        "scope": "hub",
+        "include_closed": groups.include_closed,
+        "limit": PAGE,
+    });
+    if let Some(cursor) = cursor {
+        params["cursor"] = json!(cursor);
+    }
+    params
+}
+
+fn group_params(group: &str, after_seq: u64) -> serde_json::Value {
+    let mut params = json!({"group": group, "after_seq": after_seq, "limit": PAGE});
+    if after_seq == 0 {
+        params["tail"] = json!(true);
+    }
+    params
+}
+
+fn apply_attention(attention: &mut Attention, reply: Result<CallResult, Failure>) {
     match reply {
         Ok(CallResult::AvenorConversations(result)) => {
             attention.source = Some(result.source.to_string());
@@ -83,5 +265,95 @@ fn receive(attention: &mut Attention, reply: Result<CallResult, Failure>) {
         }
         Ok(_) => attention.load = Load::Ready,
         Err(failure) => attention.load = Load::Failed(failure.read().message()),
+    }
+}
+
+fn apply_groups(groups: &mut Groups, cursor: Option<String>, reply: Result<CallResult, Failure>) {
+    match reply {
+        Ok(CallResult::AvenorGroups(result)) => {
+            if cursor.is_none() {
+                groups.items.clear();
+            }
+            groups.items.extend(result.groups);
+            groups.next_cursor = result.next_cursor.map(|cursor| cursor.to_string());
+            groups.load = Load::Ready;
+        }
+        Ok(_) => groups.load = Load::Ready,
+        Err(failure) => {
+            groups.cursor = cursor;
+            groups.load = Load::Failed(failure.read().message());
+        }
+    }
+}
+
+fn apply_group(detail: &mut GroupDetail, full: bool, reply: Result<CallResult, Failure>) {
+    match reply {
+        Ok(CallResult::AvenorGroupRead(read)) => merge(detail, read, full),
+        Ok(_) => detail.load = Load::Ready,
+        Err(failure) => detail.load = Load::Failed(failure.read().message()),
+    }
+}
+
+/// Keep the post log oldest first and drop posts this panel already shows.
+fn merge(detail: &mut GroupDetail, mut read: derby::AvenorGroupRead, full: bool) {
+    if full {
+        detail.posts.clear();
+    }
+    let mut latest = detail.latest;
+    for post in std::mem::take(&mut read.posts) {
+        if post.seq > latest {
+            latest = post.seq;
+            detail.posts.push(post);
+        }
+    }
+    latest = latest.max(read.latest_seq);
+    detail.latest = latest;
+    detail.read = Some(read);
+    detail.load = Load::Ready;
+}
+
+fn apply_write(detail: &mut GroupDetail, write: Write, reply: Result<CallResult, Failure>) {
+    detail.notice = None;
+    match (write, reply) {
+        (Write::Post { .. }, Ok(CallResult::AvenorGroupPost(result))) => {
+            if let Some(post) = result.post
+                && post.seq > detail.latest
+            {
+                detail.latest = post.seq;
+                detail.posts.push(post);
+            }
+            merge(detail, result.group, false);
+            detail.composer = TextEdit::default();
+        }
+        (Write::Update { .. }, Ok(CallResult::AvenorGroupUpdate(read))) => {
+            merge(detail, read, false);
+            detail.editing = None;
+        }
+        (Write::Close { .. }, Ok(CallResult::AvenorGroupClose(read))) => {
+            merge(detail, read, false);
+            detail.closing = false;
+        }
+        (_, Err(failure)) if failure.code() == Some("version_conflict") => {
+            let conflict = failure
+                .payload()
+                .and_then(|payload| serde_json::from_str::<serde_json::Value>(payload).ok())
+                .and_then(|value| {
+                    Some(Conflict {
+                        summary: value["current_summary"].as_str()?.to_owned(),
+                        version: value["current_version"].as_u64()?,
+                    })
+                });
+            match conflict {
+                Some(conflict) => {
+                    if let Some(read) = &mut detail.read {
+                        read.summary_version = conflict.version;
+                    }
+                    detail.conflict = Some(conflict);
+                }
+                None => detail.notice = Some("Someone else changed the summary.".into()),
+            }
+        }
+        (_, Err(failure)) => detail.notice = Some(failure.read().message()),
+        _ => {}
     }
 }

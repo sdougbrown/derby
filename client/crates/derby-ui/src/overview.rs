@@ -7,7 +7,7 @@ mod workflows;
 use crate::{Frame, State, model::Action};
 pub(crate) use attention::Attention;
 use derby_theme::{COLUMN, PROJECT, WorkStyle};
-pub(crate) use groups::Groups;
+pub(crate) use groups::{Conflict, GroupDetail, Groups, Write};
 use rune::{El, col, el, row, text};
 use rune_kit_core::{
     Button, ButtonVariant,

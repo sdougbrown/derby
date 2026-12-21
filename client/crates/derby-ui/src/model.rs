@@ -373,6 +373,14 @@ impl Model {
     pub(crate) fn overview_mut(&mut self) -> Option<&mut crate::overview::Overview> {
         self.overview.as_mut()
     }
+    /// The open group's detail, when the groups board has one.
+    pub(crate) fn group_detail_mut(&mut self) -> Option<&mut crate::overview::GroupDetail> {
+        self.overview.as_mut()?.groups.detail.as_mut()
+    }
+    /// Whether this host advertises the Avenor surface.
+    pub(crate) fn avenor(&self) -> Option<derby_wire::AvenorCapability> {
+        self.avenor
+    }
     pub fn work_mut(&mut self) -> Option<&mut crate::work::Work> {
         Some(&mut self.projects.get_mut(self.work_id.as_ref()?)?.work)
     }

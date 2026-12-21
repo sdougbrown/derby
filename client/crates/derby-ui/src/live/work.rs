@@ -49,9 +49,33 @@ impl LiveHost {
 }
 
 pub(super) enum Failure {
-    Server { code: String, detail: String },
+    Server {
+        code: String,
+        detail: String,
+        /// The error's `data.detail`, where a refusal carries its extra JSON.
+        payload: Option<String>,
+    },
     Unavailable,
     Unconfirmed,
+}
+
+impl Failure {
+    /// The refusal's allowlisted error code, when the host sent one.
+    pub(super) fn code(&self) -> Option<&str> {
+        match self {
+            Self::Server { code, .. } => Some(code),
+            _ => None,
+        }
+    }
+
+    /// The refusal's `data.detail`, where a version conflict carries the
+    /// current summary and version as compact JSON.
+    pub(super) fn payload(&self) -> Option<&str> {
+        match self {
+            Self::Server { payload, .. } => payload.as_deref(),
+            _ => None,
+        }
+    }
 }
 
 impl Pending {
@@ -64,6 +88,7 @@ impl Pending {
                     return Some(Err(Failure::Server {
                         code: "request_too_large".into(),
                         detail: String::new(),
+                        payload: None,
                     }));
                 }
                 _ => return Some(Err(Failure::Unavailable)),
@@ -75,10 +100,17 @@ impl Pending {
         Some(match ticket.result.try_recv() {
             Err(TryRecvError::Empty) => return None,
             Ok(Ok(result)) => Ok(result),
-            Ok(Err(CallError::Server(error))) => Err(Failure::Server {
-                code: error.data.map(|d| d.code).unwrap_or_default(),
-                detail: error.message,
-            }),
+            Ok(Err(CallError::Server(error))) => {
+                let (code, payload) = match error.data {
+                    Some(data) => (data.code.to_string(), data.detail),
+                    None => (String::new(), None),
+                };
+                Err(Failure::Server {
+                    code,
+                    detail: error.message,
+                    payload,
+                })
+            }
             _ => Err(Failure::Unconfirmed),
         })
     }
@@ -262,7 +294,7 @@ fn page<T>(pages: &mut Pages<T>, append: bool, data: wire::Page, items: impl Ite
 impl Failure {
     pub(super) fn read(self) -> ReadError {
         use ReadError::*;
-        let Self::Server { code, detail } = self else {
+        let Self::Server { code, detail, .. } = self else {
             return ServiceUnavailable("Check the connection and try again.".into());
         };
         let detail = detail.trim().to_string();

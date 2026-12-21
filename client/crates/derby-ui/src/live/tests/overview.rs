@@ -20,19 +20,319 @@ fn conversations() -> Value {
     })
 }
 
-fn open_overview(ui: &mut Ui, p: &Peer) {
-    open_avenor(ui, p);
+fn groups_page() -> Value {
+    json!({
+        "groups": [{
+            "name": "derby-build",
+            "scope": "hub",
+            "summary_preview": "Wire the Avenor surface into derbyd.",
+            "summary_version": 4,
+            "member_count": 2,
+            "member_labels": ["horse", "mule"],
+            "post_count": 3,
+            "latest_seq": 3,
+            "updated_at": 1766350000,
+        }],
+        "next_cursor": "bTIx",
+        "has_more": false,
+    })
+}
+
+fn group_read() -> Value {
+    json!({
+        "name": "derby-build",
+        "scope": "hub",
+        "summary": "Wire the Avenor surface into derbyd.",
+        "summary_version": 4,
+        "summary_updated_by": "derby",
+        "summary_updated_at": 1766350000,
+        "created_at": 1766300000,
+        "updated_at": 1766350000,
+        "earliest_seq": 1,
+        "latest_seq": 3,
+        "members": [{
+            "label": "horse",
+            "node": "rocky",
+            "repo": "derby",
+            "status": "running",
+            "model": "horse",
+            "working_on": "u4b wiring",
+            "pending_permission": false,
+            "role": "member",
+            "joined_at": 1766300000,
+            "live": true,
+        }],
+        "posts": [
+            {"seq": 1, "at": 1766350000, "from_label": "derby", "from_node": "rocky", "body": "Reading the supervisor sockets."},
+            {"seq": 2, "at": 1766350010, "from_label": "horse", "from_node": "rocky", "body": "Schema first."},
+            {"seq": 3, "at": 1766350020, "from_label": "mule", "from_node": "scenty", "body": "Fixtures next."}
+        ],
+        "next_seq": 3,
+        "has_more": false,
+        "truncated": false,
+    })
+}
+
+fn element(ui: &Ui, key: &str) -> rune::ElementInfo {
+    ui.elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("missing {key}"))
+}
+
+fn open_overview(ui: &mut Ui, p: &Peer, operator: bool, workflows: bool) {
+    open_avenor_with(ui, p, operator, workflows);
     ui.frame(1.);
     click(ui, "overview");
+    assert!(
+        ui.state
+            .model
+            .overview()
+            .is_some_and(|o| o.tab == Tab::Attention),
+        "the overview screen is open"
+    );
+    let first = p.wait_pump(ui, "derby/avenor.conversations");
+    p.answer(&first, conversations());
+    ui.frame(2.);
+}
+
+/// The board's list read, answered, with one group on it.
+fn open_board(ui: &mut Ui, p: &Peer, operator: bool) {
+    open_overview(ui, p, operator, false);
+    click(ui, "overview-tab-groups");
+    let list = p.wait_for("derby/avenor.groups");
+    assert_eq!(
+        list["params"],
+        json!({"scope":"hub","include_closed":false,"limit":50})
+    );
+    p.answer(&list, groups_page());
+    ui.frame(2.);
+    p.until(ui, |m| {
+        m.overview()
+            .is_some_and(|o| o.groups.load == Load::Ready && !o.groups.items.is_empty())
+    });
+}
+
+fn open_detail(ui: &mut Ui, p: &Peer, operator: bool) {
+    open_board(ui, p, operator);
+    click(ui, "group-derby-build");
+    let read = p.wait_for("derby/avenor.group_read");
+    assert_eq!(
+        read["params"],
+        json!({"group":"derby-build","after_seq":0,"limit":50,"tail":true})
+    );
+    p.answer(&read, group_read());
+    ui.frame(2.);
+    p.until(ui, |m| {
+        m.overview().is_some_and(|o| {
+            o.groups
+                .detail
+                .as_ref()
+                .is_some_and(|detail| detail.load == Load::Ready && !detail.posts.is_empty())
+        })
+    });
+}
+
+#[test]
+fn incremental_post_reads_ask_after_the_last_seen_seq() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    open_detail(&mut ui, &p, true);
+    let detail = ui
+        .state
+        .model
+        .overview()
+        .unwrap()
+        .groups
+        .detail
+        .as_ref()
+        .unwrap();
+    assert_eq!(detail.latest, 3);
+    assert_eq!(detail.posts.len(), 3);
+    ui.frame(11.);
+    let next = p.wait_for("derby/avenor.group_read");
+    assert_eq!(
+        next["params"],
+        json!({"group":"derby-build","after_seq":3,"limit":50})
+    );
+    let mut page = group_read();
+    page["posts"] = json!([
+        {"seq": 4, "at": 1766350030, "from_label": "derby", "from_node": "rocky", "body": "Landed."}
+    ]);
+    page["latest_seq"] = json!(4);
+    p.answer(&next, page);
+    ui.frame(2.);
+    p.until(&mut ui, |m| {
+        m.overview().is_some_and(|o| {
+            o.groups
+                .detail
+                .as_ref()
+                .is_some_and(|detail| detail.posts.len() == 4 && detail.latest == 4)
+        })
+    });
+    assert_eq!(
+        ui.state
+            .model
+            .overview()
+            .unwrap()
+            .groups
+            .detail
+            .as_ref()
+            .unwrap()
+            .posts[3]
+            .body
+            .to_string(),
+        "Landed."
+    );
+    assert!(
+        ui.accessibility_json().to_string().contains("Landed."),
+        "a new post reaches the log"
+    );
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
+fn a_group_conflict_keeps_the_draft_and_exposes_both_choices() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    open_detail(&mut ui, &p, true);
+    click(&mut ui, "group-edit");
+    ui.update(|s, _| {
+        if let Some(detail) = s.model.group_detail_mut() {
+            let editing = detail.editing.as_mut().unwrap();
+            editing.text = "Schema, methods and fixtures are in.".into();
+            editing.focus = editing.text.len();
+        }
+    });
+    ui.frame(1.);
+    click(&mut ui, "group-save");
+    let update = p.wait_for("derby/avenor.group_update");
+    assert_eq!(
+        update["params"],
+        json!({
+            "group": "derby-build",
+            "summary": "Schema, methods and fixtures are in.",
+            "expected_version": 4,
+        })
+    );
+    p.put(json!({
+        "jsonrpc": "2.0",
+        "id": update["id"],
+        "error": {
+            "code": -32000,
+            "message": "summary version conflict",
+            "data": {
+                "code": "version_conflict",
+                "detail": "{\"current_version\":5,\"current_summary\":\"Their newer summary.\"}",
+            },
+        },
+    }));
+    ui.frame(2.);
+    p.until(&mut ui, |m| {
+        m.overview().is_some_and(|o| {
+            o.groups
+                .detail
+                .as_ref()
+                .is_some_and(|detail| detail.conflict.is_some())
+        })
+    });
+    let detail = ui
+        .state
+        .model
+        .overview()
+        .unwrap()
+        .groups
+        .detail
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        detail.editing.as_ref().map(|edit| edit.text.as_str()),
+        Some("Schema, methods and fixtures are in."),
+        "the draft survives the refusal"
+    );
+    assert_eq!(detail.conflict.as_ref().unwrap().version, 5);
+    assert!(ui.find("group-conflict-use-theirs").is_some());
+    assert!(ui.find("group-conflict-overwrite").is_some());
+    assert!(
+        ui.accessibility_json()
+            .to_string()
+            .contains("Their newer summary.")
+    );
+    click(&mut ui, "group-conflict-use-theirs");
+    let detail = ui
+        .state
+        .model
+        .overview()
+        .unwrap()
+        .groups
+        .detail
+        .as_ref()
+        .unwrap();
+    assert!(detail.conflict.is_none());
+    assert!(detail.editing.is_none());
+    assert_eq!(detail.summary(), Some("Their newer summary."));
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
+fn read_only_mode_disables_the_group_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    open_detail(&mut ui, &p, false);
+    assert!(ui.find("group-readonly").is_some());
+    assert!(
+        ui.accessibility_json()
+            .to_string()
+            .contains("Avenor operator token")
+    );
+    assert!(element(&ui, "group-edit").disabled);
+    assert!(element(&ui, "group-send").disabled);
+    assert!(element(&ui, "group-close").disabled);
+    // Pressing a disabled control queues nothing.
+    click(&mut ui, "group-edit");
+    assert!(
+        ui.state
+            .model
+            .overview()
+            .unwrap()
+            .groups
+            .detail
+            .as_ref()
+            .unwrap()
+            .editing
+            .is_none()
+    );
+    assert!(!p.drain().iter().any(|msg| matches!(
+        msg["method"].as_str(),
+        Some("derby/avenor.group_update" | "derby/avenor.group_post" | "derby/avenor.group_close")
+    )));
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
+fn showing_closed_groups_reads_the_list_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    open_board(&mut ui, &p, true);
+    click(&mut ui, "groups-include-closed");
+    let list = p.wait_for("derby/avenor.groups");
+    assert_eq!(
+        list["params"],
+        json!({"scope":"hub","include_closed":true,"limit":50})
+    );
+    drop(ui);
+    p.thread.join().unwrap();
 }
 
 #[test]
 fn the_attention_poll_stops_when_its_tab_is_hidden() {
     let dir = tempfile::tempdir().unwrap();
     let (mut ui, p) = Peer::start(&dir);
-    open_overview(&mut ui, &p);
-    assert!(ui.state.model.overview().is_some(), "overview did not open");
-    let first = p.wait_for("derby/avenor.conversations");
+    open_overview(&mut ui, &p, false, false);
+    let first = p.wait_pump(&mut ui, "derby/avenor.conversations");
     assert_eq!(first["params"], json!({}));
     p.answer(&first, conversations());
     ui.frame(2.);
@@ -65,18 +365,15 @@ fn the_attention_poll_stops_when_its_tab_is_hidden() {
         m.overview()
             .is_some_and(|o| o.attention.load == Load::Ready)
     });
+    // Leave the board and the attention tab: only the visible tab may read.
+    click(&mut ui, "overview-tab-groups");
+    let _board = p.wait_for("derby/avenor.groups");
+    ui.frame(1.);
     ui.update(|s, _| {
         if let Some(overview) = s.model.overview_mut() {
             overview.tab = Tab::Workflows;
         }
     });
-    ui.frame(1.);
-    assert!(
-        !p.drain()
-            .iter()
-            .any(|msg| msg["method"] == "derby/avenor.conversations"),
-        "switching tabs does not read the hidden list"
-    );
     ui.frame(60.);
     assert!(
         !p.drain()
@@ -91,6 +388,55 @@ fn the_attention_poll_stops_when_its_tab_is_hidden() {
     });
     ui.frame(1.);
     p.wait_for("derby/avenor.conversations");
+    drop(ui);
+    p.thread.join().unwrap();
+}
+#[test]
+fn a_post_sends_notify_members_and_clears_the_composer() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    open_detail(&mut ui, &p, true);
+    ui.update(|s, _| {
+        if let Some(detail) = s.model.group_detail_mut() {
+            detail.composer.text = "Status: fixtures next.".into();
+            detail.composer.focus = detail.composer.text.len();
+        }
+    });
+    ui.frame(1.);
+    click(&mut ui, "group-notify-members");
+    click(&mut ui, "group-send");
+    let post = p.wait_for("derby/avenor.group_post");
+    assert_eq!(
+        post["params"],
+        json!({"group":"derby-build","message":"Status: fixtures next.","notify_members":true})
+    );
+    let mut reply = group_read();
+    reply["posts"] = json!([
+        {"seq": 4, "at": 1766350030, "from_label": "derby", "from_node": "rocky", "body": "Status: fixtures next."}
+    ]);
+    reply["latest_seq"] = json!(4);
+    p.answer(
+        &post,
+        json!({
+            "group": reply,
+            "post": {"seq": 4, "at": 1766350030, "from_label": "derby", "from_node": "rocky", "body": "Status: fixtures next."},
+        }),
+    );
+    ui.frame(2.);
+    p.until(&mut ui, |m| {
+        m.overview().is_some_and(|o| {
+            o.groups
+                .detail
+                .as_ref()
+                .is_some_and(|detail| detail.composer.text.is_empty() && detail.latest == 4)
+        })
+    });
+    // The write asks for what happened after it.
+    let after = p.wait_for("derby/avenor.group_read");
+    assert_eq!(
+        after["params"],
+        json!({"group":"derby-build","after_seq":4,"limit":50})
+    );
     drop(ui);
     p.thread.join().unwrap();
 }
