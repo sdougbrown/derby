@@ -2,6 +2,7 @@
 .env
 .gocache/
 .gomodcache/
+.venv/
 /.cache/
 /client/.tools/
 /client/target/
