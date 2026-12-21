@@ -67,6 +67,47 @@ macro_rules! methods {
     };
 }
 
+/// The extension's optional `derby.avenor` capability. The server advertises it
+/// beside `derby`, which the closed poo `Capabilities` type cannot carry.
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct AvenorCapability {
+    pub version: i64,
+    #[serde(default)]
+    pub hub: bool,
+    #[serde(default)]
+    pub operator: bool,
+    #[serde(default)]
+    pub workflows: bool,
+}
+
+/// The initialize reply with the extension capabilities read from the raw frame.
+/// A malformed or absent extension object leaves `avenor` empty; it never fails
+/// the handshake.
+#[derive(Clone, Debug)]
+pub struct InitializeResult {
+    pub poo: crate::poo::InitializeResult,
+    pub avenor: Option<AvenorCapability>,
+}
+
+impl std::ops::Deref for InitializeResult {
+    type Target = crate::poo::InitializeResult;
+
+    fn deref(&self) -> &Self::Target {
+        &self.poo
+    }
+}
+
+impl<'de> Deserialize<'de> for InitializeResult {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = Value::deserialize(deserializer)?;
+        let avenor = value
+            .pointer("/capabilities/derby.avenor")
+            .and_then(|raw| serde_json::from_value(raw.clone()).ok());
+        let poo = serde_json::from_value(value).map_err(serde::de::Error::custom)?;
+        Ok(Self { poo, avenor })
+    }
+}
+
 methods! {
     "job/cancel" => JobCancel(EmptyObject),
     "models/list" => ModelsList(ModelsResult),
@@ -322,5 +363,31 @@ mod tests {
             .collect();
         assert_eq!(Method::RESULTS.len(), actual.len(), "duplicate methods");
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn reads_the_avenor_capability_beside_derby() {
+        let decode = |extra: Value| {
+            let mut result = json!({
+                "protocol_version": 1,
+                "build": {"name": "derbyd", "version": "1", "poo_version": "v0.27.3"},
+                "capabilities": {
+                    "compaction": false, "decider": false, "feeds": false,
+                    "history_origin": false, "jobs": false, "derby": {"version": 1},
+                },
+                "models": {},
+            });
+            result["capabilities"]["derby.avenor"] = extra;
+            let value: InitializeResult = serde_json::from_value(result).unwrap();
+            value.avenor
+        };
+        let capability = decode(json!({
+            "version": 1, "hub": true, "operator": false, "workflows": true
+        }))
+        .expect("the capability is advertised");
+        assert_eq!(capability.version, 1);
+        assert!(capability.hub && capability.workflows && !capability.operator);
+        assert!(decode(Value::Null).is_none());
+        assert!(decode(json!({"version": "one"})).is_none());
     }
 }
