@@ -440,3 +440,115 @@ fn a_post_sends_notify_members_and_clears_the_composer() {
     drop(ui);
     p.thread.join().unwrap();
 }
+fn workflows_page() -> Value {
+    json!({
+        "root": "/home/me/.local/state/avenor/workflows",
+        "available": true,
+        "workflows": [{
+            "workflow_id": "wf_01abcdef",
+            "template_id": "nightly",
+            "template_version": "3",
+            "state": "active",
+            "created_at": "2026-12-01T09:00:00Z",
+            "updated_at": "2026-12-02T12:00:00Z",
+            "node_counts": {"satisfied": 1, "running": 1},
+        }],
+        "truncated": false,
+    })
+}
+
+fn workflow_detail() -> Value {
+    json!({
+        "workflow_id": "wf_01abcdef",
+        "instance_id": "wf_01abcdef",
+        "template_id": "nightly",
+        "template_version": "3",
+        "revision": 4,
+        "state": "active",
+        "created_at": "2026-12-01T09:00:00Z",
+        "updated_at": "2026-12-02T12:00:00Z",
+        "nodes": [
+            {"node_id": "start", "state": "satisfied", "attempt_count": 1, "latest_attempt_state": "succeeded"},
+            {"node_id": "review", "attempt_count": 2, "latest_attempt_state": "running"},
+        ],
+        "gates": [{"gate_id": "approve", "activation_id": "act-1", "state": "pending"}],
+    })
+}
+
+#[test]
+fn the_workflows_tab_lists_and_inspects_read_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    open_overview(&mut ui, &p, true, true);
+    click(&mut ui, "overview-tab-workflows");
+    let list = p.wait_for("derby/avenor.workflows");
+    assert_eq!(list["params"], json!({"limit":100}));
+    p.answer(&list, workflows_page());
+    ui.frame(2.);
+    p.until(&mut ui, |m| {
+        m.overview()
+            .is_some_and(|o| o.workflows.load == Load::Ready && !o.workflows.items.is_empty())
+    });
+    assert!(ui.accessibility_json().to_string().contains("nightly@3"));
+    click(&mut ui, "workflow-wf_01abcdef");
+    let inspect = p.wait_pump(&mut ui, "derby/avenor.workflow_inspect");
+    assert_eq!(inspect["params"], json!({"workflow_id":"wf_01abcdef"}));
+    p.answer(&inspect, workflow_detail());
+    let events = p.wait_pump(&mut ui, "derby/avenor.workflow_events");
+    assert_eq!(
+        events["params"],
+        json!({"workflow_id":"wf_01abcdef","after_seq":0,"limit":50})
+    );
+    p.answer(
+        &events,
+        json!({
+            "workflow_id": "wf_01abcdef",
+            "events": [
+                {"sequence": 3, "kind": "transition", "at": "2026-12-02T12:00:00Z", "node_id": "review", "attempt_id": "a2", "detail": "start -> review"}
+            ],
+            "latest_seq": 3,
+            "has_more": false,
+        }),
+    );
+    ui.frame(2.);
+    p.until(&mut ui, |m| {
+        m.overview().is_some_and(|o| {
+            o.workflows
+                .detail
+                .as_ref()
+                .is_some_and(|detail| detail.load == Load::Ready && detail.events.len() == 1)
+        })
+    });
+    assert!(
+        ui.accessibility_json()
+            .to_string()
+            .contains("start -> review")
+    );
+    assert!(ui.find("workflow-gate-approve").is_some());
+    // Read-only: no write control on the panel.
+    assert!(ui.find("group-send").is_none() && ui.find("workflow-save").is_none());
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
+fn a_host_without_the_workflow_capability_says_so_and_reads_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    open_overview(&mut ui, &p, true, false);
+    click(&mut ui, "overview-tab-workflows");
+    ui.frame(2.);
+    assert!(
+        ui.accessibility_json()
+            .to_string()
+            .contains("No workflow root is configured")
+    );
+    assert!(
+        !p.drain()
+            .iter()
+            .any(|msg| msg["method"] == "derby/avenor.workflows"),
+        "no read without the capability"
+    );
+    drop(ui);
+    p.thread.join().unwrap();
+}

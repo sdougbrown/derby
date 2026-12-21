@@ -162,15 +162,16 @@ pub(crate) fn time(seconds: u64) -> String {
 }
 
 pub(super) fn view(s: &State, frame: Frame, groups: &Groups, style: WorkStyle) -> El {
-    match &groups.detail {
+    let body = match &groups.detail {
         Some(detail) => detail_view(s, frame, detail, style),
         None => list(frame, groups, style),
-    }
+    };
+    col().w_full().key("groups-tab").child(body)
 }
 
 fn list(frame: Frame, groups: &Groups, style: WorkStyle) -> El {
     let k = frame.k;
-    let mut body = col().w_full().gap(8.0);
+    let mut body = col().w_full().key("group-list").gap(8.0);
     if let Some(message) = groups.load.message() {
         body = body.child(failure(style, message));
     }
@@ -352,7 +353,7 @@ fn detail_view(s: &State, frame: Frame, detail: &GroupDetail, style: WorkStyle) 
         .as_ref()
         .map(|read| read.scope.to_string())
         .unwrap_or_else(|| "hub".into());
-    let mut body = col().w_full().gap(12.0);
+    let mut body = col().w_full().key("group-detail").gap(12.0);
     body = body.child(
         row()
             .w_full()

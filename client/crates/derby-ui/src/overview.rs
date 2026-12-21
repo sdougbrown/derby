@@ -13,7 +13,7 @@ use rune_kit_core::{
     Button, ButtonVariant,
     headless::{TabItem, Tabs},
 };
-pub(crate) use workflows::Workflows;
+pub(crate) use workflows::{WorkflowDetail, Workflows};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {

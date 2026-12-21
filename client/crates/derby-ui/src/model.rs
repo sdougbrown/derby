@@ -199,6 +199,7 @@ impl Model {
 
     /// Drive the overview's reads. `now` is the app clock in seconds.
     pub(crate) fn poll_overview(&mut self, now: f64, tx: &mut rune::Tx) -> bool {
+        let capability = self.avenor;
         let Self {
             live,
             overview,
@@ -209,7 +210,7 @@ impl Model {
             overview_poll.reset();
             return false;
         };
-        overview_poll.poll(live.host(), overview, now, tx)
+        overview_poll.poll(live.host(), overview, capability, now, tx)
     }
     fn poll_host(&mut self, #[cfg(target_arch = "wasm32")] tx: &mut rune::Tx) -> bool {
         let Some(live) = &mut self.live else {

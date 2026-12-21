@@ -2,7 +2,10 @@
 //! reads on its own clock while it is visible and stops when it is hidden.
 use super::LiveHost;
 use super::work::{Failure, Pending};
-use crate::overview::{Attention, Conflict, GroupDetail, Groups, Load, Overview, Tab, Write};
+use crate::overview::{
+    Attention, Conflict, GroupDetail, Groups, Load, Overview, Tab, WorkflowDetail, Workflows, Write,
+};
+use derby_wire::AvenorCapability;
 use derby_wire::CallResult;
 use derby_wire::Method;
 use derby_wire::derby;
@@ -31,6 +34,14 @@ pub(crate) struct Poller {
     group_name: Option<String>,
     group_due: Option<f64>,
     write: Option<(Write, Pending)>,
+
+    workflows: Option<Pending>,
+    workflows_visible: bool,
+    /// The in-flight `workflow_inspect` for one workflow.
+    workflow: Option<(String, Pending)>,
+    /// The in-flight `workflow_events` after a sequence.
+    workflow_events: Option<(String, u64, Pending)>,
+    workflow_name: Option<String>,
 }
 
 impl Poller {
@@ -42,6 +53,7 @@ impl Poller {
         &mut self,
         host: &LiveHost,
         overview: &mut Overview,
+        capability: Option<AvenorCapability>,
         now: f64,
         tx: &mut Tx,
     ) -> bool {
@@ -77,7 +89,118 @@ impl Poller {
                 }
             }
         }
+        let workflows = overview.tab == Tab::Workflows;
+        if workflows != self.workflows_visible {
+            self.workflows_visible = workflows;
+            if workflows {
+                if overview.workflows.load == Load::Ready {
+                    overview.workflows.load = Load::Refresh;
+                }
+            } else {
+                self.workflows = None;
+            }
+        }
+        if workflows {
+            changed |= self.list_workflows(host, &mut overview.workflows, capability);
+            match overview.workflows.detail.as_mut() {
+                Some(detail) => changed |= self.workflow(host, detail),
+                None => {
+                    self.workflow = None;
+                    self.workflow_events = None;
+                    self.workflow_name = None;
+                }
+            }
+        }
         changed
+    }
+
+    fn list_workflows(
+        &mut self,
+        host: &LiveHost,
+        workflows: &mut Workflows,
+        capability: Option<AvenorCapability>,
+    ) -> bool {
+        if !capability.is_some_and(|capability| capability.workflows) {
+            return false;
+        }
+        let mut changed = false;
+        if let Some(mut pending) = self.workflows.take() {
+            match pending.poll() {
+                None => self.workflows = Some(pending),
+                Some(reply) => {
+                    apply_workflows(workflows, reply);
+                    changed = true;
+                }
+            }
+        }
+        if self.workflows.is_some() || workflows.detail.is_some() {
+            return changed;
+        }
+        if !matches!(workflows.load, Load::Idle | Load::Refresh) {
+            return changed;
+        }
+        workflows.load = Load::Loading;
+        self.workflows = Some(host.request(Method::AvenorWorkflows, json!({"limit": 100})));
+        true
+    }
+
+    fn workflow(&mut self, host: &LiveHost, detail: &mut WorkflowDetail) -> bool {
+        let mut changed = false;
+        if self.workflow_name.as_deref() != Some(detail.workflow_id.as_str()) {
+            self.workflow = None;
+            self.workflow_events = None;
+            self.workflow_name = Some(detail.workflow_id.clone());
+            detail.load = Load::Idle;
+        }
+        if let Some((id, mut pending)) = self.workflow.take() {
+            match pending.poll() {
+                None => self.workflow = Some((id, pending)),
+                Some(reply) => {
+                    changed = true;
+                    if id == detail.workflow_id && apply_inspect(detail, reply) {
+                        let after = detail.latest;
+                        let params = json!({
+                            "workflow_id": detail.workflow_id,
+                            "after_seq": after,
+                            "limit": PAGE,
+                        });
+                        self.workflow_events = Some((
+                            detail.workflow_id.clone(),
+                            after,
+                            host.request(Method::AvenorWorkflowEvents, params),
+                        ));
+                    }
+                }
+            }
+        }
+        if let Some((id, after, mut pending)) = self.workflow_events.take() {
+            match pending.poll() {
+                None => self.workflow_events = Some((id, after, pending)),
+                Some(reply) => {
+                    changed = true;
+                    if id == detail.workflow_id {
+                        apply_events(detail, reply);
+                    }
+                }
+            }
+        }
+        if self.workflow.is_some()
+            || self.workflow_events.is_some()
+            || !matches!(detail.load, Load::Idle | Load::Refresh)
+        {
+            return changed;
+        }
+        if detail.load == Load::Idle {
+            detail.events.clear();
+            detail.latest = 0;
+        }
+        detail.load = Load::Loading;
+        let params = json!({"workflow_id": detail.workflow_id});
+        self.workflow = Some((
+            detail.workflow_id.clone(),
+            host.request(Method::AvenorWorkflowInspect, params),
+        ));
+        true
     }
 
     fn read_attention(
@@ -283,6 +406,52 @@ fn apply_groups(groups: &mut Groups, cursor: Option<String>, reply: Result<CallR
             groups.cursor = cursor;
             groups.load = Load::Failed(failure.read().message());
         }
+    }
+}
+
+fn apply_workflows(workflows: &mut Workflows, reply: Result<CallResult, Failure>) {
+    match reply {
+        Ok(CallResult::AvenorWorkflows(result)) => {
+            workflows.root = result.root;
+            workflows.available = result.available;
+            workflows.items = result.workflows;
+            workflows.load = Load::Ready;
+        }
+        Ok(_) => workflows.load = Load::Ready,
+        Err(failure) => workflows.load = Load::Failed(failure.read().message()),
+    }
+}
+
+/// The snapshot landed; the caller then reads the events after `latest`.
+fn apply_inspect(detail: &mut WorkflowDetail, reply: Result<CallResult, Failure>) -> bool {
+    match reply {
+        Ok(CallResult::AvenorWorkflowInspect(snapshot)) => {
+            detail.snapshot = Some(snapshot);
+            true
+        }
+        Ok(_) => true,
+        Err(failure) => {
+            detail.load = Load::Failed(failure.read().message());
+            false
+        }
+    }
+}
+
+fn apply_events(detail: &mut WorkflowDetail, reply: Result<CallResult, Failure>) {
+    match reply {
+        Ok(CallResult::AvenorWorkflowEvents(page)) => {
+            let mut latest = detail.latest;
+            for event in page.events {
+                if event.sequence > latest {
+                    latest = event.sequence;
+                    detail.events.push(event);
+                }
+            }
+            detail.latest = latest.max(page.latest_seq);
+            detail.load = Load::Ready;
+        }
+        Ok(_) => detail.load = Load::Ready,
+        Err(failure) => detail.load = Load::Failed(failure.read().message()),
     }
 }
 
