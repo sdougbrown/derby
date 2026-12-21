@@ -255,6 +255,124 @@ fn effort_popover(s: &mut State) {
         .open(crate::settings::Field::Reasoning, "");
 }
 
+fn run_row(
+    runtime_id: &str,
+    label: &str,
+    agent: &str,
+    model: &str,
+    state: RunState,
+    depth: usize,
+    current_tool: Option<&str>,
+) -> RunRow {
+    RunRow {
+        runtime_id: runtime_id.into(),
+        label: label.into(),
+        agent: agent.into(),
+        model: model.into(),
+        state,
+        latest_seq: 0,
+        usage: Some(RunUsage {
+            input: 48_210,
+            output: 9_640,
+            total: 57_850,
+        }),
+        current_tool: current_tool.map(String::from),
+        depth,
+    }
+}
+
+fn avenor_runs(s: &mut State) {
+    let t = transcript(s, "Split the cache work across two children.");
+    t.append("Both children report back here. One is waiting on a database restart.");
+    t.finish();
+    t.entries.extend([
+        Entry::Run(run_row(
+            "rt-audit",
+            "Cache audit",
+            "horse",
+            "deepseek/deepseek-v4.1-flash",
+            RunState::Working,
+            0,
+            Some("bash · cargo test cache"),
+        )),
+        Entry::Run(run_row(
+            "rt-storage",
+            "Storage audit",
+            "mule",
+            "anthropic/claude-haiku-4.5",
+            RunState::Permission,
+            1,
+            None,
+        )),
+        Entry::Run(run_row(
+            "rt-schema",
+            "Schema diff",
+            "donkey",
+            "qwen/qwen3-coder",
+            RunState::Working,
+            2,
+            Some("read · src/cache.rs"),
+        )),
+        Entry::RunGroup {
+            parent: "rt-audit".into(),
+            rows: vec![
+                run_row(
+                    "rt-routes",
+                    "Route comparison",
+                    "mule",
+                    "anthropic/claude-haiku-4.5",
+                    RunState::Done,
+                    1,
+                    None,
+                ),
+                run_row(
+                    "rt-import",
+                    "Importer check",
+                    "mule",
+                    "anthropic/claude-haiku-4.5",
+                    RunState::Done,
+                    2,
+                    None,
+                ),
+            ],
+            disclosure: Default::default(),
+        },
+    ]);
+}
+
+fn run_inspector(s: &mut State) {
+    avenor_runs(s);
+    let events = serde_json::json!([
+        {"seq": 1, "ts": 1766300000, "event": "agent.status", "summary": "working"},
+        {"seq": 2, "ts": 1766300001, "event": "agent.message_chunk", "summary": "Both indexes share the route table. I'll diff them before touching the importer."},
+        {"seq": 3, "ts": 1766300002, "event": "tool.call", "summary": "Inspect the route cache", "tool_call_id": "call-1", "status": "running"},
+        {"seq": 4, "ts": 1766300003, "event": "tool.call_update", "summary": "call-1 · completed", "tool_call_id": "call-1", "status": "completed"},
+        {"seq": 5, "ts": 1766300004, "event": "agent.thought_chunk", "summary": "The reverse index depends on the path, so it is the one to invalidate."},
+        {"seq": 6, "ts": 1766300005, "event": "permission.request", "summary": "Run the cache restart test against the temporary database? · bash"},
+        {"seq": 7, "ts": 1766300006, "event": "tool.call", "summary": "Run the cache restart test", "tool_call_id": "call-2", "status": "completed"},
+        {"seq": 8, "ts": 1766300007, "event": "agent.message_chunk", "summary": "The restart test passes; only the reverse index stayed stale."},
+        {"seq": 9, "ts": 1766300008, "event": "session.end", "summary": "done"}
+    ]);
+    let mut row = run_row(
+        "rt-audit",
+        "Cache audit",
+        "horse",
+        "deepseek/deepseek-v4.1-flash",
+        RunState::Done,
+        0,
+        None,
+    );
+    row.latest_seq = 9;
+    s.model.runs = crate::live::run::seeded(
+        "b",
+        row,
+        events,
+        Some(
+            "## Cache audit\n\n- 12 routes checked\n- 1 stale path: `/old`\n- restart test **passes**\n\nOnly the reverse index needed invalidation.",
+        ),
+    );
+}
+
 fn silks(s: &mut State) {
     selected(s);
     drop(s.silks.open());
@@ -484,6 +602,9 @@ pub const SCENES: &[Scene] = &[
             .unwrap()
             .retire("ask:cache/04", Resolution::Allowed);
     }),
+    ("transcript-avenor-runs", avenor_runs),
+    ("phone-transcript-avenor-runs", avenor_runs),
+    ("avenor-run-inspector", run_inspector),
     ("transcript-children", |s| {
         let t = transcript(s, "Check storage and routing in parallel.");
         for (label, backend, status, waiting) in [

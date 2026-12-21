@@ -1,0 +1,521 @@
+{
+  "bounds": [
+    0.0,
+    0.0,
+    390.0,
+    844.0
+  ],
+  "children": [
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        390.0,
+        844.0
+      ],
+      "children": [
+        {
+          "bounds": [
+            0.0,
+            0.0,
+            390.0,
+            820.0
+          ],
+          "children": [
+            {
+              "actions": [
+                "click",
+                "focus",
+                "expand"
+              ],
+              "bounds": [
+                8.0,
+                4.0,
+                44.0,
+                44.0
+              ],
+              "key": "open-sessions",
+              "name": "Open sessions",
+              "role": "button",
+              "states": [
+                "collapsed"
+              ]
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                56.0,
+                4.0,
+                278.0,
+                44.0
+              ],
+              "description": "Rename session",
+              "key": "session-title",
+              "name": "Review cache invalidation",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus",
+                "expand"
+              ],
+              "bounds": [
+                338.0,
+                4.0,
+                44.0,
+                44.0
+              ],
+              "hasPopup": "menu",
+              "key": "session-actions",
+              "name": "Session actions",
+              "role": "button",
+              "states": [
+                "collapsed"
+              ]
+            },
+            {
+              "bounds": [
+                0.0,
+                52.0,
+                390.0,
+                768.0
+              ],
+              "children": [
+                {
+                  "actions": [
+                    "focus"
+                  ],
+                  "bounds": [
+                    16.0,
+                    52.0,
+                    358.0,
+                    640.0
+                  ],
+                  "children": [
+                    {
+                      "actions": [
+                        "scroll-up",
+                        "scroll-down",
+                        "set-scroll-offset"
+                      ],
+                      "bounds": [
+                        16.0,
+                        52.0,
+                        358.0,
+                        640.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            16.0,
+                            72.0,
+                            358.0,
+                            32.0
+                          ],
+                          "children": [
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                40.0,
+                                76.0,
+                                334.0,
+                                24.0
+                              ],
+                              "name": "Split the cache work across two children.",
+                              "role": "label"
+                            }
+                          ],
+                          "key": "entry-0",
+                          "role": "group"
+                        },
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            16.0,
+                            120.0,
+                            358.0,
+                            48.0
+                          ],
+                          "children": [
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                16.0,
+                                120.0,
+                                358.0,
+                                48.0
+                              ],
+                              "key": "b0",
+                              "name": "Both children report back here. One is waiting on a database restart.",
+                              "role": "label"
+                            }
+                          ],
+                          "key": "entry-1",
+                          "role": "group"
+                        },
+                        {
+                          "actions": [
+                            "click",
+                            "focus",
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            16.0,
+                            184.0,
+                            44.0,
+                            44.0
+                          ],
+                          "description": "Copy response",
+                          "key": "copy-response",
+                          "name": "Copy response",
+                          "role": "button"
+                        },
+                        {
+                          "actions": [
+                            "click",
+                            "focus",
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            16.0,
+                            244.0,
+                            358.0,
+                            53.0
+                          ],
+                          "children": [
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                28.0,
+                                277.0,
+                                334.0,
+                                12.0
+                              ],
+                              "name": "bash · cargo test cache",
+                              "role": "label"
+                            }
+                          ],
+                          "key": "entry-2",
+                          "name": "Cache audit, horse · deepseek/deepseek-v4.1-flash, working",
+                          "role": "button"
+                        },
+                        {
+                          "actions": [
+                            "click",
+                            "focus",
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            16.0,
+                            313.0,
+                            358.0,
+                            38.0
+                          ],
+                          "key": "entry-3",
+                          "name": "Storage audit, mule · anthropic/claude-haiku-4.5, needs permission",
+                          "role": "button"
+                        },
+                        {
+                          "actions": [
+                            "click",
+                            "focus",
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            16.0,
+                            367.0,
+                            358.0,
+                            53.0
+                          ],
+                          "children": [
+                            {
+                              "actions": [
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                56.0,
+                                400.0,
+                                306.0,
+                                12.0
+                              ],
+                              "name": "read · src/cache.rs",
+                              "role": "label"
+                            }
+                          ],
+                          "key": "entry-4",
+                          "name": "Schema diff, donkey · qwen/qwen3-coder, working",
+                          "role": "button"
+                        },
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            16.0,
+                            436.0,
+                            358.0,
+                            44.0
+                          ],
+                          "children": [
+                            {
+                              "actions": [
+                                "click",
+                                "focus",
+                                "expand",
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                16.0,
+                                436.0,
+                                358.0,
+                                44.0
+                              ],
+                              "key": "run-group-rt-audit",
+                              "name": "2 finished",
+                              "role": "button",
+                              "states": [
+                                "collapsed"
+                              ]
+                            }
+                          ],
+                          "key": "entry-5",
+                          "role": "group"
+                        }
+                      ],
+                      "key": "messages-b",
+                      "role": "scroll-view",
+                      "scroll": [
+                        0.0,
+                        0.0,
+                        0.0
+                      ],
+                      "states": [
+                        "clips"
+                      ]
+                    }
+                  ],
+                  "key": "transcript",
+                  "name": "Transcript",
+                  "role": "region"
+                },
+                {
+                  "bounds": [
+                    16.0,
+                    706.0,
+                    358.0,
+                    98.0
+                  ],
+                  "children": [
+                    {
+                      "bounds": [
+                        16.0,
+                        706.0,
+                        358.0,
+                        46.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "scroll-up",
+                            "scroll-down",
+                            "set-scroll-offset"
+                          ],
+                          "bounds": [
+                            27.0,
+                            717.0,
+                            336.0,
+                            24.0
+                          ],
+                          "children": [
+                            {
+                              "actions": [
+                                "click",
+                                "focus",
+                                "set-value",
+                                "replace-selected-text",
+                                "set-text-selection",
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                27.0,
+                                717.0,
+                                336.0,
+                                24.0
+                              ],
+                              "description": "Shift+Enter or Ctrl+J adds a line. Shift+Tab cycles reasoning while idle.",
+                              "key": "input",
+                              "name": "Message",
+                              "placeholder": "Message",
+                              "role": "multiline-text-input",
+                              "value": ""
+                            }
+                          ],
+                          "key": "scroll",
+                          "role": "scroll-view",
+                          "scroll": [
+                            0.0,
+                            0.0,
+                            0.0
+                          ],
+                          "states": [
+                            "clips"
+                          ]
+                        }
+                      ],
+                      "key": "message",
+                      "role": "group"
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus"
+                      ],
+                      "bounds": [
+                        24.0,
+                        752.0,
+                        44.0,
+                        44.0
+                      ],
+                      "key": "attach",
+                      "name": "Add attachment",
+                      "role": "button"
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "expand"
+                      ],
+                      "bounds": [
+                        76.0,
+                        752.0,
+                        123.6,
+                        44.0
+                      ],
+                      "hasPopup": "dialog",
+                      "key": "model-chip",
+                      "name": "Chat model: deepseek-v4",
+                      "role": "button",
+                      "states": [
+                        "collapsed"
+                      ]
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "expand"
+                      ],
+                      "bounds": [
+                        203.6,
+                        752.0,
+                        63.5,
+                        44.0
+                      ],
+                      "hasPopup": "dialog",
+                      "key": "effort-chip",
+                      "name": "Reasoning: Low",
+                      "role": "button",
+                      "states": [
+                        "collapsed"
+                      ]
+                    },
+                    {
+                      "bounds": [
+                        322.0,
+                        752.0,
+                        44.0,
+                        44.0
+                      ],
+                      "description": "Send a new prompt",
+                      "key": "send",
+                      "name": "Send",
+                      "role": "button",
+                      "states": [
+                        "disabled"
+                      ]
+                    }
+                  ],
+                  "key": "composer",
+                  "name": "Composer",
+                  "role": "group"
+                }
+              ],
+              "key": "session-body",
+              "role": "group"
+            }
+          ],
+          "key": "main",
+          "name": "Session",
+          "role": "group"
+        },
+        {
+          "bounds": [
+            0.0,
+            820.0,
+            390.0,
+            24.0
+          ],
+          "children": [
+            {
+              "bounds": [
+                12.0,
+                822.0,
+                257.2,
+                20.0
+              ],
+              "name": "~/Code/atlas",
+              "role": "label"
+            },
+            {
+              "bounds": [
+                291.2,
+                822.0,
+                86.8,
+                20.0
+              ],
+              "name": "Offline · local",
+              "role": "label"
+            }
+          ],
+          "name": "Workspace",
+          "role": "status",
+          "states": [
+            "live-polite"
+          ]
+        }
+      ],
+      "key": "kit-root",
+      "role": "group"
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1.0,
+        1.0
+      ],
+      "role": "status",
+      "states": [
+        "live-polite"
+      ]
+    }
+  ],
+  "name": "Derby",
+  "role": "window"
+}
