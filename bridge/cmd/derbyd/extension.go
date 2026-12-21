@@ -21,6 +21,7 @@ type derbyExtension struct {
 	bindings *store.Bindings
 	requests *admissions
 	catalog  *api.CatalogService
+	avenor   *avenorSurface
 }
 
 var catalogReads = []map[string]readMethod{projectReads, sourceReads, gitReads}
@@ -40,13 +41,32 @@ func (d derbyExtension) Methods() []string {
 				methods = append(methods, method)
 			}
 		}
+	}
+	if d.avenor != nil {
+		for method := range avenorWrites {
+			methods = append(methods, method)
+		}
+		for method := range avenorReads {
+			methods = append(methods, method)
+		}
+	}
+	if d.catalog != nil || d.avenor != nil {
 		slices.Sort(methods)
 	}
 	return methods
 }
 
-func (derbyExtension) Capabilities() map[string]any {
-	return map[string]any{"derby": map[string]int{"version": 1}}
+func (d derbyExtension) Capabilities() map[string]any {
+	capabilities := map[string]any{"derby": map[string]int{"version": 1}}
+	if d.avenor != nil {
+		capabilities["derby.avenor"] = map[string]any{
+			"version":   1,
+			"hub":       d.avenor.hub != nil,
+			"operator":  d.avenor.operator,
+			"workflows": d.avenor.workflows.Root != "",
+		}
+	}
+	return capabilities
 }
 
 type bindingView struct {
@@ -54,7 +74,7 @@ type bindingView struct {
 	ProjectID string `json:"project_id,omitempty"`
 }
 
-func (d derbyExtension) Dispatch(method string, raw json.RawMessage, _ wire.Notifier) (any, *protocol.Error) {
+func (d derbyExtension) Dispatch(method string, raw json.RawMessage, notify wire.Notifier) (any, *protocol.Error) {
 	switch method {
 	case bindingsMethod:
 		var p struct {
@@ -119,6 +139,23 @@ func (d derbyExtension) Dispatch(method string, raw json.RawMessage, _ wire.Noti
 					defer cancel()
 					return read(ctx, d.catalog, raw)
 				}
+			}
+		}
+		if d.avenor != nil {
+			// Poo's extension dispatch provides no context tied to socket disconnect,
+			// so every live read is bounded by its own deadline.
+			ctx, cancel := context.WithTimeout(context.Background(), avenorReadTimeout)
+			defer cancel()
+			if write := avenorWrites[method]; write != nil {
+				done, ok := d.requests.begin()
+				if !ok {
+					return nil, protocol.Errorf(protocol.CodeServerError, "service_unavailable", "%s", errDraining)
+				}
+				defer done()
+				return write(ctx, d.avenor, raw, notify)
+			}
+			if read := avenorReads[method]; read != nil {
+				return read(ctx, d.avenor, raw, notify)
 			}
 		}
 		return nil, protocol.Errorf(protocol.CodeMethodNotFound, protocol.DataMethodNotFound, "no method %q", method)

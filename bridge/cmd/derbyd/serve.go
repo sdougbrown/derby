@@ -108,6 +108,7 @@ type serveOptions struct {
 	idleTimeout  time.Duration
 	listen       func(context.Context) (ingress, error)
 	overrides    pooconfig.Overrides
+	avenor       config.AvenorConfig
 	mount        func(*http.ServeMux, http.Handler, OwnerCheck)
 	checkOwner   func(OwnerCheck) OwnerCheck
 }
@@ -193,6 +194,7 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 	if ctx.Err() != nil {
 		return flush()
 	}
+	options.avenor = cfg.Avenor
 	entry, err := options.listen(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -231,7 +233,7 @@ func serveHTTP(ctx context.Context, opts serveOptions, stdout io.Writer, entry i
 		Factory:   factory,
 		Hub:       hub,
 		View:      viewhost.New(viewhost.Options{}),
-		Extension: derbyExtension{bindings: factory.bindings, requests: factory.requests, catalog: catalog},
+		Extension: derbyExtension{bindings: factory.bindings, requests: factory.requests, catalog: catalog, avenor: newAvenorSurface(opts.avenor)},
 		Build:     protocol.Build{Name: "derbyd", Version: version, PooVersion: linkedPooVersion()},
 	}
 	if catalog != nil {
