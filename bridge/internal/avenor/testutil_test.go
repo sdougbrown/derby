@@ -237,10 +237,6 @@ func (fs *fakeSupervisor) waitConnClosed(timeout time.Duration) error {
 	}
 }
 
-func int64Field(m map[string]any, key string) int64 {
-	return int64Param(m[key])
-}
-
 func int64Param(v any) int64 {
 	switch n := v.(type) {
 	case float64:
