@@ -46,7 +46,10 @@ fn routes_every_valid_derby_fixture_line() {
             // unknown notification whose params the client reads by name.
             Incoming::Notification(Notification::Unknown { method, params }) => {
                 assert_eq!(method, "derby/avenor.changed", "valid:{number}");
-                assert!(params.unwrap_or_default()["session_id"].is_string(), "valid:{number}");
+                assert!(
+                    params.unwrap_or_default()["session_id"].is_string(),
+                    "valid:{number}"
+                );
             }
             other => panic!("valid:{number}: unrouted {other:?}"),
         }
