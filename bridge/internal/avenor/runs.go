@@ -63,6 +63,7 @@ type runNode struct {
 type runWalkState struct {
 	ctx        context.Context
 	socketsDir string
+	decorate   func(*Run)
 	visited    map[string]bool
 	count      int
 	truncated  bool
@@ -71,6 +72,12 @@ type runWalkState struct {
 // Runs reads the supervisor for sessionID and returns its allowlisted run
 // tree, following poo child conversation supervisors and parent_id links.
 func Runs(ctx context.Context, socketsDir, sessionID string) RunsResult {
+	return RunsWithDecorator(ctx, socketsDir, sessionID, nil)
+}
+
+// RunsWithDecorator is Runs with a hook applied to every run row, so a live
+// Watcher can fill derived fields such as CurrentTool.
+func RunsWithDecorator(ctx context.Context, socketsDir, sessionID string, decorate func(*Run)) RunsResult {
 	result := RunsResult{SessionID: sessionID, Runs: []Run{}}
 	rootSock := SupervisorSocket(socketsDir, "poo", sessionID)
 	rows, control, err := listSupervisor(ctx, rootSock)
@@ -89,10 +96,11 @@ func Runs(ctx context.Context, socketsDir, sessionID string) RunsResult {
 	state := &runWalkState{
 		ctx:        ctx,
 		socketsDir: socketsDir,
+		decorate:   decorate,
 		visited:    map[string]bool{rootSock: true},
 	}
 	top := state.buildLevel(rows, 1)
-	result.Runs = convertNodes(top)
+	result.Runs = state.convertNodes(top)
 	result.Truncated = state.truncated
 	return result
 }
@@ -242,7 +250,7 @@ func nodeFromRow(row map[string]any) *runNode {
 	}
 }
 
-func convertNodes(nodes []*runNode) []Run {
+func (s *runWalkState) convertNodes(nodes []*runNode) []Run {
 	sort.SliceStable(nodes, func(i, j int) bool {
 		if nodes[i].run.StartedAt != nodes[j].run.StartedAt {
 			return nodes[i].run.StartedAt < nodes[j].run.StartedAt
@@ -252,7 +260,10 @@ func convertNodes(nodes []*runNode) []Run {
 	out := make([]Run, 0, len(nodes))
 	for _, node := range nodes {
 		run := node.run
-		run.Children = convertNodes(node.children)
+		run.Children = s.convertNodes(node.children)
+		if s.decorate != nil {
+			s.decorate(&run)
+		}
 		out = append(out, run)
 	}
 	return out

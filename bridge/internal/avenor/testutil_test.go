@@ -252,3 +252,15 @@ func int64Param(v any) int64 {
 		return 0
 	}
 }
+
+func (fs *fakeSupervisor) subscriptionCount() int {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	return len(fs.subscribers)
+}
+
+func (fs *fakeSupervisor) connectionCount() int {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	return len(fs.conns)
+}
