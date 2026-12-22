@@ -641,8 +641,14 @@ func TestVersionProbeKillsProcessGroup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse child pid %q: %v", data, err)
 	}
-	if processAlive(pid) {
-		t.Fatalf("child process %d survived version probe", pid)
+	// Wait returns once the shell exits; the grandchild may still be
+	// finishing its group SIGKILL, so give it a moment to die.
+	deadline := time.Now().Add(2 * time.Second)
+	for processAlive(pid) {
+		if time.Now().After(deadline) {
+			t.Fatalf("child process %d survived version probe", pid)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
