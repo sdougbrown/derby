@@ -24,10 +24,16 @@ const (
 )
 
 type uploadBackend interface {
-	ResolveUploadAttachments(ctx context.Context, sessionID string, blobIDs []string) ([]api.ResolvedAttachment, error)
-	ReserveSubmission(api.SubmissionReservationInput) (bool, error)
-	AcceptSubmission(api.SubmissionKey, api.SubmissionReceipt) error
-	ReleaseSubmission(api.SubmissionKey) error
+	UploadDigests(blobIDs []string) ([]api.UploadDigest, error)
+	ReserveAttempt(api.SubmissionReservationInput) (string, error)
+	ReadAttemptUploads(ctx context.Context, attemptID string) ([]api.ResolvedAttachment, error)
+	AcceptAttempt(attemptID string, receipt api.SubmissionReceipt) error
+	ReleaseAttempt(attemptID string) error
+}
+
+type clientUploadAttempt struct {
+	attemptID string
+	method    string
 }
 
 type submissionAttachment struct {
@@ -137,11 +143,9 @@ type canonicalSubmissionParams struct {
 }
 
 type preparedSubmission struct {
-	line        []byte
-	fingerprint string
-	sessionID   string
-	submission  string
-	blobIDs     []string
+	attemptID string
+	params    submissionParams
+	resolved  []api.ResolvedAttachment
 }
 
 func isSubmissionMethod(method string) bool {
@@ -179,113 +183,79 @@ func attachmentsContainBlobRef(rawParams json.RawMessage) bool {
 	return false
 }
 
-func (c *proxyConn) dispatchUpload(env rpcEnvelope, line []byte) error {
+func (c *proxyConn) dispatchUpload(env rpcEnvelope, _ []byte) error {
 	id := append(json.RawMessage(nil), env.ID...)
-	original := append([]byte(nil), line...)
-	release, ok := c.acquireLocalSlot(id)
-	if !ok {
+	prepared, rerr := prepareSubmission(c.ctx, c.p.uploads, env)
+	if rerr != nil {
+		if len(id) > 0 {
+			if err := c.sendError(id, rerr); err != nil {
+				c.stop()
+			}
+		}
 		return nil
 	}
-	c.localWG.Add(1)
-	go func() {
-		defer c.localWG.Done()
-		defer release()
-		prepared, rerr := prepareSubmission(c.ctx, c.p.uploads, env, original)
-		if rerr != nil {
-			c.gateError(id, rerr)
-			return
-		}
-		key := api.SubmissionKey{
-			SessionID:    prepared.sessionID,
-			SubmissionID: prepared.submission,
-			Method:       env.Method,
-			Fingerprint:  prepared.fingerprint,
-		}
-		owned, err := c.p.uploads.ReserveSubmission(api.SubmissionReservationInput{
-			SessionID:    key.SessionID,
-			SubmissionID: key.SubmissionID,
-			Method:       key.Method,
-			Fingerprint:  key.Fingerprint,
-			BlobIDs:      prepared.blobIDs,
-		})
+	if len(id) == 0 {
+		rewritten, err := buildRewrittenSubmission(env, nil, prepared.params, prepared.resolved)
 		if err != nil {
-			c.gateError(id, rpcErrorf(codeServerError, "service_unavailable", "reserve upload reservation: %v", err))
-			return
-		}
-		if len(id) == 0 {
-			if err := c.writeUpstream(c.ctx, prepared.line); err != nil && owned {
-				_ = c.p.uploads.ReleaseSubmission(key)
-			}
-			return
-		}
-		mintedKey, mintedRaw := c.mintClientID(id)
-		rewritten, err := replaceID(prepared.line, mintedRaw)
-		if err != nil {
-			c.dropClientRequest(mintedKey)
-			if owned {
-				_ = c.p.uploads.ReleaseSubmission(key)
-			}
-			c.gateError(id, rpcErrorf(codeInternalError, "internal_error", "%s", err))
-			return
-		}
-		ch := make(chan []byte, 1)
-		c.interceptMu.Lock()
-		c.intercepts[mintedKey] = ch
-		c.interceptMu.Unlock()
-		cleanup := func() {
-			c.interceptMu.Lock()
-			if c.intercepts[mintedKey] == ch {
-				delete(c.intercepts, mintedKey)
-			}
-			c.interceptMu.Unlock()
-			c.dropClientRequest(mintedKey)
+			c.releaseFailedAttempt(prepared.attemptID)
+			return nil
 		}
 		if err := c.writeUpstream(c.ctx, rewritten); err != nil {
-			cleanup()
-			if owned {
-				_ = c.p.uploads.ReleaseSubmission(key)
-			}
-			c.gateError(id, rpcErrorf(codeServerError, "service_unavailable", "%s", err))
-			return
+			slog.Debug("proxy: upload notification write failed", "error", err)
 		}
-		response, err := c.awaitResponse(c.ctx, ch, cleanup)
-		if err != nil {
-			return
+		return nil
+	}
+	mintedKey, mintedRaw := c.mintClientID(id)
+	rewritten, err := buildRewrittenSubmission(env, mintedRaw, prepared.params, prepared.resolved)
+	if err != nil {
+		c.dropClientRequest(mintedKey)
+		c.releaseFailedAttempt(prepared.attemptID)
+		if err := c.sendError(id, rpcErrorf(codeInternalError, "internal_error", "%s", err)); err != nil {
+			c.stop()
 		}
-		c.completeUploadRequest(id, env.Method, key, response)
-	}()
+		return nil
+	}
+	c.setClientUploadAttempt(mintedKey, clientUploadAttempt{attemptID: prepared.attemptID, method: env.Method})
+	if err := c.writeUpstream(c.ctx, rewritten); err != nil {
+		c.dropClientRequest(mintedKey)
+		c.takeClientUploadAttempt(mintedKey)
+		if err := c.sendError(id, rpcErrorf(codeServerError, "service_unavailable", "%s", err)); err != nil {
+			c.stop()
+		}
+		return nil
+	}
 	return nil
 }
 
-func (c *proxyConn) completeUploadRequest(id json.RawMessage, method string, key api.SubmissionKey, response []byte) {
-	var env rpcEnvelope
-	if err := json.Unmarshal(response, &env); err != nil {
-		if err := c.sendLine(response); err != nil {
-			c.stop()
-		}
-		return
+func (c *proxyConn) releaseFailedAttempt(attemptID string) {
+	if err := c.p.uploads.ReleaseAttempt(attemptID); err != nil {
+		slog.Error("proxy: release upload reservation", "error", err)
 	}
+}
+
+func (c *proxyConn) settleUploadAttempt(attempt clientUploadAttempt, env rpcEnvelope) {
 	if len(env.Error) > 0 && !isJSONNull(env.Error) {
 		if confirmedSubmissionRefusal(env.Error) {
-			if err := c.p.uploads.ReleaseSubmission(key); err != nil {
+			if err := c.p.uploads.ReleaseAttempt(attempt.attemptID); err != nil {
 				slog.Error("proxy: release upload reservation", "error", err)
 			}
 		}
-	} else if len(env.Result) > 0 && !isJSONNull(env.Result) {
-		if accepted := acceptedSubmissionID(method, env.Result); accepted != "" {
-			var receipt api.SubmissionReceipt
-			if method == submissionMethodsPrompt {
-				receipt.RunID = accepted
-			} else {
-				receipt.InputID = accepted
-			}
-			if err := c.p.uploads.AcceptSubmission(key, receipt); err != nil {
-				slog.Error("proxy: retain uploads after acceptance", "error", err)
-			}
-		}
+		return
 	}
-	if err := c.sendLine(response); err != nil {
-		c.stop()
+	if len(env.Result) > 0 && !isJSONNull(env.Result) {
+		accepted := acceptedSubmissionID(attempt.method, env.Result)
+		if accepted == "" {
+			return
+		}
+		var receipt api.SubmissionReceipt
+		if attempt.method == submissionMethodsPrompt {
+			receipt.RunID = accepted
+		} else {
+			receipt.InputID = accepted
+		}
+		if err := c.p.uploads.AcceptAttempt(attempt.attemptID, receipt); err != nil {
+			slog.Error("proxy: retain uploads after acceptance", "error", err)
+		}
 	}
 }
 
@@ -311,11 +281,7 @@ func confirmedSubmissionRefusal(raw json.RawMessage) bool {
 			code = data.Code
 		}
 	}
-	switch code {
-	case dataBusy, "session_busy", "unknown":
-		return false
-	}
-	return true
+	return api.IsSubmissionRefusal(code)
 }
 
 func acceptedSubmissionID(method string, result json.RawMessage) string {
@@ -332,7 +298,7 @@ func acceptedSubmissionID(method string, result json.RawMessage) string {
 	return fields.InputID
 }
 
-func prepareSubmission(ctx context.Context, uploads uploadBackend, env rpcEnvelope, original []byte) (*preparedSubmission, *rpcError) {
+func prepareSubmission(ctx context.Context, uploads uploadBackend, env rpcEnvelope) (*preparedSubmission, *rpcError) {
 	if uploads == nil {
 		return nil, rpcErrorf(codeInvalidParams, dataUnsupportedAttachment, "this binary does not resolve attachment references")
 	}
@@ -377,6 +343,9 @@ func prepareSubmission(ctx context.Context, uploads uploadBackend, env rpcEnvelo
 	if len(params.Attachments) > core.MaxInputImages {
 		return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "too many images in one input")
 	}
+	if params.SessionID == "" {
+		return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "could not resolve the attachments")
+	}
 	remaining := int64(core.MaxImageBytes)
 	inlineMedia := make([]string, len(params.Attachments))
 	blobIDs := make([]string, 0)
@@ -398,33 +367,21 @@ func prepareSubmission(ctx context.Context, uploads uploadBackend, env rpcEnvelo
 		}
 		blobIDs = append(blobIDs, attachment.BlobID)
 	}
-	resolved, err := uploads.ResolveUploadAttachments(ctx, params.SessionID, blobIDs)
-	if err != nil || len(resolved) != len(blobIDs) {
+	digests, err := uploads.UploadDigests(blobIDs)
+	if err != nil || len(digests) != len(blobIDs) {
 		return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "could not resolve the attachments")
 	}
-
 	canonical := make([]canonicalAttachment, len(params.Attachments))
-	rewrittenItems := make([]json.RawMessage, len(params.Attachments))
 	blobIndex := 0
 	for i, attachment := range params.Attachments {
 		if attachment.HasData {
 			canonical[i] = canonicalAttachment{MediaType: inlineMedia[i], SHA256: sha256Hex(attachment.Data)}
-			rewrittenItems[i] = append(json.RawMessage(nil), attachment.raw...)
 			continue
 		}
-		item := resolved[blobIndex]
+		digest := digests[blobIndex]
 		blobIndex++
-		canonical[i] = canonicalAttachment{MediaType: item.MediaType, SHA256: sha256Hex(item.Data)}
-		encoded, err := json.Marshal(struct {
-			Data      string `json:"data"`
-			MediaType string `json:"media_type"`
-		}{Data: base64.StdEncoding.EncodeToString(item.Data), MediaType: item.MediaType})
-		if err != nil {
-			return nil, rpcErrorf(codeInternalError, "internal_error", "the attachment could not be encoded: %v", err)
-		}
-		rewrittenItems[i] = encoded
+		canonical[i] = canonicalAttachment{MediaType: digest.MediaType, SHA256: digest.SHA256}
 	}
-
 	mode := params.Mode
 	if method == submissionMethodsMessage && mode == "" {
 		mode = "steer"
@@ -443,57 +400,172 @@ func prepareSubmission(ctx context.Context, uploads uploadBackend, env rpcEnvelo
 	if err != nil {
 		return nil, rpcErrorf(codeInternalError, "internal_error", "the submission could not be encoded: %v", err)
 	}
-
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "%s", err)
-	}
-	attachmentsJSON, err := marshalAttachmentItems(rewrittenItems)
+	fingerprint := sha256Hex(canonicalJSON)
+	attemptID, err := uploads.ReserveAttempt(api.SubmissionReservationInput{
+		SessionID:    params.SessionID,
+		SubmissionID: params.SubmissionID,
+		Method:       method,
+		Fingerprint:  fingerprint,
+		BlobIDs:      blobIDs,
+	})
 	if err != nil {
-		return nil, rpcErrorf(codeInternalError, "internal_error", "the attachments could not be encoded: %v", err)
+		if errors.Is(err, api.ErrAttachmentUnavailable) {
+			return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "could not resolve the attachments")
+		}
+		return nil, rpcErrorf(codeServerError, "service_unavailable", "reserve upload reservation: %v", err)
 	}
-	fields["attachments"] = attachmentsJSON
-	rewrittenParams, err := json.Marshal(fields)
+	resolved, err := uploads.ReadAttemptUploads(ctx, attemptID)
 	if err != nil {
-		return nil, rpcErrorf(codeInternalError, "internal_error", "the params could not be encoded: %v", err)
+		if releaseErr := uploads.ReleaseAttempt(attemptID); releaseErr != nil {
+			slog.Error("proxy: release upload reservation after read failure", "error", releaseErr)
+		}
+		return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "could not resolve the attachments")
 	}
-	var envelope map[string]json.RawMessage
-	if err := json.Unmarshal(original, &envelope); err != nil {
-		return nil, rpcErrorf(codeInternalError, "internal_error", "the request could not be encoded: %v", err)
+	if len(resolved) != len(blobIDs) {
+		if releaseErr := uploads.ReleaseAttempt(attemptID); releaseErr != nil {
+			slog.Error("proxy: release upload reservation after read failure", "error", releaseErr)
+		}
+		return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "could not resolve the attachments")
 	}
-	envelope["params"] = rewrittenParams
-	rewrittenLine, err := json.Marshal(envelope)
-	if err != nil {
-		return nil, rpcErrorf(codeInternalError, "internal_error", "the request could not be encoded: %v", err)
+	total := int64(0)
+	for _, attachment := range params.Attachments {
+		if attachment.HasData {
+			total += int64(len(attachment.Data))
+		}
+	}
+	for _, attachment := range resolved {
+		total += int64(len(attachment.Data))
+	}
+	if total > int64(core.MaxImageBytes) {
+		if releaseErr := uploads.ReleaseAttempt(attemptID); releaseErr != nil {
+			slog.Error("proxy: release upload reservation over byte budget", "error", releaseErr)
+		}
+		return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "poo: the attachments are %d bytes in total, larger than the %d a model takes", total, core.MaxImageBytes)
 	}
 	return &preparedSubmission{
-		line:        rewrittenLine,
-		fingerprint: sha256Hex(canonicalJSON),
-		sessionID:   params.SessionID,
-		submission:  params.SubmissionID,
-		blobIDs:     blobIDs,
+		attemptID: attemptID,
+		params:    params,
+		resolved:  resolved,
 	}, nil
+}
+
+func buildRewrittenSubmission(env rpcEnvelope, id json.RawMessage, params submissionParams, resolved []api.ResolvedAttachment) ([]byte, error) {
+	resolvedBytes := 0
+	for _, attachment := range resolved {
+		resolvedBytes += len(attachment.Data)
+	}
+	base64Bytes := (resolvedBytes + 2) / 3 * 4
+	var buf bytes.Buffer
+	buf.Grow(len(env.Params) + base64Bytes + 256)
+	buf.WriteString(`{"jsonrpc":"2.0"`)
+	if len(id) > 0 {
+		buf.WriteString(`,"id":`)
+		buf.Write(id)
+	}
+	methodJSON, err := json.Marshal(env.Method)
+	if err != nil {
+		return nil, err
+	}
+	buf.WriteString(`,"method":`)
+	buf.Write(methodJSON)
+	buf.WriteString(`,"params":`)
+	if err := writeSubmissionParams(&buf, params, resolved); err != nil {
+		return nil, err
+	}
+	buf.WriteByte('}')
+	return buf.Bytes(), nil
+}
+
+func writeSubmissionParams(buf *bytes.Buffer, params submissionParams, resolved []api.ResolvedAttachment) error {
+	buf.WriteByte('{')
+	first := true
+	writeField := func(name, value string) error {
+		if !first {
+			buf.WriteByte(',')
+		}
+		first = false
+		nameJSON, err := json.Marshal(name)
+		if err != nil {
+			return err
+		}
+		valueJSON, err := json.Marshal(value)
+		if err != nil {
+			return err
+		}
+		buf.Write(nameJSON)
+		buf.WriteByte(':')
+		buf.Write(valueJSON)
+		return nil
+	}
+	if err := writeField("submission_id", params.SubmissionID); err != nil {
+		return err
+	}
+	if err := writeField("session_id", params.SessionID); err != nil {
+		return err
+	}
+	if err := writeField("text", params.Text); err != nil {
+		return err
+	}
+	if !first {
+		buf.WriteByte(',')
+	}
+	first = false
+	buf.WriteString(`"attachments":[`)
+	blobIndex := 0
+	for i, attachment := range params.Attachments {
+		if i > 0 {
+			buf.WriteByte(',')
+		}
+		if attachment.HasData {
+			buf.Write(attachment.raw)
+			continue
+		}
+		if blobIndex >= len(resolved) {
+			return errors.New("resolved attachments do not match the request")
+		}
+		item := resolved[blobIndex]
+		blobIndex++
+		mediaTypeJSON, err := json.Marshal(item.MediaType)
+		if err != nil {
+			return err
+		}
+		buf.WriteString(`{"media_type":`)
+		buf.Write(mediaTypeJSON)
+		buf.WriteString(`,"data":"`)
+		encoder := base64.NewEncoder(base64.StdEncoding, buf)
+		if _, err := encoder.Write(item.Data); err != nil {
+			return err
+		}
+		if err := encoder.Close(); err != nil {
+			return err
+		}
+		buf.WriteString(`"}`)
+	}
+	buf.WriteByte(']')
+	if params.Mode != "" {
+		if err := writeField("mode", params.Mode); err != nil {
+			return err
+		}
+	}
+	if params.Delivered != nil {
+		if !first {
+			buf.WriteByte(',')
+		}
+		first = false
+		deliveredJSON, err := json.Marshal(params.Delivered)
+		if err != nil {
+			return err
+		}
+		buf.WriteString(`"delivered":`)
+		buf.Write(deliveredJSON)
+	}
+	buf.WriteByte('}')
+	return nil
 }
 
 func sha256Hex(data []byte) string {
 	digest := sha256.Sum256(data)
 	return hex.EncodeToString(digest[:])
-}
-
-func marshalAttachmentItems(items []json.RawMessage) (json.RawMessage, error) {
-	var buf bytes.Buffer
-	buf.WriteByte('[')
-	for i, item := range items {
-		if i > 0 {
-			buf.WriteByte(',')
-		}
-		buf.Write(item)
-	}
-	buf.WriteByte(']')
-	if !json.Valid(buf.Bytes()) {
-		return nil, errors.New("invalid attachment JSON")
-	}
-	return buf.Bytes(), nil
 }
 
 func validSubmissionID(id string) bool {

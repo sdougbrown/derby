@@ -6,13 +6,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"time"
 
 	"github.com/sdougbrown/derby/bridge/internal/domain"
 	"github.com/sdougbrown/derby/bridge/internal/uploads"
 	"github.com/sdougbrown/poo/core"
 )
 
-var errAttachmentUnavailable = errors.New("upload attachment unavailable")
+var ErrAttachmentUnavailable = errors.New("upload attachment unavailable")
 
 // ResolvedAttachment is one upload's verified bytes and recorded media type.
 type ResolvedAttachment struct {
@@ -39,7 +40,7 @@ func (s *CatalogService) ResolveAttachments(ctx context.Context, sessionID strin
 // for each blob ID in request order. The whole batch succeeds or fails together.
 func (s *CatalogService) ResolveUploadAttachments(ctx context.Context, sessionID string, blobIDs []string) ([]ResolvedAttachment, error) {
 	if sessionID == "" || len(blobIDs) > core.MaxInputImages {
-		return nil, errAttachmentUnavailable
+		return nil, ErrAttachmentUnavailable
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -50,24 +51,11 @@ func (s *CatalogService) ResolveUploadAttachments(ctx context.Context, sessionID
 	}
 	resolved := make([]ResolvedAttachment, len(batch))
 	for i, upload := range batch {
-		if err := ctx.Err(); err != nil {
+		attachment, err := s.readVerifiedAttachment(ctx, upload)
+		if err != nil {
 			return nil, err
 		}
-		file, err := s.openUpload(upload)
-		if err != nil {
-			return nil, errAttachmentUnavailable
-		}
-		data := make([]byte, upload.ByteLength)
-		_, readErr := io.ReadFull(file, data)
-		closeErr := file.Close()
-		digest := sha256.Sum256(data)
-		if readErr != nil || closeErr != nil || hex.EncodeToString(digest[:]) != *upload.SHA256 {
-			return nil, errAttachmentUnavailable
-		}
-		if _, err := core.CheckAttachment(core.Attachment{Modality: core.ModalityImage, MediaType: upload.MediaType, Data: data}); err != nil {
-			return nil, errAttachmentUnavailable
-		}
-		resolved[i] = ResolvedAttachment{Data: data, MediaType: upload.MediaType}
+		resolved[i] = attachment
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -75,26 +63,53 @@ func (s *CatalogService) ResolveUploadAttachments(ctx context.Context, sessionID
 	return resolved, nil
 }
 
+func (s *CatalogService) readVerifiedAttachment(ctx context.Context, upload uploads.Record) (ResolvedAttachment, error) {
+	if err := ctx.Err(); err != nil {
+		return ResolvedAttachment{}, err
+	}
+	file, err := s.openUpload(upload)
+	if err != nil {
+		return ResolvedAttachment{}, ErrAttachmentUnavailable
+	}
+	data := make([]byte, upload.ByteLength)
+	_, readErr := io.ReadFull(file, data)
+	closeErr := file.Close()
+	digest := sha256.Sum256(data)
+	if readErr != nil || closeErr != nil || hex.EncodeToString(digest[:]) != *upload.SHA256 {
+		return ResolvedAttachment{}, ErrAttachmentUnavailable
+	}
+	if _, err := core.CheckAttachment(core.Attachment{Modality: core.ModalityImage, MediaType: upload.MediaType, Data: data}); err != nil {
+		return ResolvedAttachment{}, ErrAttachmentUnavailable
+	}
+	return ResolvedAttachment{Data: data, MediaType: upload.MediaType}, nil
+}
+
 func (s *CatalogService) attachmentBatch(blobIDs []string) ([]uploads.Record, error) {
 	s.mu.RLock()
 	snapshot, err := s.loadUploadSnapshot()
 	s.mu.RUnlock()
 	if err != nil {
-		return nil, errAttachmentUnavailable
+		return nil, ErrAttachmentUnavailable
+	}
+	return validateAttachmentBatch(snapshot, blobIDs, s.now())
+}
+
+func validateAttachmentBatch(snapshot uploadCatalog, blobIDs []string, now time.Time) ([]uploads.Record, error) {
+	if len(blobIDs) > core.MaxInputImages {
+		return nil, ErrAttachmentUnavailable
 	}
 	byID := make(map[string]uploads.Record, len(snapshot.Uploads))
 	for _, upload := range snapshot.Uploads {
 		byID[upload.UploadID] = upload
 	}
 	batch := make([]uploads.Record, len(blobIDs))
-	now := s.now()
 	reserved := reservedUploadIDs(snapshot, now)
 	remaining := int64(core.MaxImageBytes)
 	for i, id := range blobIDs {
 		upload, found := byID[id]
 		if !found || domain.ValidatePrefixedID("blob_id", id, "upl") != nil || upload.State != uploads.StateClaimable || uploadReservationExpired(upload, reserved, now) ||
 			upload.ByteLength <= 0 || upload.ByteLength > remaining || !core.IsMediaType(core.ModalityImage, upload.MediaType) {
-			return nil, errAttachmentUnavailable
+			return nil, ErrAttachmentUnavailable
 		}
 		remaining -= upload.ByteLength
 		batch[i] = upload

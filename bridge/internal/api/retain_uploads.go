@@ -27,7 +27,7 @@ func (s *CatalogService) RetainUploads(blobIDs []string, receipt uploads.Retenti
 	for _, id := range blobIDs {
 		i, found := byID[id]
 		if !found || snapshot.Uploads[i].State != uploads.StateClaimable {
-			unavailable = errAttachmentUnavailable
+			unavailable = ErrAttachmentUnavailable
 			continue
 		}
 		if snapshot.Uploads[i].Retention == nil {

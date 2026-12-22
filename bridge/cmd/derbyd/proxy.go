@@ -262,6 +262,7 @@ type proxyConn struct {
 	serverRequests map[string]json.RawMessage
 	nextClientID   uint64
 	clientRequests map[string]json.RawMessage
+	clientAttempts map[string]clientUploadAttempt
 
 	internalMu       sync.Mutex
 	nextInternalID   uint64
@@ -312,6 +313,7 @@ func newProxyConn(p *proxy, id uint64, ctx context.Context, cancel context.Cance
 		initRequests:     map[string]struct{}{},
 		serverRequests:   map[string]json.RawMessage{},
 		clientRequests:   map[string]json.RawMessage{},
+		clientAttempts:   map[string]clientUploadAttempt{},
 		internalRequests: map[string]chan []byte{},
 		internalIDs:      map[string]time.Time{},
 		intercepts:       map[string]chan []byte{},
@@ -400,9 +402,13 @@ func (c *proxyConn) routeUpstreamLine(line []byte) error {
 			return nil
 		}
 		if key, original, ok := c.takeClientRequest(env.ID); ok {
+			attempt, hasAttempt := c.takeClientUploadAttempt(key)
 			mapped, err := replaceID(line, original)
 			if err != nil {
 				return err
+			}
+			if hasAttempt {
+				c.settleUploadAttempt(attempt, env)
 			}
 			if c.takeInitRequest(env.ID) {
 				if len(env.Error) > 0 && !isJSONNull(env.Error) {
@@ -812,6 +818,22 @@ func (c *proxyConn) dropClientRequest(key string) {
 	c.idsMu.Lock()
 	delete(c.clientRequests, key)
 	c.idsMu.Unlock()
+}
+
+func (c *proxyConn) setClientUploadAttempt(key string, attempt clientUploadAttempt) {
+	c.idsMu.Lock()
+	c.clientAttempts[key] = attempt
+	c.idsMu.Unlock()
+}
+
+func (c *proxyConn) takeClientUploadAttempt(key string) (clientUploadAttempt, bool) {
+	c.idsMu.Lock()
+	attempt, ok := c.clientAttempts[key]
+	if ok {
+		delete(c.clientAttempts, key)
+	}
+	c.idsMu.Unlock()
+	return attempt, ok
 }
 
 func (c *proxyConn) takeClientRequest(id json.RawMessage) (string, json.RawMessage, bool) {

@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
+	"regexp"
 	"strings"
 	"time"
 
@@ -10,7 +12,12 @@ import (
 	"github.com/sdougbrown/derby/bridge/internal/uploads"
 )
 
-const submissionReservationTTL = 7 * 24 * time.Hour
+const (
+	submissionReservationTTL = 7 * 24 * time.Hour
+	crockfordBase32          = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+)
+
+var ulidPattern = regexp.MustCompile(`^[0-7][0-9A-HJKMNP-TV-Z]{25}$`)
 
 // SubmissionReservationInput describes a durable reservation made before a
 // prompt or message with blob attachments is forwarded upstream.
@@ -22,15 +29,13 @@ type SubmissionReservationInput struct {
 	BlobIDs      []string
 }
 
-// SubmissionKey identifies one reserved submission attempt.
-type SubmissionKey struct {
-	SessionID    string
-	SubmissionID string
-	Method       string
-	Fingerprint  string
+// UploadDigest is the immutable content identity of one claimable upload.
+type UploadDigest struct {
+	MediaType string
+	SHA256    string
 }
 
-// SubmissionReceipt is the native acceptance of a reservation.
+// SubmissionReceipt is the native acceptance of a reservation attempt.
 type SubmissionReceipt struct {
 	RunID   string `json:"run_id,omitempty"`
 	InputID string `json:"input_id,omitempty"`
@@ -52,6 +57,7 @@ type SubmissionResult struct {
 }
 
 type submissionReservation struct {
+	AttemptID    string             `json:"attempt_id"`
 	SessionID    string             `json:"session_id"`
 	SubmissionID string             `json:"submission_id"`
 	Method       string             `json:"method"`
@@ -63,6 +69,9 @@ type submissionReservation struct {
 }
 
 func (r submissionReservation) Validate() error {
+	if !validAttemptID(r.AttemptID) {
+		return domain.ValidationError{Field: "attempt_id", Code: "invalid_identifier", Message: r.AttemptID}
+	}
 	if strings.TrimSpace(r.SessionID) == "" {
 		return domain.ValidationError{Field: "session_id", Code: "invalid_value", Message: "must be nonblank"}
 	}
@@ -108,10 +117,6 @@ func (r submissionReservation) Validate() error {
 	return nil
 }
 
-func (r submissionReservation) key() SubmissionKey {
-	return SubmissionKey{SessionID: r.SessionID, SubmissionID: r.SubmissionID, Method: r.Method, Fingerprint: r.Fingerprint}
-}
-
 func (r submissionReservation) live(now time.Time) bool {
 	if r.Receipt != nil {
 		return true
@@ -127,41 +132,81 @@ func validSubmissionID(id string) bool {
 	return strings.TrimSpace(id) != "" && len(id) <= 128
 }
 
-func validateSubmissionKey(key SubmissionKey) error {
-	if strings.TrimSpace(key.SessionID) == "" {
-		return domain.ValidationError{Field: "session_id", Code: "invalid_value", Message: "must be nonblank"}
-	}
-	if !validSubmissionID(key.SubmissionID) {
-		return domain.ValidationError{Field: "submission_id", Code: "invalid_value", Message: "must be nonblank and at most 128 bytes"}
-	}
-	if key.Method != "run/prompt" && key.Method != "run/message" {
-		return domain.ValidationError{Field: "method", Code: "invalid_enum", Message: key.Method}
-	}
-	return domain.ValidateHex64("fingerprint", key.Fingerprint)
+func validAttemptID(id string) bool {
+	return ulidPattern.MatchString(id)
 }
 
-func sameSubmissionAttempt(key SubmissionKey, record submissionReservation) bool {
-	return key.SessionID == record.SessionID &&
-		key.SubmissionID == record.SubmissionID &&
-		key.Method == record.Method &&
-		key.Fingerprint == record.Fingerprint
+func newAttemptID(t time.Time) (string, error) {
+	var raw [16]byte
+	ms := uint64(t.UTC().UnixMilli()) & (1<<48 - 1)
+	for i := 0; i < 6; i++ {
+		raw[i] = byte(ms >> (8 * (5 - i)))
+	}
+	if _, err := rand.Read(raw[6:]); err != nil {
+		return "", err
+	}
+	var out [26]byte
+	for i := 0; i < 26; i++ {
+		shift := 5 * (25 - i)
+		byteIdx := 15 - shift/8
+		v := uint16(raw[byteIdx])
+		if byteIdx > 0 {
+			v |= uint16(raw[byteIdx-1]) << 8
+		}
+		out[i] = crockfordBase32[byte(v>>(shift%8))&0x1f]
+	}
+	return string(out[:]), nil
 }
 
-func findSubmissionReservation(records []submissionReservation, key SubmissionKey) int {
+// IsSubmissionRefusal reports whether a data code positively establishes that
+// poo refused the submission, so its reservation claim may be released.
+func IsSubmissionRefusal(code string) bool {
+	switch code {
+	case "invalid_params", "session_not_found", "submission_conflict", "unsupported_attachment", "not_running", "not_initialized":
+		return true
+	}
+	return false
+}
+
+func findSubmissionAttempt(records []submissionReservation, attemptID string) int {
 	for i, record := range records {
-		if sameSubmissionAttempt(key, record) {
+		if record.AttemptID == attemptID {
 			return i
 		}
 	}
 	return -1
 }
 
-// ReserveSubmission durably records a submission reservation before the frame
-// is forwarded. It returns true when the reservation was newly written and
-// false when an identical attempt already exists.
-func (s *CatalogService) ReserveSubmission(input SubmissionReservationInput) (bool, error) {
+// UploadDigests returns the recorded content identity for each blob ID in
+// request order. It verifies the blobs are claimable and unexpired.
+func (s *CatalogService) UploadDigests(blobIDs []string) ([]UploadDigest, error) {
+	s.mu.RLock()
+	snapshot, err := s.loadUploadSnapshot()
+	s.mu.RUnlock()
+	if err != nil {
+		return nil, ErrAttachmentUnavailable
+	}
+	records, err := validateAttachmentBatch(snapshot, blobIDs, s.now())
+	if err != nil {
+		return nil, err
+	}
+	digests := make([]UploadDigest, len(records))
+	for i, record := range records {
+		digests[i] = UploadDigest{MediaType: record.MediaType, SHA256: *record.SHA256}
+	}
+	return digests, nil
+}
+
+// ReserveAttempt atomically validates every blob and writes one reservation
+// attempt before its bytes are read.
+func (s *CatalogService) ReserveAttempt(input SubmissionReservationInput) (string, error) {
 	now := s.now().UTC()
+	attemptID, err := newAttemptID(now)
+	if err != nil {
+		return "", err
+	}
 	record := submissionReservation{
+		AttemptID:    attemptID,
 		SessionID:    input.SessionID,
 		SubmissionID: input.SubmissionID,
 		Method:       input.Method,
@@ -171,30 +216,67 @@ func (s *CatalogService) ReserveSubmission(input SubmissionReservationInput) (bo
 		ExpiresAt:    now.Add(submissionReservationTTL).Format(domain.TimestampLayout),
 	}
 	if err := record.Validate(); err != nil {
-		return false, err
+		return "", err
 	}
-	key := record.key()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	snapshot, err := s.loadUploadSnapshot()
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	if findSubmissionReservation(snapshot.SubmissionReservations, key) >= 0 {
-		return false, nil
+	if _, err := validateAttachmentBatch(snapshot, record.BlobIDs, now); err != nil {
+		return "", err
 	}
 	snapshot.SubmissionReservations = append(snapshot.SubmissionReservations, record)
 	if err := s.writeUploadSnapshot(snapshot); err != nil {
-		return false, err
+		return "", err
 	}
-	return true, nil
+	return attemptID, nil
 }
 
-// AcceptSubmission records the native acceptance receipt, retains the uploads,
-// and clears the reservation only after retention persists.
-func (s *CatalogService) AcceptSubmission(key SubmissionKey, receipt SubmissionReceipt) error {
-	if err := validateSubmissionKey(key); err != nil {
-		return err
+// ReadAttemptUploads reads and verifies the bytes protected by one attempt.
+func (s *CatalogService) ReadAttemptUploads(ctx context.Context, attemptID string) ([]ResolvedAttachment, error) {
+	if !validAttemptID(attemptID) {
+		return nil, ErrAttachmentUnavailable
+	}
+	s.mu.RLock()
+	snapshot, err := s.loadUploadSnapshot()
+	s.mu.RUnlock()
+	if err != nil {
+		return nil, ErrAttachmentUnavailable
+	}
+	index := findSubmissionAttempt(snapshot.SubmissionReservations, attemptID)
+	if index < 0 {
+		return nil, ErrAttachmentUnavailable
+	}
+	record := snapshot.SubmissionReservations[index]
+	now := s.now()
+	if !record.live(now) {
+		return nil, ErrAttachmentUnavailable
+	}
+	batch, err := validateAttachmentBatch(snapshot, record.BlobIDs, now)
+	if err != nil {
+		return nil, err
+	}
+	resolved := make([]ResolvedAttachment, len(batch))
+	for i, upload := range batch {
+		attachment, err := s.readVerifiedAttachment(ctx, upload)
+		if err != nil {
+			return nil, err
+		}
+		resolved[i] = attachment
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return resolved, nil
+}
+
+// AcceptAttempt records the native acceptance receipt, retains the attempt's
+// uploads, and clears the attempt only after retention persists.
+func (s *CatalogService) AcceptAttempt(attemptID string, receipt SubmissionReceipt) error {
+	if !validAttemptID(attemptID) {
+		return domain.ValidationError{Field: "attempt_id", Code: "invalid_identifier", Message: attemptID}
 	}
 	if err := receipt.Validate(); err != nil {
 		return err
@@ -205,7 +287,7 @@ func (s *CatalogService) AcceptSubmission(key SubmissionKey, receipt SubmissionR
 		s.mu.Unlock()
 		return err
 	}
-	index := findSubmissionReservation(snapshot.SubmissionReservations, key)
+	index := findSubmissionAttempt(snapshot.SubmissionReservations, attemptID)
 	if index < 0 {
 		s.mu.Unlock()
 		return nil
@@ -227,22 +309,24 @@ func (s *CatalogService) AcceptSubmission(key SubmissionKey, receipt SubmissionR
 		receipt = *record.Receipt
 	}
 	blobIDs := append([]string(nil), record.BlobIDs...)
+	sessionID := record.SessionID
+	submissionID := record.SubmissionID
 	s.mu.Unlock()
 	if err := s.RetainUploads(blobIDs, uploads.Retention{
-		SessionID:    record.SessionID,
-		SubmissionID: record.SubmissionID,
+		SessionID:    sessionID,
+		SubmissionID: submissionID,
 		RunID:        receipt.RunID,
 		InputID:      receipt.InputID,
 	}); err != nil {
 		return err
 	}
-	return s.ReleaseSubmission(key)
+	return s.ReleaseAttempt(attemptID)
 }
 
-// ReleaseSubmission removes one exact reservation attempt.
-func (s *CatalogService) ReleaseSubmission(key SubmissionKey) error {
-	if err := validateSubmissionKey(key); err != nil {
-		return err
+// ReleaseAttempt removes one exact reservation attempt.
+func (s *CatalogService) ReleaseAttempt(attemptID string) error {
+	if !validAttemptID(attemptID) {
+		return domain.ValidationError{Field: "attempt_id", Code: "invalid_identifier", Message: attemptID}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -250,7 +334,7 @@ func (s *CatalogService) ReleaseSubmission(key SubmissionKey) error {
 	if err != nil {
 		return err
 	}
-	index := findSubmissionReservation(snapshot.SubmissionReservations, key)
+	index := findSubmissionAttempt(snapshot.SubmissionReservations, attemptID)
 	if index < 0 {
 		return nil
 	}
@@ -258,10 +342,17 @@ func (s *CatalogService) ReleaseSubmission(key SubmissionKey) error {
 	return s.writeUploadSnapshot(snapshot)
 }
 
-// ReconcileSubmissions settles durable reservations against session/submission.
-// Accepted reservations record their receipt and retain uploads; refused ones
-// release; unknown, busy, lookup failures and session_not_found stay reserved.
-// Receipted reservations retry retention without consulting the lookup.
+type submissionGroupKey struct {
+	sessionID    string
+	submissionID string
+}
+
+// ReconcileSubmissions settles durable reservation attempts against
+// session/submission. Receipted attempts retry retention without consulting
+// the lookup. Unreceipted attempts are grouped by (session, submission):
+// accepted groups with one fingerprint retain every attempt; ambiguous groups
+// with differing fingerprints stay reserved; refused groups release only for
+// an explicit refusal code.
 func (s *CatalogService) ReconcileSubmissions(ctx context.Context, lookup func(ctx context.Context, sessionID, submissionID string) (SubmissionResult, error)) error {
 	s.mu.RLock()
 	snapshot, err := s.loadUploadSnapshot()
@@ -270,52 +361,64 @@ func (s *CatalogService) ReconcileSubmissions(ctx context.Context, lookup func(c
 		return err
 	}
 	reservations := append([]submissionReservation(nil), snapshot.SubmissionReservations...)
-	type cachedResult struct {
-		result SubmissionResult
-		err    error
-	}
-	lookups := make(map[string]cachedResult)
 	var errs []error
+	groups := make(map[submissionGroupKey][]submissionReservation)
+	var order []submissionGroupKey
 	for _, record := range reservations {
+		if record.Receipt != nil {
+			if err := s.AcceptAttempt(record.AttemptID, *record.Receipt); err != nil {
+				errs = append(errs, err)
+			}
+			continue
+		}
+		key := submissionGroupKey{sessionID: record.SessionID, submissionID: record.SubmissionID}
+		if _, ok := groups[key]; !ok {
+			order = append(order, key)
+		}
+		groups[key] = append(groups[key], record)
+	}
+	if lookup == nil {
+		return errors.Join(errs...)
+	}
+	for _, key := range order {
 		if err := ctx.Err(); err != nil {
 			errs = append(errs, err)
 			break
 		}
-		key := record.key()
-		if record.Receipt != nil {
-			if err := s.AcceptSubmission(key, *record.Receipt); err != nil {
-				errs = append(errs, err)
-			}
+		group := groups[key]
+		result, lookupErr := lookup(ctx, key.sessionID, key.submissionID)
+		if lookupErr != nil {
 			continue
 		}
-		if lookup == nil {
-			continue
-		}
-		cacheKey := record.SessionID + "\x00" + record.SubmissionID
-		cached, ok := lookups[cacheKey]
-		if !ok {
-			cached.result, cached.err = lookup(ctx, record.SessionID, record.SubmissionID)
-			lookups[cacheKey] = cached
-		}
-		if cached.err != nil {
-			continue
-		}
-		switch cached.result.Status {
+		switch result.Status {
 		case "accepted":
-			receipt := SubmissionReceipt{RunID: cached.result.RunID, InputID: cached.result.InputID}
+			receipt := SubmissionReceipt{RunID: result.RunID, InputID: result.InputID}
 			if receipt.Validate() != nil {
 				continue
 			}
-			if err := s.AcceptSubmission(key, receipt); err != nil {
-				errs = append(errs, err)
+			identical := true
+			for _, record := range group[1:] {
+				if record.Fingerprint != group[0].Fingerprint {
+					identical = false
+					break
+				}
 			}
-		case "refused":
-			switch cached.result.ErrorCode {
-			case "session_not_found", "busy", "session_busy":
+			if !identical {
 				continue
 			}
-			if err := s.ReleaseSubmission(key); err != nil {
-				errs = append(errs, err)
+			for _, record := range group {
+				if err := s.AcceptAttempt(record.AttemptID, receipt); err != nil {
+					errs = append(errs, err)
+				}
+			}
+		case "refused":
+			if !IsSubmissionRefusal(result.ErrorCode) {
+				continue
+			}
+			for _, record := range group {
+				if err := s.ReleaseAttempt(record.AttemptID); err != nil {
+					errs = append(errs, err)
+				}
 			}
 		default:
 			continue
