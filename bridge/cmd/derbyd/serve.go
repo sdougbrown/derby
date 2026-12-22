@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"reflect"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -361,17 +360,23 @@ func wsUpgrade(r *http.Request) bool {
 	return r.Method == http.MethodGet && r.URL.EscapedPath() == "/ws"
 }
 
+// pooNotifier adapts a poo connection's notifier to Derby's narrower notifier.
+// Equal poo notifiers name the same connection, so the wrapper keeps that
+// connection's identity without the adapter tracking per-connection state.
+type pooNotifier struct {
+	notify wire.Notifier
+}
+
+func (n pooNotifier) Notify(method string, params any) error {
+	return n.notify.Notify(method, params)
+}
+
 type pooExtensionAdapter struct {
 	extension derbyExtension
-	mu        sync.Mutex
-	notifiers map[wire.Notifier]notifier
 }
 
 func newPooExtensionAdapter(extension derbyExtension) *pooExtensionAdapter {
-	return &pooExtensionAdapter{
-		extension: extension,
-		notifiers: map[wire.Notifier]notifier{},
-	}
+	return &pooExtensionAdapter{extension: extension}
 }
 
 func (a *pooExtensionAdapter) Methods() []string { return a.extension.Methods() }
@@ -379,28 +384,15 @@ func (a *pooExtensionAdapter) Methods() []string { return a.extension.Methods() 
 func (a *pooExtensionAdapter) Capabilities() map[string]any { return a.extension.Capabilities() }
 
 func (a *pooExtensionAdapter) Dispatch(method string, params json.RawMessage, notify wire.Notifier) (any, *protocol.Error) {
-	result, err := a.extension.Dispatch(method, params, a.localNotifier(notify))
+	var local notifier
+	if notify != nil {
+		local = pooNotifier{notify: notify}
+	}
+	result, err := a.extension.Dispatch(method, params, local)
 	if err == nil {
 		return result, nil
 	}
 	return result, toPooError(err)
-}
-
-func (a *pooExtensionAdapter) localNotifier(notify wire.Notifier) notifier {
-	if notify == nil {
-		return nil
-	}
-	if !reflect.TypeOf(notify).Comparable() {
-		return notify.Notify
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if existing, ok := a.notifiers[notify]; ok {
-		return existing
-	}
-	local := notify.Notify
-	a.notifiers[notify] = local
-	return local
 }
 
 func toPooError(err *rpcError) *protocol.Error {

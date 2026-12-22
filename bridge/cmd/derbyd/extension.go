@@ -54,7 +54,9 @@ func rpcErrorf(code int, dataCode, format string, args ...any) *rpcError {
 	return &rpcError{Code: code, Message: message, Data: data}
 }
 
-type notifier func(method string, params any) error
+type notifier interface {
+	Notify(method string, params any) error
+}
 
 type rpcParamsError struct {
 	Code    string

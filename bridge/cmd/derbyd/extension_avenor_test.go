@@ -128,7 +128,7 @@ func TestAvenorRunsWatchNotifiesThenDropsTheDeadConnection(t *testing.T) {
 
 	ext := avenorExtension(config.AvenorConfig{SocketsDir: dir})
 	notifier := newAvenorTestNotifier()
-	notify := notifier.Notify
+	notify := notifier
 	params := json.RawMessage(`{"session_id":"watch-session","watch":true}`)
 	if _, perr := ext.Dispatch(avenorRunsMethod, params, notify); perr != nil {
 		t.Fatalf("runs watch: %+v", perr)

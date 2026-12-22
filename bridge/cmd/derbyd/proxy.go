@@ -491,7 +491,7 @@ func (c *proxyConn) dispatchLocal(env rpcEnvelope) error {
 			}
 			return
 		}
-		result, rerr := c.ext.Dispatch(method, params, c.notify)
+		result, rerr := c.ext.Dispatch(method, params, c)
 		if len(id) == 0 {
 			return
 		}
@@ -504,7 +504,7 @@ func (c *proxyConn) dispatchLocal(env rpcEnvelope) error {
 	return nil
 }
 
-func (c *proxyConn) notify(method string, params any) error {
+func (c *proxyConn) Notify(method string, params any) error {
 	if method == "" {
 		return errors.New("proxy: extension notification has an empty method")
 	}

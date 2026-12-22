@@ -10,7 +10,6 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
-	"unsafe"
 
 	"github.com/sdougbrown/derby/bridge/internal/avenor"
 	"github.com/sdougbrown/derby/bridge/internal/config"
@@ -589,11 +588,12 @@ func avenorWorkflowError(err error) *rpcError {
 }
 
 // avenorWatchKey names one connection's watch on one session. The notifier is
-// the connection's own value, so a repeat runs call on the same connection and
-// session finds the registration already there instead of stacking a second.
+// the connection's own comparable value, so a repeat runs call on the same
+// connection and session finds the registration already there instead of
+// stacking a second.
 type avenorWatchKey struct {
-	notifierID uintptr
-	sessionID  string
+	notify    notifier
+	sessionID string
 }
 
 type avenorWatch struct {
@@ -604,22 +604,13 @@ type avenorWatch struct {
 	cancel    func()
 }
 
-// notifierIdentity keys a function-valued notifier. Function values cannot be
-// compared, so the funcval pointer carries one connection's identity.
-func notifierIdentity(n notifier) uintptr {
-	if n == nil {
-		return 0
-	}
-	return *(*uintptr)(unsafe.Pointer(&n))
-}
-
 // avenorWatchKeyFor refuses a nil notifier, which cannot name a registration
 // and cannot deduplicate anything.
 func avenorWatchKeyFor(notify notifier, sessionID string) (avenorWatchKey, bool) {
 	if notify == nil {
 		return avenorWatchKey{}, false
 	}
-	return avenorWatchKey{notifierID: notifierIdentity(notify), sessionID: sessionID}, true
+	return avenorWatchKey{notify: notify, sessionID: sessionID}, true
 }
 
 func (s *avenorSurface) watch(sessionID string, notify notifier) {
@@ -645,7 +636,7 @@ func (w *avenorWatch) fire() {
 	if !w.live.Load() {
 		return
 	}
-	if err := w.notify(avenorChangedMethod, avenorChangedParams{SessionID: w.sessionID}); err != nil {
+	if err := w.notify.Notify(avenorChangedMethod, avenorChangedParams{SessionID: w.sessionID}); err != nil {
 		w.drop()
 	}
 }
