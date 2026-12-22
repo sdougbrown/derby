@@ -95,7 +95,11 @@ func (g *sessionGate) dispatch(c *proxyConn, id json.RawMessage, method string, 
 }
 
 func (g *sessionGate) begin() (func(), *rpcError) {
-	return func() {}, nil
+	done, ok := g.requests.begin()
+	if !ok {
+		return nil, rpcErrorf(codeServerError, "service_unavailable", "%s", errDraining)
+	}
+	return done, nil
 }
 
 func gateSessionDirError() *rpcError {

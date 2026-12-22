@@ -721,6 +721,45 @@ func TestGateForwardsClientIDWithInternalPrefix(t *testing.T) {
 	}
 }
 
+func TestGateRefusesWhileDraining(t *testing.T) {
+	root := t.TempDir()
+	bindings, err := store.OpenBindings(filepath.Join(t.TempDir(), "bindings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	requests := new(admissions)
+	requests.seal()
+	gate, err := newSessionGate(bindings, func() ([]projects.ProjectRecord, error) { return nil, nil }, root, "", requests)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, ws := startGateProxy(t, gate)
+
+	requestsToSend := []string{
+		`{"jsonrpc":"2.0","id":"create","method":"session/create","params":{"working_dir":"-"}}`,
+		`{"jsonrpc":"2.0","id":"fork","method":"session/fork","params":{"session_id":"parent"}}`,
+		`{"jsonrpc":"2.0","id":"load","method":"session/load","params":{"session_id":"plain"}}`,
+		`{"jsonrpc":"2.0","id":"list","method":"session/list","params":{}}`,
+	}
+	for _, frame := range requestsToSend {
+		writeWSFrame(t, ws, frame)
+		reply := decodeTestFrame(t, readWSFrame(t, ws))
+		if reply.Error == nil || reply.Error.Code != codeServerError || rpcDataCode(reply.Error.Data) != "service_unavailable" {
+			t.Fatalf("draining reply for %s = %+v", reply.ID, reply)
+		}
+	}
+	if writes := conn.written(); len(writes) != 0 {
+		t.Fatalf("draining gate reached upstream: %q", writes)
+	}
+	entries, err := os.ReadDir(filepath.Join(root, "workspaces"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("draining create left workspaces: %v", entries)
+	}
+}
+
 func quoteJSON(t *testing.T, value string) string {
 	t.Helper()
 	encoded, err := json.Marshal(value)
