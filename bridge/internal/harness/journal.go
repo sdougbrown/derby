@@ -70,6 +70,8 @@ type SourceRange struct {
 
 // AdmitRecord is the payload of an admit batch.
 type AdmitRecord struct {
+	Kind         string `json:"kind,omitempty"`
+	RT           string `json:"rt,omitempty"`
 	OpID         string `json:"op_id"`
 	SubmissionID string `json:"submission_id"`
 	Fingerprint  string `json:"fingerprint,omitempty"`

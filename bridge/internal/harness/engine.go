@@ -252,6 +252,7 @@ type sessionActor struct {
 	rev              int64
 	closed           bool
 	closedSession    bool
+	reserving        bool
 	closing          bool
 	degraded         bool
 	backendSessionID string
@@ -681,6 +682,29 @@ func (a *sessionActor) listRow() SessionRow {
 	return row
 }
 
+func (a *sessionActor) appendLocked(batch Batch) *EngineError {
+	if a.broken == nil {
+		if err := a.journal.Append(batch); err == nil {
+			return nil
+		} else {
+			a.broken = err
+		}
+		a.manager.logger.Error("harness journal append failed", "session", a.id, "error", a.broken)
+		if a.link != nil && a.link.sub != nil {
+			a.link.sub.terminate()
+			a.link.sub = nil
+		}
+		a.bumpRevLocked()
+	}
+	return a.brokenErrorLocked()
+}
+func (a *sessionActor) brokenErrorLocked() *EngineError {
+	if a.broken == nil {
+		return nil
+	}
+	return engineErr(EngineCodeServerError, DataSessionBroken, "session journal is broken: %v", a.broken)
+}
+
 func (a *sessionActor) admissionLocked() string {
 	if a.broken != nil {
 		return "broken"
@@ -691,7 +715,7 @@ func (a *sessionActor) admissionLocked() string {
 	if a.closing {
 		return "closing"
 	}
-	if a.state.Run != nil || a.hasUnreconciledAdmitLocked() || a.linkPaused() {
+	if a.reserving || a.state.Run != nil || a.hasUnreconciledAdmitLocked() || a.linkPaused() {
 		return "busy"
 	}
 	return "open"

@@ -57,36 +57,14 @@ func (a *sessionActor) reconcileAdmit(ctx context.Context, opID string) {
 	rec := entry.rec
 	a.mu.Unlock()
 
-	finishUnknown := func() {
+	finish := func(status, code string) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		entry := a.admits[opID]
-		if entry == nil || entry.outcome != nil {
-			return
-		}
-		out := &OutcomeRecord{OpID: opID, Status: "unknown"}
-		state := cloneState(a.state)
-		if a.journal != nil {
-			_ = a.journal.Append(Batch{Kind: BatchOutcome, Outcome: out, State: &state})
-		}
-		entry.outcome = out
+		a.recordOutcomeLocked(entry, &OutcomeRecord{OpID: opID, Status: status, ErrorCode: code}, nil)
 	}
-	finishRefused := func(code string) {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		entry := a.admits[opID]
-		if entry == nil || entry.outcome != nil {
-			return
-		}
-		out := &OutcomeRecord{OpID: opID, Status: "refused", ErrorCode: code}
-		state := cloneState(a.state)
-		if a.journal != nil {
-			_ = a.journal.Append(Batch{Kind: BatchOutcome, Outcome: out, State: &state})
-		}
-		entry.outcome = out
-	}
-
-	if a.manager.supervisor == nil || rec.Gen == "" {
+	finishUnknown := func() { finish("unknown", "") }
+	// A warm prompt never changes the original spawn label.
+	if rec.Kind == "prompt" || a.manager.supervisor == nil || rec.Gen == "" {
 		finishUnknown()
 		return
 	}
@@ -113,69 +91,47 @@ func (a *sessionActor) reconcileAdmit(ctx context.Context, opID string) {
 		}
 	}
 	if matched == nil {
-		finishRefused("refused")
+		finish("refused", "refused")
 		return
 	}
 	rt := stringFromMap(matched, "runtime_id")
 	backend := stringFromMap(matched, "session_id")
 	onEvent := stringFromMap(matched, "on_event", "event_path")
 	if rt == "" {
-		finishRefused("refused")
+		finishUnknown()
 		return
 	}
-
 	a.mu.Lock()
-	entry = a.admits[opID]
-	if entry == nil || entry.outcome != nil {
-		a.mu.Unlock()
-		return
+	defer a.mu.Unlock()
+	if onEvent == "" {
+		onEvent = filepath.Join(a.dir, "events", opID+".ndjson")
 	}
-	runID := a.manager.newID()
-	state, events, hist := Admit(a.state, AdmitInfo{
-		RunID:        runID,
-		SubmissionID: rec.SubmissionID,
-		Text:         rec.Text,
-		At:           a.manager.clock(),
-	})
-	state.SessionID = a.id
-	linkRec := LinkRecord{Gen: gen, RT: rt, BackendSessionID: backend, OnEvent: onEvent}
-	outcome := &OutcomeRecord{
-		OpID:             opID,
-		Status:           "accepted",
-		RunID:            runID,
-		RT:               rt,
-		Gen:              gen,
-		BackendSessionID: backend,
-		OnEvent:          onEvent,
+	a.recordOutcomeLocked(entry, &OutcomeRecord{OpID: opID, Status: "accepted"}, &linkState{rec: LinkRecord{Gen: gen, RT: rt, BackendSessionID: backend, OnEvent: onEvent}})
+}
+
+func (a *sessionActor) recordOutcomeLocked(entry *admitState, out *OutcomeRecord, link *linkState) ([]Event, *EngineError) {
+	state := cloneState(a.state)
+	batch := Batch{Kind: BatchOutcome, Outcome: out, State: &state}
+	if link != nil {
+		out.RunID = a.manager.newID()
+		rec := link.rec
+		out.RT, out.Gen, out.BackendSessionID, out.OnEvent = rec.RT, rec.Gen, rec.BackendSessionID, rec.OnEvent
+		batch.Link = &rec
+		state, batch.Ev, batch.Hist = Admit(a.state, AdmitInfo{RunID: out.RunID, SubmissionID: entry.rec.SubmissionID, Text: entry.rec.Text, At: a.manager.clock()})
 	}
-	if a.journal != nil {
-		batch := Batch{
-			Kind:    BatchOutcome,
-			Outcome: outcome,
-			Link:    &linkRec,
-			Ev:      events,
-			Hist:    hist,
-			State:   &state,
+	if err := a.appendLocked(batch); err != nil {
+		return nil, err
+	}
+	entry.outcome = out
+	if link != nil {
+		a.state = state
+		a.link = link
+		if out.BackendSessionID != "" {
+			a.backendSessionID = out.BackendSessionID
 		}
-		if err := a.journal.Append(batch); err != nil {
-			a.manager.logger.Error("harness journal append failed", "session", a.id, "error", err)
-			a.mu.Unlock()
-			return
-		}
+		a.bumpRevLocked()
 	}
-	a.state = state
-	entry.outcome = outcome
-	if backend != "" {
-		a.backendSessionID = backend
-	}
-	link := &linkState{rec: linkRec}
-	a.link = link
-	a.publishEventsLocked(events)
-	a.bumpRevLocked()
-	a.notifyLiveStateLocked()
-	_ = a.startSubscriptionLocked(ctx, link)
-	_ = a.resyncFromFileLocked(link)
-	a.mu.Unlock()
+	return batch.Ev, nil
 }
 
 func (a *sessionActor) recoverLink(ctx context.Context, link *linkState) {
@@ -257,33 +213,27 @@ func (a *sessionActor) handleRuntimeGoneLocked(link *linkState) {
 	a.notifyLiveStateLocked()
 }
 
-func isDefinitiveRuntimeAbsent(err error) bool {
-	if err == nil {
-		return false
-	}
-	text := strings.ToLower(err.Error())
-	if strings.Contains(text, "not found") || strings.Contains(text, "has ended") || strings.Contains(text, "no such runtime") {
+func ended(status map[string]any) bool {
+	switch strings.ToLower(stringFromMap(status, "status")) {
+	case "ended", "done", "failed", "killed", "timeout":
 		return true
-	}
-	var rpcErr *avenor.RPCError
-	if errors.As(err, &rpcErr) && rpcErr.Code == -32000 {
-		return strings.Contains(strings.ToLower(rpcErr.Message), "not found") ||
-			strings.Contains(strings.ToLower(rpcErr.Message), "has ended")
 	}
 	return false
 }
-
+func isDefinitiveRuntimeAbsent(err error) bool {
+	var rpc *avenor.RPCError
+	if !errors.As(err, &rpc) {
+		return false
+	}
+	text := strings.ToLower(rpc.Message)
+	return strings.Contains(text, "runtime") && (strings.Contains(text, "not found") || strings.Contains(text, "has ended") || strings.Contains(text, "no such runtime"))
+}
 func isDefinitivePromptRejection(err error) bool {
-	if err == nil {
+	if isTransportError(err) {
 		return false
 	}
 	text := strings.ToLower(err.Error())
-	for _, marker := range []string{"not found", "has ended", "not parked", "not idle", "not running"} {
-		if strings.Contains(text, marker) {
-			return true
-		}
-	}
-	return false
+	return isDefinitiveRuntimeAbsent(err) || strings.Contains(text, "not parked") || strings.Contains(text, "not idle")
 }
 
 func isTransportError(err error) bool {
@@ -382,67 +332,67 @@ func (a *sessionActor) prompt(ctx context.Context, p promptParams, target Target
 		a.mu.Unlock()
 		return nil, engineErr(EngineCodeServerError, DataBusy, "the session has an unreconciled admission")
 	}
-	if a.linkPaused() {
+	if a.linkPaused() || a.reserving {
 		a.mu.Unlock()
 		return nil, engineErr(EngineCodeServerError, DataBusy, "the session is admitting a run")
 	}
-	a.mu.Unlock()
-
 	if a.manager.supervisor == nil {
+		a.mu.Unlock()
 		return nil, engineErr(EngineCodeServerError, DataUnavailable, "avenor supervisor unavailable")
 	}
+	a.reserving = true
+	a.mu.Unlock()
 	control, gen, err := a.manager.supervisor.Ensure(ctx)
-	if err != nil {
-		return nil, engineErr(EngineCodeServerError, DataUnavailable, "avenor supervisor unavailable: %v", err)
-	}
-	defer func() { _ = control.Close() }()
-
+	var release func()
+	defer func() {
+		if control != nil {
+			_ = control.Close()
+		}
+		if release != nil {
+			afterReply(target, release)
+		}
+	}()
 	a.mu.Lock()
-	if a.state.Run != nil {
-		a.mu.Unlock()
-		return nil, engineErr(EngineCodeServerError, DataBusy, "the session %q is running", a.id)
+	defer a.mu.Unlock()
+	a.reserving = false
+	if err != nil || a.closed {
+		return nil, engineErr(EngineCodeServerError, DataUnavailable, "avenor unavailable: %v", err)
 	}
 	if a.link != nil && a.link.rec.Gen != gen {
 		a.handleGenerationLossLocked(a.link, errGenerationChanged)
 	}
-	if a.closing {
-		if link := a.link; link != nil && link.rec.Gen == gen {
-			status, statusErr := control.Status(ctx, link.rec.RT)
-			statusStr := ""
-			if statusErr == nil {
-				statusStr = strings.ToLower(stringFromMap(status, "status"))
-			}
-			terminal := statusErr != nil && isDefinitiveRuntimeAbsent(statusErr)
-			if statusErr == nil && (statusStr == "ended" || statusStr == "done" || statusStr == "failed" || statusStr == "killed" || statusStr == "timeout" || statusStr == "") {
-				terminal = true
-			}
-			if terminal {
-				a.finishCancelTeardownLocked(link)
-			}
-		} else {
-			a.closing = false
-		}
-		if a.closing {
-			a.mu.Unlock()
-			return nil, engineErr(EngineCodeServerError, DataBusy, "the session %q is closing", a.id)
-		}
+	if err := a.brokenErrorLocked(); err != nil {
+		return nil, err
 	}
-
-	// Journal admission before any spawn or prompt reaches Avenor.
 	opID := a.manager.newID()
-	admit := AdmitRecord{
-		OpID:         opID,
-		SubmissionID: p.SubmissionID,
-		Fingerprint:  fingerprint,
-		Gen:          gen,
-		Text:         p.Text,
+	admit := AdmitRecord{Kind: "spawn", OpID: opID, SubmissionID: p.SubmissionID, Fingerprint: fingerprint, Gen: gen, Text: p.Text}
+	if link := a.link; link != nil {
+		status, statusErr := control.Status(ctx, link.rec.RT)
+		_ = a.resyncFromFileLocked(link)
+		if err := a.brokenErrorLocked(); err != nil {
+			return nil, err
+		}
+		if a.link == link {
+			phase := strings.ToLower(stringFromMap(status, "phase"))
+			s := strings.ToLower(stringFromMap(status, "status"))
+			switch {
+			case isDefinitiveRuntimeAbsent(statusErr) || ended(status):
+				a.finishCancelTeardownLocked(link)
+			case a.closing:
+				return nil, engineErr(EngineCodeServerError, DataBusy, "session closing")
+			case statusErr != nil:
+				return nil, outcomeReplyError("unknown", "", statusErr.Error())
+			case (s == "idle" || s == "parked") && (phase == "" || phase == "done" || phase == "parked"):
+				admit.Kind = "prompt"
+				admit.RT = link.rec.RT
+			default:
+				return nil, engineErr(EngineCodeServerError, DataBusy, "runtime not verified parked")
+			}
+		}
 	}
 	stateCopy := cloneState(a.state)
-	if a.journal != nil {
-		if err := a.journal.Append(Batch{Kind: BatchAdmit, Admit: &admit, State: &stateCopy}); err != nil {
-			a.mu.Unlock()
-			return nil, engineErr(EngineCodeServerError, DataUnavailable, "journal admission: %v", err)
-		}
+	if err := a.appendLocked(Batch{Kind: BatchAdmit, Admit: &admit, State: &stateCopy}); err != nil {
+		return nil, err
 	}
 	entry := &admitState{rec: admit, order: a.nextAdmit}
 	a.nextAdmit++
@@ -451,138 +401,65 @@ func (a *sessionActor) prompt(ctx context.Context, p promptParams, target Target
 	if p.SubmissionID != "" {
 		a.submissions[p.SubmissionID] = opID
 	}
-
-	finishOutcome := func(outcome *OutcomeRecord, admitEvents []Event, hist []HistoryItem, newState *State, link *linkState, hold chan struct{}) {
-		if newState == nil {
-			s := cloneState(a.state)
-			newState = &s
+	fail := func(cause error, unknown bool) (any, *EngineError) {
+		out := &OutcomeRecord{OpID: opID, Status: "refused", ErrorCode: DataUnavailable}
+		if unknown {
+			out.Status = "unknown"
+			out.ErrorCode = ""
 		}
-		if newState.SessionID == "" {
-			newState.SessionID = a.id
+		if _, err := a.recordOutcomeLocked(entry, out, nil); err != nil {
+			return nil, err
 		}
-		batch := Batch{Kind: BatchOutcome, Outcome: outcome, Ev: admitEvents, Hist: hist, State: newState}
-		if link != nil {
-			rec := link.rec
-			batch.Link = &rec
+		return nil, outcomeReplyError(out.Status, out.ErrorCode, cause.Error())
+	}
+	accept := func(link *linkState) (any, *EngineError) {
+		out := &OutcomeRecord{OpID: opID, Status: "accepted"}
+		events, err := a.recordOutcomeLocked(entry, out, link)
+		if err != nil {
+			return nil, err
 		}
-		if a.journal != nil {
-			if err := a.journal.Append(batch); err != nil {
-				a.manager.logger.Error("harness journal append failed", "session", a.id, "error", err)
-				a.degraded = true
+		hold := make(chan struct{})
+		link.paused = hold
+		release = func() {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			if a.closed || link.paused != hold {
+				return
 			}
-		}
-		entry.outcome = outcome
-		if outcome.Status == "accepted" {
-			a.state = *newState
-			if outcome.BackendSessionID != "" {
-				a.backendSessionID = outcome.BackendSessionID
-			}
-			if link != nil {
-				a.link = link
-			}
-		}
-		if hold != nil && link != nil {
-			release := func() {
-				a.publishEventsLocked(admitEvents)
-				if link.paused == hold {
-					close(link.paused)
-					link.paused = nil
-				}
-			}
-			if target != nil {
-				afterReply(target, func() {
-					a.mu.Lock()
-					release()
-					a.mu.Unlock()
-				})
-			} else {
-				release()
-			}
-		} else if len(admitEvents) > 0 {
-			a.publishEventsLocked(admitEvents)
-		}
-		if outcome.Status == "accepted" {
-			a.bumpRevLocked()
+			a.publishEventsLocked(events)
+			close(hold)
+			link.paused = nil
 			a.notifyLiveStateLocked()
 		}
-	}
-
-	// Try the warm follow-up path on a verified parked runtime.
-	if link := a.link; link != nil && link.rec.Gen == gen {
-		status, statusErr := control.Status(ctx, link.rec.RT)
-		if statusErr != nil {
-			if isDefinitiveRuntimeAbsent(statusErr) {
-				_ = a.resyncFromFileLocked(link)
-				a.retireLinkLocked(link, true)
-			} else {
-				outcome := &OutcomeRecord{OpID: opID, Status: "unknown"}
-				finishOutcome(outcome, nil, nil, nil, nil, nil)
-				a.mu.Unlock()
-				return nil, outcomeReplyError("unknown", "unknown_outcome", statusErr.Error())
-			}
-		} else {
-			_ = a.resyncFromFileLocked(link)
-			statusStr := strings.ToLower(stringFromMap(status, "status"))
-			phase := strings.ToLower(stringFromMap(status, "phase"))
-			parked := (statusStr == "idle" || statusStr == "parked") && (phase == "" || phase == "done" || phase == "parked")
-			if a.link != link {
-				// resync retired the link
-			} else if statusStr == "ended" || statusStr == "done" || statusStr == "failed" || statusStr == "killed" || statusStr == "timeout" {
-				a.retireLinkLocked(link, true)
-			} else if !parked {
-				// Definitive rejection: the hinted runtime is not parked.
-				a.retireLinkLocked(link, true)
-			} else {
-				if link.paused == nil {
-					link.paused = make(chan struct{})
-				}
-				hold := link.paused
-				promptErr := control.Prompt(ctx, link.rec.RT, p.Text, "follow-up", opID)
-				if promptErr == nil {
-					runID := a.manager.newID()
-					state, events, hist := Admit(a.state, AdmitInfo{
-						RunID: runID, SubmissionID: p.SubmissionID, Text: p.Text, At: a.manager.clock(),
-					})
-					outcome := &OutcomeRecord{
-						OpID: opID, Status: "accepted", RunID: runID,
-						RT: link.rec.RT, Gen: link.rec.Gen,
-						BackendSessionID: link.rec.BackendSessionID, OnEvent: link.rec.OnEvent,
-					}
-					finishOutcome(outcome, events, hist, &state, link, hold)
-					a.mu.Unlock()
-					return struct {
-						RunID string `json:"run_id"`
-					}{RunID: runID}, nil
-				}
-				if link.paused == hold {
-					close(link.paused)
-					link.paused = nil
-				}
-				if isDefinitivePromptRejection(promptErr) {
-					_ = a.resyncFromFileLocked(link)
-					a.retireLinkLocked(link, true)
-				} else if isTransportError(promptErr) {
-					outcome := &OutcomeRecord{OpID: opID, Status: "unknown"}
-					finishOutcome(outcome, nil, nil, nil, nil, nil)
-					a.mu.Unlock()
-					return nil, outcomeReplyError("unknown", "unknown_outcome", promptErr.Error())
-				} else {
-					outcome := &OutcomeRecord{OpID: opID, Status: "refused", ErrorCode: "unavailable"}
-					finishOutcome(outcome, nil, nil, nil, nil, nil)
-					a.mu.Unlock()
-					return nil, outcomeReplyError("refused", "unavailable", promptErr.Error())
-				}
+		if link.sub == nil {
+			if err := a.startSubscriptionLocked(ctx, link); err != nil {
+				a.manager.logger.Warn("subscribe failed", "error", err)
 			}
 		}
+		return promptOutcomeReply(out)
 	}
-
+	if link := a.link; link != nil {
+		err := control.Prompt(ctx, link.rec.RT, p.Text, "follow-up", opID)
+		if err == nil {
+			return accept(link)
+		}
+		if !isDefinitivePromptRejection(err) {
+			return fail(err, isTransportError(err))
+		}
+		a.handleRuntimeGoneLocked(link)
+		// A fallback spawn is recoverable by label, unlike the rejected prompt.
+		admit.Kind = "spawn"
+		admit.RT = ""
+		stateCopy = cloneState(a.state)
+		if err := a.appendLocked(Batch{Kind: BatchAdmit, Admit: &admit, State: &stateCopy}); err != nil {
+			return nil, err
+		}
+		entry.rec = admit
+	}
 	// Respawn with the backend session id (M6).
 	onEventDir := filepath.Join(a.dir, "events")
-	if err := os.MkdirAll(onEventDir, 0o700); err != nil {
-		outcome := &OutcomeRecord{OpID: opID, Status: "refused", ErrorCode: "unavailable"}
-		finishOutcome(outcome, nil, nil, nil, nil, nil)
-		a.mu.Unlock()
-		return nil, outcomeReplyError("refused", "unavailable", err.Error())
+	if err := os.MkdirAll(onEventDir, 0700); err != nil {
+		return fail(err, false)
 	}
 	path := filepath.Join(onEventDir, opID+".ndjson")
 	backendSessionID := a.backendSessionID
@@ -599,22 +476,10 @@ func (a *sessionActor) prompt(ctx context.Context, p promptParams, target Target
 	}
 	spawned, spawnErr := control.Spawn(ctx, spawnParams)
 	if spawnErr != nil {
-		if isTransportError(spawnErr) {
-			outcome := &OutcomeRecord{OpID: opID, Status: "unknown"}
-			finishOutcome(outcome, nil, nil, nil, nil, nil)
-			a.mu.Unlock()
-			return nil, outcomeReplyError("unknown", "unknown_outcome", spawnErr.Error())
-		}
-		outcome := &OutcomeRecord{OpID: opID, Status: "refused", ErrorCode: "unavailable"}
-		finishOutcome(outcome, nil, nil, nil, nil, nil)
-		a.mu.Unlock()
-		return nil, outcomeReplyError("refused", "unavailable", spawnErr.Error())
+		return fail(spawnErr, isTransportError(spawnErr))
 	}
 	if spawned.RuntimeID == "" {
-		outcome := &OutcomeRecord{OpID: opID, Status: "refused", ErrorCode: "refused"}
-		finishOutcome(outcome, nil, nil, nil, nil, nil)
-		a.mu.Unlock()
-		return nil, outcomeReplyError("refused", "refused", "spawn returned no runtime id")
+		return fail(errors.New("spawn returned no runtime id"), true)
 	}
 	if spawned.SessionID != "" {
 		backendSessionID = spawned.SessionID
@@ -627,25 +492,7 @@ func (a *sessionActor) prompt(ctx context.Context, p promptParams, target Target
 		Gen: gen, RT: spawned.RuntimeID,
 		BackendSessionID: backendSessionID, OnEvent: onEvent,
 	}
-	hold := make(chan struct{})
-	link := &linkState{rec: linkRec, paused: hold}
-	runID := a.manager.newID()
-	state, events, hist := Admit(a.state, AdmitInfo{
-		RunID: runID, SubmissionID: p.SubmissionID, Text: p.Text, At: a.manager.clock(),
-	})
-	outcome := &OutcomeRecord{
-		OpID: opID, Status: "accepted", RunID: runID,
-		RT: spawned.RuntimeID, Gen: gen,
-		BackendSessionID: backendSessionID, OnEvent: onEvent,
-	}
-	finishOutcome(outcome, events, hist, &state, link, hold)
-	if err := a.startSubscriptionLocked(ctx, link); err != nil {
-		a.manager.logger.Warn("engine could not subscribe to spawned runtime", "session", a.id, "runtime", spawned.RuntimeID, "error", err)
-	}
-	a.mu.Unlock()
-	return struct {
-		RunID string `json:"run_id"`
-	}{RunID: runID}, nil
+	return accept(&linkState{rec: linkRec})
 }
 
 func promptOutcomeReply(outcome *OutcomeRecord) (any, *EngineError) {
@@ -773,6 +620,10 @@ func (a *sessionActor) closeSession(ctx context.Context) (any, *EngineError) {
 	if a.broken != nil {
 		a.mu.Unlock()
 		return nil, engineErr(EngineCodeServerError, DataSessionBroken, "session journal is broken")
+	}
+	if a.reserving || a.linkPaused() {
+		a.mu.Unlock()
+		return nil, engineErr(EngineCodeServerError, DataBusy, "admission in progress")
 	}
 	if a.closedSession || a.state.Closed {
 		a.mu.Unlock()

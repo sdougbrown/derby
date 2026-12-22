@@ -144,6 +144,8 @@ func (m *Manager) Dispatch(method string, raw json.RawMessage, target Target) (a
 		if err != nil {
 			return nil, err
 		}
+		actor.mu.Lock()
+		defer actor.mu.Unlock()
 		if actor.broken != nil {
 			return nil, engineErr(EngineCodeServerError, DataSessionBroken, "session journal is broken: %v", actor.broken)
 		}
@@ -198,11 +200,11 @@ func (m *Manager) Dispatch(method string, raw json.RawMessage, target Target) (a
 		if err != nil {
 			return nil, err
 		}
+		actor.mu.Lock()
+		defer actor.mu.Unlock()
 		if actor.broken != nil {
 			return nil, engineErr(EngineCodeServerError, DataSessionBroken, "session journal is broken: %v", actor.broken)
 		}
-		actor.mu.Lock()
-		defer actor.mu.Unlock()
 		opID := actor.submissions[p.SubmissionID]
 		if opID == "" {
 			return submissionResult{Status: "unknown"}, nil
@@ -274,11 +276,11 @@ func (m *Manager) Dispatch(method string, raw json.RawMessage, target Target) (a
 }
 
 func (a *sessionActor) load(ctx context.Context, target Target) (any, *EngineError) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	if a.broken != nil {
 		return nil, engineErr(EngineCodeServerError, DataSessionBroken, "session journal is broken: %v", a.broken)
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
 	if a.state.Closed || a.closedSession {
 		return nil, engineErr(EngineCodeServerError, DataSessionClosed, "the session %q is closed", a.id)
 	}
@@ -299,11 +301,11 @@ func (a *sessionActor) load(ctx context.Context, target Target) (any, *EngineErr
 }
 
 func (a *sessionActor) attach(ctx context.Context, target Target, afterSeq int64) (any, *EngineError) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	if a.broken != nil {
 		return nil, engineErr(EngineCodeServerError, DataSessionBroken, "session journal is broken: %v", a.broken)
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
 	if a.state.Closed || a.closedSession {
 		return nil, engineErr(EngineCodeServerError, DataSessionClosed, "the session %q is closed", a.id)
 	}
