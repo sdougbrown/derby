@@ -106,7 +106,10 @@ func (execPooCommandRunner) Run(ctx context.Context, name string, args ...string
 	return cmd.Run()
 }
 
-var pooCommands pooCommandRunner = execPooCommandRunner{}
+var (
+	pooCommands     pooCommandRunner = execPooCommandRunner{}
+	pooChildStarted                  = func(*os.Process) {}
+)
 
 func pooSystemdAvailable(ctx context.Context, runner pooCommandRunner) bool {
 	checkCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -227,6 +230,7 @@ func spawnPooServer(ctx context.Context, cfg config.Config, socket, version, set
 			_ = logFile.Close()
 			return nil, fmt.Errorf("%w: %v", errPooStartFailed, err)
 		}
+		pooChildStarted(cmd.Process)
 		_ = logFile.Close()
 		child = &pooChild{cmd: cmd, done: make(chan struct{})}
 		go func() {

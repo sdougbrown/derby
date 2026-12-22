@@ -227,8 +227,21 @@ func startOwnerPooServer(t *testing.T, ctx context.Context, binary, socket strin
 	cmd.Stdout = io.Discard
 	cmd.Stderr = stderr
 	mustReadFixture(t, cmd.Start())
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	done := make(chan struct{})
+	var processMu sync.Mutex
+	var processErr error
+	go func() {
+		err := cmd.Wait()
+		processMu.Lock()
+		processErr = err
+		processMu.Unlock()
+		close(done)
+	}()
+	exitErr := func() error {
+		processMu.Lock()
+		defer processMu.Unlock()
+		return processErr
+	}
 	t.Cleanup(func() {
 		_ = cmd.Process.Signal(os.Interrupt)
 		select {
@@ -244,8 +257,8 @@ func startOwnerPooServer(t *testing.T, ctx context.Context, binary, socket strin
 			return
 		}
 		select {
-		case err := <-done:
-			t.Fatalf("poo server exited before listening: %v\n%s", err, stderr.String())
+		case <-done:
+			t.Fatalf("poo server exited before listening: %v\n%s", exitErr(), stderr.String())
 		default:
 		}
 		if time.Now().After(deadline) {
@@ -348,6 +361,8 @@ func TestLoopbackSharesPooSessions(t *testing.T) {
 		t.Fatal("Derby fork did not create a new session with lineage")
 	}
 
+	fixture = restartPooServerFixture(t, fixture)
+	fixture.initialize(t)
 	historyTexts := func() string {
 		raw, err := fixture.call(methodHistory, map[string]any{"session_id": created.SessionID})
 		mustReadFixture(t, err)

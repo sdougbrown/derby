@@ -203,6 +203,19 @@ func TestAutoSpawnStartsPooServer(t *testing.T) {
 	settings := filepath.Join(t.TempDir(), "poo.json")
 	writePooFixtureSettings(t, settings, filepath.Join(t.TempDir(), "sessions"))
 	cfg.Service = &config.ServiceConfig{LocalSocket: localPath(t), PooSocket: socket, PooBinary: binary, PooSettings: settings}
+	var pidMu sync.Mutex
+	pid := 0
+	previousChildStarted := pooChildStarted
+	pooChildStarted = func(process *os.Process) {
+		if process == nil {
+			return
+		}
+		pidMu.Lock()
+		pid = process.Pid
+		pidMu.Unlock()
+		t.Cleanup(func() { killProcessGroup(t, process.Pid) })
+	}
+	t.Cleanup(func() { pooChildStarted = previousChildStarted })
 
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -224,8 +237,16 @@ func TestAutoSpawnStartsPooServer(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("serve never listened")
 	}
-	pid := findPooServerPID(t, socket)
-	t.Cleanup(func() { killProcessGroup(t, pid) })
+	pidMu.Lock()
+	spawnedPID := pid
+	pidMu.Unlock()
+	if spawnedPID <= 0 {
+		t.Fatal("spawn hook did not capture the poo server process")
+	}
+	if found := findPooServerPID(t, socket); found != spawnedPID {
+		t.Fatalf("listening poo pid = %d, spawned pid = %d", found, spawnedPID)
+	}
+	pid = spawnedPID
 	if info, err := os.Stat(filepath.Join(cfg.Roots.LogRoot, pooServerLogName)); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("poo log file: %v %v", info, err)
 	}

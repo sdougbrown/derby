@@ -36,6 +36,7 @@ type pooServerFixture struct {
 	workDir      string
 	env          []string
 	conn         net.Conn
+	stderr       *lockedBuffer
 
 	processDone chan struct{}
 	processMu   sync.Mutex
@@ -143,8 +144,6 @@ roles: {chat: fixture}
 		t.Fatalf("write isolated poo settings: %v", err)
 	}
 
-	cmd := exec.Command(binary, "server", "--listen", socket)
-	cmd.Dir = workDir
 	env := append(envWithout(os.Environ(),
 		"HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR",
 		"XDG_CACHE_HOME", "XDG_DATA_HOME",
@@ -156,26 +155,53 @@ roles: {chat: fixture}
 		"XDG_RUNTIME_DIR="+runtimeDir,
 		"XDG_CACHE_HOME="+cacheHome,
 	)
-	cmd.Env = env
+
+	f := &pooServerFixture{
+		t:            t,
+		binary:       binary,
+		socket:       socket,
+		settingsPath: settingsPath,
+		sessionDir:   sessionDir,
+		workDir:      workDir,
+		env:          env,
+	}
+	return startPooServerFixtureProcess(t, f)
+}
+
+func restartPooServerFixture(t *testing.T, f *pooServerFixture) *pooServerFixture {
+	t.Helper()
+	f.close()
+	if err := os.Remove(f.socket); err != nil && !os.IsNotExist(err) {
+		t.Fatalf("remove stale poo socket %s: %v", f.socket, err)
+	}
+	next := &pooServerFixture{
+		t:            t,
+		binary:       f.binary,
+		socket:       f.socket,
+		settingsPath: f.settingsPath,
+		sessionDir:   f.sessionDir,
+		workDir:      f.workDir,
+		env:          f.env,
+	}
+	return startPooServerFixtureProcess(t, next)
+}
+
+func startPooServerFixtureProcess(t *testing.T, f *pooServerFixture) *pooServerFixture {
+	t.Helper()
+	cmd := exec.Command(f.binary, "server", "--listen", f.socket)
+	cmd.Dir = f.workDir
+	cmd.Env = f.env
 	stderr := &lockedBuffer{}
 	cmd.Stdout = io.Discard
 	cmd.Stderr = stderr
-
-	f := &pooServerFixture{
-		t:             t,
-		cmd:           cmd,
-		binary:        binary,
-		socket:        socket,
-		settingsPath:  settingsPath,
-		sessionDir:    sessionDir,
-		workDir:       workDir,
-		env:           env,
-		conn:          nil,
-		processDone:   make(chan struct{}),
-		pending:       make(map[int64]chan pooRPCResponse),
-		readDone:      make(chan struct{}),
-		notifications: make(chan pooNotification, 256),
-	}
+	f.cmd = cmd
+	f.stderr = stderr
+	f.conn = nil
+	f.processDone = make(chan struct{})
+	f.pending = make(map[int64]chan pooRPCResponse)
+	f.readDone = make(chan struct{})
+	f.notifications = make(chan pooNotification, 256)
+	f.closeOnce = sync.Once{}
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start poo server: %v", err)
 	}
@@ -195,14 +221,14 @@ roles: {chat: fixture}
 			t.Fatalf("poo server exited before listening: %v\n%s", f.exitErr(), stderr.String())
 		default:
 		}
-		conn, err := net.DialTimeout("unix", socket, time.Second)
+		conn, err := net.DialTimeout("unix", f.socket, time.Second)
 		if err == nil {
 			f.conn = conn
 			go f.readLoop()
 			return f
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("poo server did not listen on %s within %s: %v\n%s", socket, pooFixtureStartTimeout, err, stderr.String())
+			t.Fatalf("poo server did not listen on %s within %s: %v\n%s", f.socket, pooFixtureStartTimeout, err, stderr.String())
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
