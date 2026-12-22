@@ -36,7 +36,7 @@ func testMeta() Meta {
 func openTestJournal(t *testing.T) *Journal {
 	t.Helper()
 	dir := t.TempDir()
-	if err := CreateMeta(dir, testMeta(), fixedClock); err != nil {
+	if err := Create(dir, testMeta(), fixedClock); err != nil {
 		t.Fatalf("CreateMeta: %v", err)
 	}
 	journal, err := Open(dir)
@@ -49,7 +49,7 @@ func openTestJournal(t *testing.T) *Journal {
 
 func TestJournalAppendAndReopen(t *testing.T) {
 	dir := t.TempDir()
-	if err := CreateMeta(dir, testMeta(), fixedClock); err != nil {
+	if err := Create(dir, testMeta(), fixedClock); err != nil {
 		t.Fatalf("CreateMeta: %v", err)
 	}
 	journal, err := Open(dir)
@@ -142,6 +142,13 @@ func TestJournalAppendAndReopen(t *testing.T) {
 	if got := journal.State(); !reflect.DeepEqual(got, *state) {
 		t.Fatalf("State = %+v, want %+v", got, *state)
 	}
+	snapshot := journal.State()
+	snapshot.Run.AssistantText = "mutated"
+	snapshot.Run.Tools["call_1"] = ToolState{Tool: "mutated"}
+	delete(snapshot.Run.Tools, "call_1")
+	if got := journal.State(); !reflect.DeepEqual(got, *state) {
+		t.Fatalf("State after mutating returned copy = %+v, want %+v", got, *state)
+	}
 	if err := journal.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
@@ -180,7 +187,7 @@ func TestJournalDropsTornTail(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			if err := CreateMeta(dir, testMeta(), fixedClock); err != nil {
+			if err := Create(dir, testMeta(), fixedClock); err != nil {
 				t.Fatalf("CreateMeta: %v", err)
 			}
 			journal, err := Open(dir)
@@ -250,7 +257,7 @@ func TestJournalRefusesInteriorCorruption(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			if err := CreateMeta(dir, testMeta(), fixedClock); err != nil {
+			if err := Create(dir, testMeta(), fixedClock); err != nil {
 				t.Fatalf("CreateMeta: %v", err)
 			}
 			writeJournalLines(t, dir, tc.lines...)
@@ -280,7 +287,7 @@ func TestJournalRefusesNonContiguousBatches(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			if err := CreateMeta(dir, testMeta(), fixedClock); err != nil {
+			if err := Create(dir, testMeta(), fixedClock); err != nil {
 				t.Fatalf("CreateMeta: %v", err)
 			}
 			writeJournalLines(t, dir, tc.lines...)
@@ -370,7 +377,7 @@ func TestJournalHistoryPaging(t *testing.T) {
 
 func TestMetaImmutable(t *testing.T) {
 	dir := t.TempDir()
-	if err := CreateMeta(dir, testMeta(), fixedClock); err != nil {
+	if err := Create(dir, testMeta(), fixedClock); err != nil {
 		t.Fatalf("CreateMeta: %v", err)
 	}
 	metaPath := filepath.Join(dir, MetaFile)
@@ -386,7 +393,7 @@ func TestMetaImmutable(t *testing.T) {
 	changed := testMeta()
 	changed.ID = "av-01ARZ3NDEKTSV4RRFFQ69G5FA9"
 	changed.CreatedAt = time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339)
-	if err := CreateMeta(dir, changed, fixedClock); !errors.Is(err, ErrMetaExists) {
+	if err := Create(dir, changed, fixedClock); !errors.Is(err, ErrMetaExists) {
 		t.Fatalf("second CreateMeta error = %v, want ErrMetaExists", err)
 	}
 	if got := readFile(t, metaPath); !bytes.Equal(got, original) {
@@ -414,8 +421,8 @@ func TestMetaImmutable(t *testing.T) {
 	for _, entry := range entries {
 		names = append(names, entry.Name())
 	}
-	if !reflect.DeepEqual(names, []string{JournalFile, MetaFile, OpeningFile}) {
-		t.Fatalf("session directory entries = %v, want [journal.ndjson meta.json opening]", names)
+	if !reflect.DeepEqual(names, []string{JournalLockFile, JournalFile, MetaFile, OpeningFile}) {
+		t.Fatalf("session directory entries = %v, want [journal.lock journal.ndjson meta.json opening]", names)
 	}
 }
 
@@ -444,4 +451,176 @@ func readLines(t *testing.T, path string) [][]byte {
 		return nil
 	}
 	return bytes.Split(data, []byte("\n"))
+}
+
+func TestJournalSecondOpenLocked(t *testing.T) {
+	dir := t.TempDir()
+	if err := Create(dir, testMeta(), fixedClock); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	first, err := Open(dir)
+	if err != nil {
+		t.Fatalf("first Open: %v", err)
+	}
+	if _, err := Open(dir); !errors.Is(err, ErrJournalLocked) {
+		_ = first.Close()
+		t.Fatalf("second Open error = %v, want ErrJournalLocked", err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	reopened, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open after Close: %v", err)
+	}
+	defer reopened.Close()
+	if reopened.Opening() != 2 {
+		t.Fatalf("opening after failed second Open = %d, want 2", reopened.Opening())
+	}
+}
+
+type failingJournalFile struct {
+	inner        journalFile
+	failWrite    bool
+	failSync     bool
+	failTruncate bool
+}
+
+var errInjectedJournalIO = errors.New("injected journal io failure")
+
+func (f *failingJournalFile) Write(data []byte) (int, error) {
+	if f.failWrite {
+		return 0, errInjectedJournalIO
+	}
+	return f.inner.Write(data)
+}
+
+func (f *failingJournalFile) Sync() error {
+	if f.failSync {
+		return errInjectedJournalIO
+	}
+	return f.inner.Sync()
+}
+
+func (f *failingJournalFile) Truncate(size int64) error {
+	if f.failTruncate {
+		return errInjectedJournalIO
+	}
+	return f.inner.Truncate(size)
+}
+
+func (f *failingJournalFile) Close() error { return f.inner.Close() }
+
+func TestJournalPoisonedAfterFailedRollback(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		failWrite    bool
+		failSync     bool
+		failTruncate bool
+	}{
+		{name: "write and truncate fail", failWrite: true, failTruncate: true},
+		{name: "sync and rollback sync fail", failSync: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := Create(dir, testMeta(), fixedClock); err != nil {
+				t.Fatalf("Create: %v", err)
+			}
+			journal, err := Open(dir)
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			if err := journal.Append(Batch{Kind: BatchAdmit, Admit: &AdmitRecord{OpID: "op-1", SubmissionID: "sub-1", Text: "hi"}}); err != nil {
+				t.Fatalf("Append first: %v", err)
+			}
+			journal.file = &failingJournalFile{
+				inner:        journal.file,
+				failWrite:    tc.failWrite,
+				failSync:     tc.failSync,
+				failTruncate: tc.failTruncate,
+			}
+			if err := journal.Append(Batch{Kind: BatchLink, Link: &LinkRecord{Gen: "g", RT: "rt", BackendSessionID: "s", OnEvent: "/work/e"}}); err == nil {
+				t.Fatal("Append with failed write and rollback succeeded")
+			}
+			if err := journal.Append(Batch{Kind: BatchIngest}); !errors.Is(err, ErrJournalBroken) {
+				t.Fatalf("Append after failed rollback error = %v, want ErrJournalBroken", err)
+			}
+			if err := journal.Close(); err != nil {
+				t.Fatalf("Close poisoned journal: %v", err)
+			}
+			reopened, err := Open(dir)
+			if err != nil {
+				t.Fatalf("reopen after poisoned handle: %v", err)
+			}
+			defer reopened.Close()
+			if got := reopened.Batches(0); len(got) != 1 || got[0].B != 1 {
+				t.Fatalf("reopened batches = %+v, want only batch 1", got)
+			}
+			if err := reopened.Append(Batch{Kind: BatchLink, Link: &LinkRecord{Gen: "g", RT: "rt", BackendSessionID: "s", OnEvent: "/work/e"}}); err != nil {
+				t.Fatalf("Append after reopen: %v", err)
+			}
+		})
+	}
+}
+
+func TestCreateRefusesExistingMeta(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "nested", "session")
+	if err := Create(dir, testMeta(), fixedClock); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	metaPath := filepath.Join(dir, MetaFile)
+	original := readFile(t, metaPath)
+	changed := testMeta()
+	changed.ID = "av-01ARZ3NDEKTSV4RRFFQ69G5FA9"
+	if err := Create(dir, changed, fixedClock); !errors.Is(err, ErrMetaExists) {
+		t.Fatalf("second Create error = %v, want ErrMetaExists", err)
+	}
+	if got := readFile(t, metaPath); !bytes.Equal(got, original) {
+		t.Fatalf("meta changed after refused second Create:\n%s\nwant:\n%s", got, original)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("ReadDir: %v", err)
+	}
+	if len(entries) != 1 || entries[0].Name() != MetaFile {
+		t.Fatalf("session directory entries = %v, want only meta.json", entries)
+	}
+}
+
+func TestOpenRefusesMissingMeta(t *testing.T) {
+	dir := t.TempDir()
+	journal, err := Open(dir)
+	if journal != nil {
+		_ = journal.Close()
+	}
+	if !errors.Is(err, ErrNoSession) {
+		t.Fatalf("Open missing meta error = %v, want ErrNoSession", err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatalf("Open created files in session dir: entries=%v err=%v", entries, err)
+	}
+
+	missingDir := filepath.Join(t.TempDir(), "absent")
+	journal, err = Open(missingDir)
+	if journal != nil {
+		_ = journal.Close()
+	}
+	if !errors.Is(err, ErrNoSession) {
+		t.Fatalf("Open missing dir error = %v, want ErrNoSession", err)
+	}
+	if _, statErr := os.Stat(missingDir); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("Open created missing dir: stat error = %v", statErr)
+	}
+
+	corruptDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(corruptDir, MetaFile), []byte("{not json\n"), 0o600); err != nil {
+		t.Fatalf("write corrupt meta: %v", err)
+	}
+	journal, err = Open(corruptDir)
+	if journal != nil {
+		_ = journal.Close()
+	}
+	if !errors.Is(err, ErrJournalBroken) {
+		t.Fatalf("Open corrupt meta error = %v, want ErrJournalBroken", err)
+	}
 }

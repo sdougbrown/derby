@@ -91,6 +91,8 @@ type RunState struct {
 	AssistantText string               `json:"assistant_text,omitempty"`
 	ThinkingText  string               `json:"thinking_text,omitempty"`
 	NextMessage   int64                `json:"next_message,omitempty"`
+	MessageID     string               `json:"message_id,omitempty"`
+	MessageKind   string               `json:"message_kind,omitempty"`
 	Tools         map[string]ToolState `json:"tools,omitempty"`
 }
 
@@ -98,4 +100,23 @@ type RunState struct {
 type ToolState struct {
 	Tool string `json:"tool,omitempty"`
 	Done bool   `json:"done,omitempty"`
+}
+
+func cloneState(state State) State {
+	if state.Run != nil {
+		run := cloneRun(*state.Run)
+		state.Run = &run
+	}
+	return state
+}
+
+func cloneRun(run RunState) RunState {
+	if run.Tools != nil {
+		tools := make(map[string]ToolState, len(run.Tools))
+		for handle, tool := range run.Tools {
+			tools[handle] = tool
+		}
+		run.Tools = tools
+	}
+	return run
 }

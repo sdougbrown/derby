@@ -11,15 +11,17 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/sdougbrown/derby/bridge/internal/platform"
 )
 
 const (
-	MetaFile    = "meta.json"
-	OpeningFile = "opening"
-	JournalFile = "journal.ndjson"
+	MetaFile        = "meta.json"
+	OpeningFile     = "opening"
+	JournalFile     = "journal.ndjson"
+	JournalLockFile = "journal.lock"
 
 	BatchAdmit   = "admit"
 	BatchOutcome = "outcome"
@@ -33,9 +35,18 @@ const (
 
 var (
 	ErrJournalBroken = errors.New("harness journal broken")
+	ErrJournalLocked = errors.New("harness journal locked")
 	ErrMetaExists    = errors.New("harness meta already exists")
 	ErrJournalClosed = errors.New("harness journal closed")
+	ErrNoSession     = errors.New("harness session not found")
 )
+
+type journalFile interface {
+	Write([]byte) (int, error)
+	Sync() error
+	Truncate(int64) error
+	Close() error
+}
 
 // Meta is the immutable session metadata written before any create reply.
 type Meta struct {
@@ -124,38 +135,30 @@ type Journal struct {
 	meta    Meta
 	opening int
 
-	mu      sync.RWMutex
-	file    *os.File
-	size    int64
-	batches []Batch
-	closed  bool
+	mu       sync.RWMutex
+	file     journalFile
+	lockFile *os.File
+	size     int64
+	batches  []Batch
+	closed   bool
+	broken   bool
 }
 
-// CreateMeta writes meta.json atomically and refuses to replace an existing
-// file. An optional clock supplies CreatedAt when it is empty.
-func CreateMeta(dir string, meta Meta, clock ...Clock) error {
-	if strings.TrimSpace(meta.ID) == "" {
-		return errors.New("harness meta id is required")
-	}
-	if strings.TrimSpace(meta.Harness) == "" {
-		return errors.New("harness meta harness is required")
-	}
+// Create creates a session directory, syncs each newly created directory's
+// parent, and publishes meta.json without replacing an existing file. An
+// optional clock supplies CreatedAt when it is empty.
+func Create(dir string, meta Meta, clock ...Clock) error {
 	if meta.CreatedAt == "" {
 		now := time.Now
 		if len(clock) > 0 && clock[0] != nil {
 			now = clock[0]
 		}
 		meta.CreatedAt = now().UTC().Format(time.RFC3339)
-	} else if _, err := time.Parse(time.RFC3339, meta.CreatedAt); err != nil {
-		return fmt.Errorf("harness meta created_at: %w", err)
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := validateMeta(meta); err != nil {
 		return err
 	}
-	path := filepath.Join(dir, MetaFile)
-	if _, err := os.Lstat(path); err == nil {
-		return ErrMetaExists
-	} else if !errors.Is(err, os.ErrNotExist) {
+	if err := createDirSync(dir, 0o700); err != nil {
 		return err
 	}
 	data, err := json.Marshal(meta)
@@ -163,53 +166,182 @@ func CreateMeta(dir string, meta Meta, clock ...Clock) error {
 		return err
 	}
 	data = append(data, '\n')
-	return writeAtomic(dir, path, data)
+	return publishMeta(dir, data)
 }
 
-// Open recovers journal.ndjson, bumps the persisted opening, and returns the
-// single-writer handle.
+func validateMeta(meta Meta) error {
+	if strings.TrimSpace(meta.ID) == "" {
+		return errors.New("harness meta id is required")
+	}
+	if strings.TrimSpace(meta.Harness) == "" {
+		return errors.New("harness meta harness is required")
+	}
+	if meta.CreatedAt == "" {
+		return errors.New("harness meta created_at is required")
+	}
+	if _, err := time.Parse(time.RFC3339, meta.CreatedAt); err != nil {
+		return fmt.Errorf("harness meta created_at: %w", err)
+	}
+	return nil
+}
+
+func createDirSync(dir string, perm os.FileMode) error {
+	cleaned := filepath.Clean(dir)
+	var missing []string
+	current := cleaned
+	for {
+		info, err := os.Stat(current)
+		if err == nil {
+			if !info.IsDir() {
+				return fmt.Errorf("session path is not a directory: %s", current)
+			}
+			break
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		missing = append(missing, current)
+		parent := filepath.Dir(current)
+		if parent == current {
+			break
+		}
+		current = parent
+	}
+	for i := len(missing) - 1; i >= 0; i-- {
+		path := missing[i]
+		if err := os.Mkdir(path, perm); err != nil {
+			if errors.Is(err, os.ErrExist) {
+				continue
+			}
+			return err
+		}
+		if err := platform.SyncDir(filepath.Dir(path)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func publishMeta(dir string, data []byte) error {
+	path := filepath.Join(dir, MetaFile)
+	file, err := os.CreateTemp(dir, ".tmp-*")
+	if err != nil {
+		return err
+	}
+	tempPath := file.Name()
+	cleanup := func(closeErr error) error {
+		_ = file.Close()
+		_ = os.Remove(tempPath)
+		return closeErr
+	}
+	if err := file.Chmod(0o600); err != nil {
+		return cleanup(err)
+	}
+	if _, err := file.Write(data); err != nil {
+		return cleanup(err)
+	}
+	if err := file.Sync(); err != nil {
+		return cleanup(err)
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(tempPath)
+		return err
+	}
+	if err := os.Link(tempPath, path); err != nil {
+		_ = os.Remove(tempPath)
+		if errors.Is(err, os.ErrExist) {
+			return ErrMetaExists
+		}
+		return err
+	}
+	if err := os.Remove(tempPath); err != nil {
+		return err
+	}
+	return platform.SyncDir(dir)
+}
+
+// Open recovers journal.ndjson under an exclusive per-session lock, bumps the
+// persisted opening, and returns the single-writer handle.
 func Open(dir string) (*Journal, error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	rootInfo, err := os.Stat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, ErrNoSession
+	}
+	if err != nil {
 		return nil, err
+	}
+	if !rootInfo.IsDir() {
+		return nil, ErrNoSession
 	}
 	meta, err := readMeta(dir)
 	if err != nil {
 		return nil, err
 	}
+	lockFile, err := lockJournal(dir)
+	if err != nil {
+		return nil, err
+	}
+	releaseLock := func() {
+		_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
+		_ = lockFile.Close()
+	}
 	journalPath := filepath.Join(dir, JournalFile)
 	batches, err := recoverJournal(journalPath)
 	if err != nil {
+		releaseLock()
 		return nil, err
 	}
 	opening, err := readOpening(dir)
 	if err != nil {
+		releaseLock()
 		return nil, err
 	}
 	opening++
 	if err := writeOpening(dir, opening); err != nil {
+		releaseLock()
 		return nil, err
 	}
 	file, err := os.OpenFile(journalPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
+		releaseLock()
 		return nil, err
 	}
 	info, err := file.Stat()
 	if err != nil {
 		_ = file.Close()
+		releaseLock()
 		return nil, err
 	}
 	if err := platform.SyncDir(dir); err != nil {
 		_ = file.Close()
+		releaseLock()
 		return nil, err
 	}
 	return &Journal{
-		dir:     dir,
-		meta:    meta,
-		opening: opening,
-		file:    file,
-		size:    info.Size(),
-		batches: batches,
+		dir:      dir,
+		meta:     meta,
+		opening:  opening,
+		file:     file,
+		lockFile: lockFile,
+		size:     info.Size(),
+		batches:  batches,
 	}, nil
+}
+
+func lockJournal(dir string) (*os.File, error) {
+	path := filepath.Join(dir, JournalLockFile)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = file.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
+			return nil, ErrJournalLocked
+		}
+		return nil, err
+	}
+	return file, nil
 }
 
 // Dir returns the session directory.
@@ -221,7 +353,7 @@ func (j *Journal) Meta() Meta { return j.meta }
 // Opening returns the opening number for this Open call.
 func (j *Journal) Opening() int { return j.opening }
 
-// Close releases the single-writer file handle.
+// Close releases the single-writer file handle and session lock.
 func (j *Journal) Close() error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -229,10 +361,23 @@ func (j *Journal) Close() error {
 		return nil
 	}
 	j.closed = true
-	if j.file == nil {
-		return nil
+	var first error
+	if j.file != nil {
+		if err := j.file.Close(); err != nil {
+			first = err
+		}
+		j.file = nil
 	}
-	return j.file.Close()
+	if j.lockFile != nil {
+		if err := syscall.Flock(int(j.lockFile.Fd()), syscall.LOCK_UN); err != nil && first == nil {
+			first = err
+		}
+		if err := j.lockFile.Close(); err != nil && first == nil {
+			first = err
+		}
+		j.lockFile = nil
+	}
+	return first
 }
 
 // Append assigns the next batch number, writes one JSON line, and fsyncs it
@@ -243,6 +388,9 @@ func (j *Journal) Append(batch Batch) error {
 	if j.closed {
 		return ErrJournalClosed
 	}
+	if j.broken {
+		return ErrJournalBroken
+	}
 	if err := validBatchKind(batch.Kind); err != nil {
 		return err
 	}
@@ -252,6 +400,10 @@ func (j *Journal) Append(batch Batch) error {
 	} else if batch.B != next {
 		return fmt.Errorf("%w: batch %d out of order, want %d", ErrJournalBroken, batch.B, next)
 	}
+	if batch.State != nil {
+		state := cloneState(*batch.State)
+		batch.State = &state
+	}
 	line, err := json.Marshal(batch)
 	if err != nil {
 		return err
@@ -259,11 +411,15 @@ func (j *Journal) Append(batch Batch) error {
 	line = append(line, '\n')
 	before := j.size
 	if _, err := j.file.Write(line); err != nil {
-		j.truncateLocked(before)
+		if j.truncateLocked(before) != nil {
+			j.broken = true
+		}
 		return err
 	}
 	if err := j.file.Sync(); err != nil {
-		j.truncateLocked(before)
+		if j.truncateLocked(before) != nil {
+			j.broken = true
+		}
 		return err
 	}
 	j.size = before + int64(len(line))
@@ -271,9 +427,11 @@ func (j *Journal) Append(batch Batch) error {
 	return nil
 }
 
-func (j *Journal) truncateLocked(size int64) {
-	_ = j.file.Truncate(size)
-	_ = j.file.Sync()
+func (j *Journal) truncateLocked(size int64) error {
+	if err := j.file.Truncate(size); err != nil {
+		return err
+	}
+	return j.file.Sync()
 }
 
 // Batches returns committed batches after afterB.
@@ -283,7 +441,12 @@ func (j *Journal) Batches(afterB int64) []Batch {
 	out := make([]Batch, 0)
 	for _, batch := range j.batches {
 		if batch.B > afterB {
-			out = append(out, batch)
+			cloned := batch
+			if batch.State != nil {
+				state := cloneState(*batch.State)
+				cloned.State = &state
+			}
+			out = append(out, cloned)
 		}
 	}
 	return out
@@ -375,7 +538,7 @@ func (j *Journal) State() State {
 	defer j.mu.RUnlock()
 	for i := len(j.batches) - 1; i >= 0; i-- {
 		if j.batches[i].State != nil {
-			return *j.batches[i].State
+			return cloneState(*j.batches[i].State)
 		}
 	}
 	return State{}
@@ -385,13 +548,16 @@ func readMeta(dir string) (Meta, error) {
 	var meta Meta
 	data, err := os.ReadFile(filepath.Join(dir, MetaFile))
 	if errors.Is(err, os.ErrNotExist) {
-		return meta, nil
+		return meta, ErrNoSession
 	}
 	if err != nil {
 		return meta, err
 	}
 	if err := json.Unmarshal(data, &meta); err != nil {
-		return meta, fmt.Errorf("harness meta: %w", err)
+		return meta, fmt.Errorf("%w: meta: %v", ErrJournalBroken, err)
+	}
+	if err := validateMeta(meta); err != nil {
+		return meta, fmt.Errorf("%w: %v", ErrJournalBroken, err)
 	}
 	return meta, nil
 }
