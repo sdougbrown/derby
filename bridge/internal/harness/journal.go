@@ -50,14 +50,15 @@ type journalFile interface {
 
 // Meta is the immutable session metadata written before any create reply.
 type Meta struct {
-	ID           string `json:"id"`
-	Harness      string `json:"harness"`
-	Model        string `json:"model,omitempty"`
-	Thinking     string `json:"thinking,omitempty"`
-	Placement    string `json:"placement,omitempty"`
-	CanonicalDir string `json:"canonical_dir"`
-	ProjectID    string `json:"project_id"`
-	CreatedAt    string `json:"created_at"`
+	ID                string `json:"id"`
+	Harness           string `json:"harness"`
+	Model             string `json:"model,omitempty"`
+	Thinking          string `json:"thinking,omitempty"`
+	Placement         string `json:"placement,omitempty"`
+	PlacementArgvHash string `json:"placement_argv_hash,omitempty"`
+	CanonicalDir      string `json:"canonical_dir"`
+	ProjectID         string `json:"project_id"`
+	CreatedAt         string `json:"created_at"`
 }
 
 // SourceRange is the consumed Avenor event range for an ingest batch.

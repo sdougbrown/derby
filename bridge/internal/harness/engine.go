@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/sdougbrown/derby/bridge/internal/avenor"
+	"github.com/sdougbrown/derby/bridge/internal/placement"
 )
 
 const (
@@ -39,6 +40,8 @@ const (
 	DataUnsupportedAttachment = "unsupported_attachment"
 	DataUnsupported           = "unsupported"
 	DataUnavailable           = "unavailable"
+	DataPlacementStale        = "placement_stale"
+	DataPlacementUnavailable  = "placement_unavailable"
 	DataInternalError         = "internal_error"
 	DataNotInitialized        = "not_initialized"
 )
@@ -72,6 +75,13 @@ type Supervisor interface {
 	Attach(ctx context.Context) (*avenor.Control, string, error)
 }
 
+// PolicySource supplies the effective placement policy and the policy binding
+// recorded with the current supervisor generation.
+type PolicySource interface {
+	LoadPolicy() (placement.Policy, error)
+	RecordedPolicy() (placement.Binding, bool)
+}
+
 // Target is one client connection the engine can notify.
 type Target interface {
 	Notify(method string, params any) error
@@ -103,6 +113,7 @@ type RequestTarget interface {
 type Options struct {
 	StateRoot  string
 	Supervisor Supervisor
+	Policy     PolicySource
 	Backend    string
 	Clock      Clock
 	Logger     *slog.Logger
@@ -117,6 +128,7 @@ type Manager struct {
 	stateRoot   string
 	sessionsDir string
 	supervisor  Supervisor
+	policy      PolicySource
 	backend     string
 	clock       Clock
 	logger      *slog.Logger
@@ -177,6 +189,7 @@ type CreateRequest struct {
 	ProjectID  string `json:"project_id"`
 	Model      string `json:"model"`
 	Thinking   string `json:"thinking"`
+	Placement  string `json:"placement"`
 }
 
 type linkState struct {
@@ -282,6 +295,11 @@ func NewManager(ctx context.Context, opts Options) (*Manager, error) {
 		newID:       opts.NewID,
 		holdIngest:  opts.HoldIngest,
 		sessions:    map[string]*sessionActor{},
+	}
+	if opts.Policy != nil {
+		m.policy = opts.Policy
+	} else if source, ok := opts.Supervisor.(PolicySource); ok {
+		m.policy = source
 	}
 	if m.backend == "" {
 		m.backend = HarnessAgy
@@ -527,6 +545,9 @@ func (a *sessionActor) linkSubLocked() *subscriptionRun {
 
 // Create journals a new Avenor session and attaches the creating connection.
 func (m *Manager) Create(ctx context.Context, req CreateRequest, target Target) (SessionInfo, *EngineError) {
+	if req.Harness == HarnessPoo && req.Placement != "" {
+		return SessionInfo{}, engineErr(EngineCodeInvalidParams, DataInvalidParams, "placement for poo sessions is not supported yet")
+	}
 	if req.Harness != HarnessAgy {
 		return SessionInfo{}, engineErr(EngineCodeInvalidParams, DataInvalidParams, "harness must be %q", HarnessAgy)
 	}
@@ -544,6 +565,19 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest, target Target) 
 		return SessionInfo{}, engineErr(EngineCodeServerError, DataUnavailable, "avenor supervisor unavailable: %v", err)
 	}
 	_ = control.Close()
+
+	placementHash := ""
+	if req.Placement != "" {
+		current, stale := m.policySnapshot()
+		if stale {
+			return SessionInfo{}, engineErr(EngineCodeServerError, DataPlacementStale, "placement %q is unavailable: the launch wrapper policy changed while the supervisor could not be replaced", req.Placement)
+		}
+		entry, ok := current.Find(req.Placement)
+		if !ok {
+			return SessionInfo{}, engineErr(EngineCodeInvalidParams, DataInvalidParams, "unknown placement %q", req.Placement)
+		}
+		placementHash = entry.ArgvHash
+	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -574,13 +608,15 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest, target Target) 
 	}
 	dir := filepath.Join(m.sessionsDir, id)
 	meta := Meta{
-		ID:           id,
-		Harness:      req.Harness,
-		Model:        req.Model,
-		Thinking:     req.Thinking,
-		CanonicalDir: req.WorkingDir,
-		ProjectID:    req.ProjectID,
-		CreatedAt:    m.clock().UTC().Format(time.RFC3339),
+		ID:                id,
+		Harness:           req.Harness,
+		Model:             req.Model,
+		Thinking:          req.Thinking,
+		Placement:         req.Placement,
+		PlacementArgvHash: placementHash,
+		CanonicalDir:      req.WorkingDir,
+		ProjectID:         req.ProjectID,
+		CreatedAt:         m.clock().UTC().Format(time.RFC3339),
 	}
 	if err := Create(dir, meta, m.clock); err != nil {
 		return SessionInfo{}, engineErr(EngineCodeServerError, DataUnavailable, "create session journal: %v", err)
@@ -615,6 +651,36 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest, target Target) 
 		HistoryBeforeSeq: 1,
 	}
 	return info, nil
+}
+
+func (m *Manager) policySnapshot() (placement.Policy, bool) {
+	if m.policy == nil {
+		return placement.Policy{}, false
+	}
+	current, _ := m.policy.LoadPolicy()
+	recorded, ok := m.policy.RecordedPolicy()
+	if !ok {
+		return current, false
+	}
+	return current, recorded.Path != current.Path || recorded.SHA256 != current.SHA256
+}
+
+func (m *Manager) checkPlaced(meta Meta) *EngineError {
+	if meta.Placement == "" {
+		return nil
+	}
+	current, stale := m.policySnapshot()
+	if stale {
+		return engineErr(EngineCodeServerError, DataPlacementStale, "placement %q is unavailable: the launch wrapper policy changed while the supervisor could not be replaced", meta.Placement)
+	}
+	entry, ok := current.Find(meta.Placement)
+	if !ok {
+		return engineErr(EngineCodeServerError, DataPlacementUnavailable, "placement %q is no longer in the launch wrapper policy", meta.Placement)
+	}
+	if entry.ArgvHash != meta.PlacementArgvHash {
+		return engineErr(EngineCodeServerError, DataPlacementUnavailable, "placement %q argv changed since the session was created", meta.Placement)
+	}
+	return nil
 }
 
 func modelRoles(model string) ModelRoles {

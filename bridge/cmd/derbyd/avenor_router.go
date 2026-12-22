@@ -66,6 +66,7 @@ type harnessCreateParams struct {
 	WorkingDir *string `json:"working_dir"`
 	Model      string  `json:"model"`
 	Thinking   string  `json:"thinking"`
+	Placement  *string `json:"placement"`
 }
 
 func (r *avenorRouter) create(raw json.RawMessage, target harness.Target) (any, *rpcError) {
@@ -82,6 +83,16 @@ func (r *avenorRouter) create(raw json.RawMessage, target harness.Target) (any, 
 	}
 	if p.Harness == nil || *p.Harness == "" {
 		return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "harness is required")
+	}
+	placement := ""
+	if p.Placement != nil {
+		placement = *p.Placement
+		if placement == "" {
+			return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "placement must not be empty")
+		}
+	}
+	if *p.Harness == harness.HarnessPoo && placement != "" {
+		return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "placement for poo sessions is not supported yet")
 	}
 	if *p.Harness != harness.HarnessAgy {
 		return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "harness must be %q", harness.HarnessAgy)
@@ -110,13 +121,18 @@ func (r *avenorRouter) create(raw json.RawMessage, target harness.Target) (any, 
 		ProjectID:  projectID,
 		Model:      p.Model,
 		Thinking:   p.Thinking,
+		Placement:  placement,
 	}, target)
 	if createErr != nil {
 		cleanupWorkspace(workspace)
 		return nil, engineRPCError(createErr)
 	}
 	var publishErr error
-	if withHarness, ok := r.bindings.(interface {
+	if withHarnessPlacement, ok := r.bindings.(interface {
+		PublishWithHarnessPlacement(id, projectID, dir, harness, placement string) error
+	}); ok {
+		publishErr = withHarnessPlacement.PublishWithHarnessPlacement(info.SessionID, projectID, dir, harness.HarnessAgy, placement)
+	} else if withHarness, ok := r.bindings.(interface {
 		PublishWithHarness(id, projectID, dir, harness string) error
 	}); ok {
 		publishErr = withHarness.PublishWithHarness(info.SessionID, projectID, dir, harness.HarnessAgy)

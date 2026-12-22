@@ -28,6 +28,7 @@ func validateSessionID(id string) error {
 type Binding struct {
 	ProjectID string `json:"project_id,omitempty"`
 	Harness   string `json:"harness,omitempty"`
+	Placement string `json:"placement,omitempty"`
 	Dir       string `json:"dir,omitempty"`
 	Deleted   bool   `json:"deleted,omitempty"`
 }
@@ -84,12 +85,18 @@ func (b *Bindings) Publish(id, projectID, dir string) error {
 
 // PublishWithHarness records a session binding with its harness selector.
 func (b *Bindings) PublishWithHarness(id, projectID, dir, harness string) error {
+	return b.PublishWithHarnessPlacement(id, projectID, dir, harness, "")
+}
+
+// PublishWithHarnessPlacement records a session binding with its harness
+// selector and optional placement id.
+func (b *Bindings) PublishWithHarnessPlacement(id, projectID, dir, harness, placement string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if _, ok := b.rows[id]; ok {
 		return fmt.Errorf("session %s already has a binding", id)
 	}
-	return b.write(id, Binding{ProjectID: projectID, Harness: harness, Dir: dir})
+	return b.write(id, Binding{ProjectID: projectID, Harness: harness, Placement: placement, Dir: dir})
 }
 
 // BackfillDir records the directory for an existing binding whose Dir is empty.

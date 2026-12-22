@@ -242,6 +242,7 @@ type bindingView struct {
 	SessionID string `json:"session_id"`
 	ProjectID string `json:"project_id,omitempty"`
 	Harness   string `json:"harness,omitempty"`
+	Placement string `json:"placement,omitempty"`
 }
 
 func (d derbyExtension) Dispatch(method string, raw json.RawMessage, notify notifier) (any, *rpcError) {
@@ -263,7 +264,7 @@ func (d derbyExtension) Dispatch(method string, raw json.RawMessage, notify noti
 				return nil, rpcErrorf(codeServerError, "invalid_request", "session IDs must not be empty")
 			}
 			if row, ok := lookup(id); ok && !row.Deleted {
-				rows = append(rows, bindingView{SessionID: id, ProjectID: row.ProjectID, Harness: row.Harness})
+				rows = append(rows, bindingView{SessionID: id, ProjectID: row.ProjectID, Harness: row.Harness, Placement: row.Placement})
 			}
 		}
 		return struct {

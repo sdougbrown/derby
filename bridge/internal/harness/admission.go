@@ -396,8 +396,8 @@ func (a *sessionActor) prompt(ctx context.Context, p promptParams, target Target
 	if p.SubmissionID != "" {
 		a.submissions[p.SubmissionID] = opID
 	}
-	fail := func(cause error, unknown bool) (any, *EngineError) {
-		out := &OutcomeRecord{OpID: opID, Status: "refused", ErrorCode: DataUnavailable}
+	refuse := func(code string, cause error, unknown bool) (any, *EngineError) {
+		out := &OutcomeRecord{OpID: opID, Status: "refused", ErrorCode: code}
 		if unknown {
 			out.Status = "unknown"
 			out.ErrorCode = ""
@@ -406,6 +406,9 @@ func (a *sessionActor) prompt(ctx context.Context, p promptParams, target Target
 			return nil, err
 		}
 		return nil, outcomeReplyError(out.Status, out.ErrorCode, cause.Error())
+	}
+	fail := func(cause error, unknown bool) (any, *EngineError) {
+		return refuse(DataUnavailable, cause, unknown)
 	}
 	accept := func(link *linkState) (any, *EngineError) {
 		out := &OutcomeRecord{OpID: opID, Status: "accepted"}
@@ -450,6 +453,9 @@ func (a *sessionActor) prompt(ctx context.Context, p promptParams, target Target
 		entry.rec = admit
 	}
 	// Respawn with the backend session id (M6).
+	if placementErr := a.manager.checkPlaced(a.meta); placementErr != nil {
+		return refuse(placementErr.DataCode, errors.New(placementErr.Message), false)
+	}
 	onEventDir := filepath.Join(a.dir, "events")
 	if err := os.MkdirAll(onEventDir, 0700); err != nil {
 		return fail(err, false)
@@ -467,7 +473,15 @@ func (a *sessionActor) prompt(ctx context.Context, p promptParams, target Target
 		IdempotencyKey: opID,
 		OnEvent:        path,
 	}
-	spawned, spawnErr := control.Spawn(ctx, spawnParams)
+	var (
+		spawned  avenor.SpawnResult
+		spawnErr error
+	)
+	if placement := a.meta.Placement; placement != "" {
+		spawned, spawnErr = control.SpawnMCP(ctx, avenor.SpawnMCPParams{SpawnParams: spawnParams, Placement: placement})
+	} else {
+		spawned, spawnErr = control.Spawn(ctx, spawnParams)
+	}
 	if spawnErr != nil {
 		return fail(spawnErr, isTransportError(spawnErr))
 	}

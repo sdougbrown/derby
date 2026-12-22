@@ -17,10 +17,54 @@ import (
 
 	"github.com/sdougbrown/derby/bridge/internal/avenor"
 	"github.com/sdougbrown/derby/bridge/internal/avenor/avenortest"
+	"github.com/sdougbrown/derby/bridge/internal/placement"
 )
 
+type testPolicySource struct {
+	mu       sync.Mutex
+	policy   placement.Policy
+	recorded placement.Binding
+	has      bool
+	loadErr  error
+}
+
+func (p *testPolicySource) set(policy placement.Policy, recorded placement.Binding, has bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.policy = policy
+	p.recorded = recorded
+	p.has = has
+}
+
+func (p *testPolicySource) load() (placement.Policy, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.policy, p.loadErr
+}
+
+func (p *testPolicySource) recordedBinding() (placement.Binding, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.recorded, p.has
+}
+
 type engineTestSupervisor struct {
-	fs *avenortest.Supervisor
+	fs     *avenortest.Supervisor
+	policy *testPolicySource
+}
+
+func (s *engineTestSupervisor) LoadPolicy() (placement.Policy, error) {
+	if s.policy == nil {
+		return placement.Policy{}, nil
+	}
+	return s.policy.load()
+}
+
+func (s *engineTestSupervisor) RecordedPolicy() (placement.Binding, bool) {
+	if s.policy == nil {
+		return placement.Binding{}, false
+	}
+	return s.policy.recordedBinding()
 }
 
 func (s *engineTestSupervisor) Ensure(ctx context.Context) (*avenor.Control, string, error) {
@@ -255,6 +299,7 @@ type engineEnv struct {
 	root    string
 	fs      *avenortest.Supervisor
 	sup     *engineTestSupervisor
+	policy  *testPolicySource
 	mgr     *Manager
 	client  *testClient
 	workDir string
@@ -274,8 +319,9 @@ func newEngineEnv(t *testing.T, hold func(string) <-chan struct{}) *engineEnv {
 	root := t.TempDir()
 	sock := filepath.Join(root, "avenor", "derby.sock")
 	fs := avenortest.NewAt(t, sock)
-	sup := &engineTestSupervisor{fs: fs}
-	env := &engineEnv{t: t, root: root, fs: fs, sup: sup, now: time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)}
+	policy := &testPolicySource{}
+	sup := &engineTestSupervisor{fs: fs, policy: policy}
+	env := &engineEnv{t: t, root: root, fs: fs, sup: sup, policy: policy, now: time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)}
 	env.workDir = filepath.Join(root, "work")
 	if err := mkdirAll(env.workDir); err != nil {
 		t.Fatal(err)
