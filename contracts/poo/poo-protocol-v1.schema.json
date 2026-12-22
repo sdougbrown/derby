@@ -3,6 +3,9 @@
     "AskParams": {
       "additionalProperties": false,
       "properties": {
+        "action": {
+          "type": "string"
+        },
         "ask_id": {
           "type": "string"
         },
@@ -381,6 +384,9 @@
     "CloseParams": {
       "additionalProperties": false,
       "properties": {
+        "if_idle": {
+          "type": "boolean"
+        },
         "session_id": {
           "type": "string"
         }
@@ -720,6 +726,24 @@
     "ErrorData": {
       "additionalProperties": false,
       "properties": {
+        "active_feeds": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "active_jobs": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "attachments": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "code": {
           "type": "string"
         },
@@ -730,6 +754,12 @@
           "$ref": "#/$defs/AttachRecovery",
           "type": [
             "object",
+            "null"
+          ]
+        },
+        "running": {
+          "type": [
+            "boolean",
             "null"
           ]
         }
@@ -986,6 +1016,9 @@
           "type": "string"
         },
         "outcome": {
+          "type": "string"
+        },
+        "reason": {
           "type": "string"
         },
         "restart_in_ms": {
@@ -1939,6 +1972,9 @@
         },
         "limit": {
           "type": "integer"
+        },
+        "live_only": {
+          "type": "boolean"
         }
       },
       "type": "object"
@@ -1972,6 +2008,9 @@
     "LiveAsk": {
       "additionalProperties": false,
       "properties": {
+        "action": {
+          "type": "string"
+        },
         "class": {
           "type": "string"
         },
@@ -2853,6 +2892,31 @@
       },
       "type": "object"
     },
+    "ModelsChangedNotification": {
+      "additionalProperties": false,
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "models/changed"
+        },
+        "params": {
+          "$ref": "#/$defs/ModelsChangedParams"
+        }
+      },
+      "required": [
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "type": "object"
+    },
+    "ModelsChangedParams": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
     "ModelsListRequest": {
       "additionalProperties": false,
       "properties": {
@@ -3029,6 +3093,9 @@
     "PermissionAskedEvent": {
       "additionalProperties": false,
       "properties": {
+        "action": {
+          "type": "string"
+        },
         "ask_id": {
           "type": "string"
         },
@@ -4228,11 +4295,23 @@
     "SessionRow": {
       "additionalProperties": false,
       "properties": {
+        "active_feeds": {
+          "type": "integer"
+        },
+        "active_jobs": {
+          "type": "integer"
+        },
+        "attachments": {
+          "type": "integer"
+        },
         "created_at": {
           "type": "string"
         },
         "last_activity": {
           "type": "string"
+        },
+        "live": {
+          "type": "boolean"
         },
         "mode": {
           "type": "string"
@@ -4241,6 +4320,9 @@
           "type": "string"
         },
         "open": {
+          "type": "boolean"
+        },
+        "running": {
           "type": "boolean"
         },
         "session_id": {
@@ -5440,6 +5522,11 @@
           "type": "object"
         }
       },
+      "models/changed": {
+        "params": {
+          "$ref": "#/$defs/ModelsChangedParams"
+        }
+      },
       "models/list": {
         "params": {
           "$ref": "#/$defs/ModelsParams"
@@ -5715,7 +5802,7 @@
       }
     }
   },
-  "$id": "https://poo.douggo.com/schema/poo-protocol-v1.schema.json",
+  "$id": "https://gopoo.dev/schema/poo-protocol-v1.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "The wire contract of a poo server: JSON-RPC 2.0 over a byte stream, one JSON object per line. The schema is generated from the Go types in wire/protocol, and a line of the wire matches exactly one alternative.",
   "oneOf": [
@@ -5724,6 +5811,9 @@
     },
     {
       "$ref": "#/$defs/JobCancelRequest"
+    },
+    {
+      "$ref": "#/$defs/ModelsChangedNotification"
     },
     {
       "$ref": "#/$defs/ModelsListRequest"

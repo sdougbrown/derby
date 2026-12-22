@@ -15,7 +15,7 @@ fn decodes_conformance_lines() {
         // The capture deliberately sends null params to session/create to
         // test the server's invalid_params reply. Incoming reads only the
         // envelope of client-originated requests; the root checks their params.
-        (1183, "session/create params must be an object when present"),
+        (1181, "session/create params must be an object when present"),
     ];
     let mut problems = Vec::new();
     let (mut incoming_count, mut root_count) = (0, 0);
@@ -95,8 +95,8 @@ fn routes_recorded_replies_to_their_requests() {
                 );
                 pending = PendingCalls::default();
             }
-            // These asks settle by timeout (98) or cancellation (1240) without a wire reply.
-            if [98, 1240].contains(&number) {
+            // These asks settle by timeout (96) or cancellation (1239) without a wire reply.
+            if [96, 1239].contains(&number) {
                 assert_eq!(method, Method::PermissionAsk);
                 continue;
             }
@@ -115,7 +115,7 @@ fn routes_recorded_replies_to_their_requests() {
             Incoming::Response(mut response) => {
                 let frame: Value = serde_json::from_str(line).unwrap();
                 // The parse-error response has no request ID and its malformed input is not recorded.
-                if number == 1172 {
+                if number == 1170 {
                     assert_eq!(response.id, Value::Null);
                     assert_eq!(frame["error"]["code"], -32700);
                     continue;
@@ -148,5 +148,5 @@ fn routes_recorded_replies_to_their_requests() {
         }
     }
     assert!(capture.is_empty(), "requests without replies: {capture:?}");
-    assert_eq!(paired, 332);
+    assert_eq!(paired, 329);
 }

@@ -52,14 +52,14 @@ def validate_poo() -> None:
         params = frame.get("params")
         if number == 367 and params.get("type") == "compaction.ended" and params["side"] is None:
             del params["side"]
-        elif number == 1177 and params.get("not_a_field") is True:
+        elif number == 1175 and params.get("not_a_field") is True:
             del params["not_a_field"]
-        elif number == 1183 and frame["params"] is None:
+        elif number == 1181 and frame["params"] is None:
             frame["params"] = {"working_dir": "/tmp"}
         else:
             fail(f"{path}:{number}: unexpected schema rejection")
         validator.validate(frame)
-    if rejected != {367, 1177, 1183}:
+    if rejected != {367, 1175, 1181}:
         fail(f"{path}: unexpected schema rejections {rejected}")
 
 

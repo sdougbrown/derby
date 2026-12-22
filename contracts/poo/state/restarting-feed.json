@@ -21,8 +21,8 @@
     "usage": { "input": 0, "output": 0, "cache_read": 0 },
     "calls": {},
     "jobs": {
-      "01jz9r6afeed0000000000000a": { "tool": "subscribe_feed", "handle": "call-feed-1", "started_at": "2026-12-03T10:00:01Z", "status": "restarting", "run_id": "01jz9r5arun0000000000000ac" },
-      "01jz9r6asusp0000000000000b": { "tool": "subscribe_feed", "handle": "call-feed-2", "started_at": "2026-12-03T10:00:02Z", "status": "suspended", "run_id": "01jz9r5arun0000000000000ac" },
+      "01jz9r6afeed0000000000000a": { "tool": "feeds", "handle": "call-feed-1", "started_at": "2026-12-03T10:00:01Z", "status": "restarting", "run_id": "01jz9r5arun0000000000000ac" },
+      "01jz9r6asusp0000000000000b": { "tool": "feeds", "handle": "call-feed-2", "started_at": "2026-12-03T10:00:02Z", "status": "suspended", "run_id": "01jz9r5arun0000000000000ac" },
       "01jz9r6aheld0000000000000c": { "tool": "bash", "handle": "call-bash-1", "started_at": "2026-12-03T10:00:00Z", "status": "held", "run_id": "01jz9r5arun0000000000000ab" }
     },
     "results": {},
