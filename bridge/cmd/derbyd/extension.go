@@ -1,21 +1,172 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/sdougbrown/derby/bridge/internal/api"
 	"github.com/sdougbrown/derby/bridge/internal/store"
-	"github.com/sdougbrown/poo/wire"
-	"github.com/sdougbrown/poo/wire/protocol"
 )
 
 const (
 	bindingsMethod = "derby/conversations.bindings"
 	deleteMethod   = "derby/conversations.delete"
 )
+
+const (
+	codeParseError     = -32700
+	codeInvalidRequest = -32600
+	codeMethodNotFound = -32601
+	codeInvalidParams  = -32602
+	codeInternalError  = -32603
+	codeServerError    = -32000
+	codeNotInitialized = -32002
+	dataParseError     = "parse_error"
+	dataInvalidRequest = "invalid_request"
+	dataMethodNotFound = "method_not_found"
+	dataInvalidParams  = "invalid_params"
+	dataNotInitialized = "not_initialized"
+	dataUnknownField   = "unknown_field"
+)
+
+type rpcError struct {
+	Code    int             `json:"code"`
+	Message string          `json:"message"`
+	Data    json.RawMessage `json:"data,omitempty"`
+}
+
+func (e *rpcError) Error() string { return e.Message }
+
+type rpcErrorData struct {
+	Code   string `json:"code"`
+	Detail string `json:"detail,omitempty"`
+}
+
+func rpcErrorf(code int, dataCode, format string, args ...any) *rpcError {
+	message := fmt.Sprintf(format, args...)
+	data, _ := json.Marshal(rpcErrorData{Code: dataCode, Detail: message})
+	return &rpcError{Code: code, Message: message, Data: data}
+}
+
+type notifier func(method string, params any) error
+
+type rpcParamsError struct {
+	Code    string
+	Message string
+	Field   string
+}
+
+func (e *rpcParamsError) Error() string { return e.Message }
+
+func decodeParams(raw json.RawMessage, v any) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	if isJSONNull(raw) {
+		return &rpcParamsError{Code: dataInvalidParams, Message: "the params are null"}
+	}
+	if err := checkParams(raw, reflect.TypeOf(v), ""); err != nil {
+		return err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return &rpcParamsError{Code: dataInvalidParams, Message: err.Error()}
+	}
+	return nil
+}
+
+func checkParams(raw json.RawMessage, shape reflect.Type, path string) *rpcParamsError {
+	if isJSONNull(raw) {
+		name := path
+		if name == "" {
+			name = "params"
+		}
+		return &rpcParamsError{Code: dataInvalidParams, Message: fmt.Sprintf("the field %q is null", name)}
+	}
+	for shape != nil && shape.Kind() == reflect.Pointer {
+		shape = shape.Elem()
+	}
+	if shape == nil {
+		return nil
+	}
+	switch shape.Kind() {
+	case reflect.Struct:
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			return nil
+		}
+		known := jsonFields(shape)
+		for name, value := range fields {
+			field, ok := known[name]
+			if !ok {
+				return &rpcParamsError{
+					Code:    dataUnknownField,
+					Message: fmt.Sprintf("json: unknown field %q", name),
+					Field:   name,
+				}
+			}
+			if err := checkParams(value, field, joinPath(path, name)); err != nil {
+				return err
+			}
+		}
+	case reflect.Slice, reflect.Array:
+		var items []json.RawMessage
+		if err := json.Unmarshal(raw, &items); err != nil {
+			return nil
+		}
+		for i, item := range items {
+			if err := checkParams(item, shape.Elem(), fmt.Sprintf("%s[%d]", path, i)); err != nil {
+				return err
+			}
+		}
+	case reflect.Map:
+		var entries map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &entries); err != nil {
+			return nil
+		}
+		for name, value := range entries {
+			if err := checkParams(value, shape.Elem(), joinPath(path, name)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func jsonFields(shape reflect.Type) map[string]reflect.Type {
+	fields := make(map[string]reflect.Type, shape.NumField())
+	for i := 0; i < shape.NumField(); i++ {
+		field := shape.Field(i)
+		tag := field.Tag.Get("json")
+		if tag == "-" {
+			continue
+		}
+		name := strings.Split(tag, ",")[0]
+		if name == "" {
+			name = field.Name
+		}
+		fields[name] = field.Type
+	}
+	return fields
+}
+
+func joinPath(path, name string) string {
+	if path == "" {
+		return name
+	}
+	return path + "." + name
+}
+
+func isJSONNull(raw json.RawMessage) bool {
+	return string(bytes.TrimSpace(raw)) == "null"
+}
 
 type derbyExtension struct {
 	bindings *store.Bindings
@@ -74,23 +225,23 @@ type bindingView struct {
 	ProjectID string `json:"project_id,omitempty"`
 }
 
-func (d derbyExtension) Dispatch(method string, raw json.RawMessage, notify wire.Notifier) (any, *protocol.Error) {
+func (d derbyExtension) Dispatch(method string, raw json.RawMessage, notify notifier) (any, *rpcError) {
 	switch method {
 	case bindingsMethod:
 		var p struct {
 			SessionIDs []string `json:"session_ids"`
 		}
-		if err := protocol.DecodeParams(raw, &p); err != nil {
+		if err := decodeParams(raw, &p); err != nil {
 			return nil, paramsError(err)
 		}
 		if p.SessionIDs == nil || len(p.SessionIDs) > 500 {
-			return nil, protocol.Errorf(protocol.CodeInvalidParams, protocol.DataInvalidParams, "session_ids must be an array of at most 500 IDs")
+			return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "session_ids must be an array of at most 500 IDs")
 		}
 		lookup := d.bindings.View()
 		rows := make([]bindingView, 0, len(p.SessionIDs))
 		for _, id := range p.SessionIDs {
 			if id == "" {
-				return nil, protocol.Errorf(protocol.CodeServerError, "invalid_request", "session IDs must not be empty")
+				return nil, rpcErrorf(codeServerError, "invalid_request", "session IDs must not be empty")
 			}
 			if row, ok := lookup(id); ok && !row.Deleted {
 				rows = append(rows, bindingView{SessionID: id, ProjectID: row.ProjectID})
@@ -103,23 +254,23 @@ func (d derbyExtension) Dispatch(method string, raw json.RawMessage, notify wire
 		var p struct {
 			SessionID *string `json:"session_id"`
 		}
-		if err := protocol.DecodeParams(raw, &p); err != nil {
+		if err := decodeParams(raw, &p); err != nil {
 			return nil, paramsError(err)
 		}
 		if p.SessionID == nil {
-			return nil, protocol.Errorf(protocol.CodeInvalidParams, protocol.DataInvalidParams, "session_id is required")
+			return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "session_id is required")
 		}
 		done, ok := d.requests.begin()
 		if !ok {
-			return nil, protocol.Errorf(protocol.CodeServerError, "service_unavailable", "%s", errDraining)
+			return nil, rpcErrorf(codeServerError, "service_unavailable", "%s", errDraining)
 		}
 		defer done()
 		known, err := d.bindings.Delete(*p.SessionID)
 		if err != nil {
-			return nil, protocol.Errorf(protocol.CodeServerError, "service_unavailable", "persist tombstone: %v", err)
+			return nil, rpcErrorf(codeServerError, "service_unavailable", "persist tombstone: %v", err)
 		}
 		if !known {
-			return nil, protocol.Errorf(protocol.CodeServerError, "not_found", "session not found")
+			return nil, rpcErrorf(codeServerError, "not_found", "session not found")
 		}
 		return struct{}{}, nil
 	default:
@@ -127,7 +278,7 @@ func (d derbyExtension) Dispatch(method string, raw json.RawMessage, notify wire
 			if write := catalogWrites[method]; write != nil {
 				done, ok := d.requests.begin()
 				if !ok {
-					return nil, protocol.Errorf(protocol.CodeServerError, "service_unavailable", "%s", errDraining)
+					return nil, rpcErrorf(codeServerError, "service_unavailable", "%s", errDraining)
 				}
 				defer done()
 				return write(context.Background(), d.catalog, raw)
@@ -149,7 +300,7 @@ func (d derbyExtension) Dispatch(method string, raw json.RawMessage, notify wire
 			if write := avenorWrites[method]; write != nil {
 				done, ok := d.requests.begin()
 				if !ok {
-					return nil, protocol.Errorf(protocol.CodeServerError, "service_unavailable", "%s", errDraining)
+					return nil, rpcErrorf(codeServerError, "service_unavailable", "%s", errDraining)
 				}
 				defer done()
 				return write(ctx, d.avenor, raw, notify)
@@ -158,14 +309,14 @@ func (d derbyExtension) Dispatch(method string, raw json.RawMessage, notify wire
 				return read(ctx, d.avenor, raw, notify)
 			}
 		}
-		return nil, protocol.Errorf(protocol.CodeMethodNotFound, protocol.DataMethodNotFound, "no method %q", method)
+		return nil, rpcErrorf(codeMethodNotFound, dataMethodNotFound, "no method %q", method)
 	}
 }
 
-func paramsError(err error) *protocol.Error {
-	var typed *protocol.ParamsError
+func paramsError(err error) *rpcError {
+	var typed *rpcParamsError
 	if errors.As(err, &typed) {
-		return protocol.Errorf(protocol.CodeInvalidParams, typed.Code, "%s", typed.Message)
+		return rpcErrorf(codeInvalidParams, typed.Code, "%s", typed.Message)
 	}
-	return protocol.Errorf(protocol.CodeInvalidParams, protocol.DataInvalidParams, "%s", err)
+	return rpcErrorf(codeInvalidParams, dataInvalidParams, "%s", err)
 }

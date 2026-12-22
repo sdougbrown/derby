@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/sdougbrown/derby/bridge/internal/api"
-	"github.com/sdougbrown/poo/wire/protocol"
 )
 
 var gitReads = map[string]readMethod{
@@ -15,7 +14,7 @@ var gitReads = map[string]readMethod{
 		ProjectID *string `json:"project_id"`
 		Scope     *string `json:"scope"`
 		Path      *string `json:"path"`
-	}) (any, *protocol.Error) {
+	}) (any, *rpcError) {
 		if p.ProjectID == nil {
 			return missingReadParam("project_id")
 		}

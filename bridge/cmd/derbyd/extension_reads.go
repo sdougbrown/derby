@@ -5,10 +5,9 @@ import (
 	"encoding/json"
 
 	"github.com/sdougbrown/derby/bridge/internal/api"
-	"github.com/sdougbrown/poo/wire/protocol"
 )
 
-type readMethod func(context.Context, *api.CatalogService, json.RawMessage) (any, *protocol.Error)
+type readMethod func(context.Context, *api.CatalogService, json.RawMessage) (any, *rpcError)
 
 type projectParams struct {
 	ProjectID *string `json:"project_id"`
@@ -23,32 +22,32 @@ func (p pageParams) page(s *api.CatalogService) api.PageQuery {
 	return s.PublishedPage(p.PageSize, p.PageToken)
 }
 
-func readWithParams[P any](run func(context.Context, *api.CatalogService, P) (any, *protocol.Error)) readMethod {
-	return func(ctx context.Context, catalog *api.CatalogService, raw json.RawMessage) (any, *protocol.Error) {
+func readWithParams[P any](run func(context.Context, *api.CatalogService, P) (any, *rpcError)) readMethod {
+	return func(ctx context.Context, catalog *api.CatalogService, raw json.RawMessage) (any, *rpcError) {
 		var p P
 		if len(raw) == 0 {
 			return missingReadParam("params")
 		}
-		if err := protocol.DecodeParams(raw, &p); err != nil {
+		if err := decodeParams(raw, &p); err != nil {
 			return nil, paramsError(err)
 		}
 		return run(ctx, catalog, p)
 	}
 }
 
-func missingReadParam(name string) (any, *protocol.Error) {
-	return nil, protocol.Errorf(protocol.CodeInvalidParams, protocol.DataInvalidParams, "%s is required", name)
+func missingReadParam(name string) (any, *rpcError) {
+	return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "%s is required", name)
 }
 
-func readReply(data any, err *api.APIError) (any, *protocol.Error) {
+func readReply(data any, err *api.APIError) (any, *rpcError) {
 	if err != nil {
-		return nil, protocol.Errorf(protocol.CodeServerError, err.Code, "%s", err.Message)
+		return nil, rpcErrorf(codeServerError, err.Code, "%s", err.Message)
 	}
 	return data, nil
 }
 
 func projectRead[R any](read func(*api.CatalogService, context.Context, string) (R, *api.APIError)) readMethod {
-	return readWithParams(func(ctx context.Context, catalog *api.CatalogService, p projectParams) (any, *protocol.Error) {
+	return readWithParams(func(ctx context.Context, catalog *api.CatalogService, p projectParams) (any, *rpcError) {
 		if p.ProjectID == nil {
 			return missingReadParam("project_id")
 		}
@@ -61,7 +60,7 @@ func projectPage[R any](read func(*api.CatalogService, context.Context, string, 
 		ProjectID *string `json:"project_id"`
 		PageSize  *int64  `json:"page_size"`
 		PageToken string  `json:"page_token"`
-	}) (any, *protocol.Error) {
+	}) (any, *rpcError) {
 		if p.ProjectID == nil {
 			return missingReadParam("project_id")
 		}
@@ -70,7 +69,7 @@ func projectPage[R any](read func(*api.CatalogService, context.Context, string, 
 }
 
 var projectReads = map[string]readMethod{
-	"derby/projects.list": readWithParams(func(ctx context.Context, catalog *api.CatalogService, p pageParams) (any, *protocol.Error) {
+	"derby/projects.list": readWithParams(func(ctx context.Context, catalog *api.CatalogService, p pageParams) (any, *rpcError) {
 		return readReply(catalog.ListProjects(ctx, p.page(catalog)))
 	}),
 	"derby/projects.get":         projectRead((*api.CatalogService).Project),
@@ -79,7 +78,7 @@ var projectReads = map[string]readMethod{
 	"derby/projects.get_ledger": readWithParams(func(ctx context.Context, catalog *api.CatalogService, p struct {
 		ProjectID *string `json:"project_id"`
 		Date      *string `json:"date"`
-	}) (any, *protocol.Error) {
+	}) (any, *rpcError) {
 		if p.ProjectID == nil {
 			return missingReadParam("project_id")
 		}

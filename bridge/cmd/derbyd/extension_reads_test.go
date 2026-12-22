@@ -22,7 +22,6 @@ import (
 	"github.com/sdougbrown/derby/bridge/internal/projects"
 	"github.com/sdougbrown/derby/bridge/internal/store"
 	"github.com/sdougbrown/poo/wire"
-	"github.com/sdougbrown/poo/wire/protocol"
 )
 
 const fixtureTime = "2026-12-13T17:00:00Z"
@@ -34,7 +33,7 @@ type readFixtureFrame struct {
 	Method string
 	Params json.RawMessage
 	Result json.RawMessage
-	Error  *protocol.Error
+	Error  *rpcError
 }
 
 func TestCatalogReadFixtures(t *testing.T) {
@@ -77,7 +76,7 @@ func TestCatalogReadFixtures(t *testing.T) {
 				if name == "protocol/not_initialized" {
 					_, factory, _, _ := testFactory(t)
 					var out bytes.Buffer
-					mustReadFixture(t, wire.Serve(wire.Options{In: bytes.NewReader(append(raw, '\n')), Out: &out, Factory: factory, Extension: ext}))
+					mustReadFixture(t, wire.Serve(wire.Options{In: bytes.NewReader(append(raw, '\n')), Out: &out, Factory: factory, Extension: newPooExtensionAdapter(ext)}))
 					var got readFixtureFrame
 					mustReadFixture(t, json.Unmarshal(out.Bytes(), &got))
 					if !bytes.Equal(got.ID, request.ID) {
@@ -242,13 +241,13 @@ func TestCatalogSourceConfinesReads(t *testing.T) {
 			}
 			raw, _ := json.Marshal(params)
 			got, err := ext.Dispatch("derby/source."+method, raw, nil)
-			if got != nil || err == nil || err.Data.Code != "path_not_allowed" {
+			if got != nil || err == nil || rpcDataCode(err.Data) != "path_not_allowed" {
 				t.Errorf("%s %q: %v, %v", method, path, got, err)
 			}
 		}
 	}
 	got, err := ext.Dispatch("derby/source.read", json.RawMessage(`{"project_id":"unknown","path":"README.md"}`), nil)
-	if got != nil || err == nil || err.Data.Code != "not_found" {
+	if got != nil || err == nil || rpcDataCode(err.Data) != "not_found" {
 		t.Fatalf("unregistered project read: %v, %v", got, err)
 	}
 	got, err = ext.Dispatch("derby/source.search", json.RawMessage(`{"project_id":"derby","mode":"literal","query":"secret-marker"}`), nil)
@@ -407,15 +406,35 @@ func assertReadJSON(t *testing.T, got, want []byte) {
 	}
 }
 
-func assertReadError(t *testing.T, got, want *protocol.Error) {
+func assertReadError(t *testing.T, got, want *rpcError) {
 	t.Helper()
 	if got == nil && want == nil {
 		return
 	}
 	// Error identifiers are contractual; messages are for people.
-	if got == nil || want == nil || got.Code != want.Code || got.Data.Code != want.Data.Code {
+	if got == nil || want == nil || got.Code != want.Code || rpcDataCode(got.Data) != rpcDataCode(want.Data) {
 		t.Fatalf("got error %+v; want %+v", got, want)
 	}
+}
+
+func rpcDataCode(data json.RawMessage) string {
+	var parsed struct {
+		Code string `json:"code"`
+	}
+	if len(data) == 0 || json.Unmarshal(data, &parsed) != nil {
+		return ""
+	}
+	return parsed.Code
+}
+
+func rpcDataDetail(data json.RawMessage) string {
+	var parsed struct {
+		Detail string `json:"detail"`
+	}
+	if len(data) == 0 || json.Unmarshal(data, &parsed) != nil {
+		return ""
+	}
+	return parsed.Detail
 }
 
 func mustReadFixture(t *testing.T, err error) {

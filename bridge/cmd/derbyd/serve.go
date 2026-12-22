@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"reflect"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -233,7 +235,7 @@ func serveHTTP(ctx context.Context, opts serveOptions, stdout io.Writer, entry i
 		Factory:   factory,
 		Hub:       hub,
 		View:      viewhost.New(viewhost.Options{}),
-		Extension: derbyExtension{bindings: factory.bindings, requests: factory.requests, catalog: catalog, avenor: newAvenorSurface(opts.avenor)},
+		Extension: newPooExtensionAdapter(derbyExtension{bindings: factory.bindings, requests: factory.requests, catalog: catalog, avenor: newAvenorSurface(opts.avenor)}),
 		Build:     protocol.Build{Name: "derbyd", Version: version, PooVersion: linkedPooVersion()},
 	}
 	if catalog != nil {
@@ -357,4 +359,57 @@ func serveHTTP(ctx context.Context, opts serveOptions, stdout io.Writer, entry i
 
 func wsUpgrade(r *http.Request) bool {
 	return r.Method == http.MethodGet && r.URL.EscapedPath() == "/ws"
+}
+
+type pooExtensionAdapter struct {
+	extension derbyExtension
+	mu        sync.Mutex
+	notifiers map[wire.Notifier]notifier
+}
+
+func newPooExtensionAdapter(extension derbyExtension) *pooExtensionAdapter {
+	return &pooExtensionAdapter{
+		extension: extension,
+		notifiers: map[wire.Notifier]notifier{},
+	}
+}
+
+func (a *pooExtensionAdapter) Methods() []string { return a.extension.Methods() }
+
+func (a *pooExtensionAdapter) Capabilities() map[string]any { return a.extension.Capabilities() }
+
+func (a *pooExtensionAdapter) Dispatch(method string, params json.RawMessage, notify wire.Notifier) (any, *protocol.Error) {
+	result, err := a.extension.Dispatch(method, params, a.localNotifier(notify))
+	if err == nil {
+		return result, nil
+	}
+	return result, toPooError(err)
+}
+
+func (a *pooExtensionAdapter) localNotifier(notify wire.Notifier) notifier {
+	if notify == nil {
+		return nil
+	}
+	if !reflect.TypeOf(notify).Comparable() {
+		return notify.Notify
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if existing, ok := a.notifiers[notify]; ok {
+		return existing
+	}
+	local := notify.Notify
+	a.notifiers[notify] = local
+	return local
+}
+
+func toPooError(err *rpcError) *protocol.Error {
+	out := &protocol.Error{Code: err.Code, Message: err.Message}
+	if len(err.Data) > 0 {
+		var data protocol.ErrorData
+		if json.Unmarshal(err.Data, &data) == nil {
+			out.Data = &data
+		}
+	}
+	return out
 }

@@ -8,16 +8,15 @@ import (
 
 	"github.com/sdougbrown/derby/bridge/internal/api"
 	"github.com/sdougbrown/derby/bridge/internal/domain"
-	"github.com/sdougbrown/poo/wire/protocol"
 )
 
-func dispatchProjectRegister(_ context.Context, catalog *api.CatalogService, raw json.RawMessage) (any, *protocol.Error) {
+func dispatchProjectRegister(_ context.Context, catalog *api.CatalogService, raw json.RawMessage) (any, *rpcError) {
 	var p struct {
 		ProjectID *string `json:"project_id"`
 		RootPath  *string `json:"root_path"`
 		Name      *string `json:"name"`
 	}
-	if err := protocol.DecodeParams(raw, &p); err != nil {
+	if err := decodeParams(raw, &p); err != nil {
 		return nil, paramsError(err)
 	}
 	if p.ProjectID == nil || p.RootPath == nil {
@@ -32,11 +31,11 @@ func dispatchProjectRegister(_ context.Context, catalog *api.CatalogService, raw
 		var validation domain.ValidationError
 		switch {
 		case errors.As(err, &validation):
-			return nil, protocol.Errorf(protocol.CodeServerError, "invalid_request", "%s", validation.Message)
+			return nil, rpcErrorf(codeServerError, "invalid_request", "%s", validation.Message)
 		case strings.Contains(err.Error(), "already registered"):
-			return nil, protocol.Errorf(protocol.CodeServerError, "conflict", "%s", err)
+			return nil, rpcErrorf(codeServerError, "conflict", "%s", err)
 		default:
-			return nil, protocol.Errorf(protocol.CodeServerError, "service_unavailable", "%s", err)
+			return nil, rpcErrorf(codeServerError, "service_unavailable", "%s", err)
 		}
 	}
 	return map[string]any{

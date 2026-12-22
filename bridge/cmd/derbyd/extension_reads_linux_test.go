@@ -30,14 +30,14 @@ func TestCatalogSourceDoesNotOpenOutsideFile(t *testing.T) {
 		}
 		raw, _ := json.Marshal(params)
 		_, rpcErr := ext.Dispatch("derby/source.search", raw, nil)
-		if path == "" && rpcErr != nil || path != "" && (rpcErr == nil || rpcErr.Data.Code != "path_not_allowed") {
+		if path == "" && rpcErr != nil || path != "" && (rpcErr == nil || rpcDataCode(rpcErr.Data) != "path_not_allowed") {
 			t.Fatalf("search %q: %v", path, rpcErr)
 		}
 	}
 	for _, path := range []string{outside, "../private.txt", "link.txt"} {
 		raw, _ := json.Marshal(map[string]string{"project_id": "derby", "path": path})
 		_, rpcErr := ext.Dispatch("derby/source.read", raw, nil)
-		if rpcErr == nil || rpcErr.Data.Code != "path_not_allowed" {
+		if rpcErr == nil || rpcDataCode(rpcErr.Data) != "path_not_allowed" {
 			t.Fatalf("read %q: %v", path, rpcErr)
 		}
 	}

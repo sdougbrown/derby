@@ -5,17 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
+	"unsafe"
 
 	"github.com/sdougbrown/derby/bridge/internal/avenor"
 	"github.com/sdougbrown/derby/bridge/internal/config"
-	"github.com/sdougbrown/poo/wire"
-	"github.com/sdougbrown/poo/wire/protocol"
 )
 
 const (
@@ -71,7 +69,7 @@ type avenorSurface struct {
 	watches map[avenorWatchKey]*avenorWatch
 }
 
-type avenorMethod func(context.Context, *avenorSurface, json.RawMessage, wire.Notifier) (any, *protocol.Error)
+type avenorMethod func(context.Context, *avenorSurface, json.RawMessage, notifier) (any, *rpcError)
 
 var avenorReads = map[string]avenorMethod{
 	avenorStatusMethod:         dispatchAvenorStatus,
@@ -131,36 +129,36 @@ func tokenReader(path string) func() (string, error) {
 	}
 }
 
-func avenorDecode[P any](raw json.RawMessage) (P, *protocol.Error) {
+func avenorDecode[P any](raw json.RawMessage) (P, *rpcError) {
 	var p P
 	if len(raw) == 0 || string(raw) == "null" {
 		return p, nil
 	}
-	if err := protocol.DecodeParams(raw, &p); err != nil {
+	if err := decodeParams(raw, &p); err != nil {
 		return p, paramsError(err)
 	}
 	return p, nil
 }
 
-func avenorUnavailable(reason string, err error) *protocol.Error {
+func avenorUnavailable(reason string, err error) *rpcError {
 	if err != nil {
-		return protocol.Errorf(protocol.CodeServerError, avenorCodeUnavailable, "%s: %v", reason, err)
+		return rpcErrorf(codeServerError, avenorCodeUnavailable, "%s: %v", reason, err)
 	}
-	return protocol.Errorf(protocol.CodeServerError, avenorCodeUnavailable, "%s", reason)
+	return rpcErrorf(codeServerError, avenorCodeUnavailable, "%s", reason)
 }
 
-func avenorNotFound(message string) *protocol.Error {
-	return protocol.Errorf(protocol.CodeServerError, "not_found", "%s", message)
+func avenorNotFound(message string) *rpcError {
+	return rpcErrorf(codeServerError, "not_found", "%s", message)
 }
 
-func avenorInvalidParams(message string) *protocol.Error {
-	return protocol.Errorf(protocol.CodeInvalidParams, protocol.DataInvalidParams, "%s", message)
+func avenorInvalidParams(message string) *rpcError {
+	return rpcErrorf(codeInvalidParams, dataInvalidParams, "%s", message)
 }
 
 // avenorHubError maps a hub refusal. A missing group is not_found, a summary
 // version conflict keeps its data, and everything else means the hub could not
 // answer.
-func avenorHubError(err error) *protocol.Error {
+func avenorHubError(err error) *rpcError {
 	var hubErr *avenor.HubError
 	if errors.As(err, &hubErr) {
 		if hubErr.Status == 404 {
@@ -176,20 +174,20 @@ func avenorHubError(err error) *protocol.Error {
 // avenorConflictError carries the current summary in the refusal. Poo's error
 // data holds a code and a detail string only, so the detail is the conflict
 // object's JSON, which is the one place a client can read it from.
-func avenorConflictError(conflict *avenor.Conflict) *protocol.Error {
+func avenorConflictError(conflict *avenor.Conflict) *rpcError {
 	message := "summary version conflict"
 	payload, err := json.Marshal(conflict)
 	if err != nil {
-		return protocol.Errorf(protocol.CodeServerError, avenorCodeVersionConflict, "%s", message)
+		return rpcErrorf(codeServerError, avenorCodeVersionConflict, "%s", message)
 	}
-	return &protocol.Error{
-		Code:    protocol.CodeServerError,
-		Message: message,
-		Data: &protocol.ErrorData{
-			Code:   avenorCodeVersionConflict,
-			Detail: string(payload),
-		},
+	data, err := json.Marshal(rpcErrorData{
+		Code:   avenorCodeVersionConflict,
+		Detail: string(payload),
+	})
+	if err != nil {
+		return rpcErrorf(codeServerError, avenorCodeVersionConflict, "%s", message)
 	}
+	return &rpcError{Code: codeServerError, Message: message, Data: data}
 }
 
 // avenorText bounds a hub or supervisor message before it reaches a response.
@@ -204,7 +202,7 @@ func avenorText(value string, max int) string {
 	return value[:cut]
 }
 
-func avenorRunError(err error) *protocol.Error {
+func avenorRunError(err error) *rpcError {
 	switch {
 	case errors.Is(err, avenor.ErrNotFound):
 		return avenorNotFound("runtime not found")
@@ -218,7 +216,7 @@ func avenorRunError(err error) *protocol.Error {
 	return avenorUnavailable(avenorReasonSupervisorFailed, err)
 }
 
-func dispatchAvenorStatus(ctx context.Context, surface *avenorSurface, raw json.RawMessage, _ wire.Notifier) (any, *protocol.Error) {
+func dispatchAvenorStatus(ctx context.Context, surface *avenorSurface, raw json.RawMessage, _ notifier) (any, *rpcError) {
 	if _, perr := avenorDecode[struct{}](raw); perr != nil {
 		return nil, perr
 	}
@@ -262,7 +260,7 @@ type avenorStatusView struct {
 	} `json:"workflows"`
 }
 
-func dispatchAvenorRuns(ctx context.Context, surface *avenorSurface, raw json.RawMessage, notify wire.Notifier) (any, *protocol.Error) {
+func dispatchAvenorRuns(ctx context.Context, surface *avenorSurface, raw json.RawMessage, notify notifier) (any, *rpcError) {
 	params, perr := avenorDecode[struct {
 		SessionID *string `json:"session_id"`
 		Watch     bool    `json:"watch"`
@@ -291,7 +289,7 @@ func dispatchAvenorRuns(ctx context.Context, surface *avenorSurface, raw json.Ra
 	}), nil
 }
 
-func dispatchAvenorRunEvents(ctx context.Context, surface *avenorSurface, raw json.RawMessage, _ wire.Notifier) (any, *protocol.Error) {
+func dispatchAvenorRunEvents(ctx context.Context, surface *avenorSurface, raw json.RawMessage, _ notifier) (any, *rpcError) {
 	params, perr := avenorDecode[struct {
 		SessionID *string `json:"session_id"`
 		RuntimeID *string `json:"runtime_id"`
@@ -318,7 +316,7 @@ func dispatchAvenorRunEvents(ctx context.Context, surface *avenorSurface, raw js
 	return page, nil
 }
 
-func dispatchAvenorRunResult(ctx context.Context, surface *avenorSurface, raw json.RawMessage, _ wire.Notifier) (any, *protocol.Error) {
+func dispatchAvenorRunResult(ctx context.Context, surface *avenorSurface, raw json.RawMessage, _ notifier) (any, *rpcError) {
 	params, perr := avenorDecode[struct {
 		SessionID *string `json:"session_id"`
 		RuntimeID *string `json:"runtime_id"`
@@ -345,7 +343,7 @@ type avenorConversationsView struct {
 	Conversations []avenor.Conversation `json:"conversations"`
 }
 
-func dispatchAvenorConversations(ctx context.Context, surface *avenorSurface, raw json.RawMessage, _ wire.Notifier) (any, *protocol.Error) {
+func dispatchAvenorConversations(ctx context.Context, surface *avenorSurface, raw json.RawMessage, _ notifier) (any, *rpcError) {
 	if _, perr := avenorDecode[struct{}](raw); perr != nil {
 		return nil, perr
 	}
@@ -379,7 +377,7 @@ func (p avenorGroupListParams) hub() avenor.GroupListParams {
 	return avenor.GroupListParams{Scope: p.Scope, IncludeClosed: p.IncludeClosed, Cursor: p.Cursor, Limit: limit}
 }
 
-func dispatchAvenorGroups(ctx context.Context, surface *avenorSurface, raw json.RawMessage, _ wire.Notifier) (any, *protocol.Error) {
+func dispatchAvenorGroups(ctx context.Context, surface *avenorSurface, raw json.RawMessage, _ notifier) (any, *rpcError) {
 	params, perr := avenorDecode[avenorGroupListParams](raw)
 	if perr != nil {
 		return nil, perr
@@ -394,7 +392,7 @@ func dispatchAvenorGroups(ctx context.Context, surface *avenorSurface, raw json.
 	return list, nil
 }
 
-func dispatchAvenorGroupRead(ctx context.Context, surface *avenorSurface, raw json.RawMessage, _ wire.Notifier) (any, *protocol.Error) {
+func dispatchAvenorGroupRead(ctx context.Context, surface *avenorSurface, raw json.RawMessage, _ notifier) (any, *rpcError) {
 	params, perr := avenorDecode[struct {
 		Group    *string `json:"group"`
 		Scope    string  `json:"scope"`
@@ -422,7 +420,7 @@ func dispatchAvenorGroupRead(ctx context.Context, surface *avenorSurface, raw js
 	return read, nil
 }
 
-func dispatchAvenorGroupPost(ctx context.Context, surface *avenorSurface, raw json.RawMessage, _ wire.Notifier) (any, *protocol.Error) {
+func dispatchAvenorGroupPost(ctx context.Context, surface *avenorSurface, raw json.RawMessage, _ notifier) (any, *rpcError) {
 	params, perr := avenorDecode[struct {
 		Group         *string  `json:"group"`
 		Message       *string  `json:"message"`
@@ -454,7 +452,7 @@ func dispatchAvenorGroupPost(ctx context.Context, surface *avenorSurface, raw js
 	return result, nil
 }
 
-func dispatchAvenorGroupUpdate(ctx context.Context, surface *avenorSurface, raw json.RawMessage, _ wire.Notifier) (any, *protocol.Error) {
+func dispatchAvenorGroupUpdate(ctx context.Context, surface *avenorSurface, raw json.RawMessage, _ notifier) (any, *rpcError) {
 	params, perr := avenorDecode[struct {
 		Group           *string `json:"group"`
 		Summary         *string `json:"summary"`
@@ -488,7 +486,7 @@ func dispatchAvenorGroupUpdate(ctx context.Context, surface *avenorSurface, raw 
 	return read, nil
 }
 
-func dispatchAvenorGroupClose(ctx context.Context, surface *avenorSurface, raw json.RawMessage, _ wire.Notifier) (any, *protocol.Error) {
+func dispatchAvenorGroupClose(ctx context.Context, surface *avenorSurface, raw json.RawMessage, _ notifier) (any, *rpcError) {
 	params, perr := avenorDecode[struct {
 		Group  *string `json:"group"`
 		Reason string  `json:"reason"`
@@ -515,14 +513,14 @@ func dispatchAvenorGroupClose(ctx context.Context, surface *avenorSurface, raw j
 	return read, nil
 }
 
-func (s *avenorSurface) requireHub() *protocol.Error {
+func (s *avenorSurface) requireHub() *rpcError {
 	if s.hub == nil {
 		return avenorUnavailable(avenorReasonHubNotConfigured, nil)
 	}
 	return nil
 }
 
-func dispatchAvenorWorkflows(_ context.Context, surface *avenorSurface, raw json.RawMessage, _ wire.Notifier) (any, *protocol.Error) {
+func dispatchAvenorWorkflows(_ context.Context, surface *avenorSurface, raw json.RawMessage, _ notifier) (any, *rpcError) {
 	params, perr := avenorDecode[struct {
 		Limit *int `json:"limit"`
 	}](raw)
@@ -540,7 +538,7 @@ func dispatchAvenorWorkflows(_ context.Context, surface *avenorSurface, raw json
 	return list, nil
 }
 
-func dispatchAvenorWorkflowInspect(_ context.Context, surface *avenorSurface, raw json.RawMessage, _ wire.Notifier) (any, *protocol.Error) {
+func dispatchAvenorWorkflowInspect(_ context.Context, surface *avenorSurface, raw json.RawMessage, _ notifier) (any, *rpcError) {
 	params, perr := avenorDecode[struct {
 		WorkflowID *string `json:"workflow_id"`
 	}](raw)
@@ -557,7 +555,7 @@ func dispatchAvenorWorkflowInspect(_ context.Context, surface *avenorSurface, ra
 	return detail, nil
 }
 
-func dispatchAvenorWorkflowEvents(ctx context.Context, surface *avenorSurface, raw json.RawMessage, _ wire.Notifier) (any, *protocol.Error) {
+func dispatchAvenorWorkflowEvents(ctx context.Context, surface *avenorSurface, raw json.RawMessage, _ notifier) (any, *rpcError) {
 	params, perr := avenorDecode[struct {
 		WorkflowID *string `json:"workflow_id"`
 		AfterSeq   int64   `json:"after_seq"`
@@ -580,7 +578,7 @@ func dispatchAvenorWorkflowEvents(ctx context.Context, surface *avenorSurface, r
 	return page, nil
 }
 
-func avenorWorkflowError(err error) *protocol.Error {
+func avenorWorkflowError(err error) *rpcError {
 	switch {
 	case errors.Is(err, avenor.ErrWorkflowNotFound):
 		return avenorNotFound("workflow not found")
@@ -594,33 +592,38 @@ func avenorWorkflowError(err error) *protocol.Error {
 // the connection's own value, so a repeat runs call on the same connection and
 // session finds the registration already there instead of stacking a second.
 type avenorWatchKey struct {
-	notifier  wire.Notifier
-	sessionID string
+	notifierID uintptr
+	sessionID  string
 }
 
 type avenorWatch struct {
 	surface   *avenorSurface
-	notifier  wire.Notifier
+	notify    notifier
 	sessionID string
 	live      atomic.Bool
 	cancel    func()
 }
 
-// avenorWatchKeyFor refuses a notifier that cannot be compared, because such a
-// value cannot name a registration and nothing can be deduplicated.
-func avenorWatchKeyFor(notifier wire.Notifier, sessionID string) (avenorWatchKey, bool) {
-	if notifier == nil {
-		return avenorWatchKey{}, false
+// notifierIdentity keys a function-valued notifier. Function values cannot be
+// compared, so the funcval pointer carries one connection's identity.
+func notifierIdentity(n notifier) uintptr {
+	if n == nil {
+		return 0
 	}
-	value := reflect.ValueOf(notifier)
-	if !value.IsValid() || !value.Type().Comparable() {
-		return avenorWatchKey{}, false
-	}
-	return avenorWatchKey{notifier: notifier, sessionID: sessionID}, true
+	return *(*uintptr)(unsafe.Pointer(&n))
 }
 
-func (s *avenorSurface) watch(sessionID string, notifier wire.Notifier) {
-	key, ok := avenorWatchKeyFor(notifier, sessionID)
+// avenorWatchKeyFor refuses a nil notifier, which cannot name a registration
+// and cannot deduplicate anything.
+func avenorWatchKeyFor(notify notifier, sessionID string) (avenorWatchKey, bool) {
+	if notify == nil {
+		return avenorWatchKey{}, false
+	}
+	return avenorWatchKey{notifierID: notifierIdentity(notify), sessionID: sessionID}, true
+}
+
+func (s *avenorSurface) watch(sessionID string, notify notifier) {
+	key, ok := avenorWatchKeyFor(notify, sessionID)
 	if !ok || s.watcher == nil {
 		return
 	}
@@ -632,7 +635,7 @@ func (s *avenorSurface) watch(sessionID string, notifier wire.Notifier) {
 	if _, exists := s.watches[key]; exists {
 		return
 	}
-	entry := &avenorWatch{surface: s, notifier: notifier, sessionID: sessionID}
+	entry := &avenorWatch{surface: s, notify: notify, sessionID: sessionID}
 	entry.live.Store(true)
 	entry.cancel = s.watcher.Watch(sessionID, entry.fire)
 	s.watches[key] = entry
@@ -642,7 +645,7 @@ func (w *avenorWatch) fire() {
 	if !w.live.Load() {
 		return
 	}
-	if err := w.notifier.Notify(avenorChangedMethod, avenorChangedParams{SessionID: w.sessionID}); err != nil {
+	if err := w.notify(avenorChangedMethod, avenorChangedParams{SessionID: w.sessionID}); err != nil {
 		w.drop()
 	}
 }
@@ -655,7 +658,7 @@ func (w *avenorWatch) drop() {
 		return
 	}
 	w.surface.mu.Lock()
-	key, ok := avenorWatchKeyFor(w.notifier, w.sessionID)
+	key, ok := avenorWatchKeyFor(w.notify, w.sessionID)
 	if ok && w.surface.watches[key] == w {
 		delete(w.surface.watches, key)
 	}

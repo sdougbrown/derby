@@ -24,7 +24,7 @@ func TestDeleteHidesBeforeListLimitsAndAcrossRestart(t *testing.T) {
 		}
 	}
 	delete(ext)
-	if _, err := ext.Dispatch("derby/conversations.delete", json.RawMessage(`{"session_id":"never-known"}`), nil); err == nil || err.Code != protocol.CodeServerError || err.Data.Code != "not_found" {
+	if _, err := ext.Dispatch("derby/conversations.delete", json.RawMessage(`{"session_id":"never-known"}`), nil); err == nil || err.Code != protocol.CodeServerError || rpcDataCode(err.Data) != "not_found" {
 		t.Fatalf("delete unknown: %+v", err)
 	}
 
@@ -78,7 +78,7 @@ func TestBindingsReturnsOnlyVisibleRowsAndValidatesBatch(t *testing.T) {
 		{oversize, -32602, "invalid_params"},
 		{json.RawMessage(`{"session_ids":[""]}`), -32000, "invalid_request"},
 	} {
-		if _, e := ext.Dispatch("derby/conversations.bindings", tc.params, nil); e == nil || e.Code != tc.rpc || e.Data.Code != tc.code {
+		if _, e := ext.Dispatch("derby/conversations.bindings", tc.params, nil); e == nil || e.Code != tc.rpc || rpcDataCode(e.Data) != tc.code {
 			t.Errorf("bindings(%s): %+v, want %d/%s", tc.params, e, tc.rpc, tc.code)
 		}
 	}

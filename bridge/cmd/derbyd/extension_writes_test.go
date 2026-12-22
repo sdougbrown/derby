@@ -85,7 +85,7 @@ func TestSourcePatchReplayAndAuditRecovery(t *testing.T) {
 		delete(params, "project_id")
 		delete(params, "idempotency_key")
 		if rpcErr != nil {
-			return nil, rpcErr.Data.Code
+			return nil, rpcDataCode(rpcErr.Data)
 		}
 		return got, ""
 	}
@@ -155,7 +155,7 @@ func TestProjectRegisterRpcRegistersAndRefusesDuplicates(t *testing.T) {
 	if len(projects) != 2 {
 		t.Fatalf("registered projects = %d, want 2", len(projects))
 	}
-	if _, rpcErr := ext.Dispatch("derby/projects.register", params, nil); rpcErr == nil || rpcErr.Data.Code != "conflict" {
+	if _, rpcErr := ext.Dispatch("derby/projects.register", params, nil); rpcErr == nil || rpcDataCode(rpcErr.Data) != "conflict" {
 		t.Fatalf("duplicate register = %v, want conflict", rpcErr)
 	}
 	bad, err := json.Marshal(map[string]string{
@@ -163,7 +163,7 @@ func TestProjectRegisterRpcRegistersAndRefusesDuplicates(t *testing.T) {
 		"root_path":  second,
 	})
 	mustReadFixture(t, err)
-	if _, rpcErr := ext.Dispatch("derby/projects.register", bad, nil); rpcErr == nil || rpcErr.Data.Code != "invalid_request" {
+	if _, rpcErr := ext.Dispatch("derby/projects.register", bad, nil); rpcErr == nil || rpcDataCode(rpcErr.Data) != "invalid_request" {
 		t.Fatalf("bad slug register = %v, want invalid_request", rpcErr)
 	}
 }

@@ -15,7 +15,6 @@ import (
 	"github.com/sdougbrown/derby/bridge/internal/avenor"
 	"github.com/sdougbrown/derby/bridge/internal/avenor/avenortest"
 	"github.com/sdougbrown/derby/bridge/internal/config"
-	"github.com/sdougbrown/poo/wire/protocol"
 )
 
 // avenorSocketsDir returns a short temporary directory: a Unix socket path is
@@ -59,10 +58,6 @@ func (n *avenorTestNotifier) Notify(method string, params any) error {
 		}
 	}
 	return nil
-}
-
-func (n *avenorTestNotifier) NotifyEvent(string, protocol.Event) error {
-	return errors.New("this notifier records notifications only")
 }
 
 // avenorWatchCount reads the registration map the way the surface does, so a
@@ -133,14 +128,15 @@ func TestAvenorRunsWatchNotifiesThenDropsTheDeadConnection(t *testing.T) {
 
 	ext := avenorExtension(config.AvenorConfig{SocketsDir: dir})
 	notifier := newAvenorTestNotifier()
+	notify := notifier.Notify
 	params := json.RawMessage(`{"session_id":"watch-session","watch":true}`)
-	if _, perr := ext.Dispatch(avenorRunsMethod, params, notifier); perr != nil {
+	if _, perr := ext.Dispatch(avenorRunsMethod, params, notify); perr != nil {
 		t.Fatalf("runs watch: %+v", perr)
 	}
 	waitForAvenor(t, "watcher subscription", func() bool { return supervisor.SubscriptionCount() == 1 })
 
 	// A repeat watch on the same connection and session reuses the registration.
-	if _, perr := ext.Dispatch(avenorRunsMethod, params, notifier); perr != nil {
+	if _, perr := ext.Dispatch(avenorRunsMethod, params, notify); perr != nil {
 		t.Fatalf("repeat runs watch: %+v", perr)
 	}
 	if got := supervisor.SubscriptionCount(); got != 1 {
@@ -176,10 +172,10 @@ func TestAvenorRunEventsUnknownRuntimeIsNotFound(t *testing.T) {
 	ext := avenorExtension(config.AvenorConfig{SocketsDir: dir})
 	_, perr := ext.Dispatch(avenorRunEventsMethod,
 		json.RawMessage(`{"session_id":"events-session","runtime_id":"rt_missing"}`), nil)
-	if perr == nil || perr.Code != protocol.CodeServerError || perr.Data.Code != "not_found" {
+	if perr == nil || perr.Code != codeServerError || rpcDataCode(perr.Data) != "not_found" {
 		t.Fatalf("run_events unknown runtime: %+v", perr)
 	}
-	if _, perr := ext.Dispatch(avenorRunEventsMethod, json.RawMessage(`{"session_id":"events-session"}`), nil); perr == nil || perr.Code != protocol.CodeInvalidParams {
+	if _, perr := ext.Dispatch(avenorRunEventsMethod, json.RawMessage(`{"session_id":"events-session"}`), nil); perr == nil || perr.Code != codeInvalidParams {
 		t.Fatalf("run_events without runtime_id: %+v", perr)
 	}
 }
@@ -192,7 +188,7 @@ func TestAvenorGroupsWithoutHubIsUnavailable(t *testing.T) {
 			params = json.RawMessage(`{"group":"build"}`)
 		}
 		_, perr := ext.Dispatch(method, params, nil)
-		if perr == nil || perr.Data.Code != avenorCodeUnavailable || perr.Code != protocol.CodeServerError {
+		if perr == nil || rpcDataCode(perr.Data) != avenorCodeUnavailable || perr.Code != codeServerError {
 			t.Fatalf("%s without a hub: %+v", method, perr)
 		}
 		if perr.Message != avenorReasonHubNotConfigured {
@@ -213,7 +209,7 @@ func TestAvenorGroupPostWithoutOperatorIsUnavailable(t *testing.T) {
 	ext := avenorExtension(config.AvenorConfig{BrokerURL: srv.URL})
 	_, perr := ext.Dispatch(avenorGroupPostMethod,
 		json.RawMessage(`{"group":"build","message":"hi"}`), nil)
-	if perr == nil || perr.Data.Code != avenorCodeUnavailable || perr.Message != avenorReasonOperatorNotConfigured {
+	if perr == nil || rpcDataCode(perr.Data) != avenorCodeUnavailable || perr.Message != avenorReasonOperatorNotConfigured {
 		t.Fatalf("group_post without an operator: %+v", perr)
 	}
 	if requests.Load() != 0 {
@@ -240,12 +236,12 @@ func TestAvenorGroupUpdateConflictCarriesCurrentSummary(t *testing.T) {
 	ext := avenorExtension(config.AvenorConfig{BrokerURL: srv.URL, OperatorTokenFile: tokenFile})
 	_, perr := ext.Dispatch(avenorGroupUpdateMethod,
 		json.RawMessage(`{"group":"build","summary":"new","expected_version":2}`), nil)
-	if perr == nil || perr.Data.Code != avenorCodeVersionConflict || perr.Code != protocol.CodeServerError {
+	if perr == nil || rpcDataCode(perr.Data) != avenorCodeVersionConflict || perr.Code != codeServerError {
 		t.Fatalf("group_update conflict: %+v", perr)
 	}
 	var conflict avenor.Conflict
-	if err := json.Unmarshal([]byte(perr.Data.Detail), &conflict); err != nil {
-		t.Fatalf("conflict detail %q: %v", perr.Data.Detail, err)
+	if err := json.Unmarshal([]byte(rpcDataDetail(perr.Data)), &conflict); err != nil {
+		t.Fatalf("conflict detail %q: %v", rpcDataDetail(perr.Data), err)
 	}
 	if conflict.CurrentVersion != 3 || conflict.CurrentSummary != "pinned" ||
 		conflict.SummaryUpdatedBy != "horse" || conflict.SummaryUpdatedAt != 1700 {
@@ -271,10 +267,10 @@ func TestAvenorWorkflowsListsFixtureRoot(t *testing.T) {
 		t.Fatalf("workflows = %+v", list)
 	}
 
-	if _, perr := ext.Dispatch(avenorWorkflowInspect, json.RawMessage(`{"workflow_id":"missing"}`), nil); perr == nil || perr.Data.Code != "not_found" {
+	if _, perr := ext.Dispatch(avenorWorkflowInspect, json.RawMessage(`{"workflow_id":"missing"}`), nil); perr == nil || rpcDataCode(perr.Data) != "not_found" {
 		t.Fatalf("inspect unknown workflow: %+v", perr)
 	}
-	if _, perr := ext.Dispatch(avenorWorkflowInspect, json.RawMessage(`{"workflow_id":"../escape"}`), nil); perr == nil || perr.Code != protocol.CodeInvalidParams {
+	if _, perr := ext.Dispatch(avenorWorkflowInspect, json.RawMessage(`{"workflow_id":"../escape"}`), nil); perr == nil || perr.Code != codeInvalidParams {
 		t.Fatalf("inspect unsafe workflow: %+v", perr)
 	}
 }
