@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -40,6 +41,8 @@ type sessionGate struct {
 	requests       *admissions
 	publication    sync.RWMutex
 	beforeListLock func()
+	hiddenMu       sync.Mutex
+	hidden         map[string]struct{}
 }
 
 func newSessionGate(bindings gateBindings, listProjects func() ([]projects.ProjectRecord, error), root, profile string, requests *admissions) (*sessionGate, error) {
@@ -53,6 +56,7 @@ func newSessionGate(bindings gateBindings, listProjects func() ([]projects.Proje
 		workspaces: workspaces,
 		profile:    profile,
 		requests:   requests,
+		hidden:     map[string]struct{}{},
 	}, nil
 }
 
@@ -75,7 +79,7 @@ func bindingSessionDirectory(bindings *store.Bindings) func(ctx context.Context,
 
 func (g *sessionGate) handles(method string) bool {
 	switch method {
-	case "session/create", "session/fork", "session/load", "session/list":
+	case "session/create", "session/fork", "session/load", "session/attach", "session/list":
 		return true
 	}
 	return false
@@ -89,9 +93,56 @@ func (g *sessionGate) dispatch(c *proxyConn, id json.RawMessage, method string, 
 		g.handleFork(c, id, params)
 	case "session/load":
 		g.handleLoad(c, id, params, original)
+	case "session/attach":
+		g.handleAttach(c, id, params, original)
 	case "session/list":
 		g.handleList(c, id, params)
 	}
+}
+
+func (g *sessionGate) markHidden(id string) {
+	g.hiddenMu.Lock()
+	g.hidden[id] = struct{}{}
+	g.hiddenMu.Unlock()
+}
+
+func (g *sessionGate) clearHidden(id string) {
+	g.hiddenMu.Lock()
+	delete(g.hidden, id)
+	g.hiddenMu.Unlock()
+}
+
+func (g *sessionGate) isHidden(id string) bool {
+	g.hiddenMu.Lock()
+	_, ok := g.hidden[id]
+	g.hiddenMu.Unlock()
+	return ok
+}
+
+func (g *sessionGate) hiddenIDs() []string {
+	g.hiddenMu.Lock()
+	defer g.hiddenMu.Unlock()
+	ids := make([]string, 0, len(g.hidden))
+	for id := range g.hidden {
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+func (g *sessionGate) retryHidden() {
+	for _, id := range g.hiddenIDs() {
+		if err := g.bindings.Hide(id); err == nil {
+			g.clearHidden(id)
+		}
+	}
+}
+
+func (g *sessionGate) hiddenSession(id string) bool {
+	if g.isHidden(id) {
+		return true
+	}
+	row, ok := g.bindings.Lookup(id)
+	return ok && row.Deleted
 }
 
 func (g *sessionGate) begin() (func(), *rpcError) {
@@ -289,6 +340,40 @@ func (g *sessionGate) handleLoad(c *proxyConn, id json.RawMessage, raw json.RawM
 		c.gateError(id, rpcErrorf(codeInvalidParams, dataInvalidParams, "the session id is not a plain name"))
 		return
 	}
+	if g.hiddenSession(sessionID) {
+		c.gateError(id, rpcErrorf(codeServerError, "not_found", "session not found"))
+		return
+	}
+	if err := c.forwardClientRequest(id, original); err != nil {
+		c.gateError(id, rpcErrorf(codeServerError, "service_unavailable", "%s", err))
+	}
+}
+
+func (g *sessionGate) handleAttach(c *proxyConn, id json.RawMessage, raw json.RawMessage, original []byte) {
+	done, rpcErr := g.begin()
+	if rpcErr != nil {
+		c.gateError(id, rpcErr)
+		return
+	}
+	defer done()
+	params, rpcErr := decodeGateParams(raw)
+	if rpcErr != nil {
+		c.gateError(id, rpcErr)
+		return
+	}
+	sessionID, _, rpcErr := gateStringParam(params, "session_id")
+	if rpcErr != nil {
+		c.gateError(id, rpcErr)
+		return
+	}
+	if !validSessionID(sessionID) {
+		c.gateError(id, rpcErrorf(codeInvalidParams, dataInvalidParams, "the session id is not a plain name"))
+		return
+	}
+	if g.hiddenSession(sessionID) {
+		c.gateError(id, rpcErrorf(codeServerError, "not_found", "session not found"))
+		return
+	}
 	if err := c.forwardClientRequest(id, original); err != nil {
 		c.gateError(id, rpcErrorf(codeServerError, "service_unavailable", "%s", err))
 	}
@@ -314,11 +399,15 @@ func (g *sessionGate) finishPublication(c *proxyConn, id json.RawMessage, respon
 		return
 	}
 	if err := g.bindings.Publish(sessionID, projectID, dir); err != nil {
+		g.markHidden(sessionID)
 		closeParams, _ := json.Marshal(map[string]string{"session_id": sessionID})
 		closeCtx, cancel := context.WithTimeout(c.ctx, gateCompensateWait)
 		_, _ = c.internalCall(closeCtx, "session/close", closeParams)
 		cancel()
 		hideErr := g.bindings.Hide(sessionID)
+		if hideErr == nil {
+			g.clearHidden(sessionID)
+		}
 		cleanupWorkspace(workspace)
 		c.gateError(id, rpcErrorf(codeServerError, "service_unavailable", "publish session binding: %v", errors.Join(err, hideErr)))
 		return
@@ -368,6 +457,8 @@ func (g *sessionGate) handleList(c *proxyConn, id json.RawMessage, raw json.RawM
 	}
 	g.publication.RLock()
 	defer g.publication.RUnlock()
+	g.retryHidden()
+	hidden := g.hiddenIDs()
 	lookup := g.bindings.View()
 	collected := make([]json.RawMessage, 0, limit)
 	currentBefore := before
@@ -417,7 +508,11 @@ func (g *sessionGate) handleList(c *proxyConn, id json.RawMessage, raw json.RawM
 			return
 		}
 		for _, row := range page.rows {
-			if b, ok := lookup(rowSessionID(row)); ok && b.Deleted {
+			rowID := rowSessionID(row)
+			if slices.Contains(hidden, rowID) {
+				continue
+			}
+			if b, ok := lookup(rowID); ok && b.Deleted {
 				continue
 			}
 			collected = append(collected, row)

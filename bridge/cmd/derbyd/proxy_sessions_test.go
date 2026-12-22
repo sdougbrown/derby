@@ -20,18 +20,40 @@ import (
 
 type hookBindings struct {
 	*store.Bindings
+	mu            sync.Mutex
 	beforePublish func(id string)
 	publishErr    error
+	hideErr       error
 }
 
 func (h *hookBindings) Publish(id, projectID, dir string) error {
-	if h.beforePublish != nil {
-		h.beforePublish(id)
+	h.mu.Lock()
+	beforePublish := h.beforePublish
+	publishErr := h.publishErr
+	h.mu.Unlock()
+	if beforePublish != nil {
+		beforePublish(id)
 	}
-	if h.publishErr != nil {
-		return h.publishErr
+	if publishErr != nil {
+		return publishErr
 	}
 	return h.Bindings.Publish(id, projectID, dir)
+}
+
+func (h *hookBindings) Hide(id string) error {
+	h.mu.Lock()
+	hideErr := h.hideErr
+	h.mu.Unlock()
+	if hideErr != nil {
+		return hideErr
+	}
+	return h.Bindings.Hide(id)
+}
+
+func (h *hookBindings) setHideErr(err error) {
+	h.mu.Lock()
+	h.hideErr = err
+	h.mu.Unlock()
 }
 
 func testGateProject(t *testing.T, id, root string) projects.ProjectRecord {
@@ -342,6 +364,112 @@ func TestGateCreatePublishFailureCompensates(t *testing.T) {
 	}
 	if len(listed.Sessions) != 1 || listed.Sessions[0].SessionID != "visible-1" || listed.HasMore {
 		t.Fatalf("listed = %+v, want only visible-1", listed)
+	}
+}
+
+func TestGatePublishAndHideFailureStaysHidden(t *testing.T) {
+	root := t.TempDir()
+	bindingsPath := filepath.Join(t.TempDir(), "bindings.json")
+	bindings, err := store.OpenBindings(bindingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapped := &hookBindings{
+		Bindings:   bindings,
+		publishErr: errors.New("injected publish failure"),
+		hideErr:    errors.New("injected hide failure"),
+	}
+	gate := testGate(t, wrapped, func() ([]projects.ProjectRecord, error) { return nil, nil }, root, "")
+	conn, ws := startGateProxy(t, gate)
+
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"c1","method":"session/create","params":{"working_dir":"-"}}`)
+	reqID, _, params := decodeGateRequest(t, awaitUpstreamWrite(t, conn))
+	workspace := gateParamString(t, params, "working_dir")
+	conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"session_id":"hidden-1"}}`, reqID))
+	closeID, closeMethod, closeParams := decodeGateRequest(t, awaitUpstreamWrite(t, conn))
+	if closeMethod != "session/close" || gateParamString(t, closeParams, "session_id") != "hidden-1" {
+		t.Fatalf("compensating request = %s %s %v", closeID, closeMethod, closeParams)
+	}
+	conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{}}`, closeID))
+	reply := decodeTestFrame(t, readWSFrame(t, ws))
+	if reply.Error == nil || reply.Error.Code != codeServerError || rpcDataCode(reply.Error.Data) != "service_unavailable" || string(reply.ID) != `"c1"` {
+		t.Fatalf("publish and hide failure reply = %+v", reply)
+	}
+	if _, err := os.Stat(workspace); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed publication workspace still exists: %v", err)
+	}
+	if row, ok := bindings.Lookup("hidden-1"); ok {
+		t.Fatalf("failed publish and hide left a binding: %+v", row)
+	}
+	if !gate.isHidden("hidden-1") {
+		t.Fatal("hidden session was dropped before its tombstone was durable")
+	}
+
+	writesBefore := len(conn.written())
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"load-hidden","method":"session/load","params":{"session_id":"hidden-1"}}`)
+	loadReply := decodeTestFrame(t, readWSFrame(t, ws))
+	if loadReply.Error == nil || rpcDataCode(loadReply.Error.Data) != "not_found" {
+		t.Fatalf("hidden session load reply = %+v", loadReply)
+	}
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"attach-hidden","method":"session/attach","params":{"session_id":"hidden-1"}}`)
+	attachReply := decodeTestFrame(t, readWSFrame(t, ws))
+	if attachReply.Error == nil || rpcDataCode(attachReply.Error.Data) != "not_found" {
+		t.Fatalf("hidden session attach reply = %+v", attachReply)
+	}
+	if writes := conn.written(); len(writes) != writesBefore {
+		t.Fatalf("hidden session reached upstream: %q", writes[writesBefore:])
+	}
+
+	rows := `[{"session_id":"hidden-1","working_dir":"/x","mode":"logged","created_at":"t","open":false},{"session_id":"visible-1","working_dir":"/y","mode":"logged","created_at":"t","open":false}]`
+	list := func(t *testing.T, clientID string) {
+		t.Helper()
+		writeWSFrame(t, ws, fmt.Sprintf(`{"jsonrpc":"2.0","id":%q,"method":"session/list","params":{}}`, clientID))
+		listID, listMethod, _ := decodeGateRequest(t, awaitUpstreamWrite(t, conn))
+		if listMethod != "session/list" {
+			t.Fatalf("upstream list method = %q", listMethod)
+		}
+		conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"sessions":%s,"has_more":false}}`, listID, rows))
+		listReply := decodeTestFrame(t, readWSFrame(t, ws))
+		if listReply.Error != nil || string(listReply.ID) != fmt.Sprintf("%q", clientID) {
+			t.Fatalf("list reply = %+v", listReply)
+		}
+		var listed struct {
+			Sessions []struct {
+				SessionID string `json:"session_id"`
+			} `json:"sessions"`
+			HasMore bool `json:"has_more"`
+		}
+		if err := json.Unmarshal(listReply.Result, &listed); err != nil {
+			t.Fatal(err)
+		}
+		if len(listed.Sessions) != 1 || listed.Sessions[0].SessionID != "visible-1" || listed.HasMore {
+			t.Fatalf("listed = %+v, want only visible-1", listed)
+		}
+	}
+	list(t, "l1")
+	if row, ok := bindings.Lookup("hidden-1"); ok {
+		t.Fatalf("failed hide tombstone appeared after a list: %+v", row)
+	}
+	if !gate.isHidden("hidden-1") {
+		t.Fatal("hidden session was dropped while its hide still failed")
+	}
+
+	wrapped.setHideErr(nil)
+	list(t, "l2")
+	row, ok := bindings.Lookup("hidden-1")
+	if !ok || !row.Deleted {
+		t.Fatalf("recovered hide binding = %+v, %v", row, ok)
+	}
+	reopened, err := store.OpenBindings(bindingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, ok = reopened.Lookup("hidden-1")
+	if !ok || !row.Deleted {
+		t.Fatalf("reopened binding after recovered hide = %+v, %v", row, ok)
+	}
+	if gate.isHidden("hidden-1") {
+		t.Fatal("hidden set kept the session after the tombstone became durable")
 	}
 }
 
