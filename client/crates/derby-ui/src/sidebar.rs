@@ -1,6 +1,6 @@
 use crate::{
     Frame, State,
-    model::{Action, Mode, Row},
+    model::{Action, Mode, Row, Section},
 };
 use derby_hosts::{HostDescriptor, HostId};
 use derby_theme::{HEADING, Layout, TOUCH};
@@ -15,6 +15,22 @@ pub(super) fn qualify(host: Option<&HostId>, key: String) -> String {
     match host {
         Some(id) => format!("host-{id}:{key}"),
         None => key,
+    }
+}
+
+fn activity_label(jobs: i64, feeds: i64) -> Option<String> {
+    let jobs = (jobs > 0).then(|| {
+        if jobs == 1 {
+            "1 job".into()
+        } else {
+            format!("{jobs} jobs")
+        }
+    });
+    match (jobs, feeds > 0) {
+        (Some(jobs), true) => Some(format!("{jobs} · feed")),
+        (Some(jobs), false) => Some(jobs),
+        (None, true) => Some("feed".into()),
+        (None, false) => None,
     }
 }
 
@@ -192,14 +208,21 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                     }
                 })
         }
-        Row::Heading { project_id, count } => {
-            let name = model
-                .project(project_id.as_deref())
-                .map_or("Isolated", |p| &p.name);
-            let folder_color = project_id
-                .as_deref()
-                .map_or(c.icon_muted, |id| derby_theme::project_color(k, id));
-            let collapsed = model.collapsed(project_id);
+        Row::Heading { section, count } => {
+            let project_id = match section {
+                Section::Project(id) => Some(id.as_str()),
+                Section::Isolated | Section::Terminal => None,
+            };
+            let name = model.project(project_id).map_or(
+                match section {
+                    Section::Terminal => "Terminal",
+                    Section::Project(_) | Section::Isolated => "Isolated",
+                },
+                |p| &p.name,
+            );
+            let folder_color =
+                project_id.map_or(c.icon_muted, |id| derby_theme::project_color(k, id));
+            let collapsed = model.collapsed(section);
             let chip = group.host.filter(|_| s.multi_host()).map(|host| {
                 let status = model
                     .status
@@ -228,7 +251,7 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                     .fill(c.layer_01)
             });
             let toggle_host = owner.clone();
-            let project = project_id.clone();
+            let toggle_section = section.clone();
             let toggle = row()
                 .role("button")
                 .label(format!("{name}, {count}"))
@@ -254,10 +277,10 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                 )
                 .on_press(move |s: &mut State| {
                     if let Some(model) = s.host_model_mut(toggle_host.as_ref()) {
-                        model.dispatch(Action::Toggle(project.clone()));
+                        model.dispatch(Action::Toggle(toggle_section.clone()));
                     }
                 });
-            if let Some(p) = model.project(project_id.as_deref()) {
+            if let Some(p) = model.project(project_id) {
                 let id = p.id.clone();
                 let active = current && model.work_project().is_some_and(|p| p.id == id);
                 row()
@@ -344,26 +367,27 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
             let target = id.clone();
             let editing = !frame.compact() && selected && s.model.mode() == Mode::Rename;
             let mut marker = None;
-            if let Some(t) = model.transcript(id) {
-                if t.ask().is_some() {
-                    marker = Some(if frame.layout == Layout::Medium {
-                        el().size(8.0, 8.0)
-                            .radius(4.0)
-                            .fill(c.warning.fg)
-                            .role("status")
-                            .label("Waiting")
-                    } else {
-                        text("Waiting").font(k.ty.ui).color(c.warning.fg)
-                    });
-                } else if t.streaming() {
-                    marker = Some(
-                        Spinner::new()
-                            .size(14.0)
-                            .color(c.text_muted)
-                            .build(k)
-                            .label("Working"),
-                    );
-                }
+            let transcript = model.transcript(id);
+            if transcript.is_some_and(|t| t.ask().is_some()) {
+                marker = Some(if frame.layout == Layout::Medium {
+                    el().size(8.0, 8.0)
+                        .radius(4.0)
+                        .fill(c.warning.fg)
+                        .role("status")
+                        .label("Waiting")
+                } else {
+                    text("Waiting").font(k.ty.ui).color(c.warning.fg)
+                });
+            } else if session.running || transcript.is_some_and(|t| t.streaming()) {
+                marker = Some(
+                    Spinner::new()
+                        .size(14.0)
+                        .color(c.text_muted)
+                        .build(k)
+                        .label("Working"),
+                );
+            } else if let Some(label) = activity_label(session.active_jobs, session.active_feeds) {
+                marker = Some(text(&label).font(k.ty.small_medium).color(c.text_muted));
             }
             if frame.layout != Layout::Wide && !editing {
                 r = r.trailing(

@@ -403,6 +403,11 @@ fn pasted_local_file_becomes_a_pill_and_lands_in_attachments() {
                 can_fork: false,
                 working_dir: work_str.clone(),
                 untitled: false,
+                live: false,
+                running: false,
+                active_jobs: 0,
+                active_feeds: 0,
+                terminal: false,
             }],
             Default::default(),
         );

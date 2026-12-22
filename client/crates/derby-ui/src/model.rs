@@ -23,6 +23,30 @@ pub struct Session {
     pub can_fork: bool,
     pub working_dir: String,
     pub untitled: bool,
+    pub live: bool,
+    pub running: bool,
+    pub active_jobs: i64,
+    pub active_feeds: i64,
+    pub terminal: bool,
+}
+
+impl Session {
+    pub(crate) fn section(&self) -> Section {
+        if let Some(id) = &self.project_id {
+            Section::Project(id.clone())
+        } else if self.terminal {
+            Section::Terminal
+        } else {
+            Section::Isolated
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Section {
+    Project(String),
+    Isolated,
+    Terminal,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,7 +74,7 @@ pub enum Action {
     Kill(String),
     Share(String),
     New,
-    Toggle(Option<String>),
+    Toggle(Section),
     Filter(String),
     Answer(Answer),
     Send(String),
@@ -78,7 +102,7 @@ pub enum Primary {
 
 pub(crate) enum Row {
     Heading {
-        project_id: Option<String>,
+        section: Section,
         count: usize,
     },
     /// The Avenor overview entry, present only when the host advertises
@@ -91,12 +115,17 @@ impl Row {
     pub fn key(&self) -> String {
         match self {
             Self::Heading {
-                project_id: Some(id),
+                section: Section::Project(id),
                 ..
             } => format!("group-{id}"),
             Self::Heading {
-                project_id: None, ..
+                section: Section::Isolated,
+                ..
             } => "unbound".into(),
+            Self::Heading {
+                section: Section::Terminal,
+                ..
+            } => "terminal".into(),
             Self::Overview => "overview".into(),
             Self::Session(id) => format!("session-{id}"),
         }
@@ -117,7 +146,7 @@ pub struct Model {
     settings: BTreeMap<String, Settings>,
     pub requests: Vec<(String, Request)>,
     hidden: BTreeSet<String>,
-    collapsed: BTreeSet<Option<String>>,
+    collapsed: BTreeSet<Section>,
     filter: String,
     selected: Option<String>,
     work_id: Option<String>,
@@ -306,7 +335,7 @@ impl Model {
             if let Some(id) = selected
                 && let Some(row) = self.sessions.get(&id)
             {
-                self.collapsed.remove(&row.project_id);
+                self.collapsed.remove(&row.section());
                 self.select(id);
             }
         }
@@ -568,7 +597,7 @@ impl Model {
     pub fn is_empty(&self) -> bool {
         self.sessions.is_empty()
     }
-    pub fn collapsed(&self, id: &Option<String>) -> bool {
+    pub fn collapsed(&self, id: &Section) -> bool {
         self.collapsed.contains(id)
     }
 
@@ -576,13 +605,13 @@ impl Model {
         let mut groups = BTreeMap::<_, Vec<_>>::new();
         if self.filter.is_empty() {
             for id in self.projects.keys() {
-                groups.insert(Some(id), vec![]);
+                groups.insert(Section::Project(id.clone()), vec![]);
             }
         }
         for session in self.sessions.values() {
             if self.filter.is_empty() || session.title.to_lowercase().contains(&self.filter) {
                 groups
-                    .entry(session.project_id.as_ref())
+                    .entry(session.section())
                     .or_default()
                     .push(&session.id);
             }
@@ -591,15 +620,10 @@ impl Model {
         if self.avenor.is_some() {
             self.rows.push(Row::Overview);
         }
-        for (project_id, ids) in groups
-            .iter()
-            .filter(|(id, _)| id.is_some())
-            .chain(groups.iter().filter(|(id, _)| id.is_none()))
-        {
-            let project_id = project_id.cloned();
-            let collapsed = self.collapsed(&project_id);
+        for (section, ids) in groups.iter() {
+            let collapsed = self.collapsed(section);
             self.rows.push(Row::Heading {
-                project_id,
+                section: section.clone(),
                 count: ids.len(),
             });
             if !collapsed {
@@ -621,7 +645,11 @@ impl Model {
             n += 1;
         }
         let id = format!("local-{n}");
-        self.collapsed.remove(&project_id);
+        self.collapsed.remove(
+            &project_id
+                .clone()
+                .map_or(Section::Isolated, Section::Project),
+        );
         self.sessions.insert(
             id.clone(),
             Session {
@@ -631,6 +659,11 @@ impl Model {
                 can_fork: true,
                 working_dir: "-".into(),
                 untitled: false,
+                live: false,
+                running: false,
+                active_jobs: 0,
+                active_feeds: 0,
+                terminal: false,
             },
         );
         self.select(id);
@@ -711,7 +744,9 @@ impl Model {
             }
             BackToSessions if self.work_id.is_some() => {
                 let project = self.work_id.take();
-                self.collapsed.remove(&project);
+                if let Some(id) = &project {
+                    self.collapsed.remove(&Section::Project(id.clone()));
+                }
                 self.filter.clear();
                 if !self.selected().is_some_and(|s| s.project_id == project) {
                     self.selected = None;
@@ -761,7 +796,7 @@ impl Model {
             Select(id) if self.sessions.contains_key(&id) => return self.select(id),
             Begin(id, mode) if self.active(&id, Mode::Browse) => {
                 if mode == Mode::Rename && self.selected_row().is_none() {
-                    self.collapsed.remove(&self.sessions[&id].project_id);
+                    self.collapsed.remove(&self.sessions[&id].section());
                     self.filter.clear();
                     self.group();
                 }
@@ -779,8 +814,11 @@ impl Model {
                 if self.active(&id, Mode::Bind) && self.projects.contains_key(&project) =>
             {
                 let target = Some(project);
-                self.collapsed.remove(&target);
-                self.sessions.get_mut(&id).unwrap().project_id = target;
+                self.collapsed
+                    .remove(&Section::Project(target.clone().unwrap()));
+                let session = self.sessions.get_mut(&id).unwrap();
+                session.project_id = target;
+                session.terminal = false;
             }
             ConfirmDelete(id) if self.active(&id, Mode::Delete) => {
                 self.settings.remove(&id);
@@ -1057,6 +1095,11 @@ mod tests {
             can_fork: false,
             working_dir: "-".into(),
             untitled: false,
+            live: false,
+            running: false,
+            active_jobs: 0,
+            active_feeds: 0,
+            terminal: false,
         }
     }
 
@@ -1075,6 +1118,7 @@ mod tests {
             can_fork: false,
             working_dir: "/tmp/workspace".into(),
             untitled: true,
+            ..session("s")
         };
         assert_eq!(
             session_title(&session, Some(&project), "Fix the flaky test in PR #42"),

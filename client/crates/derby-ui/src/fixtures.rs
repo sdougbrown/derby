@@ -18,6 +18,11 @@ fn session(id: &str, title: &str, project: Option<&str>) -> Session {
         can_fork: true,
         working_dir: project.map_or_else(|| "-".into(), |name| format!("~/Code/{name}")),
         untitled: false,
+        live: false,
+        running: false,
+        active_jobs: 0,
+        active_feeds: 0,
+        terminal: false,
     }
 }
 
@@ -655,6 +660,31 @@ pub const SCENES: &[Scene] = &[
         s.model = Model::load(vec![], vec![], Default::default())
     }),
     ("sidebar-projects", |_| {}),
+    ("sidebar-terminal", |s| {
+        let mut running = session("b", "Review cache invalidation", Some("atlas"));
+        running.live = true;
+        running.running = true;
+        let mut jobs = session("t1", "Inspect build logs from terminal", None);
+        jobs.terminal = true;
+        jobs.live = true;
+        jobs.working_dir = "/tmp/terminal".into();
+        jobs.active_jobs = 2;
+        let mut feed = session("t2", "Check feed output", None);
+        feed.terminal = true;
+        feed.live = true;
+        feed.working_dir = "/tmp/terminal".into();
+        feed.active_feeds = 1;
+        s.model = Model::load(
+            vec![Project {
+                id: "atlas".into(),
+                name: "atlas".into(),
+                path: "~/Code/atlas".into(),
+                work: work::project("atlas"),
+            }],
+            vec![running, jobs, feed],
+            Default::default(),
+        );
+    }),
     ("sidebar-selected", selected),
     ("menu-open", menu),
     ("silks-sheet", silks),

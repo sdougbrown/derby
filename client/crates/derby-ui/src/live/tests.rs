@@ -279,6 +279,51 @@ fn click(ui: &mut Ui, key: &str) {
     ui.pointer_up(x, y);
     ui.frame(1.);
 }
+
+fn node<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
+    if value["key"].as_str() == Some(key) {
+        return Some(value);
+    }
+    value
+        .get("children")?
+        .as_array()?
+        .iter()
+        .find_map(|child| node(child, key))
+}
+
+fn marker_names(ui: &Ui, key: &str) -> Vec<String> {
+    let tree = ui.accessibility_json();
+    node(&tree, key)
+        .and_then(|row| row["children"].as_array())
+        .map(|children| {
+            children
+                .iter()
+                .filter_map(|child| child["name"].as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn project_item(id: &str, name: &str, path: &str) -> Value {
+    json!({
+        "id": id,
+        "name": name,
+        "source_path_display": path,
+        "created_at": "2026-12-13T17:00:00Z",
+        "updated_at": "2026-12-13T17:00:00Z",
+    })
+}
+
+fn session_row(id: &str, name: &str, working_dir: &str) -> Value {
+    json!({
+        "session_id": id,
+        "mode": "logged",
+        "name": name,
+        "created_at": "2026-12-13T17:00:00Z",
+        "open": false,
+        "working_dir": working_dir,
+    })
+}
 #[test]
 fn new_session_location_defaults_to_the_first_project_and_can_be_changed() {
     let dir = tempfile::tempdir().unwrap();
@@ -382,7 +427,8 @@ fn phone_pages_visible_bindings_and_retries_a_locked_load_only_on_press() {
         json!({"bindings":[{"session_id":"s"}]}),
     );
     p.until(&mut ui, |m| m.session("s").is_some());
-    assert!(ui.state.model.session("z").is_none());
+    assert!(ui.state.model.session("z").is_some());
+    assert!(ui.state.model.session("z").unwrap().terminal);
     click(&mut ui, "open-sessions");
     ui.frame(2.);
     click(&mut ui, "session-s");
@@ -1185,6 +1231,214 @@ fn the_run_inspector_reads_the_window_then_follows_latest_seq() {
         more["params"],
         json!({"session_id":"s","runtime_id":"rt-1","after_seq":2,"limit":200})
     );
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
+fn terminal_session_joins_matching_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.initialize();
+    p.reply(
+        "derby/projects.list",
+        json!({
+            "items": [project_item("atlas", "Atlas", "/home/me/Code/atlas/")],
+            "page": {"page_size": 50},
+        }),
+    );
+    p.reply(
+        "session/list",
+        json!({
+            "sessions": [session_row("t", "From terminal", "/home/me/Code/atlas")],
+            "has_more": false,
+        }),
+    );
+    p.reply("derby/conversations.bindings", json!({"bindings": []}));
+    p.until(&mut ui, |m| m.session("t").is_some());
+    let session = ui.state.model.session("t").unwrap();
+    assert_eq!(session.project_id.as_deref(), Some("atlas"));
+    assert!(!session.terminal);
+    assert!(ui.find("group-atlas").is_some());
+    assert!(ui.find("session-t").is_some());
+    assert!(ui.find("terminal").is_none());
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
+fn terminal_session_without_project_goes_to_terminal_section() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.initialize();
+    p.reply(
+        "derby/projects.list",
+        json!({
+            "items": [project_item("atlas", "Atlas", "/home/me/Code/atlas")],
+            "page": {"page_size": 50},
+        }),
+    );
+    p.reply(
+        "session/list",
+        json!({
+            "sessions": [session_row("t", "From terminal", "/tmp/elsewhere")],
+            "has_more": false,
+        }),
+    );
+    p.reply("derby/conversations.bindings", json!({"bindings": []}));
+    p.until(&mut ui, |m| m.session("t").is_some());
+    let session = ui.state.model.session("t").unwrap();
+    assert!(session.project_id.is_none());
+    assert!(session.terminal);
+    let rows: Vec<String> = ui.state.model.rows.iter().map(|row| row.key()).collect();
+    let project = rows.iter().position(|key| key == "group-atlas").unwrap();
+    let terminal = rows.iter().position(|key| key == "terminal").unwrap();
+    assert!(terminal > project, "{rows:?}");
+    assert!(ui.find("terminal").is_some());
+    assert!(ui.find("session-t").is_some());
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
+fn unbound_rows_never_write_bindings() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.initialize();
+    p.reply(
+        "derby/projects.list",
+        json!({
+            "items": [project_item("atlas", "Atlas", "/home/me/Code/atlas")],
+            "page": {"page_size": 50},
+        }),
+    );
+    p.reply(
+        "session/list",
+        json!({
+            "sessions": [
+                session_row("matched", "Matched", "/home/me/Code/atlas"),
+                session_row("unmatched", "Unmatched", "/tmp/elsewhere"),
+            ],
+            "has_more": false,
+        }),
+    );
+    assert_eq!(
+        p.reply("derby/conversations.bindings", json!({"bindings": []}))["session_ids"],
+        json!(["matched", "unmatched"])
+    );
+    p.until(&mut ui, |m| {
+        m.session("matched").is_some() && m.session("unmatched").is_some()
+    });
+    let extra = p.drain();
+    assert!(extra.is_empty(), "unexpected writes on read: {extra:?}");
+    assert_eq!(
+        ui.state
+            .model
+            .session("matched")
+            .unwrap()
+            .project_id
+            .as_deref(),
+        Some("atlas")
+    );
+    assert!(ui.state.model.session("unmatched").unwrap().terminal);
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
+fn live_badges_reflect_row_counts() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.initialize();
+    p.reply(
+        "derby/projects.list",
+        json!({
+            "items": [project_item("atlas", "Atlas", "/home/me/Code/atlas")],
+            "page": {"page_size": 50},
+        }),
+    );
+    let mut run = session_row("run", "Running", "/home/me/Code/atlas");
+    run["live"] = json!(true);
+    run["running"] = json!(true);
+    run["active_jobs"] = json!(3);
+    run["active_feeds"] = json!(2);
+    let mut jobs = session_row("jobs", "Jobs", "/home/me/Code/atlas");
+    jobs["live"] = json!(true);
+    jobs["running"] = json!(false);
+    jobs["active_jobs"] = json!(2);
+    let mut feed = session_row("feed", "Feed", "/home/me/Code/atlas");
+    feed["live"] = json!(true);
+    feed["active_feeds"] = json!(1);
+    let mut idle = session_row("idle", "Idle", "/home/me/Code/atlas");
+    idle["live"] = json!(true);
+    p.reply(
+        "session/list",
+        json!({
+            "sessions": [run, jobs, feed, idle],
+            "has_more": false,
+        }),
+    );
+    p.reply(
+        "derby/conversations.bindings",
+        json!({
+            "bindings": [
+                {"session_id": "run", "project_id": "atlas"},
+                {"session_id": "jobs", "project_id": "atlas"},
+                {"session_id": "feed", "project_id": "atlas"},
+                {"session_id": "idle", "project_id": "atlas"},
+            ],
+        }),
+    );
+    p.until(&mut ui, |m| m.session("idle").is_some());
+    let run = ui.state.model.session("run").unwrap();
+    assert!(run.live && run.running);
+    assert_eq!((run.active_jobs, run.active_feeds), (3, 2));
+    let jobs = ui.state.model.session("jobs").unwrap();
+    assert!(jobs.live && !jobs.running);
+    assert_eq!(jobs.active_jobs, 2);
+    assert_eq!(ui.state.model.session("feed").unwrap().active_feeds, 1);
+    assert_eq!(marker_names(&ui, "session-run"), vec!["Working"]);
+    assert_eq!(marker_names(&ui, "session-jobs"), vec!["2 jobs"]);
+    assert_eq!(marker_names(&ui, "session-feed"), vec!["feed"]);
+    assert!(marker_names(&ui, "session-idle").is_empty());
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
+fn kill_on_terminal_row_sends_session_close() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.initialize();
+    p.reply(
+        "derby/projects.list",
+        json!({
+            "items": [project_item("atlas", "Atlas", "/home/me/Code/atlas")],
+            "page": {"page_size": 50},
+        }),
+    );
+    p.reply(
+        "session/list",
+        json!({
+            "sessions": [session_row("term", "From terminal", "/tmp/elsewhere")],
+            "has_more": false,
+        }),
+    );
+    p.reply("derby/conversations.bindings", json!({"bindings": []}));
+    p.until(&mut ui, |m| m.session("term").is_some());
+    assert!(ui.state.model.session("term").unwrap().terminal);
+    click(&mut ui, "session-term");
+    let load = p.wait_for("session/load");
+    p.put(json!({
+        "jsonrpc": "2.0",
+        "id": load["id"],
+        "error": {"code": -32000, "message": "not found", "data": {"code": "not_found"}},
+    }));
+    ui.frame(1.);
+    click(&mut ui, "session-actions");
+    click(&mut ui, "kill");
+    let close = p.wait_for("session/close");
+    assert_eq!(close["params"], json!({"session_id": "term"}));
     drop(ui);
     p.thread.join().unwrap();
 }

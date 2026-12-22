@@ -9,6 +9,25 @@ pub(crate) struct Catalog {
     pub sessions: BTreeMap<String, Session>,
     pub projects: BTreeMap<String, (String, String)>,
 }
+fn trim_path(path: &str) -> &str {
+    let trimmed = path.trim_end_matches('/');
+    if trimmed.is_empty() && path.starts_with('/') {
+        "/"
+    } else {
+        trimmed
+    }
+}
+
+fn matching_project(
+    projects: &BTreeMap<String, (String, String)>,
+    working_dir: &str,
+) -> Option<String> {
+    let working_dir = trim_path(working_dir);
+    projects.iter().find_map(|(id, (_, path))| {
+        (!working_dir.is_empty() && trim_path(path) == working_dir).then(|| id.clone())
+    })
+}
+
 #[derive(Default)]
 pub(super) struct Sidebar {
     pub catalog: Arc<Catalog>,
@@ -198,12 +217,16 @@ impl Sidebar {
                     .collect();
                 for row in self.page.drain(..) {
                     let id = row.session_id;
-                    let Some(project_id) = visible.get(&id) else {
-                        continue;
-                    };
                     if j.saved().hidden.contains(&id) {
                         continue;
                     }
+                    let (project_id, terminal) = match visible.get(&id) {
+                        Some(project_id) => (project_id.clone(), false),
+                        None => match matching_project(&self.building.projects, &row.working_dir) {
+                            Some(project_id) => (Some(project_id), false),
+                            None => (None, true),
+                        },
+                    };
                     let can_fork = row.mode == "logged"
                         && store.capabilities().is_some_and(|c| c.fork == Some(true));
                     let name = row.name.filter(|s| !s.is_empty());
@@ -212,10 +235,15 @@ impl Sidebar {
                         Session {
                             title: name.clone().unwrap_or_else(|| "Untitled".into()),
                             id,
-                            project_id: project_id.clone(),
+                            project_id,
                             can_fork,
                             working_dir: row.working_dir,
                             untitled: name.is_none(),
+                            live: row.live.unwrap_or(false),
+                            running: row.running.unwrap_or(false),
+                            active_jobs: row.active_jobs.unwrap_or(0),
+                            active_feeds: row.active_feeds.unwrap_or(0),
+                            terminal,
                         },
                     );
                 }
@@ -263,12 +291,6 @@ impl Sidebar {
         {
             j.edit().new_project = None;
         }
-        j.edit().bindings = self
-            .catalog
-            .sessions
-            .iter()
-            .map(|(id, s)| (id.clone(), s.project_id.clone()))
-            .collect();
         let created = self.created.take();
         let selected = created
             .clone()

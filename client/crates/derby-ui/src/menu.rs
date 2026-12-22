@@ -1,6 +1,6 @@
 use crate::{
     Frame, State, horse,
-    model::{Action, Mode},
+    model::{Action, Mode, Section},
     sidebar::qualify,
 };
 use derby_hosts::HostId;
@@ -254,8 +254,8 @@ pub fn view(s: &State, frame: Frame) -> Option<El> {
     let (anchor, card) = if let Some(id) =
         anchor.strip_prefix(&qualify(s.active_host(), PROJECT.into()))
     {
-        let project = Some(id.to_owned());
-        let label = if s.model.collapsed(&project) {
+        let section = Section::Project(id.to_owned());
+        let label = if s.model.collapsed(&section) {
             "Expand"
         } else {
             "Collapse"
@@ -268,7 +268,7 @@ pub fn view(s: &State, frame: Frame) -> Option<El> {
                 "Project actions",
                 [
                     item(frame, "open-work", "Open work", Action::OpenWork(id.into())),
-                    item(frame, "toggle-project", label, Action::Toggle(project)),
+                    item(frame, "toggle-project", label, Action::Toggle(section)),
                     item(
                         frame,
                         "new-in-project",
