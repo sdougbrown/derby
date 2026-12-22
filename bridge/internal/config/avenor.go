@@ -58,8 +58,8 @@ func (a AvenorConfig) validateSupervisorEnv() error {
 		if name == "PATH" || name == "HOME" || name == "XDG_RUNTIME_DIR" || strings.HasPrefix(name, "AVENOR_") {
 			return domain.ValidationError{Field: "avenor.supervisor_env", Code: "invalid_value", Message: fmt.Sprintf("%s is owned by derbyd", name)}
 		}
-		if strings.ContainsRune(value, '\x00') {
-			return domain.ValidationError{Field: "avenor.supervisor_env", Code: "invalid_value", Message: fmt.Sprintf("%s value must not contain NUL", name)}
+		if strings.ContainsAny(value, "\x00\r\n") {
+			return domain.ValidationError{Field: "avenor.supervisor_env", Code: "invalid_value", Message: fmt.Sprintf("%s value must not contain NUL, CR or LF", name)}
 		}
 	}
 	return nil

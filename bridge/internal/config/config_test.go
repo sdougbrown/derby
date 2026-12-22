@@ -453,7 +453,7 @@ func TestAvenorLaunchWrapperPolicy(t *testing.T) {
 	}
 }
 
-func TestSupervisorEnvRejectsReservedNames(t *testing.T) {
+func TestSupervisorEnvRejectsInvalidNamesAndValues(t *testing.T) {
 	t.Parallel()
 
 	home := filepath.Join(t.TempDir(), "home")
@@ -474,6 +474,8 @@ func TestSupervisorEnvRejectsReservedNames(t *testing.T) {
 		{name: "XDG_RUNTIME_DIR", env: map[string]any{"XDG_RUNTIME_DIR": "/tmp/run"}},
 		{name: "AVENOR prefix", env: map[string]any{"AVENOR_CUSTOM": "value"}},
 		{name: "invalid name", env: map[string]any{"1BAD": "value"}},
+		{name: "newline value", env: map[string]any{"GOOD": "a\nb"}},
+		{name: "carriage return value", env: map[string]any{"GOOD": "a\rb"}},
 		{name: "NUL value", env: map[string]any{"GOOD": "a\x00b"}},
 		{name: "too many entries", env: tooMany},
 	}
