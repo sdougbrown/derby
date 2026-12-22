@@ -279,8 +279,51 @@ def validate_derby_blobs() -> None:
                                                  f"{fixture_path}: {case['name']}", valid=case["valid"])
 
 
+def validate_harness_agy() -> None:
+    path = ROOT.parent / "bridge" / "internal" / "harness" / "testdata" / "agy" / "translated.json"
+    schema = json.loads((ROOT / "poo" / "poo-protocol-v1.schema.json").read_text())
+    Draft202012Validator.check_schema(schema)
+
+    def wrapper(definition: str) -> dict:
+        return {
+            "$schema": schema.get("$schema", "https://json-schema.org/draft/2020-12/schema"),
+            "$defs": schema["$defs"],
+            "$ref": f"#/$defs/{definition}",
+        }
+
+    event_validator = Draft202012Validator(wrapper("Event"))
+    history_validator = Draft202012Validator(wrapper("HistoryItem"))
+    document = json.loads(path.read_text())
+    fixtures = document.get("fixtures")
+    if not isinstance(fixtures, list) or len(fixtures) != 2:
+        fail(f"{path}: expected two translated fixtures")
+    event_count = history_count = 0
+    for fixture in fixtures:
+        name = fixture.get("name")
+        events = fixture.get("events")
+        history = fixture.get("history")
+        if not isinstance(events, list) or not events or not isinstance(history, list) or not history:
+            fail(f"{path}: {name}: expected non-empty events and history")
+        for index, event in enumerate(events):
+            error = next(event_validator.iter_errors(event), None)
+            if error is not None:
+                fail(f"{path}: {name} event {index}: {error.message}")
+            event_count += 1
+        for index, item in enumerate(history):
+            error = next(history_validator.iter_errors(item), None)
+            if error is not None:
+                fail(f"{path}: {name} history {index}: {error.message}")
+            history_count += 1
+    mutant = deepcopy(fixtures[0]["events"][0])
+    mutant["unknown_field"] = True
+    if next(event_validator.iter_errors(mutant), None) is None:
+        fail(f"{path}: event schema accepted an unknown field")
+    print(f"Harness agy translation: {event_count} events and {history_count} history rows valid")
+
+
 validate_config()
 validate_poo()
 validate_derby_addendum()
 validate_derby_blobs()
+validate_harness_agy()
 print("contract schemas, OpenAPI, and fixtures ok")

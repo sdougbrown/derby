@@ -1,4 +1,6 @@
-use derby_wire::{ClientRequest, Incoming, Method, Notification, PendingCalls, ReplyError};
+use derby_wire::{
+    CallResult, ClientRequest, Incoming, Method, Notification, PendingCalls, ReplyError,
+};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -112,7 +114,9 @@ fn required_derby_capability_fails_closed() {
         .lines()
         .nth(1)
         .unwrap();
-    let resolve = |mut calls: PendingCalls, capability: Option<Value>| {
+    let resolve = |mut calls: PendingCalls,
+                   capability: Option<Value>|
+     -> Result<CallResult, Box<ReplyError>> {
         let mut frame: Value = serde_json::from_str(native_reply).unwrap();
         if let Some(capability) = capability {
             frame["result"]["capabilities"]["derby"] = capability;
@@ -121,7 +125,7 @@ fn required_derby_capability_fails_closed() {
         let Incoming::Response(response) = Incoming::decode(&frame.to_string()).unwrap() else {
             unreachable!()
         };
-        calls.resolve(response).unwrap().outcome
+        calls.resolve(response).unwrap().outcome.map_err(Box::new)
     };
     assert!(resolve(PendingCalls::requiring_derby(), Some(json!({"version": 1}))).is_ok());
     for unsupported in [
@@ -132,7 +136,7 @@ fn required_derby_capability_fails_closed() {
     ] {
         assert!(matches!(
             resolve(PendingCalls::requiring_derby(), unsupported),
-            Err(ReplyError::Decode(_))
+            Err(error) if matches!(*error, ReplyError::Decode(_))
         ));
     }
     assert!(resolve(PendingCalls::default(), Some(json!({"version": 2}))).is_ok());
