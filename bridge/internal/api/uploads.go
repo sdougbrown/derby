@@ -982,7 +982,11 @@ func (s *CatalogService) ReconcileInterruptedUploads() error {
 	return platform.SyncDir(s.uploadsDir())
 }
 
-func (s *CatalogService) StartUploadMaintenance(tick func(context.Context) error) {
+func (s *CatalogService) StartUploadMaintenance(hooks ...func(context.Context) error) {
+	var tick func(context.Context) error
+	if len(hooks) > 0 {
+		tick = hooks[0]
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.uploadSweepCancel != nil {
