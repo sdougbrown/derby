@@ -461,6 +461,14 @@ fn remove(s: &mut State, id: &HostId) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn set_visible(s: &State, visible: bool) {
+    if let Some(l) = s.launch.as_deref() {
+        for model in l.inactive.values() {
+            model.set_visible(visible);
+        }
+    }
+}
+
 pub(crate) fn poll(s: &mut State) -> bool {
     let mut changed = poll_launch(s);
     changed |= s.model.poll();

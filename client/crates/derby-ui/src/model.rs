@@ -223,6 +223,12 @@ impl Model {
         model.status = Some("Connecting".into());
         model
     }
+    pub(crate) fn set_visible(&self, visible: bool) {
+        if let Some(live) = &self.live {
+            live.host().set_visible(visible);
+        }
+    }
+
     pub(crate) fn poll(&mut self, #[cfg(target_arch = "wasm32")] tx: &mut rune::Tx) -> bool {
         #[cfg(target_arch = "wasm32")]
         let changed = self.poll_host(tx);

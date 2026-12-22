@@ -23,7 +23,7 @@ pub use journal::state_root;
 use rune::time::Instant;
 use serde_json::json;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     num::NonZeroUsize,
     sync::{Arc, mpsc},
     time::Duration,
@@ -162,6 +162,7 @@ enum Input {
     RefreshModels,
     RefreshNode,
     AutoTitle(String, String),
+    Visible(bool),
     #[cfg(not(target_arch = "wasm32"))]
     Stop,
 }
@@ -188,6 +189,7 @@ struct Port {
 #[cfg(not(target_arch = "wasm32"))]
 pub struct LiveHost {
     sent: std::cell::Cell<u64>,
+    visible: std::cell::Cell<bool>,
     pub descriptor: HostDescriptor,
     tx: mpsc::Sender<Input>,
     signal: mpsc::SyncSender<()>,
@@ -205,7 +207,15 @@ impl LiveHost {
             let start = || {
                 let link = native(&descriptor)?;
                 let transfer = link.transfer().map_err(|_| "Transfers unavailable")?;
-                run(link, transfer, &descriptor, root, &port, &notify)
+                run(
+                    link,
+                    transfer,
+                    &descriptor,
+                    root,
+                    &port,
+                    SIDEBAR_REFRESH_EVERY,
+                    &notify,
+                )
             };
             if let Err(reason) = start() {
                 port.out.publish(
@@ -227,6 +237,7 @@ impl LiveHost {
             Self {
                 descriptor,
                 sent: Default::default(),
+                visible: std::cell::Cell::new(true),
                 tx,
                 signal: signal.clone(),
                 out: out.clone(),
@@ -277,6 +288,11 @@ impl LiveHost {
     pub(crate) fn auto_title(&self, id: String, title: String) {
         self.send(Input::AutoTitle(id, title))
     }
+    pub(crate) fn set_visible(&self, visible: bool) {
+        if self.visible.replace(visible) != visible {
+            self.send(Input::Visible(visible));
+        }
+    }
     pub(crate) fn answer(&self, a: crate::transcript::Answer, s: &Snapshot) {
         if let (Some(c), Some(id)) = (s.connection, s.transcript.request(&a.ask_id)) {
             self.send(Input::Answer(a, c, id))
@@ -308,6 +324,7 @@ impl HostManager {
     }
 }
 
+pub(crate) const SIDEBAR_REFRESH_EVERY: Duration = Duration::from_secs(15);
 type Core<L> = Driver<L, Box<dyn Fn() -> Duration>, fn() -> u64>;
 #[cfg(not(target_arch = "wasm32"))]
 fn run<L: Link, T: Transfer>(
@@ -316,11 +333,19 @@ fn run<L: Link, T: Transfer>(
     host: &HostDescriptor,
     root: PathBuf,
     port: &Port,
+    refresh_every: Duration,
     notify: &impl Fn(),
 ) -> Result<(), &'static str> {
     let mut store = Store::default();
     let journal = Journal::open(&root, host, &mut store).map_err(|_| "Cannot open host state")?;
-    let mut pump = pump(link, transfer, store, journal, port.signal.clone())?;
+    let mut pump = pump(
+        link,
+        transfer,
+        store,
+        journal,
+        port.signal.clone(),
+        refresh_every,
+    )?;
     while let Some((snapshot, deadline)) = pump(&port.rx)? {
         port.out.publish(snapshot, notify);
         match deadline {
@@ -344,6 +369,7 @@ fn pump<L: Link, T: Transfer>(
     store: Store,
     mut journal: Journal,
     signal: derby_link::Waker,
+    refresh_every: Duration,
 ) -> Result<impl FnMut(&mpsc::Receiver<Input>) -> Step, &'static str> {
     let start = Instant::now();
     let mut driver: Core<L> = Driver::new(
@@ -362,6 +388,9 @@ fn pump<L: Link, T: Transfer>(
     #[cfg(not(target_arch = "wasm32"))]
     let mut through = 0;
     let mut metadata = std::collections::BTreeSet::new();
+    let mut visible = true;
+    let mut refresh_due: Option<Duration> = None;
+    let mut active_runs = BTreeSet::new();
     Ok(move |rx: &mpsc::Receiver<Input>| {
         driver.pump();
         composer.complete(&mut driver);
@@ -386,7 +415,12 @@ fn pump<L: Link, T: Transfer>(
         status = status.observe(driver.state());
         if previous != status && status == Status::Connected {
             metadata.clear();
-            sidebar.connect()
+            sidebar.connect();
+            active_runs.clear();
+            refresh_due = visible.then(|| start.elapsed() + refresh_every);
+        } else if status != Status::Connected {
+            active_runs.clear();
+            refresh_due = None;
         }
         #[cfg(not(target_arch = "wasm32"))]
         let mut stop = false;
@@ -466,9 +500,39 @@ fn pump<L: Link, T: Transfer>(
                     sidebar.auto_title(id, title)
                 }
                 Input::AutoTitle(..) => {}
+                Input::Visible(now_visible) => {
+                    if visible != now_visible {
+                        visible = now_visible;
+                        if visible {
+                            if status == Status::Connected {
+                                sidebar.refresh();
+                                refresh_due = Some(start.elapsed() + refresh_every);
+                            }
+                        } else {
+                            refresh_due = None;
+                        }
+                    }
+                }
             }
         }
         if status == Status::Connected {
+            let now = start.elapsed();
+            let current: BTreeSet<String> = driver.store().active_run_ids().into_iter().collect();
+            let settled: BTreeSet<String> = driver.store().settled_run_ids().into_iter().collect();
+            if active_runs.iter().any(|id| settled.contains(id)) {
+                sidebar.refresh();
+            }
+            active_runs.retain(|id| !settled.contains(id));
+            active_runs.extend(current);
+            if visible {
+                let due = *refresh_due.get_or_insert(now + refresh_every);
+                if now >= due {
+                    sidebar.refresh();
+                    refresh_due = Some(now + refresh_every);
+                }
+            } else {
+                refresh_due = None;
+            }
             sidebar.drive(&mut driver, &mut journal);
             let _ = driver
                 .dispatch(|s, _| ((), s.refresh_history(start.elapsed()).into_iter().collect()));
@@ -534,7 +598,7 @@ fn pump<L: Link, T: Transfer>(
             connection: driver.connection(),
             notice: sidebar.notice.clone(),
         };
-        let deadline = driver
+        let mut deadline = driver
             .next_deadline()
             .into_iter()
             .chain(composer.deadline(start.elapsed()))
@@ -544,8 +608,14 @@ fn pump<L: Link, T: Transfer>(
                     .history_deadline()
                     .map(|due| due.max(start.elapsed() + Duration::from_millis(10))),
             )
-            .min()
-            .map(|due| start + due);
+            .min();
+        if status == Status::Connected
+            && visible
+            && let Some(due) = refresh_due
+        {
+            deadline = Some(deadline.map_or(due, |current| current.min(due)));
+        }
+        let deadline = deadline.map(|due| start + due);
         Ok(Some((snapshot, deadline)))
     })
 }

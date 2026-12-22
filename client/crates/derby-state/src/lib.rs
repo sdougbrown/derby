@@ -667,6 +667,26 @@ impl Store {
         self.sessions.get(id).map(Session::caps)
     }
 
+    /// Sessions whose confirmed live snapshot reports an active run.
+    pub fn active_run_ids(&self) -> Vec<String> {
+        self.sessions
+            .iter()
+            .filter(|(_, session)| session.active_run() == Some(true))
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    /// Sessions with a confirmed live snapshot and no active run.
+    pub fn settled_run_ids(&self) -> Vec<String> {
+        self.sessions
+            .iter()
+            .filter(|(_, session)| {
+                session.active_run() != Some(true) && session.live.confirmed_snapshot().is_some()
+            })
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
     pub fn connected(&mut self) -> Connection {
         if let Some(old) = self.connection {
             self.disconnected(old);

@@ -520,6 +520,10 @@ pub fn app() -> App<State> {
         families: FAMILIES,
         scenes: SCENES,
         poll: Some(|s, now, tx| {
+            let visible = tx.window_visible();
+            s.model.set_visible(visible);
+            #[cfg(not(target_arch = "wasm32"))]
+            launch::set_visible(s, visible);
             #[cfg(target_os = "ios")]
             let ios = ios::poll(s);
             let work = work::source::poll(s, now, tx);

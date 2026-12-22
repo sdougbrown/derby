@@ -11,6 +11,7 @@ pub struct LiveHost {
     pub(crate) handle: rune::AppHandle<crate::State>,
     signal: Waker,
     tx: mpsc::Sender<Input>,
+    visible: Cell<bool>,
     poll: Box<dyn FnMut(&mut rune::Tx) -> Option<Snapshot>>,
 }
 
@@ -39,6 +40,7 @@ impl LiveHost {
             Store::default(),
             journal,
             signal.clone(),
+            SIDEBAR_REFRESH_EVERY,
         )?;
         let (tx, rx) = mpsc::channel();
         let mut deadline = None;
@@ -74,6 +76,7 @@ impl LiveHost {
                 handle,
                 signal,
                 tx,
+                visible: Cell::new(true),
                 poll,
             },
         );
@@ -88,6 +91,12 @@ impl LiveHost {
 
     pub(crate) fn refresh_node(&self) {
         self.send(Input::RefreshNode)
+    }
+
+    pub(crate) fn set_visible(&self, visible: bool) {
+        if self.visible.replace(visible) != visible {
+            self.send(Input::Visible(visible));
+        }
     }
 
     pub(crate) fn poll(&mut self, tx: &mut rune::Tx) -> Option<Snapshot> {

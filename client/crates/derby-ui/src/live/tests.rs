@@ -101,9 +101,15 @@ struct Peer {
 }
 impl Peer {
     fn start(dir: &tempfile::TempDir) -> (Ui, Self) {
-        Self::at_width(dir, 1100.)
+        Self::at_width_with_refresh(dir, 1100., SIDEBAR_REFRESH_EVERY)
+    }
+    fn start_with_refresh(dir: &tempfile::TempDir, refresh: Duration) -> (Ui, Self) {
+        Self::at_width_with_refresh(dir, 1100., refresh)
     }
     fn at_width(dir: &tempfile::TempDir, width: f32) -> (Ui, Self) {
+        Self::at_width_with_refresh(dir, width, SIDEBAR_REFRESH_EVERY)
+    }
+    fn at_width_with_refresh(dir: &tempfile::TempDir, width: f32, refresh: Duration) -> (Ui, Self) {
         let (tx, rx) = mpsc::channel();
         let (send, frames) = mpsc::channel();
         let (notify, wake) = mpsc::channel();
@@ -116,6 +122,7 @@ impl Peer {
                 &host("remote"),
                 root,
                 &port,
+                refresh,
                 &|| {
                     let _ = notify.send(());
                 },
@@ -481,6 +488,106 @@ fn rename_hidden_for_agy_sessions() {
 }
 
 #[test]
+fn sidebar_refreshes_periodically_and_after_settle() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start_with_refresh(&dir, Duration::from_millis(50));
+    p.initialize();
+    p.reply(
+        "derby/projects.list",
+        json!({"items":[],"page":{"page_size":50}}),
+    );
+    p.reply(
+        "session/list",
+        json!({"sessions":[session_row("s", "Selected", "-")],"has_more":false}),
+    );
+    p.reply(
+        "derby/conversations.bindings",
+        json!({"bindings":[{"session_id":"s"}]}),
+    );
+    p.until(&mut ui, |m| m.session("s").is_some());
+
+    let projects = p.wait_for("derby/projects.list");
+    p.answer(&projects, json!({"items":[],"page":{"page_size":50}}));
+    let list = p.wait_for("session/list");
+    p.answer(
+        &list,
+        json!({
+            "sessions": [{
+                "session_id": "s",
+                "mode": "logged",
+                "name": "Selected",
+                "created_at": "today",
+                "open": true,
+                "working_dir": "-",
+                "running": true
+            }],
+            "has_more": false
+        }),
+    );
+    let bindings = p.wait_for("derby/conversations.bindings");
+    p.answer(&bindings, json!({"bindings":[{"session_id":"s"}]}));
+    p.until(&mut ui, |m| m.session("s").is_some_and(|s| s.running));
+    drop(ui);
+    p.thread.join().unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start_with_refresh(&dir, Duration::from_secs(60));
+    p.open(&mut ui);
+    p.put(json!({"jsonrpc":"2.0","method":"session/live_state_changed","params":{"session_id":"s","opening":2,"rev":2}}));
+    let live = p.wait_for("session/live_state");
+    p.answer(
+        &live,
+        json!({
+            "opening": 2,
+            "state": {
+                "rev": 2,
+                "truncated": true,
+                "admission": "closed",
+                "run": {"id": "r", "phase": "active"},
+                "session": {"id": "s"}
+            }
+        }),
+    );
+    p.until(&mut ui, Model::working);
+    p.put(json!({"jsonrpc":"2.0","method":"session/live_state_changed","params":{"session_id":"s","opening":2,"rev":3}}));
+    let live = p.wait_for("session/live_state");
+    p.answer(
+        &live,
+        json!({
+            "opening": 2,
+            "state": {
+                "rev": 3,
+                "truncated": true,
+                "admission": "open",
+                "run": {"id": "r", "phase": "done"},
+                "session": {"id": "s"}
+            }
+        }),
+    );
+    let projects = p.wait_for("derby/projects.list");
+    p.answer(&projects, json!({"items":[],"page":{"page_size":50}}));
+    let list = p.wait_for("session/list");
+    p.answer(
+        &list,
+        json!({
+            "sessions": [
+                session_row("t", "Terminal", "-"),
+                session_row("s", "Selected", "-")
+            ],
+            "has_more": false
+        }),
+    );
+    let bindings = p.wait_for("derby/conversations.bindings");
+    p.answer(
+        &bindings,
+        json!({"bindings":[{"session_id":"s"},{"session_id":"t"}]}),
+    );
+    p.until(&mut ui, |m| m.session("t").is_some());
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
 fn phone_pages_visible_bindings_and_retries_a_locked_load_only_on_press() {
     let dir = tempfile::tempdir().unwrap();
     let (mut ui, p) = Peer::at_width(&dir, 390.);
@@ -814,6 +921,18 @@ fn stop_cancels_the_active_run_without_closing_the_session() {
     p.reply(
         "session/live_state",
         json!({"opening":2,"state":{"rev":3,"truncated":true,"admission":"open","session":{"id":"s"}}}),
+    );
+    p.reply(
+        "derby/projects.list",
+        json!({"items":[],"page":{"page_size":50}}),
+    );
+    p.reply(
+        "session/list",
+        json!({"sessions":[{"session_id":"s","mode":"logged","name":"Selected","created_at":"today","open":true,"working_dir":"-"}],"has_more":false}),
+    );
+    p.reply(
+        "derby/conversations.bindings",
+        json!({"bindings":[{"session_id":"s"}]}),
     );
     p.until(&mut ui, |m| {
         !m.working() && m.session("s").is_some() && m.blocked.is_none()

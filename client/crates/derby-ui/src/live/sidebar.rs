@@ -40,14 +40,22 @@ pub(super) struct Sidebar {
     select: Option<(String, bool)>,
     created: Option<String>,
     auto_title: Option<(String, String)>,
+    refresh_again: bool,
 }
 impl Sidebar {
-    fn refresh(&mut self) {
+    pub(super) fn refresh(&mut self) {
+        if self.pending.is_some() || self.ticket.is_some() {
+            self.refresh_again = true;
+            return;
+        }
+        self.refresh_again = false;
         self.building = Catalog::default();
         self.pending = Some((Method::ProjectsList, json!({})));
     }
     pub fn connect(&mut self) {
         self.ticket = None;
+        self.pending = None;
+        self.refresh_again = false;
         self.refresh();
     }
     pub fn auto_title(&mut self, id: String, title: String) {
@@ -330,5 +338,8 @@ impl Sidebar {
             .filter(|id| self.catalog.sessions.contains_key(id));
         self.select = selected.clone().map(|id| (id, created.is_some()));
         j.edit().selected = selected;
+        if std::mem::take(&mut self.refresh_again) {
+            self.refresh();
+        }
     }
 }
