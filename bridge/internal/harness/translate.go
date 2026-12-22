@@ -81,6 +81,7 @@ func Admit(state State, info AdmitInfo) (State, []Event, []HistoryItem) {
 	if info.RunID == "" || state.Run != nil {
 		return state, nil, nil
 	}
+	state = cloneState(state)
 	at := eventAt(info.At, state.LastAt)
 	state.NextSeq = normalizeNext(state.NextSeq)
 	state.NextHistorySeq = normalizeNext(state.NextHistorySeq)
@@ -133,8 +134,10 @@ func Interrupt(state State) (State, []Event, []HistoryItem) {
 	if state.Run == nil {
 		return state, nil, nil
 	}
+	state = cloneState(state)
 	at := eventAt(time.Time{}, state.LastAt)
 	out := newStepOutput(&state, at)
+	flushAssistant(out, state.Run, "")
 	out.event(Event{
 		Type:   "run.settled",
 		Reason: pstr("interrupted"),
@@ -148,6 +151,7 @@ func Interrupt(state State) (State, []Event, []HistoryItem) {
 
 // Step reduces one Avenor event into poo events and history rows.
 func Step(state State, ev AvenorEvent) (State, []Event, []HistoryItem) {
+	state = cloneState(state)
 	at := eventTimeForTS(state, ev.TS)
 	if at != state.LastAt {
 		state.LastAt = at
@@ -159,7 +163,7 @@ func Step(state State, ev AvenorEvent) (State, []Event, []HistoryItem) {
 	switch ev.Event {
 	case "agent.message_chunk":
 		text := chunkText(ev)
-		messageID := chunkMessageID(&state, ev.MessageID)
+		messageID := chunkMessageID(state.Run, ev.MessageID, "text")
 		state.Run.AssistantText += text
 		out.event(Event{
 			Type:      "message.delta",
@@ -170,7 +174,7 @@ func Step(state State, ev AvenorEvent) (State, []Event, []HistoryItem) {
 		})
 	case "agent.thought_chunk":
 		text := chunkText(ev)
-		messageID := chunkMessageID(&state, ev.MessageID)
+		messageID := chunkMessageID(state.Run, ev.MessageID, "thinking")
 		state.Run.ThinkingText += text
 		out.event(Event{
 			Type:      "message.delta",
@@ -180,6 +184,9 @@ func Step(state State, ev AvenorEvent) (State, []Event, []HistoryItem) {
 			Text:      pstr(text),
 		})
 	case "tool.call":
+		flushAssistant(out, state.Run, "")
+		state.Run.MessageID = ""
+		state.Run.MessageKind = ""
 		handle := ev.ToolCallID
 		tool := firstNonEmpty(ev.Name, ev.Kind, "tool")
 		arguments := compactJSON(ev.RawInput, "{}")
@@ -219,7 +226,7 @@ func Step(state State, ev AvenorEvent) (State, []Event, []HistoryItem) {
 			out.finish(&state)
 			return state, out.events, out.hist
 		}
-		tool := firstNonEmpty(ev.Name, ev.Kind, remembered.Tool, "tool")
+		tool := firstNonEmpty(remembered.Tool, ev.Name, ev.Kind, "tool")
 		text, elided := toolResultText(ev)
 		resultEvent := Event{
 			Type:    "tool.result",
@@ -299,20 +306,7 @@ func Step(state State, ev AvenorEvent) (State, []Event, []HistoryItem) {
 			Reason: pstr(reason),
 			Detail: detail,
 		})
-		text := state.Run.AssistantText
-		if text == "" {
-			text = ev.FinalOutput
-		}
-		if text != "" || state.Run.ThinkingText != "" {
-			assistant := HistoryItem{Type: "message", Role: pstr("assistant")}
-			if text != "" {
-				assistant.Text = pstr(text)
-			}
-			if state.Run.ThinkingText != "" {
-				assistant.Thinking = pstr(state.Run.ThinkingText)
-			}
-			out.history(assistant)
-		}
+		flushAssistant(out, state.Run, ev.FinalOutput)
 		out.history(HistoryItem{Type: "run_settled", Reason: pstr(reason)})
 		state.Run = nil
 	}
@@ -433,12 +427,40 @@ func extractText(raw json.RawMessage) string {
 	return ""
 }
 
-func chunkMessageID(state *State, messageID string) string {
+func chunkMessageID(run *RunState, messageID, kind string) string {
+	if run.MessageKind != kind {
+		run.MessageKind = kind
+		run.MessageID = ""
+	}
 	if messageID != "" {
+		run.MessageID = messageID
 		return messageID
 	}
-	state.Run.NextMessage++
-	return fmt.Sprintf("step-%d", state.Run.NextMessage)
+	if run.MessageID == "" {
+		run.NextMessage++
+		run.MessageID = fmt.Sprintf("step-%d", run.NextMessage)
+	}
+	return run.MessageID
+}
+
+func flushAssistant(out *stepOutput, run *RunState, fallbackText string) {
+	text := run.AssistantText
+	if text == "" {
+		text = fallbackText
+	}
+	if text == "" && run.ThinkingText == "" {
+		return
+	}
+	assistant := HistoryItem{Type: "message", Role: pstr("assistant")}
+	if text != "" {
+		assistant.Text = pstr(text)
+	}
+	if run.ThinkingText != "" {
+		assistant.Thinking = pstr(run.ThinkingText)
+	}
+	out.history(assistant)
+	run.AssistantText = ""
+	run.ThinkingText = ""
 }
 
 func toolResultText(ev AvenorEvent) (string, int64) {
@@ -527,20 +549,11 @@ func rawOutputText(raw json.RawMessage) (string, bool) {
 	if err := json.Unmarshal(trimmed, &value); err != nil || value == nil {
 		return "", false
 	}
-	switch typed := value.(type) {
-	case map[string]any:
-		if len(typed) == 0 {
+	if s, ok := value.(string); ok {
+		if s == "" {
 			return "", false
 		}
-	case []any:
-		if len(typed) == 0 {
-			return "", false
-		}
-	case string:
-		if typed == "" {
-			return "", false
-		}
-		return typed, true
+		return s, true
 	}
 	var compact bytes.Buffer
 	if err := json.Compact(&compact, trimmed); err != nil {

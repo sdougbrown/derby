@@ -14,13 +14,14 @@ import (
 )
 
 const (
-	testSessionID = "av-01ARZ3NDEKTSV4RRFFQ69G5FA0"
-	turn1RunID    = "01ARZ3NDEKTSV4RRFFQ69G5FA1"
-	turn2RunID    = "01ARZ3NDEKTSV4RRFFQ69G5FA2"
-	turn1SubID    = "sub-turn-1"
-	turn2SubID    = "sub-turn-2"
-	turn1Text     = "read note.txt and write done to out.txt"
-	turn2Text     = "hello"
+	testSessionID     = "av-01ARZ3NDEKTSV4RRFFQ69G5FA0"
+	turn1RunID        = "01ARZ3NDEKTSV4RRFFQ69G5FA1"
+	turn2RunID        = "01ARZ3NDEKTSV4RRFFQ69G5FA2"
+	turn1SubID        = "sub-turn-1"
+	turn2SubID        = "sub-turn-2"
+	turn1Text         = "read note.txt and write done to out.txt"
+	turn2Text         = "hello"
+	fullAssistantText = "Read [note.txt](file:///work/note.txt) (\"hello\") and wrote `done` to [out.txt](file:///work/out.txt)."
 )
 
 type translatedFixture struct {
@@ -254,7 +255,7 @@ func TestTranslateRockyTurnWithTools(t *testing.T) {
 	writeResult := fixture.Events[5]
 	if writeResult.Tool == nil || *writeResult.Tool != "write_file" ||
 		writeResult.Outcome == nil || *writeResult.Outcome != "ok" ||
-		writeResult.Text == nil || *writeResult.Text != "edited /work/out.txt" {
+		writeResult.Text == nil || *writeResult.Text != "{}" {
 		t.Fatalf("write tool.result = %+v", writeResult)
 	}
 	fullText := "Read [note.txt](file:///work/note.txt) (\"hello\") and wrote `done` to [out.txt](file:///work/out.txt)."
@@ -289,7 +290,7 @@ func TestTranslateRockyTurnWithTools(t *testing.T) {
 	if fixture.History[1].Summary == nil || *fixture.History[1].Summary != "File note.txt" {
 		t.Fatalf("tool_call history = %+v", fixture.History[1])
 	}
-	if fixture.History[4].Summary == nil || *fixture.History[4].Summary != "edited /work/out.txt" {
+	if fixture.History[4].Summary == nil || *fixture.History[4].Summary != "{}" {
 		t.Fatalf("write tool_result history = %+v", fixture.History[4])
 	}
 	assistant := fixture.History[5]
@@ -426,9 +427,12 @@ func TestTranslateMissingTurnEnd(t *testing.T) {
 	if events[0].RunID != turn1RunID || events[0].SessionID != testSessionID || events[0].At == "" {
 		t.Fatalf("interrupt event identity = %+v", events[0])
 	}
-	if len(history) != 1 || history[0].Type != "run_settled" ||
-		history[0].Reason == nil || *history[0].Reason != "interrupted" ||
-		history[0].RunID == nil || *history[0].RunID != turn1RunID {
+	if len(history) != 2 || history[0].Type != "message" ||
+		history[0].Role == nil || *history[0].Role != "assistant" ||
+		history[0].Text == nil || *history[0].Text != fullAssistantText ||
+		history[1].Type != "run_settled" ||
+		history[1].Reason == nil || *history[1].Reason != "interrupted" ||
+		history[1].RunID == nil || *history[1].RunID != turn1RunID {
 		t.Fatalf("interrupt history = %+v", history)
 	}
 	if state.Run != nil {
@@ -642,5 +646,248 @@ func TestTranslatePermissionAsk(t *testing.T) {
 		events[0].Class == nil || *events[0].Class != "side_effecting" ||
 		events[0].Summary == nil || *events[0].Summary != "write out.txt" {
 		t.Fatalf("second permission.asked = %+v", events)
+	}
+}
+
+func TestStepDoesNotMutateInput(t *testing.T) {
+	state := State{SessionID: testSessionID}
+	state, _, _ = Admit(state, AdmitInfo{
+		RunID: turn1RunID, SubmissionID: turn1SubID, Text: turn1Text, At: fixedClock(),
+	})
+	textEvent := AvenorEvent{
+		Event: "agent.message_chunk", TS: 1000,
+		Content: json.RawMessage(`{"type":"text","text":"hello"}`),
+	}
+	firstState, firstEvents, firstHistory := Step(state, textEvent)
+	secondState, secondEvents, secondHistory := Step(state, textEvent)
+	if !reflect.DeepEqual(firstState, secondState) ||
+		!reflect.DeepEqual(firstEvents, secondEvents) ||
+		!reflect.DeepEqual(firstHistory, secondHistory) {
+		t.Fatalf("repeated step differed:\nfirst=%+v %+v %+v\nsecond=%+v %+v %+v",
+			firstState, firstEvents, firstHistory, secondState, secondEvents, secondHistory)
+	}
+	if state.Run.AssistantText != "" {
+		t.Fatalf("Step mutated input AssistantText to %q", state.Run.AssistantText)
+	}
+
+	toolEvent := AvenorEvent{
+		Event: "tool.call", TS: 1001, ToolCallID: "call_1", Kind: "read", Name: "read_file",
+		RawInput: json.RawMessage(`{"Path":"/work/note.txt"}`),
+	}
+	firstState, firstEvents, firstHistory = Step(state, toolEvent)
+	secondState, secondEvents, secondHistory = Step(state, toolEvent)
+	if !reflect.DeepEqual(firstState, secondState) ||
+		!reflect.DeepEqual(firstEvents, secondEvents) ||
+		!reflect.DeepEqual(firstHistory, secondHistory) {
+		t.Fatalf("repeated tool step differed:\nfirst=%+v %+v %+v\nsecond=%+v %+v %+v",
+			firstState, firstEvents, firstHistory, secondState, secondEvents, secondHistory)
+	}
+	if state.Run.Tools != nil {
+		t.Fatalf("Step mutated input Tools to %+v", state.Run.Tools)
+	}
+}
+
+func TestInterruptPersistsPartialAssistant(t *testing.T) {
+	state := State{SessionID: testSessionID}
+	state, _, _ = Admit(state, AdmitInfo{
+		RunID: turn1RunID, SubmissionID: turn1SubID, Text: turn1Text, At: fixedClock(),
+	})
+	state, _, _ = Step(state, AvenorEvent{
+		Event: "agent.message_chunk", TS: 1000,
+		Content: json.RawMessage(`{"type":"text","text":"partial answer"}`),
+	})
+	state, _, _ = Step(state, AvenorEvent{
+		Event: "agent.thought_chunk", TS: 1001,
+		Content: json.RawMessage(`{"type":"text","text":"partial thought"}`),
+	})
+	state, events, history := Interrupt(state)
+	if len(events) != 1 || events[0].Type != "run.settled" ||
+		events[0].Reason == nil || *events[0].Reason != "interrupted" {
+		t.Fatalf("interrupt events = %+v", events)
+	}
+	if len(history) != 2 ||
+		history[0].Type != "message" ||
+		history[0].Role == nil || *history[0].Role != "assistant" ||
+		history[0].Text == nil || *history[0].Text != "partial answer" ||
+		history[0].Thinking == nil || *history[0].Thinking != "partial thought" ||
+		history[1].Type != "run_settled" ||
+		history[1].Reason == nil || *history[1].Reason != "interrupted" {
+		t.Fatalf("interrupt history = %+v", history)
+	}
+	if state.Run != nil {
+		t.Fatalf("run still open after interrupt: %+v", state.Run)
+	}
+}
+
+func TestToolResultKeepsRememberedName(t *testing.T) {
+	state := State{SessionID: testSessionID}
+	state, _, _ = Admit(state, AdmitInfo{
+		RunID: turn1RunID, SubmissionID: turn1SubID, Text: turn1Text, At: fixedClock(),
+	})
+	state, _, _ = Step(state, AvenorEvent{
+		Event: "tool.call", TS: 1000, ToolCallID: "call_x", Kind: "read", Name: "read_file",
+		RawInput: json.RawMessage(`{"Path":"/work/note.txt"}`),
+	})
+	state, events, history := Step(state, AvenorEvent{
+		Event: "tool.call_update", TS: 1001, ToolCallID: "call_x", Kind: "read",
+		Status: "completed", Content: json.RawMessage(`[{"type":"content","content":{"type":"text","text":"hello"}}]`),
+	})
+	if len(events) != 1 || events[0].Type != "tool.result" ||
+		events[0].Tool == nil || *events[0].Tool != "read_file" {
+		t.Fatalf("known handle tool.result = %+v", events)
+	}
+	if len(history) != 1 || history[0].Tool == nil || *history[0].Tool != "read_file" {
+		t.Fatalf("known handle tool_result history = %+v", history)
+	}
+
+	for _, tc := range []struct {
+		handle string
+		name   string
+		kind   string
+		want   string
+	}{
+		{handle: "call_name", name: "run_cmd", kind: "bash", want: "run_cmd"},
+		{handle: "call_kind", kind: "bash", want: "bash"},
+		{handle: "call_none", want: "tool"},
+	} {
+		state, events, history = Step(state, AvenorEvent{
+			Event: "tool.call_update", TS: 1002, ToolCallID: tc.handle,
+			Name: tc.name, Kind: tc.kind, Status: "completed",
+			Content: json.RawMessage(`[{"type":"content","content":{"type":"text","text":"ok"}}]`),
+		})
+		if len(events) != 1 || events[0].Type != "tool.result" ||
+			events[0].Tool == nil || *events[0].Tool != tc.want {
+			t.Fatalf("unknown handle %s tool.result = %+v, want %q", tc.handle, events, tc.want)
+		}
+		if len(history) != 1 || history[0].Tool == nil || *history[0].Tool != tc.want {
+			t.Fatalf("unknown handle %s history = %+v, want %q", tc.handle, history, tc.want)
+		}
+	}
+}
+
+func TestHistoryPreservesTextToolTextOrder(t *testing.T) {
+	state := State{SessionID: testSessionID}
+	state, _, history := Admit(state, AdmitInfo{
+		RunID: turn1RunID, SubmissionID: turn1SubID, Text: turn1Text, At: fixedClock(),
+	})
+	var all []HistoryItem
+	all = append(all, history...)
+	steps := []AvenorEvent{
+		{Event: "agent.message_chunk", TS: 1000, Content: json.RawMessage(`{"type":"text","text":"first"}`)},
+		{Event: "tool.call", TS: 1001, ToolCallID: "call_1", Kind: "read", Name: "read_file",
+			RawInput: json.RawMessage(`{"Path":"/work/note.txt"}`)},
+		{Event: "tool.call_update", TS: 1002, ToolCallID: "call_1", Status: "completed",
+			Content: json.RawMessage(`[{"type":"content","content":{"type":"text","text":"result"}}]`)},
+		{Event: "agent.message_chunk", TS: 1003, Content: json.RawMessage(`{"type":"text","text":"second"}`)},
+		{Event: "session.end", TS: 1004, StopReason: "end_turn"},
+	}
+	for _, event := range steps {
+		state, _, history = Step(state, event)
+		all = append(all, history...)
+	}
+	wantTypes := []string{"message", "message", "tool_call", "tool_result", "message", "run_settled"}
+	if got := historyTypes(all); !reflect.DeepEqual(got, wantTypes) {
+		t.Fatalf("history types = %v, want %v", got, wantTypes)
+	}
+	if all[0].Role == nil || *all[0].Role != "user" ||
+		all[1].Role == nil || *all[1].Role != "assistant" ||
+		all[1].Text == nil || *all[1].Text != "first" ||
+		all[4].Role == nil || *all[4].Role != "assistant" ||
+		all[4].Text == nil || *all[4].Text != "second" {
+		t.Fatalf("ordered assistant history = %+v", all)
+	}
+}
+
+func TestSyntheticMessageIDStableAcrossChunks(t *testing.T) {
+	state := State{SessionID: testSessionID}
+	state, _, _ = Admit(state, AdmitInfo{
+		RunID: turn1RunID, SubmissionID: turn1SubID, Text: turn1Text, At: fixedClock(),
+	})
+	var ids []string
+	stepID := func(event AvenorEvent) {
+		t.Helper()
+		var events []Event
+		state, events, _ = Step(state, event)
+		for _, ev := range events {
+			if ev.Type == "message.delta" {
+				if ev.MessageID == nil {
+					t.Fatalf("message.delta missing message_id: %+v", ev)
+				}
+				ids = append(ids, *ev.MessageID)
+			}
+		}
+	}
+	text := func(text string) AvenorEvent {
+		return AvenorEvent{Event: "agent.message_chunk", TS: 1000,
+			Content: json.RawMessage(`{"type":"text","text":"` + text + `"}`)}
+	}
+	thought := func(text string) AvenorEvent {
+		return AvenorEvent{Event: "agent.thought_chunk", TS: 1001,
+			Content: json.RawMessage(`{"type":"text","text":"` + text + `"}`)}
+	}
+	stepID(text("a"))
+	stepID(text("b"))
+	stepID(thought("c"))
+	stepID(thought("d"))
+	state, _, _ = Step(state, AvenorEvent{
+		Event: "tool.call", TS: 1002, ToolCallID: "call_1", Kind: "read", Name: "read_file",
+		RawInput: json.RawMessage(`{}`),
+	})
+	stepID(text("e"))
+	stepID(text("f"))
+	state, _, _ = Step(state, AvenorEvent{Event: "session.end", TS: 1003, StopReason: "end_turn"})
+
+	state, _, _ = Admit(state, AdmitInfo{
+		RunID: turn2RunID, SubmissionID: turn2SubID, Text: turn2Text, At: fixedClock(),
+	})
+	stepID(text("g"))
+	want := []string{"step-1", "step-1", "step-2", "step-2", "step-3", "step-3", "step-1"}
+	if !reflect.DeepEqual(ids, want) {
+		t.Fatalf("synthetic message ids = %v, want %v", ids, want)
+	}
+}
+
+func TestEmptyRawOutputPreserved(t *testing.T) {
+	state := State{SessionID: testSessionID}
+	state, _, _ = Admit(state, AdmitInfo{
+		RunID: turn1RunID, SubmissionID: turn1SubID, Text: turn1Text, At: fixedClock(),
+	})
+	for _, tc := range []struct {
+		name      string
+		handle    string
+		rawOutput string
+		content   string
+		want      string
+	}{
+		{
+			name: "empty object with diff", handle: "call_obj", rawOutput: `{}`,
+			content: `[{"type":"diff","path":"/work/out.txt"}]`, want: "{}",
+		},
+		{
+			name: "empty array", handle: "call_arr", rawOutput: `[]`,
+			want: "[]",
+		},
+		{
+			name: "null uses diff", handle: "call_null", rawOutput: `null`,
+			content: `[{"type":"diff","path":"/work/out.txt"}]`, want: "edited /work/out.txt",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			event := AvenorEvent{
+				Event: "tool.call_update", TS: 1000, ToolCallID: tc.handle, Status: "completed",
+				Content: json.RawMessage(tc.content),
+			}
+			if tc.rawOutput != "" {
+				event.RawOutput = json.RawMessage(tc.rawOutput)
+			}
+			_, events, history := Step(state, event)
+			if len(events) != 1 || events[0].Type != "tool.result" ||
+				events[0].Text == nil || *events[0].Text != tc.want {
+				t.Fatalf("tool.result = %+v, want text %q", events, tc.want)
+			}
+			if len(history) != 1 || history[0].Summary == nil || *history[0].Summary != tc.want {
+				t.Fatalf("tool_result history = %+v, want summary %q", history, tc.want)
+			}
+		})
 	}
 }
