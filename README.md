@@ -6,9 +6,9 @@ Derby v2 lets you start a [poo](https://github.com/sdougbrown/poo) agent session
 
 ## Desktop quick start
 
-On macOS or Linux, install Git, stable Rust with Cargo, and Go with automatic toolchain selection ([go.mod](go.mod) specifies Go 1.27.4). On macOS, install the Xcode Command Line Tools with `xcode-select --install`. Cargo fetches [Rune at the pinned revision](client/Cargo.toml) (`e1d68b5`).
+On macOS or Linux, install Git, stable Rust with Cargo, Go with automatic toolchain selection ([go.mod](go.mod) specifies Go 1.27.4), and [poo](https://github.com/sdougbrown/poo). On macOS, install the Xcode Command Line Tools with `xcode-select --install`. Cargo fetches [Rune at the pinned revision](client/Cargo.toml) (`e1d68b5`).
 
-Configure poo on the computer that will run the agent. Derby uses poo’s provider settings and session store. To share sessions with the poo CLI, use the same JSONL session directory. If you see `session_locked`, close the session in the other process before opening it in Derby.
+Install poo with `brew install sdougbrown/tap/poo` or `mise use -g github:sdougbrown/poo`. Derby talks to a separately installed `poo server` and shares its provider settings, session store and sessions created by `poo repl` or `poo tui`. `derbyd` connects to `service.poo_socket` when set. Otherwise it uses `$POO_SERVER`, then `$XDG_RUNTIME_DIR/poo/server.sock` on Linux, else `$HOME/.local/state/poo/server.sock`. In local desktop mode, if no server answers, `derbyd` auto-spawns `poo server --listen <socket>` with `service.poo_binary` when set, else `poo` on `PATH`. The spawned server keeps running if `derbyd` stops, and `derbyd` never stops a server started separately.
 
 ```sh
 git clone git@github.com:sdougbrown/derby.git
@@ -84,7 +84,7 @@ Edit `$cfg`. Merge these top-level fields into the [defaults](contracts/fixtures
 }
 ```
 
-Omit `service.poo_settings` to use poo’s normal settings discovery in the service environment. New sessions use the default profile from `poo serve` unless you override it. For example, if `interactive` is available, add `"sessions": {"profile": "interactive"}` to the top level of the [Derby config](contracts/config.schema.json), not poo’s `settings.yaml`.
+Tailnet mode never auto-spawns poo. Run `poo server --listen <socket>` as its own user service and point `service.poo_socket` at that socket, or rely on `$POO_SERVER` and the default socket. `service.poo_binary` applies only to local desktop auto-spawn. Omit `service.poo_settings` to use poo’s normal settings discovery in the service environment. New sessions use the default profile from `poo server` unless you override it. For example, if `interactive` is available, add `"sessions": {"profile": "interactive"}` to the top level of the [Derby config](contracts/config.schema.json), not poo’s `settings.yaml`.
 
 Install and check the service in the same shell:
 
@@ -119,7 +119,7 @@ Derby uses no bearer tokens. Passkeys are not enabled. Agent tools follow poo’
 
 ## Source layout
 
-- [`bridge/cmd/derbyd`](bridge/cmd/derbyd/) hosts poo v0.30.1 sessions, Derby project methods, upload routes and attachment resolution. It also manages user services.
+- [`bridge/cmd/derbyd`](bridge/cmd/derbyd/) proxies a poo v0.34 server and serves Derby project methods, upload routes and attachment resolution. It also manages user services.
 - [`client/crates`](client/crates/) contains `derby-wire` (protocol), `derby-state` (session state), `derby-link` (connections), `derby-hosts` (saved places and discovery), `derby-theme` and `derby-ui` (desktop `derby` binary and web app), plus `derby-ios` (the iOS static library).
 - [`ios/DerbyRune`](ios/DerbyRune/) is the SwiftUI shell embedding the Rune view, capture/scanner pickers, share sheet and background upload session. `ios/RuneView` is the pinned Rune Swift package; old v1 `DerbyApp`/`DerbyCore` targets remain until cleanup.
 - [Derby contracts](contracts/derby/) extend the [pinned poo protocol](contracts/poo/SOURCE.md). [Config fixtures](contracts/fixtures/config/) provide valid and invalid examples.
