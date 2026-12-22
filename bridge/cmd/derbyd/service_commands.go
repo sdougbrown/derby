@@ -82,17 +82,26 @@ type servicePathsResult struct {
 }
 
 type serviceCheckResult struct {
-	DefinitionMatches bool         `json:"definition_matches"`
-	Manager           managerCheck `json:"manager"`
-	Endpoint          string       `json:"endpoint,omitempty"`
-	Healthy           bool         `json:"healthy"`
-	Detail            string       `json:"detail,omitempty"`
-	HTTPStatus        int          `json:"http_status,omitempty"`
+	DefinitionMatches bool            `json:"definition_matches"`
+	Manager           managerCheck    `json:"manager"`
+	Poo               *pooCheckResult `json:"poo,omitempty"`
+	Endpoint          string          `json:"endpoint,omitempty"`
+	Healthy           bool            `json:"healthy"`
+	Detail            string          `json:"detail,omitempty"`
+	HTTPStatus        int             `json:"http_status,omitempty"`
 }
 type managerCheck struct {
 	Scope   string `json:"scope"`
 	Healthy bool   `json:"healthy"`
 	Detail  string `json:"detail"`
+}
+type pooCheckResult struct {
+	Socket      string `json:"socket,omitempty"`
+	Reachable   bool   `json:"reachable"`
+	HandshakeOK bool   `json:"handshake_ok"`
+	Version     string `json:"version,omitempty"`
+	Healthy     bool   `json:"healthy"`
+	Detail      string `json:"detail,omitempty"`
 }
 
 type ownershipPolicy uint8
@@ -521,6 +530,8 @@ func probeHealth(ctx context.Context, client *http.Client, endpoint string, chec
 	return nil
 }
 
+var inspectServiceManager = inspectManagerState
+
 func checkService(ctx context.Context, runner commandRunner, spec serviceSpec) (serviceOperationResult, error) {
 	definitionBytes, err := renderServiceDefinition(spec)
 	if err != nil {
@@ -530,11 +541,12 @@ func checkService(ctx context.Context, runner commandRunner, spec serviceSpec) (
 	if err != nil {
 		return serviceOperationResult{}, err
 	}
-	manager, err := inspectManagerState(ctx, runner, spec)
+	manager, err := inspectServiceManager(ctx, runner, spec)
 	if err != nil {
 		return serviceOperationResult{}, err
 	}
-	checks := &serviceCheckResult{DefinitionMatches: definitionMatches, Manager: manager}
+	poo := pooServiceCheck(ctx, spec)
+	checks := &serviceCheckResult{DefinitionMatches: definitionMatches, Manager: manager, Poo: poo}
 	if path := spec.localSocket(); path != "" {
 		checks.Endpoint = "unix:" + path
 	}
@@ -546,6 +558,8 @@ func checkService(ctx context.Context, runner commandRunner, spec serviceSpec) (
 		err = probeNode(ctx, spec, checks)
 		if err != nil {
 			checks.Detail = err.Error()
+		} else if !poo.Healthy {
+			checks.Detail = poo.Detail
 		} else {
 			checks.Healthy = true
 		}

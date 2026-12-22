@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"time"
 
@@ -26,15 +27,53 @@ type pooInitializeParams struct {
 	Client           pooClientInfo `json:"client"`
 }
 
-func pooReachable(ctx context.Context, socket, version string) error {
+type pooInitializeResult struct {
+	ProtocolVersion int `json:"protocol_version"`
+	Build           struct {
+		Name       string `json:"name"`
+		Version    string `json:"version"`
+		PooVersion string `json:"poo_version"`
+	} `json:"build"`
+}
+
+func (r pooInitializeResult) version() string {
+	if r.Build.PooVersion != "" {
+		return r.Build.PooVersion
+	}
+	return r.Build.Version
+}
+
+func pooServerInfo(ctx context.Context, socket, version string) (pooInitializeResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, pooStartupTimeout)
 	defer cancel()
 	conn, err := (unixUpstream{path: socket}).Dial(ctx)
 	if err != nil {
-		return err
+		return pooInitializeResult{}, err
 	}
 	defer conn.Close()
-	return pooInitialize(ctx, conn, version)
+	raw, rerr, err := pooCall(ctx, conn, "poo/initialize", pooInitializeParams{
+		ProtocolVersions: []int{1},
+		Client:           pooClientInfo{Name: "derbyd", Version: version},
+	})
+	if err != nil {
+		return pooInitializeResult{}, err
+	}
+	if rerr != nil {
+		return pooInitializeResult{}, rerr
+	}
+	var result pooInitializeResult
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return pooInitializeResult{}, err
+	}
+	if result.ProtocolVersion != 1 {
+		return pooInitializeResult{}, fmt.Errorf("unsupported poo protocol version %d", result.ProtocolVersion)
+	}
+	return result, nil
+}
+
+func pooReachable(ctx context.Context, socket, version string) error {
+	_, err := pooServerInfo(ctx, socket, version)
+	return err
 }
 
 func pooConnect(ctx context.Context, socket, version string) (upstreamConn, error) {

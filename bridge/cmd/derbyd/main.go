@@ -98,6 +98,7 @@ func runServe(ctx context.Context, cfg config.Config, version string, args []str
 			otherIngress = true
 		}
 	})
+	opts.localMode = localMode
 	if localMode {
 		if otherIngress || fs.NArg() != 0 {
 			fmt.Fprintln(stderr, "serve: local_socket_conflict: --local-socket allows only --poo-settings")

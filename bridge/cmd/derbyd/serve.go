@@ -99,6 +99,7 @@ func (s serveShutdown) run() error {
 type serveOptions struct {
 	settingsPath string
 	idleTimeout  time.Duration
+	localMode    bool
 	listen       func(context.Context) (ingress, error)
 	avenor       config.AvenorConfig
 	mount        func(*http.ServeMux, http.Handler, OwnerCheck)
@@ -195,13 +196,23 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 	flush := func() error {
 		return catalog.StopUploadMaintenance(context.Background())
 	}
-	if err := pooReachable(ctx, socket, version); err != nil {
-		if ctx.Err() == nil {
-			slog.Warn("poo server is unreachable", "socket", socket, "error", err)
+	settings := effectivePooSettings(cfg, options.settingsPath)
+	spawned, err := ensurePooServer(ctx, cfg, socket, version, options.localMode, settings)
+	if err != nil {
+		if ctx.Err() != nil {
+			return flush()
 		}
+		return errors.Join(err, flush())
 	}
 	if ctx.Err() != nil {
 		return flush()
+	}
+	if !spawned && settings != "" {
+		field := "service.poo_settings"
+		if options.settingsPath != "" && (cfg.Service == nil || cfg.Service.PooSettings == "") {
+			field = "--poo-settings"
+		}
+		slog.Warn(field+" is ignored because the running poo server owns its settings", "path", settings)
 	}
 	entry, err := options.listen(ctx)
 	if err != nil {

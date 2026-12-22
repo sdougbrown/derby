@@ -152,7 +152,7 @@ func TestRunTokenRotatePersistsOnlyDigestAndRestartsManagedService(t *testing.T)
 	cfg := ownerCLIConfig(t)
 	cfg.Network.TailnetHostname = "laptop.example.ts.net"
 	home := filepath.Dir(filepath.Dir(cfg.Roots.ConfigRoot))
-	cfg.Service = &config.ServiceConfig{TailnetHostname: "derby-test", OwnerLogin: "user@example.com", AuthKeyFile: filepath.Join(home, "key"), TSNetStateDir: t.TempDir()}
+	cfg.Service = &config.ServiceConfig{TailnetHostname: "derby-test", OwnerLogin: "user@example.com", AuthKeyFile: filepath.Join(home, "key"), TSNetStateDir: t.TempDir(), PooSocket: stubPooSocket(t)}
 	spec, err := resolveServiceBaseSpec(cfg, home)
 	stubHealth(t, spec, func() int { return 204 })
 	if err != nil {
@@ -241,7 +241,7 @@ func TestRunTokenRotateStopsFailedRestartBeforeCredentialRollback(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	cfg.Service = &config.ServiceConfig{TailnetHostname: "derby-test", OwnerLogin: "user@example.com", AuthKeyFile: filepath.Join(home, "key"), TSNetStateDir: t.TempDir()}
+	cfg.Service = &config.ServiceConfig{TailnetHostname: "derby-test", OwnerLogin: "user@example.com", AuthKeyFile: filepath.Join(home, "key"), TSNetStateDir: t.TempDir(), PooSocket: stubPooSocket(t)}
 	spec, err := resolveServiceBaseSpec(cfg, home)
 	stubHealth(t, spec, func() int { return 204 })
 	if err != nil {
@@ -300,7 +300,7 @@ func TestRunTokenRotateRestoresServiceWhenStopFailsBeforeMutation(t *testing.T) 
 	cfg := ownerCLIConfig(t)
 	cfg.Network.TailnetHostname = "laptop.example.ts.net"
 	home := filepath.Dir(filepath.Dir(cfg.Roots.ConfigRoot))
-	cfg.Service = &config.ServiceConfig{TailnetHostname: "derby-test", OwnerLogin: "user@example.com", AuthKeyFile: filepath.Join(home, "key"), TSNetStateDir: t.TempDir()}
+	cfg.Service = &config.ServiceConfig{TailnetHostname: "derby-test", OwnerLogin: "user@example.com", AuthKeyFile: filepath.Join(home, "key"), TSNetStateDir: t.TempDir(), PooSocket: stubPooSocket(t)}
 	spec, err := resolveServiceBaseSpec(cfg, home)
 	stubHealth(t, spec, func() int { return 204 })
 	if err != nil {

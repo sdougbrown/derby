@@ -69,7 +69,7 @@ func TestV2ServiceDefinitions(t *testing.T) {
 func localServiceSpec(t *testing.T) serviceSpec {
 	t.Helper()
 	spec := newManagedServiceSpec(t)
-	spec.Config.Service = &config.ServiceConfig{LocalSocket: localPath(t), PooSettings: spec.Config.Service.PooSettings}
+	spec.Config.Service = &config.ServiceConfig{LocalSocket: localPath(t), PooSocket: spec.Config.Service.PooSocket, PooSettings: spec.Config.Service.PooSettings}
 	return spec
 }
 
@@ -555,7 +555,7 @@ func newManagedServiceSpec(t *testing.T) serviceSpec {
 		t.Fatal(err)
 	}
 	cfg.Roots.StateRoot = filepath.Join(home, "state-v2")
-	cfg.Service = &config.ServiceConfig{TailnetHostname: "derby-test", OwnerLogin: "user@example.com", AuthKeyFile: filepath.Join(home, "key"), TSNetStateDir: filepath.Join(home, "node"), PooSettings: filepath.Join(home, "settings.json")}
+	cfg.Service = &config.ServiceConfig{TailnetHostname: "derby-test", OwnerLogin: "user@example.com", AuthKeyFile: filepath.Join(home, "key"), TSNetStateDir: filepath.Join(home, "node"), PooSocket: stubPooSocket(t), PooSettings: filepath.Join(home, "settings.json")}
 	if err := os.WriteFile(cfg.Service.AuthKeyFile, []byte("tskey-auth-fixture"), 0o600); err != nil {
 		t.Fatal(err)
 	}
