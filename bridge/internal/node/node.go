@@ -4,26 +4,23 @@
 package node
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/sdougbrown/derby/bridge/internal/placement"
 )
 
 const (
 	probeTimeout     = 2 * time.Second
 	versionWaitDelay = 500 * time.Millisecond
-	maxPolicyBytes   = 1 << 20
+	maxPolicyBytes   = placement.MaxBytes
 	cacheTTL         = 60 * time.Second
 )
 
@@ -40,6 +37,10 @@ type Options struct {
 	RunVersion     func(context.Context, string, ...string) (string, error)
 	PolicyPath     string
 	PolicyExplicit bool
+	// RecordedPolicy reads the policy binding recorded with the current
+	// supervisor generation. A differing current binding marks the snapshot
+	// stale.
+	RecordedPolicy func() (PolicyRecord, bool)
 	Now            func() time.Time
 	Refresh        bool
 	Hostname       string
@@ -56,7 +57,15 @@ type Info struct {
 	Paddock         ToolInfo      `json:"paddock"`
 	Placements      []Placement   `json:"placements"`
 	PlacementsError string        `json:"placements_error,omitempty"`
+	PlacementsStale bool          `json:"placements_stale,omitempty"`
 	ProbedAt        string        `json:"probed_at"`
+}
+
+// PolicyRecord is the policy path and hash recorded with a supervisor
+// generation.
+type PolicyRecord struct {
+	Path   string
+	SHA256 string
 }
 
 type NodeInfo struct {
@@ -320,8 +329,8 @@ func probeAll(ctx context.Context, opts Options, lookPath func(string) (string, 
 		}()
 	}
 
-	placements, placementsErr := boundedValue(probeCtx, func(context.Context) ([]Placement, error) {
-		return loadPlacements(opts)
+	policy, placementsErr := boundedValue(probeCtx, func(context.Context) (placement.Policy, error) {
+		return placement.Load(opts.PolicyPath, opts.PolicyExplicit)
 	})
 	wg.Wait()
 
@@ -353,7 +362,21 @@ func probeAll(ctx context.Context, opts Options, lookPath func(string) (string, 
 		info.PlacementsError = placementsErr.Error()
 		info.Placements = []Placement{}
 	} else {
-		info.Placements = placements
+		info.Placements = make([]Placement, 0, len(policy.Placements))
+		for _, entry := range policy.Placements {
+			info.Placements = append(info.Placements, Placement{
+				ID:          entry.ID,
+				Description: entry.Description,
+				Paddock:     entry.Paddock,
+			})
+		}
+	}
+	if opts.RecordedPolicy != nil {
+		if recorded, ok := opts.RecordedPolicy(); ok {
+			if recorded.Path != policy.Path || recorded.SHA256 != policy.SHA256 {
+				info.PlacementsStale = true
+			}
+		}
 	}
 	return info
 }
@@ -411,83 +434,4 @@ func firstLine(value string) string {
 		}
 	}
 	return ""
-}
-
-type policyFile struct {
-	AllowedArgv    []string `json:"allowed_argv"`
-	LaunchWrappers []struct {
-		ID          string   `json:"id"`
-		Description string   `json:"description"`
-		Argv        []string `json:"argv"`
-	} `json:"launch_wrappers"`
-}
-
-func loadPlacements(opts Options) ([]Placement, error) {
-	path := opts.PolicyPath
-	if path == "" {
-		if opts.PolicyExplicit {
-			return nil, errors.New("launch wrapper policy path is empty")
-		}
-		return []Placement{}, nil
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			if !opts.PolicyExplicit {
-				return []Placement{}, nil
-			}
-			return nil, fmt.Errorf("launch wrapper policy not found: %s", path)
-		}
-		return nil, fmt.Errorf("read launch wrapper policy: %w", err)
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("launch wrapper policy is not a regular file: %s", path)
-	}
-	if info.Size() > maxPolicyBytes {
-		return nil, fmt.Errorf("launch wrapper policy exceeds %d bytes: %s", maxPolicyBytes, path)
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, fmt.Errorf("read launch wrapper policy: %w", err)
-	}
-	data, readErr := io.ReadAll(io.LimitReader(file, maxPolicyBytes+1))
-	closeErr := file.Close()
-	if readErr != nil {
-		return nil, fmt.Errorf("read launch wrapper policy: %w", readErr)
-	}
-	if closeErr != nil {
-		return nil, fmt.Errorf("read launch wrapper policy: %w", closeErr)
-	}
-	if len(data) > maxPolicyBytes {
-		return nil, fmt.Errorf("launch wrapper policy exceeds %d bytes: %s", maxPolicyBytes, path)
-	}
-	trimmed := bytes.TrimSpace(data)
-	if len(trimmed) == 0 || trimmed[0] != '{' {
-		return nil, errors.New("launch wrapper policy must be a JSON object")
-	}
-	var policy policyFile
-	if err := json.Unmarshal(trimmed, &policy); err != nil {
-		return nil, fmt.Errorf("parse launch wrapper policy: %w", err)
-	}
-	seen := make(map[string]bool, len(policy.LaunchWrappers))
-	placements := make([]Placement, 0, len(policy.LaunchWrappers))
-	for index, wrapper := range policy.LaunchWrappers {
-		id := strings.TrimSpace(wrapper.ID)
-		if id == "" {
-			return nil, fmt.Errorf("launch wrapper %d has an empty id", index)
-		}
-		if seen[id] {
-			return nil, fmt.Errorf("launch wrapper id %q is duplicated", id)
-		}
-		seen[id] = true
-		if len(wrapper.Argv) == 0 {
-			return nil, fmt.Errorf("launch wrapper %q has an empty argv", id)
-		}
-		placements = append(placements, Placement{
-			ID:          wrapper.ID,
-			Description: wrapper.Description,
-			Paddock:     filepath.Base(wrapper.Argv[0]) == "paddock",
-		})
-	}
-	return placements, nil
 }

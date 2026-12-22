@@ -18,6 +18,7 @@ import (
 	"github.com/sdougbrown/derby/bridge/internal/avenor"
 	"github.com/sdougbrown/derby/bridge/internal/config"
 	"github.com/sdougbrown/derby/bridge/internal/harness"
+	"github.com/sdougbrown/derby/bridge/internal/node"
 	"github.com/sdougbrown/derby/bridge/internal/platform"
 	"github.com/sdougbrown/derby/bridge/internal/store"
 )
@@ -171,9 +172,17 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 		if err != nil {
 			return err
 		}
+		policyPath, policyExplicit := nodePolicyPath(cfg.Avenor)
+		supervisor := &avenor.Supervisor{
+			StateRoot:      cfg.Roots.StateRoot,
+			LogRoot:        cfg.Roots.LogRoot,
+			PolicyPath:     policyPath,
+			PolicyExplicit: policyExplicit,
+			ExtraEnv:       cfg.Avenor.SupervisorEnv,
+		}
 		engine, err = harness.NewManager(ctx, harness.Options{
 			StateRoot:  cfg.Roots.StateRoot,
-			Supervisor: &avenor.Supervisor{StateRoot: cfg.Roots.StateRoot, LogRoot: cfg.Roots.LogRoot, ExtraEnv: cfg.Avenor.SupervisorEnv},
+			Supervisor: supervisor,
 		})
 		if err != nil {
 			slog.Warn("avenor session engine did not start", "error", err)
@@ -181,12 +190,16 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 		} else {
 			gate.engine = engine
 		}
+		recordedPolicy := func() (node.PolicyRecord, bool) {
+			binding, ok := supervisor.RecordedPolicy()
+			return node.PolicyRecord{Path: binding.Path, SHA256: binding.SHA256}, ok
+		}
 		p := newProxy(unixUpstream{path: socket}, derbyExtension{
 			bindings: bindings,
 			requests: requests,
 			catalog:  opened,
 			avenor:   newAvenorSurface(options.avenor),
-			node:     newNodeSurface(nodeOptions(cfg, version)),
+			node:     newNodeSurface(nodeOptionsWithPolicy(cfg, version, policyPath, policyExplicit, recordedPolicy)),
 			engine:   engine,
 		}, version)
 		p.gate = gate

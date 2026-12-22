@@ -109,7 +109,7 @@ func TestNodeInfoMethodAndCapability(t *testing.T) {
 
 func writePolicyFile(t *testing.T, path, id string) {
 	t.Helper()
-	content := fmt.Sprintf(`{"launch_wrappers":[{"id":%q,"description":"Test wrapper","argv":["bwrap"]}]}`, id)
+	content := fmt.Sprintf(`{"launch_wrappers":[{"id":%q,"description":"Test wrapper","argv":["/usr/bin/bwrap"]}]}`, id)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}

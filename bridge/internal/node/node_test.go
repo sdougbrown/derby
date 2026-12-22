@@ -78,9 +78,9 @@ func TestProbeReportsPooAndAgy(t *testing.T) {
 	})
 	policy := filepath.Join(t.TempDir(), "policy.json")
 	if err := os.WriteFile(policy, []byte(`{
-		"allowed_argv": ["bwrap"],
+		"allowed_argv": [["/usr/bin/bwrap"]],
 		"launch_wrappers": [
-			{"id": "plain", "description": "Plain wrapper", "argv": ["bwrap", "--", "sh"]},
+			{"id": "plain", "description": "Plain wrapper", "argv": ["/usr/bin/bwrap", "--", "sh"]},
 			{"id": "sandbox", "description": "Paddock sandbox", "argv": ["/usr/local/bin/paddock", "run"]}
 		]
 	}`), 0o600); err != nil {
@@ -235,10 +235,10 @@ func TestProbeTimeoutBounded(t *testing.T) {
 func TestPlacementsFromPolicy(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "policy.json")
 	if err := os.WriteFile(path, []byte(`{
-		"allowed_argv": ["paddock"],
+		"allowed_argv": [["/usr/bin/paddock"]],
 		"launch_wrappers": [
-			{"id": "paddock", "description": "Paddock sandbox", "argv": ["paddock", "--sandbox"]},
-			{"id": "plain", "description": "Plain", "argv": ["bwrap", "--", "sh"]}
+			{"id": "paddock", "description": "Paddock sandbox", "argv": ["/opt/paddock", "--sandbox"]},
+			{"id": "plain", "description": "Plain", "argv": ["/usr/bin/bwrap", "--", "sh"]}
 		]
 	}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -302,11 +302,19 @@ func TestPlacementsImplicitMissingIsEmpty(t *testing.T) {
 
 func TestPlacementsInvalidPolicy(t *testing.T) {
 	for name, content := range map[string]string{
-		"malformed json": `{"launch_wrappers": [`,
-		"empty id":       `{"launch_wrappers":[{"id":"","description":"x","argv":["sh"]}]}`,
-		"duplicate id":   `{"launch_wrappers":[{"id":"a","argv":["sh"]},{"id":"a","argv":["sh"]}]}`,
-		"empty argv":     `{"launch_wrappers":[{"id":"a","description":"x","argv":[]}]}`,
-		"wrong shape":    `{"launch_wrappers":"nope"}`,
+		"malformed json":      `{"launch_wrappers": [`,
+		"empty policy":        `{}`,
+		"empty id":            `{"launch_wrappers":[{"id":"","description":"x","argv":["/bin/sh"]}]}`,
+		"invalid id":          `{"launch_wrappers":[{"id":"two words","description":"x","argv":["/bin/sh"]}]}`,
+		"missing description": `{"launch_wrappers":[{"id":"a","argv":["/bin/sh"]}]}`,
+		"duplicate id":        `{"launch_wrappers":[{"id":"a","description":"x","argv":["/bin/sh"]},{"id":"a","description":"y","argv":["/bin/sh"]}]}`,
+		"empty argv":          `{"launch_wrappers":[{"id":"a","description":"x","argv":[]}]}`,
+		"relative executable": `{"launch_wrappers":[{"id":"a","description":"x","argv":["sh"]}]}`,
+		"empty argv element":  `{"launch_wrappers":[{"id":"a","description":"x","argv":["/bin/sh",""]}]}`,
+		"unknown field":       `{"launch_wrappers":[{"id":"a","description":"x","argv":["/bin/sh"],"extra":true}]}`,
+		"trailing data":       `{"launch_wrappers":[{"id":"a","description":"x","argv":["/bin/sh"]}]} trailing`,
+		"wrong allowed_argv":  `{"allowed_argv":["sh"]}`,
+		"wrong shape":         `{"launch_wrappers":"nope"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "policy.json")
@@ -326,6 +334,25 @@ func TestPlacementsInvalidPolicy(t *testing.T) {
 				t.Fatalf("policy %q: placements = %+v, want none", content, info.Placements)
 			}
 		})
+	}
+}
+
+func TestPlacementsStaleWhenRecordedHashDiffers(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "policy.json")
+	if err := os.WriteFile(path, []byte(`{"launch_wrappers":[{"id":"plain","description":"Plain","argv":["/bin/sh"]}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opts := baseOptions(t)
+	opts.PolicyPath = path
+	opts.PolicyExplicit = true
+	opts.RecordedPolicy = func() (PolicyRecord, bool) {
+		return PolicyRecord{Path: path, SHA256: "old-hash"}, true
+	}
+
+	info := Probe(context.Background(), opts)
+
+	if !info.PlacementsStale {
+		t.Fatal("placements_stale = false, want true")
 	}
 }
 

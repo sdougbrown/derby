@@ -43,16 +43,21 @@ func dispatchNodeInfo(ctx context.Context, surface *nodeSurface, raw json.RawMes
 }
 
 func nodeOptions(cfg config.Config, version string) node.Options {
+	policyPath, explicit := nodePolicyPath(cfg.Avenor)
+	return nodeOptionsWithPolicy(cfg, version, policyPath, explicit, nil)
+}
+
+func nodeOptionsWithPolicy(cfg config.Config, version, policyPath string, policyExplicit bool, recorded func() (node.PolicyRecord, bool)) node.Options {
 	configuredSocket := ""
 	if cfg.Service != nil {
 		configuredSocket = cfg.Service.PooSocket
 	}
 	socket, socketErr := config.DefaultPooSocket(os.LookupEnv, configuredSocket)
-	policyPath, explicit := nodePolicyPath(cfg.Avenor)
 	return node.Options{
 		PooHandshake:   pooHandshake(socket, socketErr, version),
 		PolicyPath:     policyPath,
-		PolicyExplicit: explicit,
+		PolicyExplicit: policyExplicit,
+		RecordedPolicy: recorded,
 		Version:        version,
 	}
 }

@@ -17,6 +17,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/sdougbrown/derby/bridge/internal/placement"
 )
 
 const (
@@ -59,6 +61,9 @@ type Supervisor struct {
 	LogRoot      string
 	AvenorBinary string
 	PolicyPath   string
+	// PolicyExplicit reports that PolicyPath came from Derby config or the
+	// environment rather than the implicit well-known location.
+	PolicyExplicit bool
 	// Env supplies PATH, HOME and XDG_RUNTIME_DIR for the supervisor's
 	// sanitized environment. Missing keys fall back to the current process.
 	Env map[string]string
@@ -128,6 +133,26 @@ func (s *Supervisor) Attach(ctx context.Context) (*Control, string, error) {
 	return control, control.CapabilityID(), nil
 }
 
+// LoadPolicy reads the effective launch-wrapper policy from this supervisor's
+// configured path. It never starts or changes the supervisor.
+func (s *Supervisor) LoadPolicy() (placement.Policy, error) {
+	return placement.Load(s.PolicyPath, s.PolicyExplicit)
+}
+
+// RecordedPolicy returns the policy binding recorded with the supervisor
+// generation this state root last started or attached to.
+func (s *Supervisor) RecordedPolicy() (placement.Binding, bool) {
+	stateRoot, err := s.absoluteStateRoot()
+	if err != nil {
+		return placement.Binding{}, false
+	}
+	record, exists, err := readSupervisorLaunch(filepath.Join(stateRoot, "avenor"))
+	if err != nil || !exists {
+		return placement.Binding{}, false
+	}
+	return record.Policy, true
+}
+
 // Ensure returns an owner-authenticated connection to the supervisor for this
 // state root, starting one when no existing supervisor authenticates. The
 // returned generation is the owner capability_id.
@@ -158,17 +183,19 @@ func (s *Supervisor) Ensure(ctx context.Context) (*Control, string, error) {
 		runner = execRunner{}
 	}
 	expectedHash := extraEnvHash(s.ExtraEnv)
+	policy, _ := placement.Load(s.PolicyPath, s.PolicyExplicit)
+	expectedPolicy := policy.Binding()
 
 	control, attachErr := DialOwner(ctx, socketPath)
 	if attachErr == nil {
 		record, exists, recordErr := readSupervisorLaunch(avenorDir)
-		matches := recordErr == nil && exists && record.EnvHash == expectedHash
-		if recordErr == nil && !exists && expectedHash == extraEnvHash(nil) {
+		matches := recordErr == nil && exists && record.EnvHash == expectedHash && record.Policy == expectedPolicy
+		if recordErr == nil && !exists && expectedHash == extraEnvHash(nil) && expectedPolicy == (placement.Binding{}) {
 			matches = true
 		}
 		if matches {
 			if !exists {
-				if err := writeSupervisorLaunch(avenorDir, expectedHash); err != nil {
+				if err := writeSupervisorLaunch(avenorDir, expectedHash, expectedPolicy); err != nil {
 					_ = control.Close()
 					return nil, "", fmt.Errorf("record avenor supervisor launch: %w", err)
 				}
@@ -177,16 +204,31 @@ func (s *Supervisor) Ensure(ctx context.Context) (*Control, string, error) {
 		}
 		rows, listErr := control.List(ctx)
 		if listErr != nil || hasLiveAvenorRun(rows) {
-			names := strings.Join(extraEnvNames(s.ExtraEnv), ",")
-			message := "avenor.supervisor_env differs from the running supervisor; keeping it because Avenor run liveness could not be checked"
-			if listErr == nil {
-				message = "avenor.supervisor_env differs from the running supervisor; keeping it because an Avenor run is live"
+			envDiffers := recordErr != nil || !exists || record.EnvHash != expectedHash
+			if envDiffers {
+				names := strings.Join(extraEnvNames(s.ExtraEnv), ",")
+				message := "avenor.supervisor_env differs from the running supervisor; keeping it because Avenor run liveness could not be checked"
+				if listErr == nil {
+					message = "avenor.supervisor_env differs from the running supervisor; keeping it because an Avenor run is live"
+				}
+				attrs := []any{"setting", "avenor.supervisor_env", "env_names", names, "state_root", stateRoot}
+				if listErr != nil {
+					attrs = append(attrs, "error", listErr)
+				}
+				s.logger().Warn(message, attrs...)
 			}
-			attrs := []any{"setting", "avenor.supervisor_env", "env_names", names, "state_root", stateRoot}
-			if listErr != nil {
-				attrs = append(attrs, "error", listErr)
+			policyDiffers := recordErr != nil || !exists || record.Policy != expectedPolicy
+			if policyDiffers {
+				message := "avenor launch wrapper policy differs from the running supervisor; keeping it because Avenor run liveness could not be checked"
+				if listErr == nil {
+					message = "avenor launch wrapper policy differs from the running supervisor; keeping it because an Avenor run is live"
+				}
+				attrs := []any{"setting", "avenor.launch_wrapper_policy", "policy_path", expectedPolicy.Path, "state_root", stateRoot}
+				if listErr != nil {
+					attrs = append(attrs, "error", listErr)
+				}
+				s.logger().Warn(message, attrs...)
 			}
-			s.logger().Warn(message, attrs...)
 			return control, control.CapabilityID(), nil
 		}
 		_ = control.Close()
@@ -197,7 +239,7 @@ func (s *Supervisor) Ensure(ctx context.Context) (*Control, string, error) {
 		return nil, "", attachErr
 	}
 
-	argv, err := s.launchArgv(stateRoot, socketPath)
+	argv, err := s.launchArgv(stateRoot, socketPath, policy)
 	if err != nil {
 		return nil, "", err
 	}
@@ -263,7 +305,7 @@ func (s *Supervisor) Ensure(ctx context.Context) (*Control, string, error) {
 		control, err := DialOwner(attemptCtx, socketPath)
 		cancel()
 		if err == nil {
-			if err := writeSupervisorLaunch(avenorDir, expectedHash); err != nil {
+			if err := writeSupervisorLaunch(avenorDir, expectedHash, expectedPolicy); err != nil {
 				_ = control.Close()
 				return nil, "", fmt.Errorf("record avenor supervisor launch: %w", err)
 			}
@@ -398,7 +440,7 @@ func (s *Supervisor) stopForRelaunch(ctx context.Context, stateRoot, socketPath 
 	s.mu.Unlock()
 	if owned {
 		if err := s.Stop(ctx); err != nil {
-			return fmt.Errorf("stop avenor supervisor for environment change: %w", err)
+			return fmt.Errorf("stop avenor supervisor for relaunch: %w", err)
 		}
 		return nil
 	}
@@ -461,7 +503,7 @@ func (s *Supervisor) avenorPath() (string, error) {
 	return abs, nil
 }
 
-func (s *Supervisor) launchArgv(stateRoot, socketPath string) ([]string, error) {
+func (s *Supervisor) launchArgv(stateRoot, socketPath string, policy placement.Policy) ([]string, error) {
 	avenorBinary, err := s.avenorPath()
 	if err != nil {
 		return nil, err
@@ -486,8 +528,8 @@ func (s *Supervisor) launchArgv(stateRoot, socketPath string) ([]string, error) 
 		"--workflow-controller-dir", filepath.Join(stateRoot, "avenor", "controllers"),
 		"--workflow-adapter-dir", filepath.Join(stateRoot, "avenor", "adapters"),
 	)
-	if policy := strings.TrimSpace(s.PolicyPath); policy != "" {
-		argv = append(argv, "--mcp-launch-wrapper-policy", policy)
+	if policy.Loaded && strings.TrimSpace(policy.Path) != "" {
+		argv = append(argv, "--mcp-launch-wrapper-policy", strings.TrimSpace(policy.Path))
 	}
 	return argv, nil
 }

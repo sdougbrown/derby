@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"github.com/sdougbrown/derby/bridge/internal/avenor/avenortest"
+	"github.com/sdougbrown/derby/bridge/internal/placement"
 )
 
 type recordedCommand struct {
@@ -180,6 +182,15 @@ func (p *blockingProcess) counts() (kills, waits, signals int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.kills, p.waits, len(p.signals)
+}
+
+func writeSupervisorPolicy(t *testing.T, path, id string) string {
+	t.Helper()
+	content := fmt.Sprintf(`{"launch_wrappers":[{"id":%q,"description":"Test wrapper","argv":["/usr/bin/bwrap","--"]}]}`, id)
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("write policy: %v", err)
+	}
+	return content
 }
 
 func expectedSupervisorArgv(stateRoot, socketPath, avenorBinary, policy, pathEnv, home, runtimeDir string) []string {
@@ -458,7 +469,8 @@ func TestSupervisorArgvAndEnv(t *testing.T) {
 	home := t.TempDir()
 	runtimeDir := t.TempDir()
 	bin := filepath.Join(t.TempDir(), "avenor")
-	policy := "/etc/derby/launch-wrapper-policy.json"
+	policy := filepath.Join(t.TempDir(), "policy.json")
+	writeSupervisorPolicy(t, policy, "test")
 	socketPath := filepath.Join(stateRoot, "avenor", "derby.sock")
 	pathEnv := "/opt/derby/bin:/usr/bin"
 
@@ -545,7 +557,8 @@ func TestSupervisorUsesSystemdRunWhenAvailable(t *testing.T) {
 			home := t.TempDir()
 			runtimeDir := t.TempDir()
 			bin := filepath.Join(t.TempDir(), "avenor")
-			policy := "/etc/derby/launch-wrapper-policy.json"
+			policy := filepath.Join(t.TempDir(), "policy.json")
+			writeSupervisorPolicy(t, policy, "test")
 			socketPath := filepath.Join(stateRoot, "avenor", "derby.sock")
 			pathEnv := "/opt/derby/bin:/usr/bin"
 
@@ -835,6 +848,105 @@ func (p *stopSignalProcess) signalled(sig syscall.Signal) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return slices.Contains(p.signals, sig)
+}
+
+func TestSupervisorReplacedWhenIdleAfterPolicyChange(t *testing.T) {
+	stateRoot := t.TempDir()
+	logRoot := t.TempDir()
+	home := t.TempDir()
+	runtimeDir := t.TempDir()
+	bin := filepath.Join(t.TempDir(), "avenor")
+	socketPath := filepath.Join(stateRoot, "avenor", "derby.sock")
+	avenorDir := filepath.Join(stateRoot, "avenor")
+	policyPath := filepath.Join(t.TempDir(), "policy.json")
+	firstContent := writeSupervisorPolicy(t, policyPath, "first")
+
+	var mu sync.Mutex
+	var supervisors []*avenortest.Supervisor
+	var procs []*stopSignalProcess
+	runner := &fakeRunner{
+		outputFn: func(string, []string) (string, error) { return "", errors.New("systemd offline") },
+		startFn: func(command) (process, error) {
+			fs := avenortest.NewAt(t, socketPath)
+			proc := newStopSignalProcess()
+			mu.Lock()
+			supervisors = append(supervisors, fs)
+			procs = append(procs, proc)
+			mu.Unlock()
+			return proc, nil
+		},
+	}
+	sup := &Supervisor{
+		StateRoot:      stateRoot,
+		LogRoot:        logRoot,
+		AvenorBinary:   bin,
+		PolicyPath:     policyPath,
+		PolicyExplicit: true,
+		Env: map[string]string{
+			"PATH":            os.Getenv("PATH"),
+			"HOME":            home,
+			"XDG_RUNTIME_DIR": runtimeDir,
+		},
+		runner:     runner,
+		forceChild: true,
+		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+
+	first, firstGen, err := sup.Ensure(context.Background())
+	if err != nil {
+		t.Fatalf("first Ensure: %v", err)
+	}
+	t.Cleanup(func() { _ = first.Close() })
+	record, exists, err := readSupervisorLaunch(avenorDir)
+	if err != nil || !exists {
+		t.Fatalf("read launch record: exists=%t err=%v", exists, err)
+	}
+	if record.Policy.Path != policyPath || record.Policy.SHA256 != placement.Hash([]byte(firstContent)) {
+		t.Fatalf("policy binding = %+v, want path %q hash %q", record.Policy, policyPath, placement.Hash([]byte(firstContent)))
+	}
+
+	mu.Lock()
+	firstSupervisor := supervisors[0]
+	firstProc := procs[0]
+	mu.Unlock()
+	firstSupervisor.SetRows(map[string]any{"runtime_id": "rt_idle", "status": "idle"})
+
+	secondContent := writeSupervisorPolicy(t, policyPath, "second")
+	second, secondGen, err := sup.Ensure(context.Background())
+	if err != nil {
+		t.Fatalf("second Ensure: %v", err)
+	}
+	t.Cleanup(func() { _ = second.Close() })
+	if firstGen == secondGen {
+		t.Fatalf("generation = %q after policy change, want a new generation", secondGen)
+	}
+	mu.Lock()
+	if len(supervisors) != 2 {
+		mu.Unlock()
+		t.Fatalf("supervisor launches = %d, want 2", len(supervisors))
+	}
+	secondSupervisor := supervisors[1]
+	mu.Unlock()
+	if secondGen != secondSupervisor.CapabilityID() {
+		t.Fatalf("second generation = %q, want %q", secondGen, secondSupervisor.CapabilityID())
+	}
+	if !firstProc.signalled(syscall.SIGTERM) {
+		t.Fatal("old supervisor did not receive SIGTERM before relaunch")
+	}
+	starts := runner.Starts()
+	if len(starts) != 2 {
+		t.Fatalf("child starts = %d, want 2", len(starts))
+	}
+	if !slices.Contains(starts[1].Args, policyPath) || !slices.Contains(starts[1].Args, "--mcp-launch-wrapper-policy") {
+		t.Fatalf("relaunched argv = %q, want the policy path", starts[1].Args)
+	}
+	record, exists, err = readSupervisorLaunch(avenorDir)
+	if err != nil || !exists {
+		t.Fatalf("read relaunched launch record: exists=%t err=%v", exists, err)
+	}
+	if record.Policy.Path != policyPath || record.Policy.SHA256 != placement.Hash([]byte(secondContent)) {
+		t.Fatalf("relaunched policy binding = %+v, want path %q hash %q", record.Policy, policyPath, placement.Hash([]byte(secondContent)))
+	}
 }
 
 func TestSupervisorExtraEnvAppendedSorted(t *testing.T) {
