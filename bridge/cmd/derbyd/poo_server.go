@@ -306,7 +306,12 @@ func pooServiceCheck(ctx context.Context, spec serviceSpec) *pooCheckResult {
 	if spec.Config.Service != nil {
 		configured = spec.Config.Service.PooSocket
 	}
-	socket, err := config.DefaultPooSocket(os.LookupEnv, configured)
+	env := managedServiceEnvironment(spec)
+	lookup := func(key string) (string, bool) {
+		value, ok := env[key]
+		return value, ok
+	}
+	socket, err := config.DefaultPooSocket(lookup, configured)
 	if err != nil {
 		return &pooCheckResult{Healthy: false, Detail: err.Error()}
 	}

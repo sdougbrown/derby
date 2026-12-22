@@ -630,6 +630,10 @@ func renderServiceDefinition(spec serviceSpec) ([]byte, error) {
 	return renderServiceDefinitionFor(spec, serviceDefinitionKind())
 }
 
+func managedServiceEnvironment(spec serviceSpec) map[string]string {
+	return map[string]string{"HOME": spec.Home}
+}
+
 func renderServiceDefinitionFor(spec serviceSpec, kind string) ([]byte, error) {
 	c := spec.Config.Service
 	if c == nil {
@@ -647,7 +651,7 @@ func renderServiceDefinitionFor(spec serviceSpec, kind string) ([]byte, error) {
 	if c.PooSettings != "" {
 		args = append(args, "--poo-settings", c.PooSettings)
 	}
-	env := map[string]string{"HOME": spec.Home}
+	env := managedServiceEnvironment(spec)
 	switch kind {
 	case "launchd":
 		rendered, err := platform.RenderLaunchAgent(platform.LaunchAgentConfig{

@@ -601,3 +601,42 @@ func TestServiceCheckReachableButBrokenIsUnhealthy(t *testing.T) {
 		}
 	})
 }
+
+func TestServiceCheckIgnoresShellPooServer(t *testing.T) {
+	t.Run("healthy_shell_does_not_mask_missing_service_socket", func(t *testing.T) {
+		shellSocket := stubPooSocket(t)
+		t.Setenv(config.PooServerEnv, shellSocket)
+		spec := newManagedServiceSpec(t)
+		spec.Home = filepath.Dir(localPath(t))
+		spec.Config.Service.PooSocket = ""
+		want := filepath.Join(spec.Home, ".local", "state", "poo", "server.sock")
+		check := pooServiceCheck(t.Context(), spec)
+		if check.Healthy || check.Reachable || check.Socket != want || !strings.Contains(check.Detail, want) {
+			t.Fatalf("poo check = %+v, want unhealthy socket %s (shell %s ignored)", check, want, shellSocket)
+		}
+	})
+
+	t.Run("missing_shell_does_not_mask_healthy_service_socket", func(t *testing.T) {
+		shellMissing := localPath(t)
+		t.Setenv(config.PooServerEnv, shellMissing)
+		spec := newManagedServiceSpec(t)
+		serviceSocket := spec.Config.Service.PooSocket
+		check := pooServiceCheck(t.Context(), spec)
+		if !check.Healthy || !check.Reachable || check.Socket != serviceSocket {
+			t.Fatalf("poo check = %+v, want healthy service socket %s (shell %s ignored)", check, serviceSocket, shellMissing)
+		}
+	})
+
+	t.Run("default_resolves_against_service_home", func(t *testing.T) {
+		shellSocket := localPath(t)
+		t.Setenv(config.PooServerEnv, shellSocket)
+		spec := newManagedServiceSpec(t)
+		spec.Home = filepath.Dir(localPath(t))
+		spec.Config.Service.PooSocket = ""
+		check := pooServiceCheck(t.Context(), spec)
+		want := filepath.Join(spec.Home, ".local", "state", "poo", "server.sock")
+		if check.Socket != want || !strings.Contains(check.Detail, want) || strings.Contains(check.Detail, shellSocket) {
+			t.Fatalf("poo check = %+v, want socket %s (shell %s ignored)", check, want, shellSocket)
+		}
+	})
+}
