@@ -54,9 +54,10 @@ func (c *fakeConn) writeJSON(v any) error {
 // published owner record and authenticate_owner handshake, over one NDJSON
 // Unix socket.
 type Supervisor struct {
-	t        testing.TB
-	path     string
-	listener net.Listener
+	deferCancel bool
+	t           testing.TB
+	path        string
+	listener    net.Listener
 
 	mu             sync.Mutex
 	capability     string
@@ -293,6 +294,9 @@ func (fs *Supervisor) SetRows(rows ...map[string]any) {
 }
 
 // SetStatus sets or replaces one runtime's status payload.
+// DeferCancel leaves runtime status unchanged until the test supplies terminal evidence.
+func (fs *Supervisor) DeferCancel() { fs.mu.Lock(); defer fs.mu.Unlock(); fs.deferCancel = true }
+
 func (fs *Supervisor) SetStatus(runtimeID string, status map[string]any) {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
@@ -570,8 +574,10 @@ func (fs *Supervisor) handle(fc *fakeConn, id json.RawMessage, method string, pa
 		fs.mu.Lock()
 		status, found := fs.runtimes[runtimeID]
 		if found {
-			status["status"] = "ended"
-			status["stop_reason"] = "cancelled"
+			if !fs.deferCancel {
+				status["status"] = "ended"
+				status["stop_reason"] = "cancelled"
+			}
 			fs.cancelRequests = append(fs.cancelRequests, runtimeID)
 		}
 		fs.mu.Unlock()

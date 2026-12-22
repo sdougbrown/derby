@@ -3,9 +3,9 @@
 package harness
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -429,21 +429,9 @@ func TestRealEngineLagOver256Events(t *testing.T) {
 	}
 	actor := env.mgr.sessions[id]
 	actor.mu.Lock()
-	onEvent := ""
-	if actor.link != nil {
-		onEvent = actor.link.rec.OnEvent
-	}
+	sub := actor.link.sub.sub
 	actor.mu.Unlock()
-	if onEvent == "" {
-		t.Fatal("link on_event path is empty")
-	}
-	waitForReal(t, "durable event file to pass 256 lines", 60*time.Second, func() bool {
-		data, err := os.ReadFile(onEvent)
-		if err != nil {
-			return false
-		}
-		return bytes.Count(data, []byte("\n")) > openEventLimit+8
-	})
+	waitForReal(t, "subscription lag", 60*time.Second, func() bool { return errors.Is(sub.Err(), avenor.ErrLagged) })
 	released.Store(true)
 	close(hold)
 	settled := env.waitEventCountSettled(1)
@@ -456,16 +444,5 @@ func TestRealEngineLagOver256Events(t *testing.T) {
 	if len(events) <= openEventLimit {
 		t.Fatalf("journal events = %d, want > %d", len(events), openEventLimit)
 	}
-	var deltas int
-	for i, ev := range events {
-		if i > 0 && ev.Seq != events[i-1].Seq+1 {
-			t.Fatalf("event seq gap: %d -> %d", events[i-1].Seq, ev.Seq)
-		}
-		if ev.Type == "message.delta" {
-			deltas++
-		}
-	}
-	if deltas < chunks-10 {
-		t.Fatalf("message deltas = %d, want about %d", deltas, chunks)
-	}
+	checkFlood(t, events, chunks)
 }

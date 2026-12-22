@@ -3,6 +3,8 @@ package harness
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -585,6 +587,7 @@ func TestEngineRestartReplaysIdenticalTranscript(t *testing.T) {
 	rt := stringFieldMap(row, "runtime_id")
 	env.push(eventChunk(rt, 1, "hello"), eventEnd(rt, 2))
 	env.client.waitEvent(t, "run.settled")
+	opening := env.mgr.sessions[id].opening
 	originalEvents := env.client.events()
 	env.fs.SetStatus(rt, map[string]any{"runtime_id": rt, "status": "idle", "phase": "done"})
 
@@ -617,17 +620,8 @@ func TestEngineRestartReplaysIdenticalTranscript(t *testing.T) {
 		t.Fatalf("replayed = %d, want %d", attached.Replayed, len(originalEvents))
 	}
 	replayed := env.client.events()
-	if !reflect.DeepEqual(replayed, originalEvents[:len(replayed)]) && !reflect.DeepEqual(replayed, originalEvents) {
-		// Attach replays every event committed before restart; compare full transcript.
-		if len(replayed) != len(originalEvents) {
-			t.Fatalf("replayed %d events, want %d\nreplayed=%+v\noriginal=%+v", len(replayed), len(originalEvents), replayed, originalEvents)
-		}
-		for i := range replayed {
-			if replayed[i].Type != originalEvents[i].Type || replayed[i].Seq != originalEvents[i].Seq ||
-				replayed[i].RunID != originalEvents[i].RunID {
-				t.Fatalf("event %d differs: %+v vs %+v", i, replayed[i], originalEvents[i])
-			}
-		}
+	if attached.Opening != int64(opening+1) || !reflect.DeepEqual(replayed, originalEvents) {
+		t.Fatalf("opening=%d after %d, replay=%+v want %+v", attached.Opening, opening, replayed, originalEvents)
 	}
 }
 
@@ -797,18 +791,19 @@ func TestEngineRecoversAdmitByLabel(t *testing.T) {
 	if sub.Status != "accepted" || sub.RunID == "" {
 		t.Fatalf("recovered submission = %+v", sub)
 	}
-	// The recovered runtime was subscribed so later events are ingested.
-	fs.WaitSubscriptionCount(t, 1)
+	if n := len(fs.SubscribeRequests()); n != 1 {
+		t.Fatalf("subscriptions=%d", n)
+	}
+	if _, err := mgr.Dispatch("session/attach", json.RawMessage(`{"session_id":"`+id+`"}`), client); err != nil {
+		t.Fatal(err)
+	}
+	client.flushAfterReply()
 	fs.PushEvent(eventChunk("rt_9", 1, "recovered"))
 	fs.PushEvent(eventEnd("rt_9", 2))
-	deadline := time.After(5 * time.Second)
-	_ = deadline
-	actor := mgr.sessions[id]
-	waitForCondition(t, "recovered run settled", func() bool {
-		actor.mu.Lock()
-		defer actor.mu.Unlock()
-		return actor.state.Run == nil && actor.state.NextSeq > 3
-	})
+	ev := client.waitEvent(t, "run.settled")
+	if ev.RunID != sub.RunID || *ev.Reason != "end_turn" || *client.waitEvent(t, "message.delta").Text != "recovered" {
+		t.Fatalf("recovery: %+v", client.events())
+	}
 }
 
 func waitForCondition(t *testing.T, what string, cond func() bool) {
@@ -1034,45 +1029,42 @@ func TestEngineLagResyncsFromFile(t *testing.T) {
 	if onEvent == "" {
 		t.Fatal("spawn on_event path missing")
 	}
-	const total = 300
-	lines := make([]byte, 0, total*128)
-	fileEvents := make([]map[string]any, 0, total+1)
-	for i := 1; i <= total; i++ {
-		ev := map[string]any{
-			"event": "agent.message_chunk", "runtime_id": rt, "seq": i,
-			"content": map[string]any{"type": "text", "text": "x"},
-		}
-		if i == total {
-			ev = map[string]any{"event": "session.end", "runtime_id": rt, "seq": i, "stop_reason": "end_turn"}
-		}
-		encoded, _ := json.Marshal(ev)
-		lines = append(lines, encoded...)
-		lines = append(lines, '\n')
-		fileEvents = append(fileEvents, ev)
+	const chunks = 300
+	var events []map[string]any
+	for i := 1; i <= chunks; i++ {
+		events = append(events, eventChunk(rt, int64(i), fmt.Sprintf("c%03d ", i)))
 	}
-	if err := osWriteFile(onEvent, lines); err != nil {
-		t.Fatalf("write on_event: %v", err)
-	}
-	env.fs.SetHistory(rt, fileEvents, total)
-	// Flood pushes >256 live events; the subscription buffer overflows, the
-	// hold releases, and the engine must resync from the durable file.
-	env.fs.Flood(rt, openEventLimit*2)
+	events = append(events, eventEnd(rt, chunks+1))
+	env.file(events...)
+	actor := env.mgr.sessions[id]
+	sub := actor.link.sub.sub
+	env.push(events...)
+	waitForCondition(t, "subscription lag", func() bool { return errors.Is(sub.Err(), avenor.ErrLagged) })
 	released.Store(true)
 	close(hold)
-	env.client.waitEvent(t, "run.settled")
-	actor := env.mgr.sessions[id]
-	actor.mu.Lock()
-	defer actor.mu.Unlock()
-	if actor.state.Run != nil {
-		t.Fatalf("run not settled")
+	settled := env.client.waitEvent(t, "run.settled")
+	if settled.RunID != runID || *settled.Reason != "end_turn" {
+		t.Fatalf("settled=%+v", settled)
 	}
-	if actor.link == nil || actor.link.lastSeq < total {
-		t.Fatalf("lastSeq = %+v, want >= %d", actor.link, total)
+	checkFlood(t, env.client.events(), chunks)
+}
+func checkFlood(t *testing.T, events []Event, chunks int) {
+	t.Helper()
+	n := 0
+	for i, ev := range events {
+		if i > 0 && ev.Seq != events[i-1].Seq+1 {
+			t.Fatalf("event seq gap: %d -> %d", events[i-1].Seq, ev.Seq)
+		}
+		if ev.Type == "message.delta" {
+			n++
+			if ev.Text == nil || *ev.Text != fmt.Sprintf("c%03d ", n) {
+				t.Fatalf("delta %d: %v", n, ev.Text)
+			}
+		}
 	}
-	if actor.state.NextSeq <= int64(total) {
-		t.Fatalf("next seq = %d, want > %d", actor.state.NextSeq, total)
+	if n != chunks {
+		t.Fatalf("deltas=%d want %d", n, chunks)
 	}
-	_ = runID
 }
 
 func TestEngineSupervisorReplacementInterruptsAndRespawns(t *testing.T) {

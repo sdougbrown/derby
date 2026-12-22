@@ -343,3 +343,21 @@ func TestEngineImmediateReplyTarget(t *testing.T) {
 	}
 	client.Target.(*testClient).waitEvent(t, "run.started")
 }
+
+func TestEngineCancelNeedsTerminalStatus(t *testing.T) {
+	e := newEngineEnv(t, nil)
+	id, run, rt := e.start()
+	e.fs.DeferCancel()
+	e.fs.SetStatus(rt, map[string]any{})
+	if _, err := e.dispatch("run/cancel", cancelParams{id, run}, e.client); err != nil {
+		t.Fatal(err)
+	}
+	if s := e.live(id); s.Admission != "closing" || s.Run == nil {
+		t.Fatalf("empty status ended run: %+v", s)
+	}
+	e.push(eventRunEnd(rt, 1, "cancelled"))
+	e.client.waitEvent(t, "run.settled")
+	if s := e.live(id); s.Admission != "open" || s.Run != nil {
+		t.Fatalf("terminal state: %+v", s)
+	}
+}

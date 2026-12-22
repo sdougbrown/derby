@@ -362,7 +362,12 @@ func serveHTTP(ctx context.Context, opts serveOptions, stdout io.Writer, entry i
 			return errors.Join(err, entry.closeNode())
 		},
 		maintain: flush,
-		unlock:   unlock,
+		unlock: func() error {
+			if r := runtime.proxy.avenor; r != nil && r.engine != nil {
+				return errors.Join(r.engine.Close(), unlock())
+			}
+			return unlock()
+		},
 	}
 	shutdownErr := shutdown.run()
 	if errors.Is(serveErr, net.ErrClosed) || errors.Is(serveErr, http.ErrServerClosed) {

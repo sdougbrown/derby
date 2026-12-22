@@ -186,8 +186,7 @@ func (a *sessionActor) recoverLink(ctx context.Context, link *linkState) {
 	if a.link != link {
 		return
 	}
-	statusStr := strings.ToLower(stringFromMap(status, "status"))
-	if statusStr == "ended" || statusStr == "done" || statusStr == "failed" || statusStr == "killed" || statusStr == "timeout" {
+	if ended(status) {
 		a.handleRuntimeGoneLocked(link)
 		return
 	}
@@ -429,7 +428,6 @@ func (a *sessionActor) prompt(ctx context.Context, p promptParams, target Target
 			ctx, cancel := context.WithTimeout(context.Background(), engineCallTimeout)
 			defer cancel()
 			a.startSubscriptionLocked(ctx, link)
-
 		}
 		return promptOutcomeReply(out)
 	}
@@ -561,6 +559,11 @@ func (a *sessionActor) cancelLocked(ctx context.Context) *EngineError {
 	}
 	err = control.Cancel(ctx, link.rec.RT)
 	if err != nil && !isDefinitiveRuntimeAbsent(err) {
+		if isTransportError(err) {
+			a.closing = true
+			a.bumpRevLocked()
+			a.notifyLiveStateLocked()
+		}
 		return engineErr(EngineCodeServerError, DataUnavailable, "cancel: %v", err)
 	}
 	a.closing = true
@@ -586,7 +589,7 @@ func (a *sessionActor) finishCancelTeardownLocked(link *linkState) {
 	}
 	if a.state.Run != nil {
 		state, events, hist := Step(a.state, AvenorEvent{Event: "session.end", StopReason: "cancelled", EndKind: "run"})
-		a.appendIngestLocked(link, events, hist, state, nil)
+		a.appendIngestLocked(link, events, hist, state)
 	}
 	if link != nil {
 		a.expireAsksLocked(link.rec.Gen, link.rec.RT)

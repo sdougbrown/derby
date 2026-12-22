@@ -233,7 +233,7 @@ func (a *sessionActor) interruptRunLocked(link *linkState) {
 		return
 	}
 	state, events, hist := Interrupt(a.state)
-	a.appendIngestLocked(link, events, hist, state, nil)
+	a.appendIngestLocked(link, events, hist, state)
 }
 
 func (a *sessionActor) settleProviderErrorLocked(link *linkState) {
@@ -244,12 +244,12 @@ func (a *sessionActor) settleProviderErrorLocked(link *linkState) {
 	if len(events) == 0 && len(hist) == 0 {
 		return
 	}
-	a.appendIngestLocked(link, events, hist, state, nil)
+	a.appendIngestLocked(link, events, hist, state)
 	a.bumpRevLocked()
 	a.notifyLiveStateLocked()
 }
 
-func (a *sessionActor) appendIngestLocked(link *linkState, events []Event, hist []HistoryItem, state State, extra *Batch) {
+func (a *sessionActor) appendIngestLocked(link *linkState, events []Event, hist []HistoryItem, state State) {
 	if a.journal == nil {
 		return
 	}
@@ -261,14 +261,6 @@ func (a *sessionActor) appendIngestLocked(link *linkState, events []Event, hist 
 		Ev:    events,
 		Hist:  hist,
 		State: &state,
-	}
-	if extra != nil {
-		if extra.Kind != "" {
-			batch.Kind = extra.Kind
-		}
-		batch.Src = extra.Src
-		batch.Ask = extra.Ask
-		batch.Link = extra.Link
 	}
 	if a.appendLocked(batch) != nil {
 		return

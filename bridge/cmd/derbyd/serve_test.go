@@ -18,7 +18,9 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/sdougbrown/derby/bridge/internal/api"
+	"github.com/sdougbrown/derby/bridge/internal/avenor/avenortest"
 	"github.com/sdougbrown/derby/bridge/internal/config"
+	"github.com/sdougbrown/derby/bridge/internal/harness"
 	"github.com/sdougbrown/derby/bridge/internal/projects"
 	"github.com/sdougbrown/derby/bridge/internal/store"
 )
@@ -174,6 +176,16 @@ func TestShutdownWithStalledUpstreamCompletes(t *testing.T) {
 	up := newFakeUpstream()
 	p := newProxy(up, derbyExtension{bindings: bindings, requests: requests}, "test-version")
 	p.gate = gate
+	engine, err := harness.NewManager(t.Context(), harness.Options{StateRoot: root, Supervisor: &cmdEngineSupervisor{fs: avenortest.NewAt(t, filepath.Join(t.TempDir(), "s"))}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.Close()
+	info, failure := engine.Create(t.Context(), harness.CreateRequest{Harness: "agy", WorkingDir: root, ProjectID: "test"}, nil)
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	p.avenor = &avenorRouter{engine: engine, gate: gate}
 	runtime := serveRuntime{proxy: p, requests: requests, bindings: bindings}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -184,6 +196,12 @@ func TestShutdownWithStalledUpstreamCompletes(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	unlock := func() error {
+		j, err := harness.Open(filepath.Join(root, "avenor-sessions", info.SessionID))
+		if err != nil {
+			t.Errorf("journal at root unlock: %v", err)
+		} else {
+			_ = j.Close()
+		}
 		locked = false
 		return lock.Close()
 	}
