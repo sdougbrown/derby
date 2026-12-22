@@ -121,7 +121,9 @@ func TestCallDeadlineCoversBlockedWrite(t *testing.T) {
 	go control.readLoop()
 	t.Cleanup(func() { _ = control.Close() })
 
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	// The deadline must outlast encoding the payload (slow under -race) so the
+	// call reaches the socket write that the silent peer blocks.
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
 	payload := strings.Repeat("x", 4<<20)
 	err = control.call(ctx, "spawn", map[string]any{"prompt": payload}, nil)
@@ -134,7 +136,7 @@ func TestCallDeadlineCoversBlockedWrite(t *testing.T) {
 
 	select {
 	case <-control.readerDone:
-	case <-time.After(2 * time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("control connection did not close after write timeout")
 	}
 	if err := control.call(context.Background(), "list", map[string]any{}, nil); err == nil {
