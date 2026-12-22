@@ -1,0 +1,762 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unicode/utf8"
+
+	"github.com/coder/websocket"
+)
+
+const (
+	defaultProxyReadLimit   = 16 << 20
+	defaultProxyIdleTimeout = 30 * time.Second
+	proxyWriteStall         = 10 * time.Second
+	proxyQueueMessages      = 10000
+	proxyQueueBytes         = 16 << 20
+)
+
+type upstream interface {
+	Dial(ctx context.Context) (upstreamConn, error)
+}
+
+type upstreamConn interface {
+	WriteLine(ctx context.Context, line []byte) error
+	ReadLine(ctx context.Context) ([]byte, error)
+	Close() error
+}
+
+type unixUpstream struct {
+	path      string
+	readLimit int64
+}
+
+func (u unixUpstream) Dial(ctx context.Context) (upstreamConn, error) {
+	var dialer net.Dialer
+	conn, err := dialer.DialContext(ctx, "unix", u.path)
+	if err != nil {
+		return nil, err
+	}
+	return &unixConn{conn: conn, reader: bufio.NewReader(conn), readLimit: u.lineLimit()}, nil
+}
+
+func (u unixUpstream) lineLimit() int64 {
+	if u.readLimit > 0 {
+		return u.readLimit
+	}
+	return defaultProxyReadLimit
+}
+
+type unixConn struct {
+	conn      net.Conn
+	reader    *bufio.Reader
+	readLimit int64
+	writeMu   sync.Mutex
+}
+
+func (c *unixConn) ReadLine(ctx context.Context) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = c.conn.SetReadDeadline(deadline)
+	} else {
+		_ = c.conn.SetReadDeadline(time.Time{})
+	}
+	stop := context.AfterFunc(ctx, func() { _ = c.conn.SetReadDeadline(time.Now()) })
+	defer stop()
+	var line []byte
+	for {
+		chunk, err := c.reader.ReadSlice('\n')
+		if int64(len(line)+len(chunk)) > c.readLimit {
+			return nil, fmt.Errorf("upstream line exceeds %d bytes", c.readLimit)
+		}
+		line = append(line, chunk...)
+		if err == nil {
+			return bytes.TrimRight(line, "\r\n"), nil
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, err
+	}
+}
+
+func (c *unixConn) WriteLine(ctx context.Context, line []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = c.conn.SetWriteDeadline(deadline)
+	} else {
+		_ = c.conn.SetWriteDeadline(time.Time{})
+	}
+	stop := context.AfterFunc(ctx, func() { _ = c.conn.SetWriteDeadline(time.Now()) })
+	defer stop()
+	payload := make([]byte, 0, len(line)+1)
+	payload = append(payload, line...)
+	payload = append(payload, '\n')
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	_, err := c.conn.Write(payload)
+	return err
+}
+
+func (c *unixConn) Close() error { return c.conn.Close() }
+
+type byteQueue struct {
+	ch       chan []byte
+	maxBytes int64
+	mu       sync.Mutex
+	bytes    int64
+	closed   bool
+}
+
+func newByteQueue(messages int, maxBytes int64) *byteQueue {
+	return &byteQueue{ch: make(chan []byte, messages), maxBytes: maxBytes}
+}
+
+func (q *byteQueue) push(line []byte) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.closed || q.bytes+int64(len(line)) > q.maxBytes {
+		return false
+	}
+	select {
+	case q.ch <- line:
+		q.bytes += int64(len(line))
+		return true
+	default:
+		return false
+	}
+}
+
+func (q *byteQueue) pop(ctx context.Context) ([]byte, bool) {
+	select {
+	case line, ok := <-q.ch:
+		if !ok {
+			return nil, false
+		}
+		q.mu.Lock()
+		q.bytes -= int64(len(line))
+		q.mu.Unlock()
+		return line, true
+	case <-ctx.Done():
+		return nil, false
+	}
+}
+
+func (q *byteQueue) close() {
+	q.mu.Lock()
+	if !q.closed {
+		q.closed = true
+		close(q.ch)
+	}
+	q.mu.Unlock()
+}
+
+type routeKind int
+
+const (
+	routeLocal routeKind = iota
+	routePoo
+)
+
+func route(method string, params json.RawMessage) routeKind {
+	switch {
+	case strings.HasPrefix(method, "derby/"):
+		return routeLocal
+	}
+	return routePoo
+}
+
+type proxy struct {
+	upstream    upstream
+	extension   derbyExtension
+	version     string
+	ReadLimit   int64
+	IdleTimeout time.Duration
+
+	connections atomic.Uint64
+}
+
+func newProxy(up upstream, extension derbyExtension, version string) *proxy {
+	return &proxy{upstream: up, extension: extension, version: version}
+}
+
+func (p *proxy) readLimit() int64 {
+	if p.ReadLimit > 0 {
+		return p.ReadLimit
+	}
+	return defaultProxyReadLimit
+}
+
+func (p *proxy) idleTimeout() time.Duration {
+	if p.IdleTimeout > 0 {
+		return p.IdleTimeout
+	}
+	return defaultProxyIdleTimeout
+}
+
+func (p *proxy) dialUpstream(ctx context.Context) (upstreamConn, error) {
+	if u, ok := p.upstream.(unixUpstream); ok && u.readLimit <= 0 {
+		u.readLimit = p.readLimit()
+		return u.Dial(ctx)
+	}
+	return p.upstream.Dial(ctx)
+}
+
+type rpcEnvelope struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params"`
+	Result  json.RawMessage `json:"result"`
+	Error   json.RawMessage `json:"error"`
+}
+
+type proxyConn struct {
+	p        *proxy
+	id       uint64
+	ctx      context.Context
+	cancel   context.CancelFunc
+	ws       *websocket.Conn
+	upstream upstreamConn
+	ext      derbyExtension
+	outbound *byteQueue
+	stopOnce sync.Once
+
+	initMu       sync.Mutex
+	initialized  bool
+	initPending  int
+	initWait     chan struct{}
+	initRequests map[string]struct{}
+
+	idsMu          sync.Mutex
+	nextServerID   uint64
+	serverRequests map[string]json.RawMessage
+
+	localWG sync.WaitGroup
+}
+
+func (p *proxy) serveConn(ctx context.Context, ws *websocket.Conn) error {
+	connID := p.connections.Add(1)
+	ws.SetReadLimit(p.readLimit())
+	connCtx, cancel := context.WithCancel(ctx)
+	uconn, err := p.dialUpstream(connCtx)
+	if err != nil {
+		cancel()
+		_ = ws.CloseNow()
+		return err
+	}
+	c := &proxyConn{
+		p:              p,
+		id:             connID,
+		ctx:            connCtx,
+		cancel:         cancel,
+		ws:             ws,
+		upstream:       uconn,
+		ext:            p.extension,
+		outbound:       newByteQueue(proxyQueueMessages, proxyQueueBytes),
+		initRequests:   map[string]struct{}{},
+		serverRequests: map[string]json.RawMessage{},
+	}
+	var pumps sync.WaitGroup
+	defer func() {
+		c.stop()
+		pumps.Wait()
+		c.localWG.Wait()
+	}()
+	pumps.Add(3)
+	go func() { defer pumps.Done(); c.keepalive() }()
+	go func() { defer pumps.Done(); c.writePump() }()
+	go func() { defer pumps.Done(); c.upstreamPump() }()
+	return c.readPump()
+}
+
+func (c *proxyConn) stop() {
+	c.stopOnce.Do(func() {
+		c.cancel()
+		_ = c.upstream.Close()
+		_ = c.ws.CloseNow()
+		c.outbound.close()
+	})
+}
+
+func (c *proxyConn) keepalive() {
+	interval := max(time.Nanosecond, c.p.idleTimeout()/2)
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-c.ctx.Done():
+			return
+		case <-ticker.C:
+			pingCtx, cancel := context.WithTimeout(c.ctx, interval)
+			err := c.ws.Ping(pingCtx)
+			cancel()
+			if err != nil {
+				c.stop()
+				return
+			}
+		}
+	}
+}
+
+func (c *proxyConn) writePump() {
+	for {
+		line, ok := c.outbound.pop(c.ctx)
+		if !ok {
+			return
+		}
+		writeCtx, cancel := context.WithTimeout(c.ctx, proxyWriteStall)
+		err := c.ws.Write(writeCtx, websocket.MessageText, line)
+		cancel()
+		if err != nil {
+			c.stop()
+			return
+		}
+	}
+}
+
+func (c *proxyConn) upstreamPump() {
+	for {
+		line, err := c.upstream.ReadLine(c.ctx)
+		if err != nil {
+			if c.ctx.Err() == nil {
+				slog.Debug("proxy: upstream read failed", "error", err)
+			}
+			c.stop()
+			return
+		}
+		line = bytes.TrimRight(line, "\r\n")
+		if len(bytes.TrimSpace(line)) == 0 {
+			continue
+		}
+		if err := c.routeUpstreamLine(line); err != nil {
+			slog.Debug("proxy: upstream dispatch failed", "error", err)
+			c.stop()
+			return
+		}
+	}
+}
+
+func (c *proxyConn) routeUpstreamLine(line []byte) error {
+	var env rpcEnvelope
+	if err := json.Unmarshal(line, &env); err != nil {
+		return c.sendLine(line)
+	}
+	switch {
+	case len(env.ID) > 0 && env.Method != "":
+		_, mintedRaw := c.mintServerRequest(env.ID)
+		rewritten, err := replaceID(line, mintedRaw)
+		if err != nil {
+			return err
+		}
+		return c.sendLine(rewritten)
+	case env.Method != "":
+		return c.sendLine(line)
+	case len(env.ID) > 0:
+		if c.takeInitRequest(env.ID) {
+			if len(env.Error) > 0 && !isJSONNull(env.Error) {
+				c.finishInitialize(false)
+				return c.sendLine(line)
+			}
+			c.markInitialized()
+			if merged, ok := c.mergeInitializeResult(line, env); ok {
+				return c.sendLine(merged)
+			}
+			return c.sendLine(line)
+		}
+		return c.sendLine(line)
+	default:
+		return c.sendLine(line)
+	}
+}
+
+func (c *proxyConn) readPump() error {
+	for {
+		kind, msg, err := c.ws.Read(c.ctx)
+		if err != nil {
+			if c.ctx.Err() != nil {
+				return c.ctx.Err()
+			}
+			switch websocket.CloseStatus(err) {
+			case websocket.StatusNormalClosure, websocket.StatusGoingAway:
+				return nil
+			}
+			return err
+		}
+		if kind != websocket.MessageText || !utf8.Valid(msg) {
+			return errors.New("proxy: expected a UTF-8 text message")
+		}
+		if err := c.handleClientFrame(msg); err != nil {
+			return err
+		}
+	}
+}
+
+func (c *proxyConn) handleClientFrame(msg []byte) error {
+	if !json.Valid(msg) {
+		var value any
+		err := json.Unmarshal(msg, &value)
+		return c.sendError(json.RawMessage("null"), rpcErrorf(codeParseError, dataParseError, "the line is not JSON: %v", err))
+	}
+	trimmed := bytes.TrimSpace(msg)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		if len(trimmed) > 0 && trimmed[0] == '[' {
+			return c.sendError(json.RawMessage("null"), rpcErrorf(codeInvalidRequest, dataInvalidRequest, "the line is a batch; JSON-RPC batches are not supported"))
+		}
+		return c.sendError(json.RawMessage("null"), rpcErrorf(codeInvalidRequest, dataInvalidRequest, "the line is neither a request nor an answer"))
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, msg); err != nil {
+		return c.sendError(json.RawMessage("null"), rpcErrorf(codeParseError, dataParseError, "the line is not JSON: %v", err))
+	}
+	line := compact.Bytes()
+	var env rpcEnvelope
+	if err := json.Unmarshal(line, &env); err != nil {
+		return c.sendError(json.RawMessage("null"), rpcErrorf(codeParseError, dataParseError, "the line is not JSON: %v", err))
+	}
+	if env.Method != "" && env.JSONRPC != "2.0" {
+		id := env.ID
+		if len(id) == 0 {
+			id = json.RawMessage("null")
+		}
+		return c.sendError(id, rpcErrorf(codeInvalidRequest, dataInvalidRequest, "the request's jsonrpc must be \"2.0\", not %q", env.JSONRPC))
+	}
+	if env.Method == "" {
+		if len(env.ID) == 0 {
+			return c.sendError(json.RawMessage("null"), rpcErrorf(codeInvalidRequest, dataInvalidRequest, "the line is neither a request nor an answer"))
+		}
+		return c.handleClientResponse(env.ID, line)
+	}
+	switch route(env.Method, env.Params) {
+	case routeLocal:
+		return c.dispatchLocal(env)
+	default:
+		if env.Method == "poo/initialize" {
+			c.beginInitialize(env.ID)
+		}
+		return c.writeUpstream(c.ctx, line)
+	}
+}
+
+func (c *proxyConn) handleClientResponse(id json.RawMessage, line []byte) error {
+	var key string
+	if err := json.Unmarshal(id, &key); err != nil {
+		slog.Debug("proxy: dropping response with non-string id", "id", string(id))
+		return nil
+	}
+	c.idsMu.Lock()
+	original, ok := c.serverRequests[key]
+	if ok {
+		delete(c.serverRequests, key)
+	}
+	c.idsMu.Unlock()
+	if !ok {
+		slog.Debug("proxy: dropping response with unknown id", "id", key)
+		return nil
+	}
+	rewritten, err := replaceID(line, original)
+	if err != nil {
+		return err
+	}
+	return c.writeUpstream(c.ctx, rewritten)
+}
+
+func (c *proxyConn) dispatchLocal(env rpcEnvelope) error {
+	id := append(json.RawMessage(nil), env.ID...)
+	method := env.Method
+	params := append(json.RawMessage(nil), env.Params...)
+	c.localWG.Add(1)
+	go func() {
+		defer c.localWG.Done()
+		if !c.waitInitialized() {
+			if len(id) > 0 {
+				_ = c.sendError(id, rpcErrorf(codeNotInitialized, dataNotInitialized, "the client must call poo/initialize first"))
+			}
+			return
+		}
+		result, rerr := c.ext.Dispatch(method, params, c.notify)
+		if len(id) == 0 {
+			return
+		}
+		if rerr != nil {
+			_ = c.sendError(id, rerr)
+			return
+		}
+		_ = c.sendResult(id, result)
+	}()
+	return nil
+}
+
+func (c *proxyConn) notify(method string, params any) error {
+	if method == "" {
+		return errors.New("proxy: extension notification has an empty method")
+	}
+	encoded, err := json.Marshal(params)
+	if err != nil {
+		return err
+	}
+	line, err := json.Marshal(struct {
+		JSONRPC string          `json:"jsonrpc"`
+		Method  string          `json:"method"`
+		Params  json.RawMessage `json:"params"`
+	}{
+		JSONRPC: "2.0",
+		Method:  method,
+		Params:  encoded,
+	})
+	if err != nil {
+		return err
+	}
+	if !c.outbound.push(line) {
+		return errors.New("proxy: connection closed")
+	}
+	return nil
+}
+
+func (c *proxyConn) beginInitialize(id json.RawMessage) {
+	if len(id) == 0 {
+		return
+	}
+	c.initMu.Lock()
+	if !c.initialized && c.initPending == 0 {
+		c.initWait = make(chan struct{})
+	}
+	c.initPending++
+	c.initRequests[string(id)] = struct{}{}
+	c.initMu.Unlock()
+}
+
+func (c *proxyConn) takeInitRequest(id json.RawMessage) bool {
+	c.initMu.Lock()
+	defer c.initMu.Unlock()
+	key := string(id)
+	if _, ok := c.initRequests[key]; !ok {
+		return false
+	}
+	delete(c.initRequests, key)
+	return true
+}
+
+func (c *proxyConn) markInitialized() {
+	c.initMu.Lock()
+	c.initialized = true
+	c.completeInitializeLocked()
+	c.initMu.Unlock()
+}
+
+func (c *proxyConn) finishInitialize(success bool) {
+	c.initMu.Lock()
+	if success {
+		c.initialized = true
+	}
+	c.completeInitializeLocked()
+	c.initMu.Unlock()
+}
+
+func (c *proxyConn) completeInitializeLocked() {
+	if c.initPending > 0 {
+		c.initPending--
+	}
+	if (c.initialized || c.initPending == 0) && c.initWait != nil {
+		close(c.initWait)
+		c.initWait = nil
+	}
+}
+
+func (c *proxyConn) waitInitialized() bool {
+	for {
+		c.initMu.Lock()
+		if c.initialized {
+			c.initMu.Unlock()
+			return true
+		}
+		if c.initPending == 0 || c.initWait == nil {
+			c.initMu.Unlock()
+			return false
+		}
+		wait := c.initWait
+		c.initMu.Unlock()
+		select {
+		case <-wait:
+		case <-c.ctx.Done():
+			return false
+		}
+	}
+}
+
+func (c *proxyConn) mergeInitializeResult(line []byte, env rpcEnvelope) ([]byte, bool) {
+	if len(env.Result) == 0 || isJSONNull(env.Result) {
+		return nil, false
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(env.Result, &fields); err != nil || fields == nil {
+		return nil, false
+	}
+	capabilities := map[string]json.RawMessage{}
+	if raw, ok := fields["capabilities"]; ok {
+		if err := json.Unmarshal(raw, &capabilities); err != nil {
+			capabilities = map[string]json.RawMessage{}
+		}
+	}
+	for key, value := range c.ext.Capabilities() {
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			continue
+		}
+		capabilities[key] = encoded
+	}
+	capabilities["attachment_refs"] = json.RawMessage("true")
+	capabilitiesEncoded, err := json.Marshal(capabilities)
+	if err != nil {
+		return nil, false
+	}
+	fields["capabilities"] = capabilitiesEncoded
+
+	methods := []string{}
+	if raw, ok := fields["methods"]; ok {
+		_ = json.Unmarshal(raw, &methods)
+	}
+	methods = append(methods, c.ext.Methods()...)
+	seen := make(map[string]bool, len(methods))
+	unique := methods[:0]
+	for _, method := range methods {
+		if !seen[method] {
+			seen[method] = true
+			unique = append(unique, method)
+		}
+	}
+	methodsEncoded, err := json.Marshal(unique)
+	if err != nil {
+		return nil, false
+	}
+	fields["methods"] = methodsEncoded
+
+	build := map[string]json.RawMessage{}
+	if raw, ok := fields["build"]; ok {
+		if err := json.Unmarshal(raw, &build); err != nil {
+			build = map[string]json.RawMessage{}
+		}
+	}
+	name, err := json.Marshal("derbyd")
+	if err != nil {
+		return nil, false
+	}
+	version, err := json.Marshal(c.p.version)
+	if err != nil {
+		return nil, false
+	}
+	build["name"] = name
+	build["version"] = version
+	buildEncoded, err := json.Marshal(build)
+	if err != nil {
+		return nil, false
+	}
+	fields["build"] = buildEncoded
+
+	mergedResult, err := json.Marshal(fields)
+	if err != nil {
+		return nil, false
+	}
+	response := map[string]json.RawMessage{}
+	if err := json.Unmarshal(line, &response); err != nil {
+		return nil, false
+	}
+	response["result"] = mergedResult
+	out, err := json.Marshal(response)
+	if err != nil {
+		return nil, false
+	}
+	return out, true
+}
+
+func (c *proxyConn) mintServerRequest(original json.RawMessage) (string, json.RawMessage) {
+	c.idsMu.Lock()
+	c.nextServerID++
+	minted := fmt.Sprintf("u%d-%d", c.id, c.nextServerID)
+	c.serverRequests[minted] = append(json.RawMessage(nil), original...)
+	c.idsMu.Unlock()
+	encoded, _ := json.Marshal(minted)
+	return minted, encoded
+}
+
+func (c *proxyConn) writeUpstream(ctx context.Context, line []byte) error {
+	writeCtx, cancel := context.WithTimeout(ctx, proxyWriteStall)
+	defer cancel()
+	if err := c.upstream.WriteLine(writeCtx, line); err != nil {
+		c.stop()
+		return err
+	}
+	return nil
+}
+
+func (c *proxyConn) sendLine(line []byte) error {
+	if !c.outbound.push(append([]byte(nil), line...)) {
+		return errors.New("proxy: outbound queue closed or full")
+	}
+	return nil
+}
+
+func (c *proxyConn) sendError(id json.RawMessage, rerr *rpcError) error {
+	if len(id) == 0 {
+		id = json.RawMessage("null")
+	}
+	line, err := json.Marshal(struct {
+		JSONRPC string          `json:"jsonrpc"`
+		ID      json.RawMessage `json:"id"`
+		Error   *rpcError       `json:"error"`
+	}{
+		JSONRPC: "2.0",
+		ID:      id,
+		Error:   rerr,
+	})
+	if err != nil {
+		return err
+	}
+	return c.sendLine(line)
+}
+
+func (c *proxyConn) sendResult(id json.RawMessage, result any) error {
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		return c.sendError(id, rpcErrorf(codeInternalError, "internal_error", "the result could not be encoded: %v", err))
+	}
+	line, err := json.Marshal(struct {
+		JSONRPC string          `json:"jsonrpc"`
+		ID      json.RawMessage `json:"id"`
+		Result  json.RawMessage `json:"result"`
+	}{
+		JSONRPC: "2.0",
+		ID:      id,
+		Result:  encoded,
+	})
+	if err != nil {
+		return c.sendError(id, rpcErrorf(codeInternalError, "internal_error", "the result could not be encoded: %v", err))
+	}
+	return c.sendLine(line)
+}
+
+func replaceID(line []byte, id json.RawMessage) ([]byte, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(line, &fields); err != nil {
+		return nil, err
+	}
+	fields["id"] = id
+	return json.Marshal(fields)
+}
