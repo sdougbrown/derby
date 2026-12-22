@@ -381,3 +381,40 @@ func TestAvenorRejectsWorldReadableTokenFile(t *testing.T) {
 		t.Fatalf("world-readable token file: %v", err)
 	}
 }
+
+func TestAvenorLaunchWrapperPolicy(t *testing.T) {
+	t.Parallel()
+
+	home := filepath.Join(t.TempDir(), "home")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatalf("mkdir home: %v", err)
+	}
+	policy := filepath.Join(t.TempDir(), "launch-wrapper-policy.json")
+	path := filepath.Join(t.TempDir(), "config.json")
+	writeJSON(t, path, map[string]any{
+		"schema_version": SchemaVersion,
+		"limits":         DefaultMust(t, home).Limits,
+		"pagination":     DefaultMust(t, home).Pagination,
+		"validation":     DefaultMust(t, home).Validation,
+		"avenor":         map[string]any{"launch_wrapper_policy": policy},
+	})
+	cfg, err := Load(path, home, lookupFromMap(nil))
+	if err != nil {
+		t.Fatalf("load launch_wrapper_policy: %v", err)
+	}
+	if cfg.Avenor.LaunchWrapperPolicy != policy {
+		t.Fatalf("launch_wrapper_policy = %q, want %q", cfg.Avenor.LaunchWrapperPolicy, policy)
+	}
+	writeJSON(t, path, map[string]any{
+		"schema_version": SchemaVersion,
+		"limits":         DefaultMust(t, home).Limits,
+		"pagination":     DefaultMust(t, home).Pagination,
+		"validation":     DefaultMust(t, home).Validation,
+		"avenor":         map[string]any{"launch_wrapper_policy": "relative/policy.json"},
+	})
+	_, err = Load(path, home, lookupFromMap(nil))
+	var refusal domain.ValidationError
+	if !errors.As(err, &refusal) || refusal.Field != "avenor.launch_wrapper_policy" {
+		t.Fatalf("relative launch_wrapper_policy: %v", err)
+	}
+}

@@ -16,6 +16,7 @@ func (a AvenorConfig) Validate() error {
 	for _, path := range []struct{ field, value string }{
 		{"avenor.sockets_dir", a.SocketsDir},
 		{"avenor.workflow_root", a.WorkflowRoot},
+		{"avenor.launch_wrapper_policy", a.LaunchWrapperPolicy},
 	} {
 		if path.value == "" {
 			continue

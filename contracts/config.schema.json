@@ -109,6 +109,9 @@
         },
         "workflow_root": {
           "$ref": "#/$defs/absolutePath"
+        },
+        "launch_wrapper_policy": {
+          "$ref": "#/$defs/absolutePath"
         }
       }
     },
