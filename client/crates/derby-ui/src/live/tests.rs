@@ -398,6 +398,89 @@ fn first_prompt_renames_an_untitled_session() {
 }
 
 #[test]
+fn rename_hidden_for_agy_sessions() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.initialize();
+    p.reply(
+        "derby/projects.list",
+        json!({"items":[],"page":{"page_size":50}}),
+    );
+    p.reply(
+        "session/list",
+        json!({"sessions":[{"session_id":"s","mode":"logged","created_at":"today","open":true,"working_dir":"-"}],"has_more":false}),
+    );
+    p.reply(
+        "derby/conversations.bindings",
+        json!({"bindings":[{"session_id":"s","harness":"agy"}]}),
+    );
+    p.until(&mut ui, |m| m.session("s").is_some());
+    assert_eq!(
+        ui.state.model.session("s").unwrap().harness,
+        Some(derby_wire::derby::HarnessName::Agy)
+    );
+    click(&mut ui, "session-s");
+    p.reply(
+        "session/load",
+        json!({"session_id":"s","mode":"logged","models":{},"opening":2}),
+    );
+    p.reply(
+        "session/live_state",
+        json!({"opening":2,"state":{"rev":1,"truncated":true,"admission":"open","session":{"id":"s"}}}),
+    );
+    p.reply(
+        "view/open",
+        json!({"view":1,"rev":1,"theme":{},"state":{"session":{"id":"s"},"rev":1,"model":{"chat":"fixture"}}}),
+    );
+    p.reply(
+        "view/form",
+        json!({"form":"session","values":{"models.chat":"fixture"},"fields":[{"name":"models.chat","kind":"select","label":"Model","options":["fixture"]}]}),
+    );
+    p.until(&mut ui, |m| {
+        m.settings().is_some_and(|f| !f.fields.is_empty())
+    });
+
+    click(&mut ui, "session-actions");
+    assert!(ui.find("actions-menu").is_some());
+    assert!(ui.find("start-rename").is_none());
+    assert!(ui.find("bind").is_some());
+    ui.key(KeyEvent::from(Key::Escape));
+    ui.frame(0.3);
+
+    ui.key(KeyEvent::from(Key::Function(2)));
+    ui.frame(0.3);
+    assert_eq!(ui.state.model.mode(), crate::model::Mode::Browse);
+    assert!(ui.find("rename").is_none());
+
+    ui.update(|s, _| {
+        s.model.dispatch(crate::model::Action::Begin(
+            "s".into(),
+            crate::model::Mode::Rename,
+        ))
+    });
+    ui.frame(0.3);
+    assert_eq!(ui.state.model.mode(), crate::model::Mode::Browse);
+    assert!(ui.find("rename").is_none());
+
+    click(&mut ui, "message");
+    ui.key(KeyEvent::from(Key::Text(
+        "Fix the cache leak in PR #42".into(),
+    )));
+    ui.frame(2.);
+    ui.key(KeyEvent::from(Key::Enter));
+    ui.frame(2.);
+    let sent = p.take();
+    assert_eq!(sent["method"], "run/prompt", "{sent}");
+    assert!(
+        p.drain()
+            .iter()
+            .all(|frame| frame["method"] != "session/rename")
+    );
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
 fn phone_pages_visible_bindings_and_retries_a_locked_load_only_on_press() {
     let dir = tempfile::tempdir().unwrap();
     let (mut ui, p) = Peer::at_width(&dir, 390.);

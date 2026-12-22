@@ -444,6 +444,7 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
             let target = id.clone();
             let key_host = owner.clone();
             let project = session.project_id.clone();
+            let can_rename = session.can_rename();
             let mut built = r.build(k).role("listitem").a11y_selected(selected).on_key(
                 move |s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
                     match ev.key {
@@ -460,14 +461,15 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                                 true,
                             );
                         }
-                        Key::Function(2) | Key::Delete => {
+                        Key::Function(2) if can_rename => {
                             if s.activate_host(key_host.as_ref()) {
-                                let mode = if ev.key == Key::Delete {
-                                    Mode::Delete
-                                } else {
-                                    Mode::Rename
-                                };
-                                s.perform(frame, Action::Begin(target.clone(), mode), tx)
+                                s.perform(frame, Action::Begin(target.clone(), Mode::Rename), tx)
+                            }
+                        }
+                        Key::Function(2) => return true,
+                        Key::Delete => {
+                            if s.activate_host(key_host.as_ref()) {
+                                s.perform(frame, Action::Begin(target.clone(), Mode::Delete), tx)
                             }
                         }
                         _ => return s.navigate(frame, ev, tx),
@@ -564,7 +566,7 @@ pub fn header(s: &State, frame: Frame) -> El {
                 s.perform(frame, Action::Cancel, tx);
                 true
             })
-    } else {
+    } else if session.can_rename() {
         row()
             .key("session-title")
             .role("button")
@@ -583,6 +585,14 @@ pub fn header(s: &State, frame: Frame) -> El {
             .on_press(move |s: &mut State, tx: &mut Tx| {
                 s.perform(frame, Action::Begin(id.clone(), Mode::Rename), tx)
             })
+    } else {
+        row().key("session-title").center_y().child(
+            text(&session.title)
+                .font(k.text(HEADING))
+                .color(k.c.text_base)
+                .truncate()
+                .shrink(),
+        )
     };
     header
         .child(title.h(TOUCH).min_w(0.0).shrink().grow(1.0))

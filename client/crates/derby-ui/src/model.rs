@@ -34,6 +34,10 @@ pub struct Session {
 }
 
 impl Session {
+    pub(crate) fn can_rename(&self) -> bool {
+        matches!(self.harness.as_ref(), None | Some(HarnessName::Poo))
+    }
+
     pub(crate) fn section(&self) -> Section {
         if let Some(id) = &self.project_id {
             Section::Project(id.clone())
@@ -879,7 +883,11 @@ impl Model {
                     live.host().action(action.clone());
                     return;
                 }
-                Rename(id, title) if self.active(id, Mode::Rename) && !title.trim().is_empty() => {
+                Rename(id, title)
+                    if self.active(id, Mode::Rename)
+                        && self.sessions.get(id).is_some_and(Session::can_rename)
+                        && !title.trim().is_empty() =>
+                {
                     live.host().action(action);
                     self.mode = Mode::Browse;
                     return;
@@ -976,7 +984,11 @@ impl Model {
                 return;
             }
             Select(id) if self.sessions.contains_key(&id) => return self.select(id),
-            Begin(id, mode) if self.active(&id, Mode::Browse) => {
+            Begin(id, mode)
+                if self.active(&id, Mode::Browse)
+                    && (mode != Mode::Rename
+                        || self.sessions.get(&id).is_some_and(Session::can_rename)) =>
+            {
                 if mode == Mode::Rename && self.selected_row().is_none() {
                     self.collapsed.remove(&self.sessions[&id].section());
                     self.filter.clear();
@@ -989,7 +1001,11 @@ impl Model {
                 self.mode = Mode::Browse;
                 return;
             }
-            Rename(id, title) if self.active(&id, Mode::Rename) && !title.trim().is_empty() => {
+            Rename(id, title)
+                if self.active(&id, Mode::Rename)
+                    && self.sessions.get(&id).is_some_and(Session::can_rename)
+                    && !title.trim().is_empty() =>
+            {
                 self.sessions.get_mut(&id).unwrap().title = title.trim().into();
             }
             Bind(id, project)
@@ -1107,7 +1123,7 @@ impl Model {
 
     fn auto_title(&self, id: &str) -> Option<String> {
         let session = self.sessions.get(id)?;
-        if !session.untitled {
+        if !session.untitled || !session.can_rename() {
             return None;
         }
         let prompt = self

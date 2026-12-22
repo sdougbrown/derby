@@ -85,7 +85,16 @@ pub fn open_row(s: &mut State, id: &str, anchor: String, tx: &mut Tx) {
 pub fn open(s: &mut State, anchor: String, tx: &mut Tx) {
     s.drawer = false;
     s.menu_anchor = Some(anchor);
-    tx.focus_when_shown("start-rename", true);
+    let first = if s
+        .model
+        .selected()
+        .is_some_and(|session| session.can_rename())
+    {
+        "start-rename"
+    } else {
+        "bind"
+    };
+    tx.focus_when_shown(first, true);
 }
 
 fn card(frame: Frame, anchor: &str, label: &str, items: impl IntoIterator<Item = El>) -> El {
@@ -282,26 +291,27 @@ pub fn view(s: &State, frame: Frame) -> Option<El> {
         let session = s.model.selected()?;
         let id = &session.id;
         let anchor = if frame.compact() { TRIGGER } else { anchor };
-        let mut items = vec![
-            item(
+        let mut items = Vec::new();
+        if session.can_rename() {
+            items.push(item(
                 frame,
                 "start-rename",
                 "Rename",
                 Action::Begin(id.clone(), Mode::Rename),
-            ),
-            if s.model.status.is_some() {
-                item(
-                    frame,
-                    "bind",
-                    "Bind at creation only",
-                    Action::Begin(id.clone(), Mode::Bind),
-                )
-                .description("Projects are chosen when a session is created.")
-                .disabled(true)
-            } else {
-                item(frame, "bind", "Bind", Action::Begin(id.clone(), Mode::Bind))
-            },
-        ];
+            ));
+        }
+        items.push(if s.model.status.is_some() {
+            item(
+                frame,
+                "bind",
+                "Bind at creation only",
+                Action::Begin(id.clone(), Mode::Bind),
+            )
+            .description("Projects are chosen when a session is created.")
+            .disabled(true)
+        } else {
+            item(frame, "bind", "Bind", Action::Begin(id.clone(), Mode::Bind))
+        });
         if s.model.caps().fork {
             items.push(
                 item(frame, "fork", "Fork", Action::Fork(id.clone())).disabled(!session.can_fork),

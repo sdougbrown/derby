@@ -119,7 +119,7 @@ Derby uses no bearer tokens. Passkeys are not enabled. Agent tools follow poo’
 
 ### Avenor and agy
 
-Derby starts its Avenor supervisor with a minimal environment. Set `avenor.supervisor_env` in the Derby config to add variables to it. agy picks its credential store from its environment. On a headless Linux host or in a user service where the login keyring is locked, set `"avenor": {"supervisor_env": {"SSH_CONNECTION": "derby 0 derby 0"}}`. This makes agy use its saved token file. It mirrors what an SSH login provides. Derby keeps `PATH`, `HOME`, `XDG_RUNTIME_DIR` and `AVENOR_*` for itself.
+Derby starts its Avenor supervisor with a minimal environment. Set `avenor.supervisor_env` in the Derby config to add variables to it. agy picks its credential store from its environment. On a headless Linux host or in a user service where the login keyring is locked, set `"avenor": {"supervisor_env": {"SSH_CONNECTION": "derby 0 derby 0"}}`. This makes agy use its saved token file. It mirrors what an SSH login provides. Derby keeps `PATH`, `HOME`, `XDG_RUNTIME_DIR` and `AVENOR_*` for itself. Renaming an agy session is not available in v1: Derby hides **Rename** and skips automatic titles for agy sessions, and `session/rename` answers unsupported for them.
 
 ## Source layout
 
