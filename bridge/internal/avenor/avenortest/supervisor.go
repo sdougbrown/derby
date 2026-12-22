@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -57,17 +58,44 @@ type Supervisor struct {
 	path     string
 	listener net.Listener
 
-	mu          sync.Mutex
-	capability  string
-	secret      string
-	authCalls   int
-	rows        []map[string]any
-	history     map[string][]map[string]any
-	latestSeq   map[string]int64
-	results     map[string]map[string]any
-	conns       map[*fakeConn]struct{}
-	subscribers map[*fakeConn]subscriberState
-	connClosed  chan *fakeConn
+	mu             sync.Mutex
+	capability     string
+	secret         string
+	authCalls      int
+	nextRuntime    int
+	rows           []map[string]any
+	runtimes       map[string]map[string]any
+	history        map[string][]map[string]any
+	latestSeq      map[string]int64
+	results        map[string]map[string]any
+	subscribers    map[*fakeConn]subscriberState
+	conns          map[*fakeConn]struct{}
+	connClosed     chan *fakeConn
+	spawnRequests  []SpawnRequest
+	promptRequests []PromptRequest
+	cancelRequests []string
+	answerRequests []AnswerRequest
+}
+
+// SpawnRequest records one spawn or spawn_mcp call.
+type SpawnRequest struct {
+	Method string
+	Params map[string]any
+}
+
+// PromptRequest records one prompt call.
+type PromptRequest struct {
+	RuntimeID string
+	Text      string
+	Mode      string
+	RequestID string
+}
+
+// AnswerRequest records one answer_permission call.
+type AnswerRequest struct {
+	RuntimeID string
+	RequestID string
+	OptionID  string
 }
 
 type subscriberState struct {
@@ -105,6 +133,7 @@ func NewAt(t testing.TB, path string) *Supervisor {
 		listener:    listener,
 		capability:  randomHex(t, 16),
 		secret:      randomHex(t, 32),
+		runtimes:    make(map[string]map[string]any),
 		history:     make(map[string][]map[string]any),
 		latestSeq:   make(map[string]int64),
 		results:     make(map[string]map[string]any),
@@ -216,6 +245,7 @@ func (fs *Supervisor) Restart() {
 	}
 	fs.capability = randomHex(fs.t, 16)
 	fs.secret = randomHex(fs.t, 32)
+	fs.runtimes = make(map[string]map[string]any)
 	fs.subscribers = make(map[*fakeConn]subscriberState)
 	fs.mu.Unlock()
 	if oldListener != nil {
@@ -249,6 +279,56 @@ func (fs *Supervisor) SetRows(rows ...map[string]any) {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
 	fs.rows = rows
+}
+
+// SetStatus sets or replaces one runtime's status payload.
+func (fs *Supervisor) SetStatus(runtimeID string, status map[string]any) {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	fs.runtimes[runtimeID] = cloneMap(status)
+}
+
+// SpawnRequests returns a copy of the spawn and spawn_mcp requests seen.
+func (fs *Supervisor) SpawnRequests() []SpawnRequest {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	out := make([]SpawnRequest, 0, len(fs.spawnRequests))
+	for _, req := range fs.spawnRequests {
+		out = append(out, SpawnRequest{Method: req.Method, Params: cloneMap(req.Params)})
+	}
+	return out
+}
+
+// PromptRequests returns a copy of the prompt requests seen.
+func (fs *Supervisor) PromptRequests() []PromptRequest {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	return append([]PromptRequest(nil), fs.promptRequests...)
+}
+
+// CancelRequests returns a copy of the runtimes cancelled.
+func (fs *Supervisor) CancelRequests() []string {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	return append([]string(nil), fs.cancelRequests...)
+}
+
+// AnswerRequests returns a copy of the permission answers seen.
+func (fs *Supervisor) AnswerRequests() []AnswerRequest {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	return append([]AnswerRequest(nil), fs.answerRequests...)
+}
+
+func cloneMap(in map[string]any) map[string]any {
+	if in == nil {
+		return nil
+	}
+	out := make(map[string]any, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
 }
 
 // SetHistory sets one runtime's history window and latest sequence.
@@ -327,9 +407,143 @@ func (fs *Supervisor) handle(fc *fakeConn, id json.RawMessage, method string, pa
 		})
 	}
 
+	requireOwner := func() bool {
+		if fc.isOwner() {
+			return true
+		}
+		failure(-32010, "permission_denied")
+		return false
+	}
+
 	switch method {
 	case "authenticate_owner":
 		fs.handleAuthenticateOwner(fc, params, success, failureData)
+	case "spawn", "spawn_mcp":
+		if !requireOwner() {
+			return
+		}
+		runtimeID := ""
+		sessionID := ""
+		fs.mu.Lock()
+		fs.spawnRequests = append(fs.spawnRequests, SpawnRequest{Method: method, Params: cloneMap(params)})
+		fs.nextRuntime++
+		n := fs.nextRuntime
+		runtimeID = fmt.Sprintf("rt_%d", n)
+		sessionID, _ = params["session_id"].(string)
+		if sessionID == "" {
+			sessionID = fmt.Sprintf("ses_%d", n)
+		}
+		status := map[string]any{
+			"runtime_id": runtimeID,
+			"session_id": sessionID,
+			"label":      params["label"],
+			"backend":    params["backend"],
+			"model":      params["model"],
+			"dir":        params["dir"],
+			"on_event":   params["on_event"],
+			"status":     "running",
+		}
+		fs.runtimes[runtimeID] = status
+		fs.rows = append(fs.rows, cloneMap(status))
+		fs.mu.Unlock()
+		result := map[string]any{
+			"runtime_id":    runtimeID,
+			"session_id":    sessionID,
+			"on_event":      params["on_event"],
+			"sentinel_file": "",
+			"backend":       params["backend"],
+			"model":         params["model"],
+		}
+		if onEvent, _ := params["on_event"].(string); onEvent != "" {
+			result["on_event"] = onEvent
+		}
+		success(result)
+	case "prompt":
+		if !requireOwner() {
+			return
+		}
+		runtimeID, _ := params["runtime_id"].(string)
+		text, _ := params["text"].(string)
+		mode, _ := params["mode"].(string)
+		requestID, _ := params["request_id"].(string)
+		if runtimeID == "" || text == "" {
+			failure(-32602, "invalid params")
+			return
+		}
+		switch mode {
+		case "", "follow-up", "steer", "interrupt":
+		default:
+			failure(-32602, "invalid params")
+			return
+		}
+		fs.mu.Lock()
+		_, found := fs.runtimes[runtimeID]
+		if found {
+			fs.promptRequests = append(fs.promptRequests, PromptRequest{RuntimeID: runtimeID, Text: text, Mode: mode, RequestID: requestID})
+		}
+		fs.mu.Unlock()
+		if !found {
+			failure(-32000, fmt.Sprintf("runtime %q not found", runtimeID))
+			return
+		}
+		success(map[string]any{"accepted": true})
+	case "cancel":
+		if !requireOwner() {
+			return
+		}
+		runtimeID, _ := params["runtime_id"].(string)
+		fs.mu.Lock()
+		status, found := fs.runtimes[runtimeID]
+		if found {
+			status["status"] = "ended"
+			status["stop_reason"] = "cancelled"
+			fs.cancelRequests = append(fs.cancelRequests, runtimeID)
+		}
+		fs.mu.Unlock()
+		if !found {
+			failure(-32000, fmt.Sprintf("runtime %q not found", runtimeID))
+			return
+		}
+		success(map[string]any{"ok": true})
+	case "answer_permission":
+		if !requireOwner() {
+			return
+		}
+		runtimeID, _ := params["runtime_id"].(string)
+		requestID, _ := params["request_id"].(string)
+		optionID, _ := params["option_id"].(string)
+		if runtimeID == "" || requestID == "" || optionID == "" {
+			failure(-32602, "invalid params")
+			return
+		}
+		fs.mu.Lock()
+		_, found := fs.runtimes[runtimeID]
+		if found {
+			fs.answerRequests = append(fs.answerRequests, AnswerRequest{RuntimeID: runtimeID, RequestID: requestID, OptionID: optionID})
+		}
+		fs.mu.Unlock()
+		if !found {
+			failure(-32000, fmt.Sprintf("runtime %q not found", runtimeID))
+			return
+		}
+		success(map[string]any{"accepted": true})
+	case "status":
+		runtimeID, _ := params["runtime_id"].(string)
+		fs.mu.Lock()
+		status, found := fs.runtimes[runtimeID]
+		var out map[string]any
+		if found {
+			out = cloneMap(status)
+		}
+		fs.mu.Unlock()
+		if runtimeID != "" && !found {
+			failure(-32000, fmt.Sprintf("runtime %q not found", runtimeID))
+			return
+		}
+		if out == nil {
+			out = map[string]any{}
+		}
+		success(out)
 	case "list":
 		fs.mu.Lock()
 		rows := append([]map[string]any{}, fs.rows...)
