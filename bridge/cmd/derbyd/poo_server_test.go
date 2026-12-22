@@ -640,3 +640,96 @@ func TestServiceCheckIgnoresShellPooServer(t *testing.T) {
 		}
 	})
 }
+
+func TestAutoSpawnPrefersServiceSettings(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		serviceOn bool
+	}{
+		{name: "config_wins", serviceOn: true},
+		{name: "cli_when_config_empty", serviceOn: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			settingsDir := t.TempDir()
+			serviceSettings := filepath.Join(settingsDir, "service-settings.json")
+			cliSettings := filepath.Join(settingsDir, "cli-settings.json")
+			service := ""
+			if tc.serviceOn {
+				service = serviceSettings
+			}
+			wantSettings := cliSettings
+			if tc.serviceOn {
+				wantSettings = serviceSettings
+			}
+			socket := localPath(t)
+			binary := writeExecutable(t, filepath.Join(t.TempDir(), "poo"))
+			cfg := testServeConfig(t)
+			cfg.Service = &config.ServiceConfig{LocalSocket: localPath(t), PooSocket: socket, PooBinary: binary, PooSettings: service}
+			var captured []string
+			runner := &fakePooCommandRunner{}
+			runner.outputFn = func(name string, args []string) (string, error) {
+				switch {
+				case name == "systemctl" && slices.Equal(args, []string{"--user", "is-system-running"}):
+					return "running\n", nil
+				case name == "systemctl" && len(args) >= 2 && args[1] == "is-active":
+					return "active\n", nil
+				default:
+					t.Fatalf("unexpected output command: %s %q", name, args)
+					return "", nil
+				}
+			}
+			runner.runFn = func(name string, args []string) error {
+				if name != "systemd-run" {
+					t.Fatalf("unexpected run command: %s %q", name, args)
+				}
+				captured = append([]string(nil), args...)
+				stubPooServerAt(t, socket)
+				return nil
+			}
+			old := pooCommands
+			pooCommands = runner
+			t.Cleanup(func() { pooCommands = old })
+
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			ready, done := make(chan string, 1), make(chan error, 1)
+			go func() {
+				done <- serveV2(ctx, cfg, "test", serveOptions{
+					localMode:    true,
+					settingsPath: cliSettings,
+					listen: func(context.Context) (ingress, error) {
+						entry, err := loopbackTestIngress()(context.Background())
+						if err == nil {
+							ready <- entry.url
+						}
+						return entry, err
+					},
+				}, io.Discard)
+			}()
+			select {
+			case <-ready:
+			case err := <-done:
+				t.Fatalf("serve stopped before listening: %v", err)
+			case <-ctx.Done():
+				t.Fatal("serve never listened")
+			}
+			cancel()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatalf("serve shutdown: %v", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("serve did not stop")
+			}
+			if !slices.Contains(captured, "--settings") || !slices.Contains(captured, wantSettings) {
+				t.Fatalf("systemd-run args %q missing --settings %s", captured, wantSettings)
+			}
+			for _, other := range []string{service, cliSettings} {
+				if other != "" && other != wantSettings && slices.Contains(captured, other) {
+					t.Fatalf("systemd-run args %q used unexpected settings %s", captured, other)
+				}
+			}
+		})
+	}
+}

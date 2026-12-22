@@ -38,13 +38,10 @@ const (
 )
 
 func effectivePooSettings(cfg config.Config, cliSettings string) string {
-	if cliSettings != "" {
-		return cliSettings
-	}
-	if cfg.Service != nil {
+	if cfg.Service != nil && cfg.Service.PooSettings != "" {
 		return cfg.Service.PooSettings
 	}
-	return ""
+	return cliSettings
 }
 
 func locatePooBinary(cfg config.Config) (string, error) {
