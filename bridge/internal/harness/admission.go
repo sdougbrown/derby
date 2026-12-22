@@ -42,7 +42,7 @@ func (a *sessionActor) startupRecovery(ctx context.Context) {
 	a.mu.Lock()
 	link = a.link
 	a.mu.Unlock()
-	if link != nil {
+	if link != nil && a.broken == nil {
 		a.recoverLink(ctx, link)
 	}
 }
@@ -189,14 +189,7 @@ func (a *sessionActor) recoverLink(ctx context.Context, link *linkState) {
 	if pending, _ := status["pending_permission"].(bool); pending {
 		a.reconcilePendingAskLocked(link.rec.Gen, link.rec.RT, status)
 	}
-	// Re-attach a live subscription; replay covers any events after the file read.
-	if err := a.startSubscriptionLocked(ctx, link); err != nil {
-		if err.Code == EngineCodeServerError && err.Message == errGenerationChanged.Error() {
-			a.handleGenerationLossLocked(link, errGenerationChanged)
-		} else if isDefinitiveRuntimeAbsent(err) {
-			a.handleRuntimeGoneLocked(link)
-		}
-	}
+	a.startSubscriptionLocked(ctx, link)
 }
 
 func (a *sessionActor) handleRuntimeGoneLocked(link *linkState) {
@@ -430,11 +423,10 @@ func (a *sessionActor) prompt(ctx context.Context, p promptParams, target Target
 			close(hold)
 			link.paused = nil
 			a.notifyLiveStateLocked()
-		}
-		if link.sub == nil {
-			if err := a.startSubscriptionLocked(ctx, link); err != nil {
-				a.manager.logger.Warn("subscribe failed", "error", err)
-			}
+			ctx, cancel := context.WithTimeout(context.Background(), engineCallTimeout)
+			defer cancel()
+			a.startSubscriptionLocked(ctx, link)
+
 		}
 		return promptOutcomeReply(out)
 	}

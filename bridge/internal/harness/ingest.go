@@ -99,36 +99,48 @@ func (a *sessionActor) ingestRaw(link *linkState, sr *subscriptionRun, raw map[s
 	if !ok {
 		return
 	}
-	if sr == nil {
+	if sr == nil || !a.waitUnpaused(link, sr) {
 		return
 	}
-	for {
-		if !a.waitUnpaused(link, sr) {
+	defer a.mu.Unlock()
+	if ev.Seq > link.lastSeq+1 {
+		_ = a.resyncFromFileLocked(link)
+		if a.link != link || a.broken != nil {
 			return
 		}
-		// waitUnpaused returned with a.mu held
-		if ev.Seq > 0 && ev.Seq > link.lastSeq+1 {
-			if err := a.resyncFromFileLocked(link); err != nil {
-				if ev.Seq > link.lastSeq+1 {
-					a.degraded = true
-					a.settleProviderErrorLocked(link)
-					link.lastSeq = ev.Seq - 1
-				}
-			}
-		}
-		if ev.Seq > 0 && ev.Seq <= link.lastSeq {
-			a.mu.Unlock()
+		if ev.Seq > link.lastSeq+1 {
+			a.gapLocked(link, ev.Seq)
 			return
 		}
-		a.processEventLocked(link, ev)
-		a.mu.Unlock()
-		return
 	}
+	a.processEventLocked(link, ev)
+}
+func (a *sessionActor) gapLocked(link *linkState, next int64) {
+	if !a.degraded {
+		a.manager.logger.Error("unresolved avenor source gap", "session", a.id, "last", link.lastSeq, "next", next)
+	}
+	a.degraded = true
+	a.settleProviderErrorLocked(link)
 }
 
 // startSubscription attaches a dedicated control connection per runtime and
 // assigns the live subscription to link. Caller must hold a.mu.
-func (a *sessionActor) startSubscriptionLocked(ctx context.Context, link *linkState) *EngineError {
+func (a *sessionActor) startSubscriptionLocked(ctx context.Context, link *linkState) {
+	if a.link != link || a.broken != nil || link.sub != nil {
+		return
+	}
+	if err := a.subscribeLocked(ctx, link); err == nil {
+		return
+	}
+	retry, cancel := context.WithTimeout(context.Background(), engineCallTimeout)
+	defer cancel()
+	if err := a.subscribeLocked(retry, link); err != nil {
+		a.handleGenerationLossLocked(link, err)
+		return
+	}
+	_ = a.resyncFromFileLocked(link)
+}
+func (a *sessionActor) subscribeLocked(ctx context.Context, link *linkState) *EngineError {
 	if a.manager.supervisor == nil {
 		return engineErr(EngineCodeServerError, DataUnavailable, "avenor supervisor unavailable")
 	}
@@ -146,52 +158,36 @@ func (a *sessionActor) startSubscriptionLocked(ctx context.Context, link *linkSt
 		return engineErr(EngineCodeServerError, DataUnavailable, "subscribe runtime %s: %v", link.rec.RT, err)
 	}
 	sr := &subscriptionRun{control: control, sub: sub, stop: make(chan struct{}), done: make(chan struct{})}
-	if link.sub != nil {
-		link.sub.terminate()
-	}
 	link.sub = sr
 	go a.runSubscription(link, sr)
 	return nil
 }
 
 func (a *sessionActor) handleSubscriptionLag(link *linkState, sr *subscriptionRun) {
-	a.mu.Lock()
-	if a.closed || a.link != link || link.sub != sr {
-		a.mu.Unlock()
+	if !a.waitUnpaused(link, sr) {
 		return
 	}
-	if resyncErr := a.resyncFromFileLocked(link); resyncErr != nil && a.state.Run != nil {
-		a.degraded = true
-		a.settleProviderErrorLocked(link)
+	defer a.mu.Unlock()
+	if err := a.resyncFromFileLocked(link); err != nil && a.link == link && a.broken == nil {
+		a.gapLocked(link, 0)
 	}
 	link.sub = nil
 	sr.terminate()
-	if a.link == link {
-		ctx, cancel := context.WithTimeout(context.Background(), engineCallTimeout)
-		err := a.startSubscriptionLocked(ctx, link)
-		cancel()
-		if err != nil {
-			a.handleGenerationLossLocked(link, err)
-		}
-	}
-	a.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), engineCallTimeout)
+	defer cancel()
+	a.startSubscriptionLocked(ctx, link)
 }
 
 func (a *sessionActor) handleGenerationLoss(link *linkState, sr *subscriptionRun, cause error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.closed || a.link != link {
+	if !a.waitUnpaused(link, sr) {
 		return
 	}
-	if link.sub != nil {
-		link.sub.terminate()
-		link.sub = nil
-	}
+	defer a.mu.Unlock()
 	a.handleGenerationLossLocked(link, cause)
 }
 
 func (a *sessionActor) handleGenerationLossLocked(link *linkState, cause error) {
-	if a.link != link {
+	if a.link != link || a.broken != nil {
 		return
 	}
 	if cause != nil {
@@ -211,7 +207,13 @@ func (a *sessionActor) handleGenerationLossLocked(link *linkState, cause error) 
 }
 
 func (a *sessionActor) retireLinkLocked(link *linkState, persist bool) {
-	if a.link != link {
+	if a.link != link || a.broken != nil {
+		return
+	}
+	retired := link.rec
+	retired.Retired = true
+	state := cloneState(a.state)
+	if persist && a.appendLocked(Batch{Kind: BatchLink, Link: &retired, State: &state}) != nil {
 		return
 	}
 	if link.paused != nil {
@@ -220,12 +222,6 @@ func (a *sessionActor) retireLinkLocked(link *linkState, persist bool) {
 	}
 	sr := link.sub
 	link.sub = nil
-	retired := link.rec
-	retired.Retired = true
-	if persist && a.journal != nil {
-		state := cloneState(a.state)
-		_ = a.journal.Append(Batch{Kind: BatchLink, Link: &retired, State: &state})
-	}
 	a.link = nil
 	if sr != nil {
 		sr.terminate()
@@ -274,9 +270,7 @@ func (a *sessionActor) appendIngestLocked(link *linkState, events []Event, hist 
 		batch.Ask = extra.Ask
 		batch.Link = extra.Link
 	}
-	if err := a.journal.Append(batch); err != nil {
-		a.manager.logger.Error("harness journal append failed", "session", a.id, "error", err)
-		a.degraded = true
+	if a.appendLocked(batch) != nil {
 		return
 	}
 	a.state = state
@@ -286,14 +280,9 @@ func (a *sessionActor) appendIngestLocked(link *linkState, events []Event, hist 
 }
 
 func (a *sessionActor) processEventLocked(link *linkState, ev AvenorEvent) {
-	if ev.Seq > 0 && ev.Seq <= link.lastSeq {
+	if a.link != link || a.broken != nil || ev.Seq > 0 && ev.Seq <= link.lastSeq {
 		return
 	}
-	runIDBefore := ""
-	if a.state.Run != nil {
-		runIDBefore = a.state.Run.RunID
-	}
-	_ = runIDBefore
 	terminalRun := ev.Event == "session.end" && ev.EndKind == "run"
 	var events []Event
 	var hist []HistoryItem
@@ -338,41 +327,43 @@ func (a *sessionActor) processEventLocked(link *linkState, ev AvenorEvent) {
 	} else {
 		state, events, hist = Step(a.state, ev)
 	}
+	batch := Batch{Kind: BatchIngest, State: &state, Ev: events, Hist: hist, Src: &SourceRange{Gen: link.rec.Gen, RT: link.rec.RT, From: ev.Seq, To: ev.Seq}}
+	if askRec != nil {
+		batch.Kind = BatchAsk
+		batch.Ask = askRec
+	}
+	if ev.Event == "session.start" && ev.SessionID != "" {
+		rec := link.rec
+		rec.BackendSessionID = ev.SessionID
+		batch.Link = &rec
+	}
+	if terminalRun {
+		rec := link.rec
+		rec.Retired = true
+		batch.Link = &rec
+	}
+	if a.appendLocked(batch) != nil {
+		return
+	}
+	a.state = state
 	if ev.Seq > 0 {
 		link.lastSeq = ev.Seq
 	}
-	src := &SourceRange{Gen: link.rec.Gen, RT: link.rec.RT, From: ev.Seq, To: ev.Seq}
-	if askRec == nil {
-		a.appendIngestLocked(link, events, hist, state, &Batch{Src: src})
-	} else {
-		// Journal the ask atomically with its event, history and state.
-		state.SessionID = a.id
-		batch := Batch{
-			Kind:  BatchAsk,
-			Src:   src,
-			Ev:    events,
-			Hist:  hist,
-			State: &state,
-			Ask:   askRec,
-		}
-		if a.journal != nil {
-			if err := a.journal.Append(batch); err != nil {
-				a.manager.logger.Error("harness journal append failed", "session", a.id, "error", err)
-				a.degraded = true
-				return
-			}
-		}
-		a.state = state
-		a.recordAskLocked(askRec)
-		a.publishEventsLocked(events)
-		a.deliverAskToClientsLocked(askRec, events)
+	if batch.Link != nil && !terminalRun {
+		link.rec.BackendSessionID = ev.SessionID
+		a.backendSessionID = ev.SessionID
 	}
-	if askRec == nil && a.state.Run != nil && ev.Event == "session.end" && ev.EndKind != "run" {
-		// normal turn settlement keeps the parked runtime link
+	if askRec != nil {
+		a.recordAskLocked(askRec)
+	}
+	a.publishEventsLocked(events)
+	if askRec != nil {
+		a.deliverAskToClientsLocked(askRec, events)
 	}
 	settled := eventsOrHistorySettled(events, hist)
 	if terminalRun {
-		a.retireLinkLocked(link, true)
+		a.expireAsksLocked(link.rec.Gen, link.rec.RT)
+		a.retireLinkLocked(link, false)
 		a.closing = false
 	}
 	if settled || terminalRun {
@@ -411,9 +402,13 @@ func (a *sessionActor) resyncFromFileLocked(link *linkState) error {
 			continue
 		}
 		if ev.Seq > 0 && ev.Seq > link.lastSeq+1 {
+			a.gapLocked(link, ev.Seq)
 			return errors.New("on_event file has a gap")
 		}
 		a.processEventLocked(link, ev)
+		if a.broken != nil {
+			return a.broken
+		}
 		if a.link != link {
 			// The event retired the link; stop consuming its file.
 			return nil

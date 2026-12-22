@@ -2,9 +2,11 @@ package harness
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"github.com/sdougbrown/derby/bridge/internal/avenor"
 	"testing"
+
+	"github.com/sdougbrown/derby/bridge/internal/avenor"
 )
 
 type failSync struct {
@@ -119,4 +121,92 @@ func TestEngineWarmCrashUnknown(t *testing.T) {
 	if err != nil || r.(submissionResult).Status != "unknown" {
 		t.Fatalf("warm recovery: %+v %v", r, err)
 	}
+}
+
+func (e *engineEnv) file(events ...map[string]any) {
+	var lines []byte
+	for _, ev := range events {
+		b, _ := json.Marshal(ev)
+		lines = append(append(lines, b...), '\n')
+	}
+	if err := osWriteFile(e.spawnRequests()[0].Params["on_event"].(string), lines); err != nil {
+		e.t.Fatal(err)
+	}
+}
+func TestEngineTerminalFailureKeepsCursor(t *testing.T) {
+	e := newEngineEnv(t, nil)
+	id, _, _ := e.start()
+	a := e.mgr.sessions[id]
+	e.failAppend(id, 1)
+	a.mu.Lock()
+	link := a.link
+	a.processEventLocked(link, AvenorEvent{Event: "session.end", Seq: 1, EndKind: "run"})
+	a.mu.Unlock()
+	if e.live(id).Admission != "broken" || link.lastSeq != 0 || a.link != link || link.sub != nil {
+		t.Fatalf("state=%+v cursor=%d", e.live(id), link.lastSeq)
+	}
+}
+func TestEngineShortFileGap(t *testing.T) {
+	e := newEngineEnv(t, nil)
+	id, _, rt := e.start()
+	e.file()
+	a := e.mgr.sessions[id]
+	a.ingestRaw(a.link, a.link.sub, eventChunk(rt, 5, "bad"))
+	if e.live(id).Run != nil {
+		t.Fatalf("gap skipped: %v", e.client.eventTypes())
+	}
+	if *e.client.waitEvent(t, "run.settled").Reason != "provider_error" {
+		t.Fatal("wrong reason")
+	}
+}
+func TestEngineDropsStaleReceiver(t *testing.T) {
+	e := newEngineEnv(t, nil)
+	id, _, _ := e.start()
+	a := e.mgr.sessions[id]
+	a.handleGenerationLoss(a.link, &subscriptionRun{}, errors.New("old receiver"))
+	if e.live(id).Run == nil {
+		t.Fatal("replacement retired")
+	}
+}
+func TestEngineSessionStartSurvivesRestart(t *testing.T) {
+	e := newEngineEnv(t, nil)
+	id, _, rt := e.start()
+	e.push(map[string]any{"event": "session.start", "runtime_id": rt, "seq": 1, "session_id": "source"}, eventRunEnd(rt, 2, "end_turn"))
+	e.client.waitEvent(t, "run.settled")
+	e.reopen()
+	if _, err := e.prompt(e.client, id, "next", "two"); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.spawnRequests()[1].Params["session_id"]; got != "source" {
+		t.Fatalf("resume id: %v", got)
+	}
+}
+
+type flakyAttach struct {
+	Supervisor
+	failAt int
+}
+
+func (s *flakyAttach) Attach(ctx context.Context) (*avenor.Control, string, error) {
+	s.failAt--
+	if s.failAt == 0 {
+		return nil, "", errors.New("transient")
+	}
+	return s.Supervisor.Attach(ctx)
+}
+func TestEngineRetriesSubscription(t *testing.T) {
+	e := newEngineEnv(t, nil)
+	s := &flakyAttach{e.sup, 1}
+	e.mgr.supervisor = s
+	id, _, rt := e.start()
+	if len(e.fs.SubscribeRequests()) != 1 {
+		t.Fatal("no subscription after spawn")
+	}
+	s.failAt = 2
+	e.reopen()
+	if len(e.fs.SubscribeRequests()) != 2 {
+		t.Fatal("no subscription after restart")
+	}
+	e.push(eventEnd(rt, 1))
+	waitForCondition(t, "settlement", func() bool { return e.live(id).Run == nil })
 }
