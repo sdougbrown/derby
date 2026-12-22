@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/sdougbrown/derby/bridge/internal/e2etest"
 )
 
 const (
@@ -496,7 +498,7 @@ replace github.com/reeflective/readline => github.com/sdougbrown/readline v1.3.0
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		_ = os.Remove(built)
-		t.Skipf("cannot build poo %s for the external fixture (offline module cache?): %v\n%s", pooFixtureVersion, err, output)
+		e2etest.SkipOrFailf(t, "cannot build poo %s for the external fixture (offline module cache?): %v\n%s", pooFixtureVersion, err, output)
 	}
 	if err := os.Rename(built, cached); err != nil {
 		_ = os.Remove(built)

@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/sdougbrown/derby/bridge/internal/avenor"
+	"github.com/sdougbrown/derby/bridge/internal/e2etest"
 )
 
 const e2eSettingsModel = "test-model"
@@ -54,14 +55,14 @@ func newRealEngineEnv(t *testing.T, handler http.HandlerFunc, hold func(string) 
 	t.Helper()
 	avenorPath, err := exec.LookPath("avenor")
 	if err != nil {
-		t.Skip("real-engine e2e skipped: avenor binary not found on PATH")
+		e2etest.SkipOrFailf(t, "real-engine e2e skipped: avenor binary not found on PATH")
 	}
 	avenorPath, err = filepath.Abs(avenorPath)
 	if err != nil {
 		t.Fatalf("resolve avenor path: %v", err)
 	}
 	if _, err := exec.LookPath("poo"); err != nil {
-		t.Skip("real-engine e2e skipped: poo binary not found on PATH")
+		e2etest.SkipOrFailf(t, "real-engine e2e skipped: poo binary not found on PATH")
 	}
 	root := t.TempDir()
 	workDir := filepath.Join(root, "work")

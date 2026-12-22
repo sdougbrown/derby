@@ -15,19 +15,21 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sdougbrown/derby/bridge/internal/e2etest"
 )
 
 func TestRealSupervisorSpawnFollowUp(t *testing.T) {
 	avenorPath, err := exec.LookPath("avenor")
 	if err != nil {
-		t.Skip("real-supervisor e2e skipped: avenor binary not found on PATH")
+		e2etest.SkipOrFailf(t, "real-supervisor e2e skipped: avenor binary not found on PATH")
 	}
 	avenorPath, err = filepath.Abs(avenorPath)
 	if err != nil {
 		t.Fatalf("resolve avenor path: %v", err)
 	}
 	if _, err := exec.LookPath("poo"); err != nil {
-		t.Skip("real-supervisor e2e skipped: poo binary not found on PATH")
+		e2etest.SkipOrFailf(t, "real-supervisor e2e skipped: poo binary not found on PATH")
 	}
 
 	root := t.TempDir()

@@ -93,3 +93,43 @@ jobs:
       - name: go test -race
         run: ./scripts/go-test-race.sh
 
+  e2e:
+    name: Go e2e (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    env:
+      DERBY_E2E_REQUIRE: "1"
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '[{"name":"Linux amd64","os":"ubuntu-latest"},{"name":"Linux arm64","os":"ubuntu-24.04-arm"}]' || '[{"name":"Linux amd64","os":"ubuntu-latest"}]') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install pinned poo and avenor
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) arch=amd64 ;;
+            aarch64|arm64) arch=arm64 ;;
+            *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+          esac
+          bin="$RUNNER_TEMP/derby-e2e-bin"
+          mkdir -p "$bin"
+          curl -fsSL "https://github.com/sdougbrown/poo/releases/download/v0.34.1/poo_linux_${arch}.tar.gz" -o "$RUNNER_TEMP/poo.tar.gz"
+          curl -fsSL "https://github.com/sdougbrown/avenor/releases/download/v0.59.0/avenor_linux_${arch}.tar.gz" -o "$RUNNER_TEMP/avenor.tar.gz"
+          tar -xzf "$RUNNER_TEMP/poo.tar.gz" -C "$bin"
+          tar -xzf "$RUNNER_TEMP/avenor.tar.gz" -C "$bin"
+          for tool in poo avenor; do
+            found="$(find "$bin" -type f -name "$tool" | head -n 1)"
+            test -n "$found"
+            if [ "$found" != "$bin/$tool" ]; then
+              cp "$found" "$bin/$tool"
+            fi
+            chmod +x "$bin/$tool"
+          done
+          echo "$bin" >> "$GITHUB_PATH"
+      - name: go test -race -tags derby_e2e
+        run: go test -race -tags derby_e2e ./bridge/...
+
