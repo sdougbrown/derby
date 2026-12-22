@@ -25,6 +25,7 @@ const (
 	proxyQueueMessages      = 10000
 	proxyQueueBytes         = 16 << 20
 	proxyLocalConcurrency   = 64
+	internalIDRetention     = 2 * time.Minute
 	dataBusy                = "busy"
 )
 
@@ -262,7 +263,7 @@ type proxyConn struct {
 	internalMu       sync.Mutex
 	nextInternalID   uint64
 	internalRequests map[string]chan []byte
-	internalIDs      map[string]struct{}
+	internalIDs      map[string]time.Time
 	clientIDs        map[string]struct{}
 
 	interceptMu sync.Mutex
@@ -309,7 +310,7 @@ func newProxyConn(p *proxy, id uint64, ctx context.Context, cancel context.Cance
 		initRequests:     map[string]struct{}{},
 		serverRequests:   map[string]json.RawMessage{},
 		internalRequests: map[string]chan []byte{},
-		internalIDs:      map[string]struct{}{},
+		internalIDs:      map[string]time.Time{},
 		clientIDs:        map[string]struct{}{},
 		intercepts:       map[string]chan []byte{},
 	}
@@ -801,6 +802,12 @@ func (c *proxyConn) rememberClientID(id json.RawMessage) {
 }
 
 func (c *proxyConn) mintInternalIDLocked() string {
+	now := time.Now()
+	for key, expires := range c.internalIDs {
+		if !expires.IsZero() && !now.Before(expires) {
+			delete(c.internalIDs, key)
+		}
+	}
 	for {
 		c.nextInternalID++
 		key := fmt.Sprintf("d%d-%d", c.id, c.nextInternalID)
@@ -846,11 +853,14 @@ func (c *proxyConn) internalCall(ctx context.Context, method string, params json
 	key := c.mintInternalIDLocked()
 	ch := make(chan []byte, 1)
 	c.internalRequests[key] = ch
-	c.internalIDs[key] = struct{}{}
+	c.internalIDs[key] = time.Time{}
 	c.internalMu.Unlock()
 	cleanup := func() {
 		c.internalMu.Lock()
 		delete(c.internalRequests, key)
+		if _, ok := c.internalIDs[key]; ok {
+			c.internalIDs[key] = time.Now().Add(internalIDRetention)
+		}
 		c.internalMu.Unlock()
 	}
 	idRaw, err := json.Marshal(key)
@@ -920,6 +930,9 @@ func (c *proxyConn) deliverInternalResponse(id json.RawMessage, line []byte) boo
 		delete(c.internalRequests, key)
 	}
 	_, known := c.internalIDs[key]
+	if known {
+		delete(c.internalIDs, key)
+	}
 	c.internalMu.Unlock()
 	if !known {
 		return false

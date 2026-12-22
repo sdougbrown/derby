@@ -737,3 +737,38 @@ func TestProxyRefusesLocalDispatchesBeyondLimit(t *testing.T) {
 		t.Fatalf("local dispatches reached upstream %d times", len(err))
 	}
 }
+
+func TestProxyInternalIDDroppedOnResponse(t *testing.T) {
+	up := newFakeUpstream()
+	p := newProxy(up, fakeProxyExtension{}, "test-version")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	uconn, err := p.dialUpstream(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newProxyConn(p, 1, ctx, cancel, nil, uconn, newByteQueue(8, 1<<20))
+	c.internalMu.Lock()
+	c.internalIDs["d1-1"] = time.Time{}
+	c.internalRequests["d1-1"] = make(chan []byte, 1)
+	c.internalMu.Unlock()
+
+	if !c.deliverInternalResponse(json.RawMessage(`"d1-1"`), []byte(`{"jsonrpc":"2.0","id":"d1-1","result":{}}`)) {
+		t.Fatal("internal response was not recognized")
+	}
+	c.internalMu.Lock()
+	_, remembered := c.internalIDs["d1-1"]
+	_, pending := c.internalRequests["d1-1"]
+	if remembered || pending {
+		c.internalMu.Unlock()
+		t.Fatalf("internal id after response: remembered=%v pending=%v", remembered, pending)
+	}
+	c.internalIDs["d1-2"] = time.Now().Add(-time.Second)
+	c.nextInternalID = 1
+	key := c.mintInternalIDLocked()
+	_, expiredStill := c.internalIDs["d1-2"]
+	c.internalMu.Unlock()
+	if expiredStill {
+		t.Fatalf("expired internal id was not pruned on insert: minted %q", key)
+	}
+}
