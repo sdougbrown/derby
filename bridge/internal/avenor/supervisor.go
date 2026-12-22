@@ -149,13 +149,15 @@ func (s *Supervisor) RecordedPolicy() (placement.Binding, bool) {
 	if err != nil || !exists {
 		return placement.Binding{}, false
 	}
-	return record.Policy, record.CapabilityID != ""
+	return record.Policy.Binding, record.CapabilityID != "" && record.Policy.SnapshotPath != ""
 }
 
 // PolicyForGeneration requires evidence from this specific authenticated launch.
 func (s *Supervisor) PolicyForGeneration(gen string) (placement.Binding, bool) {
-	record, exists, err := readSupervisorLaunch(filepath.Join(s.StateRoot, "avenor"))
-	return record.Policy, err == nil && exists && gen != "" && record.CapabilityID == gen
+	dir := filepath.Join(s.StateRoot, "avenor")
+	record, exists, err := readSupervisorLaunch(dir)
+	p := record.Policy
+	return p.Binding, err == nil && exists && gen != "" && record.CapabilityID == gen && p.SnapshotPath == filepath.Join(dir, "policy-"+p.SHA256+".json")
 }
 
 // Ensure returns an owner-authenticated connection to the supervisor for this
@@ -202,7 +204,10 @@ func (s *Supervisor) ensureLocked(ctx context.Context, stateRoot, avenorDir stri
 	}
 	expectedHash := extraEnvHash(s.ExtraEnv)
 	policy, _ := placement.Load(s.PolicyPath, s.PolicyExplicit)
-	expectedPolicy := policy.Binding()
+	expectedPolicy := launchPolicy{Binding: policy.Binding()}
+	if policy.Loaded {
+		expectedPolicy.SnapshotPath = filepath.Join(avenorDir, "policy-"+policy.SHA256+".json")
+	}
 
 	control, attachErr := DialOwner(ctx, socketPath)
 	if attachErr == nil {
@@ -248,7 +253,10 @@ func (s *Supervisor) ensureLocked(ctx context.Context, stateRoot, avenorDir stri
 		return nil, "", attachErr
 	}
 
-	argv, err := s.launchArgv(stateRoot, socketPath, policy)
+	if err := expectedPolicy.snapshot(policy.ValidatedBytes); err != nil {
+		return nil, "", fmt.Errorf("snapshot avenor policy: %w", err)
+	}
+	argv, err := s.launchArgv(stateRoot, socketPath, expectedPolicy.SnapshotPath)
 	if err != nil {
 		return nil, "", err
 	}
@@ -317,6 +325,9 @@ func (s *Supervisor) ensureLocked(ctx context.Context, stateRoot, avenorDir stri
 			if err := writeSupervisorLaunch(avenorDir, supervisorLaunchRecord{CapabilityID: control.CapabilityID(), EnvHash: expectedHash, Policy: expectedPolicy}); err != nil {
 				_ = control.Close()
 				return nil, "", fmt.Errorf("record avenor supervisor launch: %w", err)
+			}
+			if err := expectedPolicy.pruneSnapshots(avenorDir); err != nil {
+				s.logger().Warn("remove unused avenor policy snapshots", "error", err)
 			}
 			return control, control.CapabilityID(), nil
 		}
@@ -514,7 +525,7 @@ func (s *Supervisor) avenorPath() (string, error) {
 	return abs, nil
 }
 
-func (s *Supervisor) launchArgv(stateRoot, socketPath string, policy placement.Policy) ([]string, error) {
+func (s *Supervisor) launchArgv(stateRoot, socketPath, snapshotPath string) ([]string, error) {
 	avenorBinary, err := s.avenorPath()
 	if err != nil {
 		return nil, err
@@ -555,8 +566,8 @@ func (s *Supervisor) launchArgv(stateRoot, socketPath string, policy placement.P
 		"--workflow-controller-dir", filepath.Join(stateRoot, "avenor", "controllers"),
 		"--workflow-adapter-dir", filepath.Join(stateRoot, "avenor", "adapters"),
 	}
-	if policy.Loaded && strings.TrimSpace(policy.Path) != "" {
-		argv = append(argv, "--mcp-launch-wrapper-policy", strings.TrimSpace(policy.Path))
+	if snapshotPath != "" {
+		argv = append(argv, "--mcp-launch-wrapper-policy", snapshotPath)
 	}
 	return argv, nil
 }

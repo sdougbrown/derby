@@ -40,7 +40,7 @@ type Placement struct {
 
 // Binding identifies the exact policy content a supervisor generation loaded.
 type Binding struct {
-	Path   string `json:"path"`
+	Path   string `json:"source_path"`
 	SHA256 string `json:"sha256"`
 }
 
@@ -48,10 +48,11 @@ type Binding struct {
 // empty; Path and SHA256 still identify the file that was examined so callers
 // can detect a later change.
 type Policy struct {
-	Path       string
-	SHA256     string
-	Loaded     bool
-	Placements []Placement
+	Path           string
+	SHA256         string
+	Loaded         bool
+	Placements     []Placement
+	ValidatedBytes []byte `json:"-"`
 }
 
 // Binding returns the policy binding recorded with a supervisor generation.
@@ -190,6 +191,7 @@ func Load(path string, explicit bool) (Policy, error) {
 		})
 	}
 	policy.Loaded = true
+	policy.ValidatedBytes = data
 	policy.Placements = placements
 	return policy, nil
 }

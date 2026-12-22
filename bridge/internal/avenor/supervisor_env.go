@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -16,9 +17,57 @@ import (
 const supervisorLaunchRecordName = "launch.json"
 
 type supervisorLaunchRecord struct {
-	CapabilityID string            `json:"capability_id"`
-	EnvHash      string            `json:"env_hash"`
-	Policy       placement.Binding `json:"policy"`
+	CapabilityID string       `json:"capability_id"`
+	EnvHash      string       `json:"env_hash"`
+	Policy       launchPolicy `json:"policy"`
+}
+
+type launchPolicy struct {
+	placement.Binding
+	SnapshotPath string `json:"snapshot_path"`
+}
+
+// Ensure serializes snapshot creation and cleanup with supervisor replacement.
+func (p launchPolicy) snapshot(data []byte) error {
+	if p.SnapshotPath == "" {
+		return nil
+	}
+	info, err := os.Lstat(p.SnapshotPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return writeSupervisorFile(filepath.Dir(p.SnapshotPath), filepath.Base(p.SnapshotPath), data)
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode() != 0600 || info.Size() != int64(len(data)) {
+		return errors.New("invalid policy snapshot")
+	}
+	existing, err := os.ReadFile(p.SnapshotPath)
+	if err != nil {
+		return err
+	}
+	if placement.Hash(existing) != p.SHA256 {
+		return errors.New("policy snapshot content mismatch")
+	}
+	return nil
+}
+
+var snapshotName = regexp.MustCompile(`^policy-[0-9a-f]{64}\.json$`)
+
+func (p launchPolicy) pruneSnapshots(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		path := filepath.Join(dir, entry.Name())
+		if entry.Type().IsRegular() && snapshotName.MatchString(entry.Name()) && path != p.SnapshotPath && path != p.Path {
+			if err := os.Remove(path); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func extraEnvNames(extra map[string]string) []string {

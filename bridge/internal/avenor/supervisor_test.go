@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -456,6 +457,47 @@ func TestEnsureDoesNotLaunchOnForeignOwnerRecord(t *testing.T) {
 	}
 }
 
+func TestSupervisorLaunchUsesValidatedSnapshot(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "avenor")
+	source := filepath.Join(root, "policy.json")
+	original := writeSupervisorPolicy(t, source, "original")
+	hash := placement.Hash([]byte(original))
+	snapshot := filepath.Join(dir, "policy-"+hash+".json")
+	runner := &fakeRunner{startFn: func(c command) (process, error) {
+		writeSupervisorPolicy(t, source, "edited")
+		i := slices.Index(c.Args, "--mcp-launch-wrapper-policy")
+		if i < 0 || i+1 >= len(c.Args) {
+			t.Fatal("missing policy flag")
+		}
+		data, err := os.ReadFile(c.Args[i+1])
+		writeSupervisorPolicy(t, source, "original")
+		if err != nil || string(data) != original || c.Args[i+1] != snapshot {
+			t.Fatalf("supervisor read %q from %s: %v", data, c.Args[i+1], err)
+		}
+		avenortest.NewAt(t, filepath.Join(dir, "derby.sock"))
+		return &fakeProcess{}, nil
+	}}
+	s := Supervisor{StateRoot: root, LogRoot: root, AvenorBinary: filepath.Join(root, "avenor-bin"), PolicyPath: source, forceChild: true, runner: runner}
+	c, gen, err := s.Ensure(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	info, err := os.Stat(snapshot)
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("snapshot: %v %v", info, err)
+	}
+	var record struct {
+		CapabilityID string            `json:"capability_id"`
+		Policy       map[string]string `json:"policy"`
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "launch.json"))
+	if err != nil || json.Unmarshal(data, &record) != nil || record.CapabilityID != gen || record.Policy["source_path"] != source || record.Policy["sha256"] != hash || record.Policy["snapshot_path"] != snapshot {
+		t.Fatalf("launch evidence %s: %v", data, err)
+	}
+}
+
 func TestSupervisorArgvAndEnv(t *testing.T) {
 	t.Setenv("AVENOR_SHOULD_NOT_LEAK", "leaked")
 	t.Setenv("DERBY_SHOULD_NOT_LEAK", "leaked")
@@ -466,7 +508,7 @@ func TestSupervisorArgvAndEnv(t *testing.T) {
 	runtimeDir := t.TempDir()
 	bin := filepath.Join(t.TempDir(), "avenor")
 	policy := filepath.Join(t.TempDir(), "policy.json")
-	writeSupervisorPolicy(t, policy, "test")
+	content := writeSupervisorPolicy(t, policy, "test")
 	socketPath := filepath.Join(stateRoot, "avenor", "derby.sock")
 	pathEnv := "/opt/derby/bin:/usr/bin"
 
@@ -507,7 +549,7 @@ func TestSupervisorArgvAndEnv(t *testing.T) {
 		t.Fatalf("systemd runs = %d, want 0", len(runs))
 	}
 	start := starts[0]
-	want := expectedSupervisorArgv(stateRoot, socketPath, bin, policy)
+	want := expectedSupervisorArgv(stateRoot, socketPath, bin, filepath.Join(stateRoot, "avenor", "policy-"+placement.Hash([]byte(content))+".json"))
 	if start.Name != want[0] {
 		t.Fatalf("wrong executable %q", start.Name)
 	}
@@ -554,7 +596,7 @@ func TestSupervisorUsesSystemdRunWhenAvailable(t *testing.T) {
 			runtimeDir := t.TempDir()
 			bin := filepath.Join(t.TempDir(), "avenor")
 			policy := filepath.Join(t.TempDir(), "policy.json")
-			writeSupervisorPolicy(t, policy, "test")
+			content := writeSupervisorPolicy(t, policy, "test")
 			socketPath := filepath.Join(stateRoot, "avenor", "derby.sock")
 			pathEnv := "/opt/derby/bin:/usr/bin"
 
@@ -603,7 +645,7 @@ func TestSupervisorUsesSystemdRunWhenAvailable(t *testing.T) {
 			}
 			sum := sha256.Sum256([]byte(stateRoot))
 			unit := "derby-avenor-" + hex.EncodeToString(sum[:4])
-			envArgv := expectedSupervisorArgv(stateRoot, socketPath, bin, policy)
+			envArgv := expectedSupervisorArgv(stateRoot, socketPath, bin, filepath.Join(stateRoot, "avenor", "policy-"+placement.Hash([]byte(content))+".json"))
 			wantArgs := append([]string{
 				"--user", "--collect", "--unit", unit, "--property=KillMode=mixed", "--",
 			}, envArgv...)
@@ -985,7 +1027,10 @@ func TestSupervisorReplacedWhenIdleAfterPolicyChange(t *testing.T) {
 	if len(starts) != 2 {
 		t.Fatalf("child starts = %d, want 2", len(starts))
 	}
-	if !slices.Contains(starts[1].Args, policyPath) || !slices.Contains(starts[1].Args, "--mcp-launch-wrapper-policy") {
+	if _, err := os.Stat(filepath.Join(avenorDir, "policy-"+placement.Hash([]byte(firstContent))+".json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("replaced snapshot not removed: %v", err)
+	}
+	if !slices.Contains(starts[1].Args, filepath.Join(avenorDir, "policy-"+placement.Hash([]byte(secondContent))+".json")) || !slices.Contains(starts[1].Args, "--mcp-launch-wrapper-policy") {
 		t.Fatalf("relaunched argv = %q, want the policy path", starts[1].Args)
 	}
 	record, exists, err = readSupervisorLaunch(avenorDir)
