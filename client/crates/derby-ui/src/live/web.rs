@@ -11,7 +11,7 @@ pub struct LiveHost {
     pub(crate) handle: rune::AppHandle<crate::State>,
     signal: Waker,
     tx: mpsc::Sender<Input>,
-    visible: Cell<bool>,
+    pub(super) visible: Cell<bool>,
     poll: Box<dyn FnMut(&mut rune::Tx) -> Option<Snapshot>>,
 }
 
@@ -86,16 +86,6 @@ impl LiveHost {
     pub(super) fn send(&self, input: Input) {
         if self.tx.send(input).is_ok() {
             (self.signal)()
-        }
-    }
-
-    pub(crate) fn refresh_node(&self) {
-        self.send(Input::RefreshNode)
-    }
-
-    pub(crate) fn set_visible(&self, visible: bool) {
-        if self.visible.replace(visible) != visible {
-            self.send(Input::Visible(visible));
         }
     }
 
