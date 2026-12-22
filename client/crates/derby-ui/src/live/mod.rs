@@ -139,6 +139,10 @@ pub(crate) struct Snapshot {
     pub new_project: Option<String>,
     /// The `derby.avenor` capability this connection advertised.
     pub avenor: Option<derby_wire::AvenorCapability>,
+    /// The `derby.node` capability this connection advertised.
+    pub node: Option<derby_wire::NodeCapability>,
+    /// The most recent node snapshot for this host.
+    pub node_info: Option<derby_wire::derby::NodeInfo>,
 }
 enum Input {
     Request(work::Request),
@@ -152,6 +156,7 @@ enum Input {
     ),
     Action(Action),
     RefreshModels,
+    RefreshNode,
     AutoTitle(String, String),
     #[cfg(not(target_arch = "wasm32"))]
     Stop,
@@ -255,6 +260,9 @@ impl LiveHost {
     }
     pub(crate) fn refresh_models(&self) {
         self.send(Input::RefreshModels)
+    }
+    pub(crate) fn refresh_node(&self) {
+        self.send(Input::RefreshNode)
     }
     pub(crate) fn edit(&self, id: String, text: String, pills: Vec<crate::draft::SavedPill>) {
         self.send(Input::Edit(id, text, pills))
@@ -441,6 +449,15 @@ fn pump<L: Link, T: Transfer>(
                     }
                 }
                 Input::RefreshModels => {}
+                Input::RefreshNode if status == Status::Connected => {
+                    if driver
+                        .request(Method::NodeInfo, json!({"refresh": true}))
+                        .is_err()
+                    {
+                        sidebar.notice = Some("Could not refresh node info.".into());
+                    }
+                }
+                Input::RefreshNode => {}
                 Input::AutoTitle(id, title) if status == Status::Connected => {
                     sidebar.auto_title(id, title)
                 }
@@ -493,6 +510,8 @@ fn pump<L: Link, T: Transfer>(
             #[cfg(not(target_arch = "wasm32"))]
             through,
             avenor: driver.store().avenor(),
+            node: driver.store().node_capability(),
+            node_info: driver.store().node_info().cloned(),
             form: selected
                 .as_ref()
                 .map(|id| settings::project(driver.store(), id, &composer.actions))

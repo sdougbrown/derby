@@ -416,6 +416,8 @@ pub const SCENES: &[Scene] = &[
         crate::launch::menu_scene(s);
     }),
     #[cfg(not(target_arch = "wasm32"))]
+    ("tablet-launch-node", crate::launch::node_scene),
+    #[cfg(not(target_arch = "wasm32"))]
     ("hosts-unified", |s| crate::launch::hosts_scene(s, false)),
     #[cfg(not(target_arch = "wasm32"))]
     ("phone-hosts-unified", |s| {

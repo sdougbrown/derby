@@ -9,8 +9,8 @@ mod event;
 pub mod poo;
 
 pub use calls::{
-    AvenorCapability, CallResult, InitializeResult, Method, PROTOCOL_VERSION, PendingCalls, Reply,
-    ReplyError, RequestId, UnknownResponseId,
+    AvenorCapability, CallResult, InitializeResult, Method, NodeCapability, PROTOCOL_VERSION,
+    PendingCalls, Reply, ReplyError, RequestId, UnknownResponseId,
 };
 pub use event::Event;
 use serde::Deserialize;

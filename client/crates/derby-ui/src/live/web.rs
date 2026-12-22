@@ -86,6 +86,10 @@ impl LiveHost {
         }
     }
 
+    pub(crate) fn refresh_node(&self) {
+        self.send(Input::RefreshNode)
+    }
+
     pub(crate) fn poll(&mut self, tx: &mut rune::Tx) -> Option<Snapshot> {
         (self.poll)(tx)
     }

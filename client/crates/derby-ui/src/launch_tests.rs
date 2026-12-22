@@ -779,3 +779,63 @@ fn poll_drains_inactive_mailboxes_and_switching_never_reopens_the_journal() {
         assert_eq!(s.model.status.as_deref(), Some("Reconnecting"));
     }
 }
+
+#[test]
+fn node_section_lists_supported_and_detected() {
+    let mut s = State::default();
+    node_scene(&mut s);
+    let rt = ui(s);
+    let tree = rt.accessibility_json().to_string();
+    for expected in [
+        "This node",
+        "rocky",
+        "v0.34.1",
+        "1.6.1",
+        "claude",
+        "not yet supported",
+        "Avenor v0.59.0",
+        "Paddock 0.4.0",
+        "Paddock sandbox",
+        "Paddock",
+        "Plain wrapper",
+    ] {
+        assert!(tree.contains(expected), "missing {expected:?} in {tree}");
+    }
+    assert!(rt.find("node-info").is_some());
+    assert!(rt.find("node-refresh").is_some());
+    assert!(rt.find("node-harness-poo").is_some());
+    assert!(rt.find("node-harness-agy").is_some());
+    assert!(rt.find("node-harness-claude").is_some());
+    assert!(rt.find("node-placement-sandbox").is_some());
+    assert!(rt.find("node-placement-plain").is_some());
+
+    let mut error = State::default();
+    node_scene(&mut error);
+    error.model.node_info = Some(
+        serde_json::from_value(serde_json::json!({
+            "node": {
+                "hostname": "rocky",
+                "os": "linux",
+                "arch": "amd64",
+                "derbyd_version": "1.2.3"
+            },
+            "harnesses": [
+                {"id": "poo", "via": "poo-server", "detected": false, "supported": false, "reason": "poo server unreachable"},
+                {"id": "agy", "via": "avenor", "detected": false, "supported": true}
+            ],
+            "avenor": {"detected": false},
+            "paddock": {"detected": false},
+            "placements": [],
+            "placements_error": "launch wrapper policy not found: /etc/derby/policy.json",
+            "probed_at": "2026-12-22T12:01:00Z"
+        }))
+        .unwrap(),
+    );
+    let rt = ui(error);
+    assert!(rt.find("node-placements-error").is_some());
+    assert!(
+        rt.accessibility_json()
+            .to_string()
+            .contains("launch wrapper policy not found: /etc/derby/policy.json")
+    );
+}

@@ -589,6 +589,34 @@ pub(crate) fn menu_scene(s: &mut State) {
     s.model.status = Some("Connected".into());
 }
 
+pub(crate) fn node_scene(s: &mut State) {
+    chooser_scene(s);
+    s.model.node = Some(derby_wire::NodeCapability { version: 1 });
+    s.model.node_info = Some(
+        serde_json::from_value(serde_json::json!({
+            "node": {
+                "hostname": "rocky",
+                "os": "linux",
+                "arch": "amd64",
+                "derbyd_version": "1.2.3"
+            },
+            "harnesses": [
+                {"id": "poo", "via": "poo-server", "detected": true, "supported": true, "version": "v0.34.1"},
+                {"id": "agy", "via": "avenor", "detected": true, "supported": true, "version": "1.6.1"},
+                {"id": "claude", "via": "avenor", "detected": true, "supported": false, "reason": "not yet supported"}
+            ],
+            "avenor": {"detected": true, "version": "v0.59.0"},
+            "paddock": {"detected": true, "version": "0.4.0"},
+            "placements": [
+                {"id": "sandbox", "description": "Paddock sandbox", "paddock": true},
+                {"id": "plain", "description": "Plain wrapper", "paddock": false}
+            ],
+            "probed_at": "2026-12-22T12:00:00Z"
+        }))
+        .expect("node fixture"),
+    );
+}
+
 pub(crate) fn hosts_scene(s: &mut State, choice: bool) {
     use crate::{fixtures::shared_projects, model::Action, transcript::Entry};
     s.model = shared_projects();

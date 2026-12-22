@@ -80,13 +80,20 @@ pub struct AvenorCapability {
     pub workflows: bool,
 }
 
+/// The extension's optional `derby.node` capability.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+pub struct NodeCapability {
+    pub version: i64,
+}
+
 /// The initialize reply with the extension capabilities read from the raw frame.
-/// A malformed or absent extension object leaves `avenor` empty; it never fails
-/// the handshake.
+/// A malformed or absent extension object leaves `avenor` or `node` empty; it
+/// never fails the handshake.
 #[derive(Clone, Debug)]
 pub struct InitializeResult {
     pub poo: crate::poo::InitializeResult,
     pub avenor: Option<AvenorCapability>,
+    pub node: Option<NodeCapability>,
 }
 
 impl std::ops::Deref for InitializeResult {
@@ -103,8 +110,11 @@ impl<'de> Deserialize<'de> for InitializeResult {
         let avenor = value
             .pointer("/capabilities/derby.avenor")
             .and_then(|raw| serde_json::from_value(raw.clone()).ok());
+        let node = value
+            .pointer("/capabilities/derby.node")
+            .and_then(|raw| serde_json::from_value(raw.clone()).ok());
         let poo = serde_json::from_value(value).map_err(serde::de::Error::custom)?;
-        Ok(Self { poo, avenor })
+        Ok(Self { poo, avenor, node })
     }
 }
 
@@ -173,6 +183,7 @@ methods! {
     "derby/avenor.workflows" => AvenorWorkflows(derby::AvenorWorkflowsResult),
     "derby/avenor.workflow_inspect" => AvenorWorkflowInspect(derby::AvenorWorkflowDetail),
     "derby/avenor.workflow_events" => AvenorWorkflowEvents(derby::AvenorWorkflowEventsResult),
+    "derby/node.info" => NodeInfo(Box<derby::NodeInfo>),
 }
 
 impl Method {
@@ -200,7 +211,7 @@ pub struct Reply {
 
 #[derive(Debug)]
 pub enum ReplyError {
-    Server(Error),
+    Server(Box<Error>),
     Decode(WireError),
 }
 
@@ -279,7 +290,7 @@ impl PendingCalls {
                 .map_err(ReplyError::Decode),
             ResponsePayload::Error(error) if error.is_object() => {
                 Err(match method.decode_error(error) {
-                    Ok(error) => ReplyError::Server(error),
+                    Ok(error) => ReplyError::Server(Box::new(error)),
                     Err(error) => ReplyError::Decode(error),
                 })
             }
@@ -389,5 +400,29 @@ mod tests {
         assert!(capability.hub && capability.workflows && !capability.operator);
         assert!(decode(Value::Null).is_none());
         assert!(decode(json!({"version": "one"})).is_none());
+    }
+
+    #[test]
+    fn reads_the_node_capability_beside_derby() {
+        let decode = |node: Option<Value>| {
+            let mut result = json!({
+                "protocol_version": 1,
+                "build": {"name": "derbyd", "version": "1", "poo_version": "v0.27.3"},
+                "capabilities": {
+                    "compaction": false, "decider": false, "feeds": false,
+                    "history_origin": false, "jobs": false, "derby": {"version": 1},
+                },
+                "models": {},
+            });
+            if let Some(node) = node {
+                result["capabilities"]["derby.node"] = node;
+            }
+            let value: InitializeResult = serde_json::from_value(result).unwrap();
+            value.node
+        };
+        assert_eq!(decode(Some(json!({"version": 1}))).unwrap().version, 1);
+        assert!(decode(None).is_none());
+        assert!(decode(Some(Value::Null)).is_none());
+        assert!(decode(Some(json!({"version": "one"}))).is_none());
     }
 }

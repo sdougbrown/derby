@@ -298,6 +298,175 @@ fn saved(l: &Launch, f: Frame) -> El {
     )
 }
 
+fn tool_line(name: &str, tool: &derby_wire::derby::NodeTool) -> (String, bool) {
+    if !tool.detected {
+        return (format!("{name} not detected"), false);
+    }
+    match &tool.version {
+        Some(version) => (format!("{name} {version}"), true),
+        None => (format!("{name} detected"), true),
+    }
+}
+
+fn node_section(s: &State, f: Frame) -> Option<El> {
+    let info = s.model.node_info()?;
+    let k = f.k;
+    let heading = row()
+        .w_full()
+        .center_y()
+        .gap(8.0)
+        .child(
+            text("This node")
+                .font(k.text(derby_theme::HEADING))
+                .color(k.c.text_base)
+                .grow(1.0),
+        )
+        .child(action(f, "node-refresh", "Refresh", false, |s, _| {
+            s.model.refresh_node();
+        }));
+    let mut list = col()
+        .key("node-info")
+        .w_full()
+        .gap(8.0)
+        .child(el().h(1.0).w_full().fill(k.c.border_base))
+        .child(heading)
+        .child(
+            text(format!(
+                "{} · {} {}",
+                info.node.hostname, info.node.os, info.node.arch
+            ))
+            .font(k.ty.ui)
+            .color(k.c.text_muted)
+            .wrap(),
+        )
+        .child(
+            text(format!("Derby {}", info.node.derbyd_version))
+                .font(k.ty.ui)
+                .color(k.c.text_muted)
+                .truncate(),
+        );
+    for harness in info.harnesses.iter().filter(|harness| harness.supported) {
+        let mut label = harness.id.as_str().to_owned();
+        if let Some(version) = &harness.version {
+            label.push_str(" · ");
+            label.push_str(version);
+        }
+        if !harness.detected {
+            label.push_str(" · not detected");
+        }
+        list = list.child(
+            text(label)
+                .key(format!("node-harness-{}", harness.id.as_str()))
+                .font(k.ty.ui_medium)
+                .color(if harness.detected {
+                    k.c.text_base
+                } else {
+                    k.c.text_muted
+                })
+                .truncate(),
+        );
+    }
+    for harness in info
+        .harnesses
+        .iter()
+        .filter(|harness| !harness.supported && harness.detected)
+    {
+        let mut label = harness.id.as_str().to_owned();
+        if let Some(version) = &harness.version {
+            label.push_str(" · ");
+            label.push_str(version);
+        }
+        let reason = harness
+            .reason
+            .as_ref()
+            .map(|reason| reason.as_str())
+            .unwrap_or("not yet supported");
+        label.push_str(" · ");
+        label.push_str(reason);
+        list = list.child(
+            text(label)
+                .key(format!("node-harness-{}", harness.id.as_str()))
+                .font(k.ty.ui)
+                .color(k.c.text_muted)
+                .truncate(),
+        );
+    }
+    let (avenor, avenor_on) = tool_line("Avenor", &info.avenor);
+    list = list.child(
+        text(avenor)
+            .key("node-avenor")
+            .font(k.ty.ui)
+            .color(if avenor_on {
+                k.c.text_base
+            } else {
+                k.c.text_muted
+            })
+            .truncate(),
+    );
+    let (paddock, paddock_on) = tool_line("Paddock", &info.paddock);
+    list = list.child(
+        text(paddock)
+            .key("node-paddock")
+            .font(k.ty.ui)
+            .color(if paddock_on {
+                k.c.text_base
+            } else {
+                k.c.text_muted
+            })
+            .truncate(),
+    );
+    if !info.placements.is_empty() {
+        list = list.child(
+            text("Placements")
+                .font(k.ty.small_medium)
+                .color(k.c.text_muted),
+        );
+        for placement in &info.placements {
+            let id = placement.id.as_str();
+            let label = if placement.description.is_empty() {
+                id.to_owned()
+            } else {
+                format!("{id} · {}", placement.description)
+            };
+            let placement_row = row()
+                .key(format!("node-placement-{id}"))
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(
+                    text(label)
+                        .font(k.ty.ui)
+                        .color(k.c.text_base)
+                        .grow(1.0)
+                        .truncate(),
+                );
+            list = list.child(if placement.paddock {
+                placement_row.child(
+                    text("Paddock")
+                        .font(k.ty.small_medium)
+                        .color(k.c.text_muted)
+                        .px(6.0)
+                        .py(3.0)
+                        .radius(k.radius.md)
+                        .border(1.0, k.c.border_base),
+                )
+            } else {
+                placement_row
+            });
+        }
+    }
+    if let Some(error) = &info.placements_error {
+        list = list.child(
+            text(error.as_str())
+                .key("node-placements-error")
+                .font(k.ty.ui)
+                .color(k.c.text_muted)
+                .wrap(),
+        );
+    }
+    Some(list)
+}
+
 pub(crate) fn screen(s: &State, f: Frame) -> Option<El> {
     let l = s.launch.as_deref()?;
     if matches!(l.page, Page::Sessions | Page::Menu | Page::NewSession) {
@@ -341,6 +510,10 @@ pub(crate) fn screen(s: &State, f: Frame) -> Option<El> {
             );
             #[cfg(not(target_os = "ios"))]
             let body = body.child(local(l, f));
+            let body = match node_section(s, f) {
+                Some(section) => body.child(section),
+                None => body,
+            };
             body.child(saved(l, f))
         }
         Page::Remote => body.child(super::remote::view(l, f)),

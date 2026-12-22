@@ -579,6 +579,70 @@ fn loaded_session_skills_drive_composer_completion_and_mentions() {
 }
 
 #[test]
+fn node_refresh_requests_refresh_true() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.reply(
+        "poo/initialize",
+        json!({
+            "protocol_version": 1,
+            "build": {"name": "fake", "version": "1", "poo_version": "v0.34.1"},
+            "capabilities": {
+                "compaction": false,
+                "decider": false,
+                "feeds": false,
+                "history_origin": false,
+                "jobs": false,
+                "attach": true,
+                "input_submissions": true,
+                "attachment_refs": true,
+                "live_state": true,
+                "view": {"version": 1},
+                "derby": {"version": 1},
+                "derby.node": {"version": 1}
+            },
+            "models": {}
+        }),
+    );
+    p.wait_reply(
+        "derby/projects.list",
+        json!({"items": [], "page": {"page_size": 50}}),
+    );
+    p.wait_reply("session/list", json!({"sessions": [], "has_more": false}));
+    let initial = p.wait_for("derby/node.info");
+    assert_eq!(initial["params"], json!({}));
+    p.answer(
+        &initial,
+        json!({
+            "node": {
+                "hostname": "rocky",
+                "os": "linux",
+                "arch": "amd64",
+                "derbyd_version": "1.2.3"
+            },
+            "harnesses": [
+                {"id": "poo", "via": "poo-server", "detected": true, "supported": true, "version": "v0.34.1"},
+                {"id": "agy", "via": "avenor", "detected": true, "supported": true, "version": "1.6.1"}
+            ],
+            "avenor": {"detected": true, "version": "v0.59.0"},
+            "paddock": {"detected": false},
+            "placements": [],
+            "probed_at": "2026-12-22T12:00:00Z"
+        }),
+    );
+    p.until(&mut ui, |m| m.node_info().is_some());
+    ui.update(|s, _| crate::launch::chooser_scene(s));
+    ui.frame(2.);
+    assert!(ui.find("node-refresh").is_some());
+    click(&mut ui, "node-refresh");
+    let msg = p.wait_pump(&mut ui, "derby/node.info");
+    assert_eq!(msg["method"], "derby/node.info");
+    assert_eq!(msg["params"], json!({"refresh": true}));
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
 fn desktop_refusal_is_terminal_and_idle_poll_returns() {
     let dir = tempfile::tempdir().unwrap();
     let (mut ui, p) = Peer::start(&dir);

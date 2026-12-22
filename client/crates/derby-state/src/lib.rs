@@ -15,8 +15,10 @@ mod transcript;
 use settings::{OwnedView, Settings, ViewOperation};
 
 use derby_wire::{
-    AvenorCapability, CallResult, Event, Incoming, Method, Notification, Reply, ReplyError,
-    RequestId, ServerRequest, derby::AvenorRunsResultSupervisor, poo,
+    AvenorCapability, CallResult, Event, Incoming, Method, NodeCapability, Notification, Reply,
+    ReplyError, RequestId, ServerRequest,
+    derby::{AvenorRunsResultSupervisor, NodeInfo},
+    poo,
 };
 use live::Refresh;
 pub use live::{AvenorStatus, Live, Runs};
@@ -404,6 +406,14 @@ fn request(method: Method, params: impl serde::Serialize) -> Command {
     }
 }
 
+fn node_info_request(refresh: bool) -> Command {
+    if refresh {
+        request(Method::NodeInfo, json!({"refresh": true}))
+    } else {
+        request(Method::NodeInfo, json!({}))
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Store {
     generation: u64,
@@ -411,6 +421,10 @@ pub struct Store {
     capabilities: Option<poo::Capabilities>,
     /// The extension's `derby.avenor` capability, when this connection advertised one.
     avenor: Option<AvenorCapability>,
+    /// The extension's `derby.node` capability, when this connection advertised one.
+    node: Option<NodeCapability>,
+    /// The last node snapshot this host returned.
+    node_info: Option<NodeInfo>,
     /// The session whose run tree the view last asked about.
     runs_focus: Option<String>,
     operations: HashMap<RequestId, Operation>,
@@ -493,6 +507,7 @@ enum OperationKind {
     List(HashMap<String, (Confirmation, Option<UncertainLoad>)>),
     View(ViewOperation),
     Runs,
+    NodeInfo,
 }
 
 impl Operation {
@@ -562,6 +577,18 @@ impl Store {
     /// server advertised one.
     pub fn avenor(&self) -> Option<AvenorCapability> {
         self.avenor
+    }
+
+    /// The extension's `derby.node` capability for this connection, when the
+    /// server advertised one.
+    pub fn node_capability(&self) -> Option<NodeCapability> {
+        self.node
+    }
+
+    /// The most recent node snapshot for this host, if the host advertised
+    /// `derby.node` and its answer has arrived.
+    pub fn node_info(&self) -> Option<&NodeInfo> {
+        self.node_info.as_ref()
     }
 
     pub fn session(&self, id: &str) -> Option<&Session> {
@@ -671,6 +698,9 @@ impl Store {
             ));
         }
         commands.extend(self.resolve_submissions(None, None));
+        if self.node.is_some_and(|capability| capability.version == 1) {
+            commands.push(node_info_request(false));
+        }
         commands.extend(self.drive_view());
         commands
     }
@@ -813,6 +843,7 @@ impl Store {
             }
             // The run inspector owns these tickets; the store only routes them.
             Method::AvenorRunEvents | Method::AvenorRunResult => OperationKind::Other,
+            Method::NodeInfo => OperationKind::NodeInfo,
             Method::RunPrompt | Method::RunMessage | Method::SessionSubmission if emitted => {
                 let (Some(command), Some(session), Some(submission_id)) =
                     (submission, session, params["submission_id"].as_str())
@@ -1222,7 +1253,17 @@ impl Store {
         match (kind, reply.outcome) {
             (_, Ok(CallResult::Initialize(result))) => {
                 self.avenor = result.avenor.filter(|capability| capability.version == 1);
+                self.node = result.node.filter(|capability| capability.version == 1);
+                if self.node.is_none() {
+                    self.node_info = None;
+                }
                 self.initialized(connection, result.poo.capabilities)
+            }
+            (OperationKind::NodeInfo, outcome) => {
+                if let Ok(CallResult::NodeInfo(info)) = outcome {
+                    self.node_info = Some(*info);
+                }
+                vec![]
             }
             (OperationKind::List(observed), Ok(CallResult::SessionList(result))) => {
                 for row in result.sessions.into_iter().flatten() {

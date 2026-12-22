@@ -151,6 +151,8 @@ pub struct Model {
     selected: Option<String>,
     work_id: Option<String>,
     pub(crate) avenor: Option<derby_wire::AvenorCapability>,
+    pub(crate) node: Option<derby_wire::NodeCapability>,
+    pub(crate) node_info: Option<derby_wire::derby::NodeInfo>,
     pub(crate) overview: Option<crate::overview::Overview>,
     mode: Mode,
     pub(crate) runs: crate::live::run::Inspector,
@@ -321,6 +323,8 @@ impl Model {
             draft.refresh_mentions(&self.skills);
         }
         let avenor = next.avenor;
+        let node = next.node;
+        let node_info = next.node_info.clone();
         live.current = next;
         if self.avenor != avenor {
             self.avenor = avenor;
@@ -329,6 +333,8 @@ impl Model {
             }
             self.group();
         }
+        self.node = node;
+        self.node_info = node_info;
         if (selection_changed || changed) && self.selected != selected {
             self.selected = None;
             self.mode = Mode::Browse;
@@ -365,6 +371,8 @@ impl Model {
             selected: None,
             work_id: None,
             avenor: None,
+            node: None,
+            node_info: None,
             overview: None,
             mode: Mode::Browse,
             runs: Default::default(),
@@ -410,6 +418,18 @@ impl Model {
     /// Whether this host advertises the Avenor surface.
     pub(crate) fn avenor(&self) -> Option<derby_wire::AvenorCapability> {
         self.avenor
+    }
+
+    /// The most recent node snapshot this host reported.
+    pub(crate) fn node_info(&self) -> Option<&derby_wire::derby::NodeInfo> {
+        self.node_info.as_ref()
+    }
+
+    /// Ask this host for a fresh node snapshot.
+    pub(crate) fn refresh_node(&mut self) {
+        if let Some(live) = &self.live {
+            live.host().refresh_node();
+        }
     }
     pub fn work_mut(&mut self) -> Option<&mut crate::work::Work> {
         Some(&mut self.projects.get_mut(self.work_id.as_ref()?)?.work)
