@@ -9,13 +9,15 @@ use derby_state::{
 };
 use derby_wire::{CallResult, Event, Method, poo};
 use serde_json::{Value, json};
+#[cfg(unix)]
+use std::os::unix::net::UnixStream;
 use std::{
     cell::Cell,
     fs,
     io::{self, BufRead, BufReader, Read, Write},
     net::TcpStream,
     num::NonZeroUsize,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, ChildStdout, Command, ExitStatus, Stdio},
     sync::mpsc::{self, Receiver, SyncSender},
     thread,
@@ -343,8 +345,142 @@ fn settled(store: &Store, session: &str, run: &str) -> Option<i64> {
 #[path = "poo_ws/attachments.rs"]
 mod attachments;
 
+struct PooServer {
+    process: Child,
+    socket: PathBuf,
+    _root: tempfile::TempDir,
+}
+
+impl Drop for PooServer {
+    fn drop(&mut self) {
+        if self.process.try_wait().ok().flatten().is_none() {
+            let _ = self.process.kill();
+        }
+        let _ = self.process.wait();
+    }
+}
+
+fn isolated_poo_env(
+    command: &mut Command,
+    home: &Path,
+    config: &Path,
+    state: &Path,
+    runtime: &Path,
+    cache: &Path,
+) {
+    for key in [
+        "HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_STATE_HOME",
+        "XDG_RUNTIME_DIR",
+        "XDG_CACHE_HOME",
+        "XDG_DATA_HOME",
+        "POO_SERVER",
+        "POO_SETTINGS",
+        "POO_BUILTIN_MODELS",
+    ] {
+        command.env_remove(key);
+    }
+    command
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", config)
+        .env("XDG_STATE_HOME", state)
+        .env("XDG_RUNTIME_DIR", runtime)
+        .env("XDG_CACHE_HOME", cache);
+}
+
+#[cfg(unix)]
+fn start_poo_server(wait: &Wait) -> Option<PooServer> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../..")
+        .canonicalize()
+        .unwrap();
+    let scratch = repo.join(".cache");
+    fs::create_dir_all(&scratch).unwrap();
+    let root = scratch_dir(&scratch, "poo-ws-poo-");
+    let home = root.path().join("home");
+    let config = root.path().join("config");
+    let state = root.path().join("state");
+    let runtime = root.path().join("runtime");
+    let cache = root.path().join("cache");
+    let session_dir = state.join("sessions");
+    for dir in [
+        &home,
+        &config,
+        &state,
+        &runtime,
+        &cache,
+        &config.join("poo"),
+    ] {
+        fs::create_dir_all(dir).unwrap();
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let settings_path = config.join("poo").join("settings.yaml");
+    let session_dir = session_dir.display().to_string();
+    let settings = format!(
+        r#"version: 1
+session: {{mode: logged, dir: {session_dir:?}}}
+permission: {{unmatched: ask}}
+endpoints:
+  fixture: {{endpoint: 'http://127.0.0.1:9/v1', skip_probe: true}}
+models:
+  fixture: {{endpoint: fixture, model_id: fixture, api: chat_completions, tools_mode: native, ops: [chat], inputs: [text], context_limit: 32768}}
+roles: {{chat: fixture}}
+"#
+    );
+    fs::write(&settings_path, settings).unwrap();
+    fs::set_permissions(&settings_path, fs::Permissions::from_mode(0o600)).unwrap();
+    let socket = root.path().join("poo.sock");
+    let mut command = Command::new("poo");
+    command
+        .args(["server", "--listen"])
+        .arg(&socket)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    isolated_poo_env(&mut command, &home, &config, &state, &runtime, &cache);
+    let process = match command.spawn() {
+        Ok(process) => process,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            eprintln!("SKIP: poo WebSocket e2e requires poo on PATH");
+            return None;
+        }
+        Err(error) => panic!("cannot start poo server: {error}"),
+    };
+    let mut server = PooServer {
+        process,
+        socket,
+        _root: root,
+    };
+    let deadline =
+        Instant::now() + Duration::from_secs(20).min(wait.remaining("poo server readiness"));
+    loop {
+        if UnixStream::connect(&server.socket).is_ok() {
+            return Some(server);
+        }
+        if let Some(status) = server.process.try_wait().unwrap() {
+            panic!("poo server exited before listening: {status}");
+        }
+        assert!(
+            Instant::now() < deadline,
+            "poo server did not listen on {}",
+            server.socket.display()
+        );
+        thread::sleep(Duration::from_millis(25));
+    }
+}
+
+#[cfg(not(unix))]
+fn start_poo_server(_wait: &Wait) -> Option<PooServer> {
+    eprintln!("SKIP: poo WebSocket e2e requires a Unix socket");
+    None
+}
+
 struct Loopback {
     _host: Process,
+    _poo: PooServer,
     root: tempfile::TempDir,
     addr: String,
     wait: Wait,
@@ -382,6 +518,7 @@ fn loopback(images: bool) -> Option<Loopback> {
     });
     let status = build_derbyd(&wait, &repo, &binary)?;
     assert!(status.success(), "Go host build: {status}");
+    let poo = start_poo_server(&wait)?;
     let data = root.path().join("data");
     let mut host = Process::start(
         Command::new(binary)
@@ -397,7 +534,9 @@ fn loopback(images: bool) -> Option<Loopback> {
             .env("DERBY_E2E_IMAGE_INPUT", if images { "1" } else { "0" })
             .env("DERBY_STATE_ROOT", &data)
             .env("HOME", root.path())
-            .env("XDG_CONFIG_HOME", root.path()),
+            .env("XDG_CONFIG_HOME", root.path())
+            .env("POO_SERVER", &poo.socket)
+            .env_remove("POO_SETTINGS"),
     )
     .unwrap();
     let addr = host
@@ -414,6 +553,7 @@ fn loopback(images: bool) -> Option<Loopback> {
         .to_string();
     Some(Loopback {
         _host: host,
+        _poo: poo,
         root,
         addr,
         wait,
@@ -429,6 +569,7 @@ fn derbyd_replays_run_after_drop_and_never_retries_403() {
         addr,
         wait,
         signal,
+        ..
     }) = loopback(false)
     else {
         return;
@@ -732,6 +873,9 @@ fn derbyd_live_tailnet_owner_and_browser_origin() {
             .expect("live test requires Go")
             .success()
     );
+    let Some(poo) = start_poo_server(&wait) else {
+        return;
+    };
     eprintln!("live tailnet node hostname: {hostname}");
 
     let start = |login: &str, logout: bool| {
@@ -755,7 +899,9 @@ fn derbyd_live_tailnet_owner_and_browser_origin() {
             .env("DERBY_STATE_ROOT", root.path().join("data"))
             .env("DERBY_BACKUP_ROOT", root.path().join("backups"))
             .env("HOME", root.path())
-            .env("XDG_CONFIG_HOME", root.path());
+            .env("XDG_CONFIG_HOME", root.path())
+            .env("POO_SERVER", &poo.socket)
+            .env_remove("POO_SETTINGS");
         if logout {
             cmd.arg("--e2e-logout-on-close");
         }

@@ -37,6 +37,7 @@ fn derbyd_retains_published_input_and_preserves_refused_drafts() {
             addr,
             wait,
             signal,
+            ..
         }) = loopback(images)
         else {
             return;
@@ -213,6 +214,7 @@ fn derbyd_lock_requires_explicit_load_even_after_release() {
         addr,
         wait,
         signal,
+        ..
     }) = loopback(false)
     else {
         return;
@@ -282,6 +284,9 @@ fn derbyd_local_initializes_and_publishes_over_one_unix_endpoint() {
         return;
     };
     assert!(status.success(), "Go host build: {status}");
+    let Some(poo) = start_poo_server(&wait) else {
+        return;
+    };
     let socket = home.join("s");
     let mut host = Process::start(
         Command::new(binary)
@@ -289,11 +294,11 @@ fn derbyd_local_initializes_and_publishes_over_one_unix_endpoint() {
             .arg(&home)
             .args(["serve", "--local-socket"])
             .arg(&socket)
-            .arg("--poo-settings")
-            .arg(repo.join("bridge/cmd/derbyd/testdata/local.json"))
             .env("DERBY_STATE_ROOT", home.join("data"))
             .env("HOME", &home)
-            .env("XDG_CONFIG_HOME", &home),
+            .env("XDG_CONFIG_HOME", &home)
+            .env("POO_SERVER", &poo.socket)
+            .env_remove("POO_SETTINGS"),
     )
     .unwrap();
     let endpoint = format!("unix:{}", socket.display());

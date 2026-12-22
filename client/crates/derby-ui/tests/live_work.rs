@@ -9,11 +9,13 @@ use derby_ui::{
 use rune::Env;
 use std::{
     fs,
-    io::{BufRead, BufReader},
+    io::{self, BufRead, BufReader},
     os::unix::fs::PermissionsExt,
-    path::Path,
+    os::unix::net::UnixStream,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::mpsc,
+    thread,
     time::{Duration, Instant},
 };
 
@@ -22,6 +24,113 @@ impl Drop for Daemon {
     fn drop(&mut self) {
         let _ = self.0.kill();
         let _ = self.0.wait();
+    }
+}
+
+struct PooServer {
+    process: Child,
+    socket: PathBuf,
+    _root: tempfile::TempDir,
+}
+
+impl Drop for PooServer {
+    fn drop(&mut self) {
+        if self.process.try_wait().ok().flatten().is_none() {
+            let _ = self.process.kill();
+        }
+        let _ = self.process.wait();
+    }
+}
+
+fn start_poo_server() -> Option<PooServer> {
+    let root = tempfile::tempdir().unwrap();
+    fs::set_permissions(root.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let home = root.path().join("home");
+    let config = root.path().join("config");
+    let state = root.path().join("state");
+    let runtime = root.path().join("runtime");
+    let cache = root.path().join("cache");
+    let session_dir = state.join("sessions");
+    for dir in [
+        &home,
+        &config,
+        &state,
+        &runtime,
+        &cache,
+        &config.join("poo"),
+    ] {
+        fs::create_dir_all(dir).unwrap();
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let session_dir = session_dir.display().to_string();
+    let settings = format!(
+        r#"version: 1
+session: {{mode: logged, dir: {session_dir:?}}}
+permission: {{unmatched: ask}}
+endpoints:
+  fixture: {{endpoint: 'http://127.0.0.1:9/v1', skip_probe: true}}
+models:
+  fixture: {{endpoint: fixture, model_id: fixture, api: chat_completions, tools_mode: native, ops: [chat], inputs: [text], context_limit: 32768}}
+roles: {{chat: fixture}}
+"#
+    );
+    let settings_path = config.join("poo").join("settings.yaml");
+    fs::write(&settings_path, settings).unwrap();
+    fs::set_permissions(&settings_path, fs::Permissions::from_mode(0o600)).unwrap();
+    let socket = root.path().join("poo.sock");
+    let mut command = Command::new("poo");
+    command
+        .args(["server", "--listen"])
+        .arg(&socket)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    for key in [
+        "HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_STATE_HOME",
+        "XDG_RUNTIME_DIR",
+        "XDG_CACHE_HOME",
+        "XDG_DATA_HOME",
+        "POO_SERVER",
+        "POO_SETTINGS",
+        "POO_BUILTIN_MODELS",
+    ] {
+        command.env_remove(key);
+    }
+    command
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &config)
+        .env("XDG_STATE_HOME", &state)
+        .env("XDG_RUNTIME_DIR", &runtime)
+        .env("XDG_CACHE_HOME", &cache);
+    let process = match command.spawn() {
+        Ok(process) => process,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            eprintln!("SKIP: local derbyd needs poo on PATH");
+            return None;
+        }
+        Err(error) => panic!("cannot start poo server: {error}"),
+    };
+    let mut server = PooServer {
+        process,
+        socket,
+        _root: root,
+    };
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if UnixStream::connect(&server.socket).is_ok() {
+            return Some(server);
+        }
+        if let Some(status) = server.process.try_wait().unwrap() {
+            panic!("poo server exited before listening: {status}");
+        }
+        assert!(
+            Instant::now() < deadline,
+            "poo server did not listen on {}",
+            server.socket.display()
+        );
+        thread::sleep(Duration::from_millis(25));
     }
 }
 
@@ -56,6 +165,9 @@ fn local_derbyd_reads_and_replaces_a_registered_file() {
         }
         status => assert!(status.unwrap().success()),
     }
+    let Some(poo) = start_poo_server() else {
+        return;
+    };
     let project = home.join("Code/demo");
     fs::create_dir_all(&project).unwrap();
     let file = project.join("note.txt");
@@ -66,7 +178,9 @@ fn local_derbyd_reads_and_replaces_a_registered_file() {
             .arg(&home)
             .env("HOME", &home)
             .env("DERBY_STATE_ROOT", home.join("data"))
-            .env("XDG_CONFIG_HOME", &home);
+            .env("XDG_CONFIG_HOME", &home)
+            .env("POO_SERVER", &poo.socket)
+            .env_remove("POO_SETTINGS");
         c
     };
     let budget = Duration::from_secs(60);
@@ -76,8 +190,6 @@ fn local_derbyd_reads_and_replaces_a_registered_file() {
             command()
                 .args(["serve", "--local-socket"])
                 .arg(&socket)
-                .arg("--poo-settings")
-                .arg(repo.join("bridge/cmd/derbyd/testdata/local.json"))
                 .stdout(Stdio::piped())
                 .spawn()
                 .unwrap(),
