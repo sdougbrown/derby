@@ -8,12 +8,15 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/sdougbrown/derby/bridge/internal/projects"
 	"github.com/sdougbrown/derby/bridge/internal/store"
 )
 
@@ -128,6 +131,95 @@ func TestShutdownClosesProxyConnections(t *testing.T) {
 	if _, _, err := ws.Read(readCtx); err == nil {
 		t.Fatal("websocket stayed open after shutdown")
 	}
+}
+
+func requireWebSocketClosed(t *testing.T, ws *websocket.Conn) {
+	t.Helper()
+	readCtx, readCancel := context.WithTimeout(t.Context(), testProxyWait)
+	defer readCancel()
+	_, _, err := ws.Read(readCtx)
+	if err == nil {
+		t.Fatal("websocket stayed open after shutdown")
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		t.Fatalf("websocket stayed open after shutdown: %v", err)
+	}
+	var closeErr websocket.CloseError
+	if !errors.As(err, &closeErr) && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) &&
+		!errors.Is(err, syscall.ECONNRESET) && !errors.Is(err, syscall.EPIPE) {
+		t.Fatalf("websocket close error = %T %v, want a close frame or transport EOF/reset", err, err)
+	}
+}
+
+func TestShutdownWithStalledUpstreamCompletes(t *testing.T) {
+	root := privateTestRoot(t)
+	lock, err := store.AcquireStateRootLock(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	locked := true
+	defer func() {
+		if locked {
+			_ = lock.Close()
+		}
+	}()
+	bindings, err := store.OpenBindings(filepath.Join(root, "bindings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	requests := new(admissions)
+	gate, err := newSessionGate(bindings, func() ([]projects.ProjectRecord, error) { return nil, nil }, root, "", requests)
+	if err != nil {
+		t.Fatal(err)
+	}
+	up := newFakeUpstream()
+	p := newProxy(up, derbyExtension{bindings: bindings, requests: requests}, "test-version")
+	p.gate = gate
+	runtime := serveRuntime{proxy: p, requests: requests, bindings: bindings}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := ingress{Listener: ln, owner: acceptOwner{}, url: "http://" + ln.Addr().String(), closeNode: func() error { return nil }}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	unlock := func() error {
+		locked = false
+		return lock.Close()
+	}
+	go func() {
+		done <- serveHTTP(ctx, serveOptions{}, io.Discard, entry, runtime, func() error { return nil }, unlock)
+	}()
+	dialCtx, dialCancel := context.WithTimeout(t.Context(), testProxyWait)
+	defer dialCancel()
+	ws, _, err := websocket.Dial(dialCtx, "ws://"+ln.Addr().String()+"/ws", nil)
+	if err != nil {
+		t.Fatalf("dial proxy websocket: %v", err)
+	}
+	defer func() { _ = ws.CloseNow() }()
+	conn := awaitFakeConn(t, up)
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"create","method":"session/create","params":{"working_dir":"-"}}`)
+	_ = awaitUpstreamWrite(t, conn)
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("shutdown: %v", err)
+		}
+	case <-time.After(testProxyWait):
+		t.Fatal("shutdown hung on a stalled upstream request")
+	}
+	if locked {
+		t.Fatal("shutdown did not release the root lock")
+	}
+	second, err := store.AcquireStateRootLock(root)
+	if err != nil {
+		t.Fatalf("root lock was not released: %v", err)
+	}
+	_ = second.Close()
+	requireWebSocketClosed(t, ws)
+	awaitClosed(t, conn)
 }
 
 func TestShutdownDrainsWritesDespiteSocketDrop(t *testing.T) {

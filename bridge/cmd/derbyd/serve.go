@@ -310,6 +310,7 @@ func serveHTTP(ctx context.Context, opts serveOptions, stdout io.Writer, entry i
 				return
 			}
 			runtime.requests.seal()
+			_ = proxyConns.Close()
 			runtime.requests.wait()
 		},
 		hub: proxyConns,
