@@ -56,6 +56,23 @@ func newSessionGate(bindings gateBindings, listProjects func() ([]projects.Proje
 	}, nil
 }
 
+func bindingSessionDirectory(bindings *store.Bindings) func(ctx context.Context, id string) (string, error) {
+	return func(_ context.Context, id string) (string, error) {
+		row, ok := bindings.Lookup(id)
+		if !ok || row.Deleted || row.Dir == "" {
+			return "", os.ErrNotExist
+		}
+		if !filepath.IsAbs(row.Dir) {
+			return "", ledger.ErrUnsafe
+		}
+		root, err := ledger.CanonicalRoot(row.Dir)
+		if err != nil || root != row.Dir {
+			return "", ledger.ErrUnsafe
+		}
+		return root, nil
+	}
+}
+
 func (g *sessionGate) handles(method string) bool {
 	switch method {
 	case "session/create", "session/fork", "session/load", "session/list":

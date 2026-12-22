@@ -812,4 +812,78 @@ func TestGateCreateTempWorkspaceAgainstPooServer(t *testing.T) {
 	if !found {
 		t.Fatalf("session/list did not return created session %q: %s", created.SessionID, listReply.Result)
 	}
+
+	resolver := bindingSessionDirectory(bindings)
+	dir, err := resolver(t.Context(), created.SessionID)
+	if err != nil {
+		t.Fatalf("binding resolver: %v", err)
+	}
+	canonical, err := ledger.CanonicalRoot(row.Dir)
+	if err != nil || dir != canonical || dir != row.Dir {
+		t.Fatalf("resolved dir = %q, want canonical %q (root %q, %v)", dir, row.Dir, canonical, err)
+	}
+}
+
+func TestBindingSessionDirectory(t *testing.T) {
+	bindings, err := store.OpenBindings(filepath.Join(t.TempDir(), "bindings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	dir := t.TempDir()
+	canonical, err := ledger.CanonicalRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bindings.Publish("bound", "demo", canonical); err != nil {
+		t.Fatal(err)
+	}
+	if err := bindings.Publish("nodir", "demo", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := bindings.Publish("deleted", "demo", canonical); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bindings.Delete("deleted"); err != nil {
+		t.Fatal(err)
+	}
+	if err := bindings.Publish("noncanonical", "demo", canonical+string(os.PathSeparator)+"."); err != nil {
+		t.Fatal(err)
+	}
+	if err := bindings.Publish("relative", "demo", "relative"); err != nil {
+		t.Fatal(err)
+	}
+	linkedDir := filepath.Join(t.TempDir(), "linked")
+	if err := os.Mkdir(linkedDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	linkedCanonical, err := ledger.CanonicalRoot(linkedDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bindings.Publish("moved", "demo", linkedCanonical); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(linkedDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), linkedDir); err != nil {
+		t.Fatal(err)
+	}
+
+	resolver := bindingSessionDirectory(bindings)
+	got, err := resolver(ctx, "bound")
+	if err != nil || got != canonical {
+		t.Fatalf("bound = %q, %v, want %q", got, err, canonical)
+	}
+	for _, id := range []string{"missing", "nodir", "deleted"} {
+		if _, err := resolver(ctx, id); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s err = %v, want os.ErrNotExist", id, err)
+		}
+	}
+	for _, id := range []string{"noncanonical", "relative", "moved"} {
+		if _, err := resolver(ctx, id); !errors.Is(err, ledger.ErrUnsafe) {
+			t.Fatalf("%s err = %v, want ledger.ErrUnsafe", id, err)
+		}
+	}
 }
