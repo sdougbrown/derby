@@ -72,10 +72,9 @@
         "auth_key_file": {"$ref": "#/$defs/absolutePath"},
         "tsnet_state_dir": {"$ref": "#/$defs/absolutePath"},
         "poo_socket": {
-          "description": "Absolute Unix socket of an external poo server. When unset, uses $POO_SERVER, then $XDG_RUNTIME_DIR/poo/server.sock on Linux, else $HOME/.local/state/poo/server.sock. Maximum 103 bytes, without .. components.",
+          "description": "Absolute Unix socket of an external poo server. When unset, uses $POO_SERVER, then $XDG_RUNTIME_DIR/poo/server.sock on Linux, else $HOME/.local/state/poo/server.sock. Maximum 103 UTF-8 bytes, without .. components; derbyd enforces the byte limit because JSON Schema maxLength counts characters.",
           "type": "string",
           "minLength": 1,
-          "maxLength": 103,
           "pattern": "^(?:/(?!\\.{1,2}(?:/|$))[^/?#\\x00-\\x1f\\x7f-\\x9f]+)+$"
         },
         "poo_binary": {

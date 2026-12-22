@@ -111,6 +111,39 @@ func TestDefaultPooSocket(t *testing.T) {
 	}
 }
 
+func TestPooSocketPathLimitCountsBytes(t *testing.T) {
+	t.Parallel()
+
+	limit := "/" + strings.Repeat("é", 51)
+	if len(limit) != MaxUnixSocketPathLen || len([]rune(limit)) >= MaxUnixSocketPathLen {
+		t.Fatalf("limit fixture = %d bytes / %d runes, want %d bytes and fewer runes", len(limit), len([]rune(limit)), MaxUnixSocketPathLen)
+	}
+	if got, err := ValidatePooSocketPath(limit); err != nil || got != limit {
+		t.Fatalf("ValidatePooSocketPath(%d bytes) = %q, %v; want accepted", len(limit), got, err)
+	}
+	over := "/" + strings.Repeat("é", 52)
+	if len(over) <= MaxUnixSocketPathLen || len([]rune(over)) > MaxUnixSocketPathLen {
+		t.Fatalf("over-limit fixture = %d bytes / %d runes, want more than %d bytes within %d runes", len(over), len([]rune(over)), MaxUnixSocketPathLen, MaxUnixSocketPathLen)
+	}
+	if _, err := ValidatePooSocketPath(over); err == nil || !strings.Contains(err.Error(), "exceeds 103 bytes") {
+		t.Fatalf("ValidatePooSocketPath(%d bytes, %d runes) = %v, want byte limit error", len(over), len([]rune(over)), err)
+	}
+	if _, err := DefaultPooSocket(lookupFromMap(map[string]string{"POO_SERVER": over}), ""); err == nil || !strings.Contains(err.Error(), "exceeds 103 bytes") {
+		t.Fatalf("DefaultPooSocket over-limit multibyte path = %v, want byte limit error", err)
+	}
+	service := ServiceConfig{
+		TailnetHostname: "derby",
+		OwnerLogin:      "me",
+		AuthKeyFile:     "/key",
+		TSNetStateDir:   "/node",
+		PooSocket:       over,
+	}
+	var refusal domain.ValidationError
+	if err := service.Validate(); !errors.As(err, &refusal) || refusal.Field != "service.poo_socket" {
+		t.Fatalf("service validation over-limit multibyte path = %v, want service.poo_socket refusal", err)
+	}
+}
+
 func TestLoadDefaultsAndEnvOverrides(t *testing.T) {
 	t.Parallel()
 
