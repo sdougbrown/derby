@@ -666,6 +666,7 @@ impl Store {
                 poo::ListParams {
                     before: None,
                     limit: None,
+                    live_only: None,
                 },
             ));
         }
