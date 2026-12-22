@@ -64,6 +64,18 @@ jobs:
       - name: Run Rust workspace tests
         working-directory: client
         run: cargo test --workspace --locked
+      - name: Render goldens that differ on this runner
+        if: failure()
+        working-directory: client
+        run: |
+          DERBY_BLESS=1 cargo test -p derby-ui --test goldens --locked || true
+          git status --porcelain -- crates/derby-ui/tests/goldens
+      - name: Upload runner-rendered goldens
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rune-goldens-${{ runner.os }}-${{ runner.arch }}
+          path: client/crates/derby-ui/tests/goldens
       - name: Check Rust workspace for wasm
         working-directory: client
         run: cargo check --workspace --target wasm32-unknown-unknown --locked
