@@ -15,6 +15,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/sdougbrown/derby/bridge/internal/store"
+	"github.com/sdougbrown/poo/wire/protocol"
 )
 
 const testProxyWait = 5 * time.Second
@@ -221,7 +222,7 @@ func decodeRawMap(t *testing.T, data []byte) map[string]json.RawMessage {
 	return fields
 }
 
-const fakeInitializeResult = `{"protocol_version":1,"build":{"name":"poo","version":"v0.34.1","poo_version":"v0.34.1"},"profiles":[],"default_profile":"base","models":{},"capabilities":{"decider":false,"compaction":true,"feeds":true,"jobs":true,"history_origin":true,"attachment_refs":false},"methods":["session/list"]}`
+const fakeInitializeResult = `{"protocol_version":1,"build":{"name":"poo","version":"v0.34.1","poo_version":"v0.34.1"},"profiles":[],"default_profile":"base","models":{},"capabilities":{"decider":false,"compaction":true,"feeds":true,"jobs":true,"history_origin":true,"attachment_refs":false}}`
 
 func TestProxyCompactsMultilineFrame(t *testing.T) {
 	up := newFakeUpstream()
@@ -416,9 +417,31 @@ func TestProxyInitializeMergesDerby(t *testing.T) {
 		t.Fatalf("initialize reply = %+v", reply)
 	}
 	result := decodeRawMap(t, reply.Result)
-	var protocolVersion int
-	if err := json.Unmarshal(result["protocol_version"], &protocolVersion); err != nil || protocolVersion != 1 {
-		t.Fatalf("protocol_version = %s, %v", result["protocol_version"], err)
+	if _, ok := result["methods"]; ok {
+		t.Fatalf("initialize result advertises methods: %s", result["methods"])
+	}
+	wantKeys := map[string]bool{
+		"protocol_version": true,
+		"build":            true,
+		"profiles":         true,
+		"default_profile":  true,
+		"models":           true,
+		"capabilities":     true,
+	}
+	if len(result) != len(wantKeys) {
+		t.Fatalf("initialize result keys = %v, want %v", result, wantKeys)
+	}
+	for key := range wantKeys {
+		if _, ok := result[key]; !ok {
+			t.Fatalf("initialize result missing %q: %v", key, result)
+		}
+	}
+	var generated protocol.InitializeResult
+	if err := json.Unmarshal(reply.Result, &generated); err != nil {
+		t.Fatalf("initialize result does not decode into protocol.InitializeResult: %v", err)
+	}
+	if generated.ProtocolVersion != 1 || generated.Build.Name != "derbyd" || generated.Build.Version != "test-version" || generated.Build.PooVersion != "v0.34.1" {
+		t.Fatalf("decoded initialize result = %+v", generated)
 	}
 
 	var build struct {
@@ -445,23 +468,6 @@ func TestProxyInitializeMergesDerby(t *testing.T) {
 	}
 	if err := json.Unmarshal(capabilities["derby"], &derbyCapability); err != nil || derbyCapability.Version != 1 {
 		t.Fatalf("capabilities.derby = %s, %v", capabilities["derby"], err)
-	}
-
-	var methods []string
-	if err := json.Unmarshal(result["methods"], &methods); err != nil {
-		t.Fatalf("decode methods %s: %v", result["methods"], err)
-	}
-	for _, want := range []string{"session/list", bindingsMethod, deleteMethod} {
-		found := false
-		for _, method := range methods {
-			if method == want {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Fatalf("methods %v missing %q", methods, want)
-		}
 	}
 
 	t.Run("upstream error passes through", func(t *testing.T) {
@@ -569,18 +575,14 @@ func TestProxyInitializeAgainstPooServer(t *testing.T) {
 	if _, ok := capabilities["derby"]; !ok {
 		t.Fatalf("capabilities missing derby: %v", capabilities)
 	}
-	var methods []string
-	if err := json.Unmarshal(result["methods"], &methods); err != nil {
-		t.Fatalf("decode methods %s: %v", result["methods"], err)
+	if _, ok := result["methods"]; ok {
+		t.Fatalf("initialize result advertises methods: %s", result["methods"])
 	}
-	found := false
-	for _, method := range methods {
-		if method == bindingsMethod {
-			found = true
-			break
-		}
+	var generated protocol.InitializeResult
+	if err := json.Unmarshal(reply.Result, &generated); err != nil {
+		t.Fatalf("initialize result does not decode into protocol.InitializeResult: %v", err)
 	}
-	if !found {
-		t.Fatalf("methods %v missing %q", methods, bindingsMethod)
+	if generated.ProtocolVersion != 1 || generated.Build.Name != "derbyd" || generated.Build.PooVersion != pooFixtureVersion {
+		t.Fatalf("decoded initialize result = %+v", generated)
 	}
 }

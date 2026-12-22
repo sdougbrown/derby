@@ -629,25 +629,6 @@ func (c *proxyConn) mergeInitializeResult(line []byte, env rpcEnvelope) ([]byte,
 	}
 	fields["capabilities"] = capabilitiesEncoded
 
-	methods := []string{}
-	if raw, ok := fields["methods"]; ok {
-		_ = json.Unmarshal(raw, &methods)
-	}
-	methods = append(methods, c.ext.Methods()...)
-	seen := make(map[string]bool, len(methods))
-	unique := methods[:0]
-	for _, method := range methods {
-		if !seen[method] {
-			seen[method] = true
-			unique = append(unique, method)
-		}
-	}
-	methodsEncoded, err := json.Marshal(unique)
-	if err != nil {
-		return nil, false
-	}
-	fields["methods"] = methodsEncoded
-
 	build := map[string]json.RawMessage{}
 	if raw, ok := fields["build"]; ok {
 		if err := json.Unmarshal(raw, &build); err != nil {
