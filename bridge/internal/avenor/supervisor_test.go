@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -144,6 +145,101 @@ func expectedSupervisorArgv(stateRoot, socketPath, avenorBinary, policy, pathEnv
 		argv = append(argv, "--mcp-launch-wrapper-policy", policy)
 	}
 	return argv
+}
+
+func TestEnsureConcurrentLaunchesOnce(t *testing.T) {
+	stateRoot := t.TempDir()
+	logRoot := t.TempDir()
+	home := t.TempDir()
+	runtimeDir := t.TempDir()
+	bin := filepath.Join(t.TempDir(), "avenor")
+	socketPath := filepath.Join(stateRoot, "avenor", "derby.sock")
+
+	firstStartEntered := make(chan struct{})
+	secondStart := make(chan struct{})
+	waitObserved := make(chan struct{})
+	var waitOnce sync.Once
+	var starts atomic.Int32
+	runner := &fakeRunner{
+		outputFn: func(string, []string) (string, error) { return "", errors.New("systemd offline") },
+		startFn: func(command) (process, error) {
+			switch starts.Add(1) {
+			case 1:
+				close(firstStartEntered)
+				select {
+				case <-waitObserved:
+				case <-secondStart:
+				}
+				avenortest.NewAt(t, socketPath)
+				return &fakeProcess{}, nil
+			default:
+				close(secondStart)
+				return &fakeProcess{}, nil
+			}
+		},
+	}
+
+	supA := &Supervisor{
+		StateRoot:    stateRoot,
+		LogRoot:      logRoot,
+		AvenorBinary: bin,
+		Env: map[string]string{
+			"PATH":            os.Getenv("PATH"),
+			"HOME":            home,
+			"XDG_RUNTIME_DIR": runtimeDir,
+		},
+		runner:     runner,
+		forceChild: true,
+	}
+	supB := &Supervisor{
+		StateRoot:    stateRoot,
+		LogRoot:      logRoot,
+		AvenorBinary: bin,
+		Env: map[string]string{
+			"PATH":            os.Getenv("PATH"),
+			"HOME":            home,
+			"XDG_RUNTIME_DIR": runtimeDir,
+		},
+		runner:     runner,
+		forceChild: true,
+	}
+	supB.ensureLockWaitHook = func() { waitOnce.Do(func() { close(waitObserved) }) }
+
+	type ensureResult struct {
+		control *Control
+		err     error
+	}
+	doneA := make(chan ensureResult, 1)
+	go func() {
+		control, _, err := supA.Ensure(context.Background())
+		doneA <- ensureResult{control: control, err: err}
+	}()
+	select {
+	case <-firstStartEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first Ensure never reached Start")
+	}
+
+	doneB := make(chan ensureResult, 1)
+	go func() {
+		control, _, err := supB.Ensure(context.Background())
+		doneB <- ensureResult{control: control, err: err}
+	}()
+
+	for name, done := range map[string]chan ensureResult{"A": doneA, "B": doneB} {
+		select {
+		case result := <-done:
+			if result.err != nil {
+				t.Fatalf("Ensure %s: %v", name, result.err)
+			}
+			t.Cleanup(func() { _ = result.control.Close() })
+		case <-time.After(5 * time.Second):
+			t.Fatalf("Ensure %s timed out", name)
+		}
+	}
+	if got := starts.Load(); got != 1 {
+		t.Fatalf("supervisor launches = %d, want 1", got)
+	}
 }
 
 func TestSupervisorArgvAndEnv(t *testing.T) {

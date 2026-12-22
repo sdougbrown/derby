@@ -61,9 +61,12 @@ type Supervisor struct {
 	// sanitized environment. Missing keys fall back to the current process.
 	Env map[string]string
 
-	runner           commandRunner
-	readinessTimeout time.Duration
-	forceChild       bool
+	runner             commandRunner
+	readinessTimeout   time.Duration
+	forceChild         bool
+	ensureLockWaitHook func()
+
+	ensureMu sync.Mutex
 
 	mu           sync.Mutex
 	launchRunner commandRunner
@@ -87,6 +90,14 @@ func (s *Supervisor) Ensure(ctx context.Context) (*Control, string, error) {
 		return nil, "", fmt.Errorf("create avenor state directory: %w", err)
 	}
 	socketPath := filepath.Join(avenorDir, "derby.sock")
+
+	s.ensureMu.Lock()
+	defer s.ensureMu.Unlock()
+	unlock, err := acquireEnsureLock(filepath.Join(avenorDir, "ensure.lock"), s.ensureLockWaitHook)
+	if err != nil {
+		return nil, "", fmt.Errorf("lock avenor ensure lock: %w", err)
+	}
+	defer unlock()
 
 	if control, err := DialOwner(ctx, socketPath); err == nil {
 		return control, control.CapabilityID(), nil
@@ -177,6 +188,34 @@ failed:
 		lastErr = errors.New("readiness deadline reached")
 	}
 	return nil, "", readinessError(unit, logPath, lastErr)
+}
+
+func acquireEnsureLock(path string, waitHook func()) (func(), error) {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	fd := int(file.Fd())
+	err = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB)
+	if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
+		if waitHook != nil {
+			waitHook()
+		}
+		for {
+			err = syscall.Flock(fd, syscall.LOCK_EX)
+			if !errors.Is(err, syscall.EINTR) {
+				break
+			}
+		}
+	}
+	if err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	return func() {
+		_ = syscall.Flock(fd, syscall.LOCK_UN)
+		_ = file.Close()
+	}, nil
 }
 
 func (s *Supervisor) absoluteStateRoot() (string, error) {
