@@ -1,0 +1,435 @@
+package avenor
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+const (
+	supervisorIdleTimeout   = "0"
+	supervisorParkedTimeout = "2h"
+	supervisorPollInterval  = 25 * time.Millisecond
+	supervisorDefaultWait   = 10 * time.Second
+)
+
+// command is one process invocation made by a Supervisor.
+type command struct {
+	Name    string
+	Args    []string
+	Env     []string
+	Dir     string
+	Stdout  io.Writer
+	Stderr  io.Writer
+	Setpgid bool
+}
+
+// process is one started supervisor process.
+type process interface {
+	Signal(syscall.Signal) error
+	Kill() error
+	Wait() error
+}
+
+// commandRunner runs the launch, reachability and stop commands a Supervisor
+// needs. Tests inject a fake to assert argv and environment without launching.
+type commandRunner interface {
+	Output(ctx context.Context, name string, args ...string) (string, error)
+	Run(ctx context.Context, cmd command) error
+	Start(cmd command) (process, error)
+}
+
+// Supervisor manages the Avenor stable supervisor derbyd owns for one state
+// root.
+type Supervisor struct {
+	StateRoot    string
+	LogRoot      string
+	AvenorBinary string
+	PolicyPath   string
+	// Env supplies PATH, HOME and XDG_RUNTIME_DIR for the supervisor's
+	// sanitized environment. Missing keys fall back to the current process.
+	Env map[string]string
+
+	runner           commandRunner
+	readinessTimeout time.Duration
+	forceChild       bool
+
+	mu           sync.Mutex
+	launchRunner commandRunner
+	unit         string
+	proc         process
+}
+
+// Ensure returns an owner-authenticated connection to the supervisor for this
+// state root, starting one when no existing supervisor authenticates. The
+// returned generation is the owner capability_id.
+func (s *Supervisor) Ensure(ctx context.Context) (*Control, string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	stateRoot, err := s.absoluteStateRoot()
+	if err != nil {
+		return nil, "", err
+	}
+	avenorDir := filepath.Join(stateRoot, "avenor")
+	if err := os.MkdirAll(avenorDir, 0o700); err != nil {
+		return nil, "", fmt.Errorf("create avenor state directory: %w", err)
+	}
+	socketPath := filepath.Join(avenorDir, "derby.sock")
+
+	if control, err := DialOwner(ctx, socketPath); err == nil {
+		return control, control.CapabilityID(), nil
+	}
+
+	argv, err := s.launchArgv(stateRoot, socketPath)
+	if err != nil {
+		return nil, "", err
+	}
+	runner := s.runner
+	if runner == nil {
+		runner = execRunner{}
+	}
+
+	var (
+		unit    string
+		proc    process
+		logPath string
+	)
+	if !s.forceChild && runtime.GOOS == "linux" && s.systemdReachable(ctx, runner) {
+		unit = supervisorUnit(stateRoot)
+		args := make([]string, 0, 7+len(argv))
+		args = append(args, "--user", "--collect", "--unit", unit, "--property=KillMode=mixed", "--")
+		args = append(args, argv...)
+		if err := runner.Run(ctx, command{Name: "systemd-run", Args: args}); err != nil {
+			return nil, "", fmt.Errorf("start avenor supervisor unit %s: %w", unit, err)
+		}
+		s.recordLaunch(runner, unit, nil)
+	} else {
+		logPath = filepath.Join(s.logRoot(stateRoot), "avenor-supervisor.log")
+		if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
+			return nil, "", fmt.Errorf("create avenor log directory: %w", err)
+		}
+		logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			return nil, "", fmt.Errorf("open avenor supervisor log %s: %w", logPath, err)
+		}
+		if err := logFile.Chmod(0o600); err != nil {
+			_ = logFile.Close()
+			return nil, "", fmt.Errorf("chmod avenor supervisor log %s: %w", logPath, err)
+		}
+		proc, err = runner.Start(command{
+			Name:    argv[0],
+			Args:    argv[1:],
+			Env:     []string{},
+			Stdout:  logFile,
+			Stderr:  logFile,
+			Setpgid: true,
+		})
+		_ = logFile.Close()
+		if err != nil {
+			return nil, "", fmt.Errorf("start avenor supervisor (log %s): %w", logPath, err)
+		}
+		s.recordLaunch(runner, "", proc)
+	}
+
+	timeout := s.readinessTimeout
+	if timeout <= 0 {
+		timeout = supervisorDefaultWait
+	}
+	deadline := time.Now().Add(timeout)
+	poll := time.NewTicker(supervisorPollInterval)
+	defer poll.Stop()
+
+	var lastErr error
+	for {
+		attemptCtx, cancel := context.WithDeadline(ctx, deadline)
+		control, err := DialOwner(attemptCtx, socketPath)
+		cancel()
+		if err == nil {
+			return control, control.CapabilityID(), nil
+		}
+		lastErr = err
+		if ctx.Err() != nil || !time.Now().Before(deadline) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			lastErr = ctx.Err()
+			goto failed
+		case <-poll.C:
+		}
+	}
+
+failed:
+	s.failReadiness(runner, unit, proc)
+	if lastErr == nil {
+		lastErr = errors.New("readiness deadline reached")
+	}
+	return nil, "", readinessError(unit, logPath, lastErr)
+}
+
+func (s *Supervisor) absoluteStateRoot() (string, error) {
+	root := strings.TrimSpace(s.StateRoot)
+	if root == "" {
+		return "", errors.New("avenor supervisor: state root is required")
+	}
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return "", fmt.Errorf("avenor supervisor: state root %q: %w", root, err)
+	}
+	return abs, nil
+}
+
+func (s *Supervisor) logRoot(stateRoot string) string {
+	root := strings.TrimSpace(s.LogRoot)
+	if root == "" {
+		return stateRoot
+	}
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return filepath.Clean(root)
+	}
+	return abs
+}
+
+func (s *Supervisor) envValue(key string) string {
+	if s.Env != nil {
+		if value, ok := s.Env[key]; ok {
+			return value
+		}
+	}
+	return os.Getenv(key)
+}
+
+func (s *Supervisor) avenorPath() (string, error) {
+	bin := strings.TrimSpace(s.AvenorBinary)
+	if bin == "" || (!filepath.IsAbs(bin) && !strings.ContainsRune(bin, os.PathSeparator)) {
+		name := bin
+		if name == "" {
+			name = "avenor"
+		}
+		found, err := exec.LookPath(name)
+		if err != nil {
+			return "", fmt.Errorf("locate avenor binary: %w", err)
+		}
+		bin = found
+	}
+	abs, err := filepath.Abs(bin)
+	if err != nil {
+		return "", fmt.Errorf("resolve avenor binary %q: %w", bin, err)
+	}
+	return abs, nil
+}
+
+func (s *Supervisor) launchArgv(stateRoot, socketPath string) ([]string, error) {
+	avenorBinary, err := s.avenorPath()
+	if err != nil {
+		return nil, err
+	}
+	argv := []string{
+		"/usr/bin/env", "-i",
+		"PATH=" + s.envValue("PATH"),
+		"HOME=" + s.envValue("HOME"),
+		"XDG_RUNTIME_DIR=" + s.envValue("XDG_RUNTIME_DIR"),
+		"AVENOR_CLIENT_CONFIG=" + filepath.Join(stateRoot, "avenor", "client.absent"),
+		avenorBinary,
+		"stable",
+		"--control-socket", socketPath,
+		"--idle-timeout", supervisorIdleTimeout,
+		"--parked-timeout", supervisorParkedTimeout,
+		"--workflow-root", filepath.Join(stateRoot, "avenor", "workflows"),
+		"--workflow-controller-dir", filepath.Join(stateRoot, "avenor", "controllers"),
+		"--workflow-adapter-dir", filepath.Join(stateRoot, "avenor", "adapters"),
+	}
+	if policy := strings.TrimSpace(s.PolicyPath); policy != "" {
+		argv = append(argv, "--mcp-launch-wrapper-policy", policy)
+	}
+	return argv, nil
+}
+
+func supervisorUnit(stateRoot string) string {
+	sum := sha256.Sum256([]byte(stateRoot))
+	return "derby-avenor-" + hex.EncodeToString(sum[:4])
+}
+
+func (s *Supervisor) systemdReachable(ctx context.Context, runner commandRunner) bool {
+	checkCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	out, _ := runner.Output(checkCtx, "systemctl", "--user", "is-system-running")
+	state := strings.TrimSpace(out)
+	return state == "running" || state == "degraded"
+}
+
+func (s *Supervisor) recordLaunch(runner commandRunner, unit string, proc process) {
+	s.mu.Lock()
+	s.launchRunner = runner
+	s.unit = unit
+	s.proc = proc
+	s.mu.Unlock()
+}
+
+func (s *Supervisor) clearLaunch(proc process) {
+	s.mu.Lock()
+	if s.proc == proc {
+		s.proc = nil
+		s.unit = ""
+		s.launchRunner = nil
+	}
+	s.mu.Unlock()
+}
+
+func (s *Supervisor) failReadiness(runner commandRunner, unit string, proc process) {
+	if unit != "" {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = runner.Run(stopCtx, command{Name: "systemctl", Args: []string{"--user", "stop", unit}})
+		cancel()
+		s.mu.Lock()
+		if s.unit == unit {
+			s.unit = ""
+			s.launchRunner = nil
+		}
+		s.mu.Unlock()
+		return
+	}
+	if proc != nil {
+		_ = proc.Kill()
+		_ = proc.Wait()
+		s.clearLaunch(proc)
+	}
+}
+
+func readinessError(unit, logPath string, cause error) error {
+	if unit != "" {
+		return fmt.Errorf("avenor supervisor unit %s did not become ready: %w", unit, cause)
+	}
+	if logPath != "" {
+		return fmt.Errorf("avenor supervisor did not become ready (log %s): %w", logPath, cause)
+	}
+	return fmt.Errorf("avenor supervisor did not become ready: %w", cause)
+}
+
+// Stop stops the supervisor this Supervisor launched, if any. Closing a
+// Control connection never stops the supervisor; only an explicit Stop does.
+func (s *Supervisor) Stop(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+	}
+	s.mu.Lock()
+	runner := s.launchRunner
+	unit := s.unit
+	proc := s.proc
+	s.unit = ""
+	s.proc = nil
+	s.launchRunner = nil
+	s.mu.Unlock()
+	if runner == nil {
+		runner = execRunner{}
+	}
+	if unit != "" {
+		return runner.Run(ctx, command{Name: "systemctl", Args: []string{"--user", "stop", unit}})
+	}
+	if proc == nil {
+		return nil
+	}
+	if err := proc.Signal(syscall.SIGTERM); err != nil {
+		_ = proc.Kill()
+		return proc.Wait()
+	}
+	waitCh := make(chan error, 1)
+	go func() { waitCh <- proc.Wait() }()
+	select {
+	case err := <-waitCh:
+		return err
+	case <-ctx.Done():
+		_ = proc.Kill()
+		<-waitCh
+		return ctx.Err()
+	}
+}
+
+type execRunner struct{}
+
+func (execRunner) Output(ctx context.Context, name string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	out, err := cmd.Output()
+	return string(out), err
+}
+
+func (execRunner) Run(ctx context.Context, spec command) error {
+	cmd := exec.CommandContext(ctx, spec.Name, spec.Args...)
+	if spec.Env != nil {
+		cmd.Env = spec.Env
+	}
+	cmd.Dir = spec.Dir
+	cmd.Stdout = spec.Stdout
+	cmd.Stderr = spec.Stderr
+	return cmd.Run()
+}
+
+func (execRunner) Start(spec command) (process, error) {
+	cmd := exec.Command(spec.Name, spec.Args...)
+	if spec.Env != nil {
+		cmd.Env = spec.Env
+	}
+	cmd.Dir = spec.Dir
+	cmd.Stdout = spec.Stdout
+	cmd.Stderr = spec.Stderr
+	if spec.Setpgid {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	proc := &execProcess{
+		cmd:     cmd,
+		pgid:    cmd.Process.Pid,
+		setpgid: spec.Setpgid,
+	}
+	return proc, nil
+}
+
+type execProcess struct {
+	cmd     *exec.Cmd
+	pgid    int
+	setpgid bool
+
+	waitOnce sync.Once
+	waitErr  error
+}
+
+func (p *execProcess) Signal(sig syscall.Signal) error {
+	if p.setpgid {
+		if err := syscall.Kill(-p.pgid, sig); err != nil && !errors.Is(err, syscall.ESRCH) {
+			return err
+		}
+		return nil
+	}
+	return p.cmd.Process.Signal(sig)
+}
+
+func (p *execProcess) Kill() error {
+	return p.Signal(syscall.SIGKILL)
+}
+
+func (p *execProcess) Wait() error {
+	p.waitOnce.Do(func() {
+		p.waitErr = p.cmd.Wait()
+	})
+	return p.waitErr
+}

@@ -1,0 +1,436 @@
+package avenor
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/sdougbrown/derby/bridge/internal/avenor/avenortest"
+)
+
+type recordedCommand struct {
+	Name    string
+	Args    []string
+	Env     []string
+	Setpgid bool
+	Stdout  io.Writer
+	Stderr  io.Writer
+}
+
+type fakeRunner struct {
+	mu       sync.Mutex
+	outputFn func(name string, args []string) (string, error)
+	runFn    func(cmd command) error
+	startFn  func(cmd command) (process, error)
+	runs     []recordedCommand
+	starts   []recordedCommand
+}
+
+func cloneCommand(cmd command) recordedCommand {
+	var env []string
+	if cmd.Env != nil {
+		env = append([]string{}, cmd.Env...)
+	}
+	return recordedCommand{
+		Name:    cmd.Name,
+		Args:    append([]string(nil), cmd.Args...),
+		Env:     env,
+		Setpgid: cmd.Setpgid,
+		Stdout:  cmd.Stdout,
+		Stderr:  cmd.Stderr,
+	}
+}
+
+func (f *fakeRunner) Output(_ context.Context, name string, args ...string) (string, error) {
+	if f.outputFn != nil {
+		return f.outputFn(name, append([]string(nil), args...))
+	}
+	return "", errors.New("output unavailable")
+}
+
+func (f *fakeRunner) Run(_ context.Context, cmd command) error {
+	f.mu.Lock()
+	f.runs = append(f.runs, cloneCommand(cmd))
+	f.mu.Unlock()
+	if f.runFn != nil {
+		return f.runFn(cmd)
+	}
+	return nil
+}
+
+func (f *fakeRunner) Start(cmd command) (process, error) {
+	f.mu.Lock()
+	f.starts = append(f.starts, cloneCommand(cmd))
+	f.mu.Unlock()
+	if f.startFn != nil {
+		return f.startFn(cmd)
+	}
+	return &fakeProcess{}, nil
+}
+
+func (f *fakeRunner) Runs() []recordedCommand {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]recordedCommand(nil), f.runs...)
+}
+
+func (f *fakeRunner) Starts() []recordedCommand {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]recordedCommand(nil), f.starts...)
+}
+
+type fakeProcess struct {
+	mu      sync.Mutex
+	signals []syscall.Signal
+	kills   int
+	waits   int
+}
+
+func (p *fakeProcess) Signal(sig syscall.Signal) error {
+	p.mu.Lock()
+	p.signals = append(p.signals, sig)
+	p.mu.Unlock()
+	return nil
+}
+
+func (p *fakeProcess) Kill() error {
+	p.mu.Lock()
+	p.kills++
+	p.mu.Unlock()
+	return nil
+}
+
+func (p *fakeProcess) Wait() error {
+	p.mu.Lock()
+	p.waits++
+	p.mu.Unlock()
+	return nil
+}
+
+func (p *fakeProcess) counts() (kills, waits int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.kills, p.waits
+}
+
+func expectedSupervisorArgv(stateRoot, socketPath, avenorBinary, policy, pathEnv, home, runtimeDir string) []string {
+	argv := []string{
+		"/usr/bin/env", "-i",
+		"PATH=" + pathEnv,
+		"HOME=" + home,
+		"XDG_RUNTIME_DIR=" + runtimeDir,
+		"AVENOR_CLIENT_CONFIG=" + filepath.Join(stateRoot, "avenor", "client.absent"),
+		avenorBinary,
+		"stable",
+		"--control-socket", socketPath,
+		"--idle-timeout", "0",
+		"--parked-timeout", "2h",
+		"--workflow-root", filepath.Join(stateRoot, "avenor", "workflows"),
+		"--workflow-controller-dir", filepath.Join(stateRoot, "avenor", "controllers"),
+		"--workflow-adapter-dir", filepath.Join(stateRoot, "avenor", "adapters"),
+	}
+	if policy != "" {
+		argv = append(argv, "--mcp-launch-wrapper-policy", policy)
+	}
+	return argv
+}
+
+func TestSupervisorArgvAndEnv(t *testing.T) {
+	t.Setenv("AVENOR_SHOULD_NOT_LEAK", "leaked")
+	t.Setenv("DERBY_SHOULD_NOT_LEAK", "leaked")
+
+	stateRoot := t.TempDir()
+	logRoot := t.TempDir()
+	home := t.TempDir()
+	runtimeDir := t.TempDir()
+	bin := filepath.Join(t.TempDir(), "avenor")
+	policy := "/etc/derby/launch-wrapper-policy.json"
+	socketPath := filepath.Join(stateRoot, "avenor", "derby.sock")
+	pathEnv := "/opt/derby/bin:/usr/bin"
+
+	runner := &fakeRunner{
+		outputFn: func(string, []string) (string, error) { return "", errors.New("no systemd") },
+		startFn: func(command) (process, error) {
+			avenortest.NewAt(t, socketPath)
+			return &fakeProcess{}, nil
+		},
+	}
+	sup := &Supervisor{
+		StateRoot:    stateRoot,
+		LogRoot:      logRoot,
+		AvenorBinary: bin,
+		PolicyPath:   policy,
+		Env: map[string]string{
+			"PATH":            pathEnv,
+			"HOME":            home,
+			"XDG_RUNTIME_DIR": runtimeDir,
+		},
+		runner: runner,
+	}
+
+	control, generation, err := sup.Ensure(context.Background())
+	if err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+	t.Cleanup(func() { _ = control.Close() })
+	if generation == "" {
+		t.Fatal("Ensure returned an empty generation")
+	}
+
+	starts := runner.Starts()
+	if len(starts) != 1 {
+		t.Fatalf("child starts = %d, want 1", len(starts))
+	}
+	if runs := runner.Runs(); len(runs) != 0 {
+		t.Fatalf("systemd runs = %d, want 0", len(runs))
+	}
+	start := starts[0]
+	if start.Name != "/usr/bin/env" {
+		t.Fatalf("start name = %q, want /usr/bin/env", start.Name)
+	}
+	want := expectedSupervisorArgv(stateRoot, socketPath, bin, policy, pathEnv, home, runtimeDir)
+	wantArgs := want[1:]
+	if !slices.Equal(start.Args, wantArgs) {
+		t.Fatalf("argv =\n  %q\nwant\n  %q", start.Args, wantArgs)
+	}
+	if start.Env == nil || len(start.Env) != 0 {
+		t.Fatalf("child env = %#v, want an explicit empty environment", start.Env)
+	}
+	if !start.Setpgid {
+		t.Fatal("child process was not started in its own process group")
+	}
+	for _, arg := range start.Args {
+		if strings.Contains(arg, "AVENOR_SHOULD_NOT_LEAK") || strings.Contains(arg, "DERBY_SHOULD_NOT_LEAK") {
+			t.Fatalf("argv leaked inherited environment: %q", arg)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(stateRoot, "avenor", "client.absent")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("client.absent Lstat error = %v, want not exist", err)
+	}
+	logInfo, err := os.Stat(filepath.Join(logRoot, "avenor-supervisor.log"))
+	if err != nil {
+		t.Fatalf("stat supervisor log: %v", err)
+	}
+	if logInfo.Mode().Perm() != 0o600 {
+		t.Fatalf("supervisor log mode = %04o, want 0600", logInfo.Mode().Perm())
+	}
+}
+
+func TestSupervisorUsesSystemdRunWhenAvailable(t *testing.T) {
+	for _, state := range []struct {
+		name string
+		out  string
+		err  error
+	}{
+		{name: "running", out: "running\n"},
+		{name: "degraded", out: "degraded\n", err: errors.New("exit status 1")},
+	} {
+		t.Run(state.name, func(t *testing.T) {
+			stateRoot := t.TempDir()
+			logRoot := t.TempDir()
+			home := t.TempDir()
+			runtimeDir := t.TempDir()
+			bin := filepath.Join(t.TempDir(), "avenor")
+			policy := "/etc/derby/launch-wrapper-policy.json"
+			socketPath := filepath.Join(stateRoot, "avenor", "derby.sock")
+			pathEnv := "/opt/derby/bin:/usr/bin"
+
+			runner := &fakeRunner{
+				outputFn: func(name string, args []string) (string, error) {
+					if name != "systemctl" || !slices.Equal(args, []string{"--user", "is-system-running"}) {
+						t.Fatalf("unexpected reachability probe: %s %q", name, args)
+					}
+					return state.out, state.err
+				},
+				runFn: func(cmd command) error {
+					if cmd.Name != "systemd-run" {
+						t.Fatalf("unexpected run command: %s %q", cmd.Name, cmd.Args)
+					}
+					avenortest.NewAt(t, socketPath)
+					return nil
+				},
+			}
+			sup := &Supervisor{
+				StateRoot:    stateRoot,
+				LogRoot:      logRoot,
+				AvenorBinary: bin,
+				PolicyPath:   policy,
+				Env: map[string]string{
+					"PATH":            pathEnv,
+					"HOME":            home,
+					"XDG_RUNTIME_DIR": runtimeDir,
+				},
+				runner: runner,
+			}
+
+			control, generation, err := sup.Ensure(context.Background())
+			if err != nil {
+				t.Fatalf("Ensure: %v", err)
+			}
+			t.Cleanup(func() { _ = control.Close() })
+			if generation == "" {
+				t.Fatal("Ensure returned an empty generation")
+			}
+			if starts := runner.Starts(); len(starts) != 0 {
+				t.Fatalf("child starts = %d, want 0", len(starts))
+			}
+			runs := runner.Runs()
+			if len(runs) != 1 {
+				t.Fatalf("systemd runs = %d, want 1", len(runs))
+			}
+			sum := sha256.Sum256([]byte(stateRoot))
+			unit := "derby-avenor-" + hex.EncodeToString(sum[:4])
+			envArgv := expectedSupervisorArgv(stateRoot, socketPath, bin, policy, pathEnv, home, runtimeDir)
+			wantArgs := append([]string{
+				"--user", "--collect", "--unit", unit, "--property=KillMode=mixed", "--",
+			}, envArgv...)
+			if runs[0].Name != "systemd-run" {
+				t.Fatalf("run name = %q, want systemd-run", runs[0].Name)
+			}
+			if !slices.Equal(runs[0].Args, wantArgs) {
+				t.Fatalf("systemd-run argv =\n  %q\nwant\n  %q", runs[0].Args, wantArgs)
+			}
+		})
+	}
+}
+
+func TestSupervisorFallbackSetpgid(t *testing.T) {
+	stateRoot := t.TempDir()
+	logRoot := t.TempDir()
+	home := t.TempDir()
+	runtimeDir := t.TempDir()
+	bin := filepath.Join(t.TempDir(), "avenor")
+	socketPath := filepath.Join(stateRoot, "avenor", "derby.sock")
+
+	runner := &fakeRunner{
+		outputFn: func(string, []string) (string, error) { return "", errors.New("systemd offline") },
+		startFn: func(command) (process, error) {
+			avenortest.NewAt(t, socketPath)
+			return &fakeProcess{}, nil
+		},
+	}
+	sup := &Supervisor{
+		StateRoot:    stateRoot,
+		LogRoot:      logRoot,
+		AvenorBinary: bin,
+		PolicyPath:   "",
+		Env: map[string]string{
+			"PATH":            os.Getenv("PATH"),
+			"HOME":            home,
+			"XDG_RUNTIME_DIR": runtimeDir,
+		},
+		runner: runner,
+	}
+
+	control, _, err := sup.Ensure(context.Background())
+	if err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+	t.Cleanup(func() { _ = control.Close() })
+	if runs := runner.Runs(); len(runs) != 0 {
+		t.Fatalf("systemd runs = %d, want 0", len(runs))
+	}
+	starts := runner.Starts()
+	if len(starts) != 1 {
+		t.Fatalf("child starts = %d, want 1", len(starts))
+	}
+	if !starts[0].Setpgid {
+		t.Fatal("fallback child did not request Setpgid")
+	}
+	want := expectedSupervisorArgv(stateRoot, socketPath, bin, "", os.Getenv("PATH"), home, runtimeDir)
+	if !slices.Equal(starts[0].Args, want[1:]) {
+		t.Fatalf("argv =\n  %q\nwant\n  %q", starts[0].Args, want[1:])
+	}
+}
+
+func TestSupervisorReapsOnReadinessFailure(t *testing.T) {
+	stateRoot := t.TempDir()
+	logRoot := t.TempDir()
+	home := t.TempDir()
+	runtimeDir := t.TempDir()
+	bin := filepath.Join(t.TempDir(), "avenor")
+
+	proc := &fakeProcess{}
+	runner := &fakeRunner{
+		outputFn: func(string, []string) (string, error) { return "", errors.New("systemd offline") },
+		startFn: func(command) (process, error) {
+			return proc, nil
+		},
+	}
+	sup := &Supervisor{
+		StateRoot:    stateRoot,
+		LogRoot:      logRoot,
+		AvenorBinary: bin,
+		Env: map[string]string{
+			"PATH":            os.Getenv("PATH"),
+			"HOME":            home,
+			"XDG_RUNTIME_DIR": runtimeDir,
+		},
+		runner:           runner,
+		readinessTimeout: 100 * time.Millisecond,
+	}
+
+	control, _, err := sup.Ensure(context.Background())
+	if err == nil {
+		_ = control.Close()
+		t.Fatal("Ensure succeeded without a supervisor socket")
+	}
+	logPath := filepath.Join(logRoot, "avenor-supervisor.log")
+	if !strings.Contains(err.Error(), logPath) {
+		t.Fatalf("Ensure error = %v, want it to name the log %s", err, logPath)
+	}
+	kills, waits := proc.counts()
+	if kills != 1 || waits != 1 {
+		t.Fatalf("failed child kills/waits = %d/%d, want 1/1", kills, waits)
+	}
+}
+
+func TestReconnectAfterRestartIsNewGeneration(t *testing.T) {
+	stateRoot := t.TempDir()
+	socketPath := filepath.Join(stateRoot, "avenor", "derby.sock")
+	fs := avenortest.NewAt(t, socketPath)
+	runner := &fakeRunner{
+		outputFn: func(string, []string) (string, error) { return "", errors.New("must not launch") },
+		startFn: func(command) (process, error) {
+			t.Fatal("Ensure launched a supervisor over an existing owner connection")
+			return nil, errors.New("unreachable")
+		},
+	}
+	sup := &Supervisor{StateRoot: stateRoot, runner: runner}
+
+	first, generationOne, err := sup.Ensure(context.Background())
+	if err != nil {
+		t.Fatalf("first Ensure: %v", err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatalf("close first control: %v", err)
+	}
+	if generationOne != fs.CapabilityID() {
+		t.Fatalf("first generation = %q, want %q", generationOne, fs.CapabilityID())
+	}
+
+	fs.Restart()
+
+	second, generationTwo, err := sup.Ensure(context.Background())
+	if err != nil {
+		t.Fatalf("second Ensure: %v", err)
+	}
+	t.Cleanup(func() { _ = second.Close() })
+	if generationTwo == generationOne {
+		t.Fatalf("generation after restart = %q, want a new generation", generationTwo)
+	}
+	if generationTwo != fs.CapabilityID() {
+		t.Fatalf("second generation = %q, want %q", generationTwo, fs.CapabilityID())
+	}
+}
