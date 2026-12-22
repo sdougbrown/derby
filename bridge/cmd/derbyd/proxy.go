@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/coder/websocket"
+	"github.com/sdougbrown/derby/bridge/internal/harness"
 )
 
 const (
@@ -176,14 +177,34 @@ type routeKind int
 const (
 	routeLocal routeKind = iota
 	routePoo
+	routeAvenor
 )
 
 func route(method string, params json.RawMessage) routeKind {
-	switch {
-	case strings.HasPrefix(method, "derby/"):
+	switch method {
+	case "derby/harness.create", "derby/session.caps":
+		return routeAvenor
+	}
+	if strings.HasPrefix(method, "derby/") {
 		return routeLocal
 	}
+	if sessionIDStartsAV(params) {
+		return routeAvenor
+	}
 	return routePoo
+}
+
+func sessionIDStartsAV(params json.RawMessage) bool {
+	if len(params) == 0 || isJSONNull(params) {
+		return false
+	}
+	var p struct {
+		SessionID string `json:"session_id"`
+	}
+	if json.Unmarshal(params, &p) != nil {
+		return false
+	}
+	return strings.HasPrefix(p.SessionID, "av-")
 }
 
 type proxyExtension interface {
@@ -196,6 +217,7 @@ type proxy struct {
 	extension   proxyExtension
 	uploads     uploadBackend
 	gate        *sessionGate
+	avenor      *avenorRouter
 	version     string
 	ReadLimit   int64
 	IdleTimeout time.Duration
@@ -251,11 +273,20 @@ type proxyConn struct {
 
 	localSlots chan struct{}
 
-	initMu       sync.Mutex
-	initialized  bool
-	initPending  int
-	initWait     chan struct{}
-	initRequests map[string]struct{}
+	initMu            sync.Mutex
+	initialized       bool
+	initPending       int
+	initWait          chan struct{}
+	initRequests      map[string]struct{}
+	permissionAnswers bool
+	nativeFork        bool
+
+	afterReplyMu sync.Mutex
+	afterReply   []func()
+
+	localReqMu      sync.Mutex
+	nextLocalServer uint64
+	localServerReqs map[string]func(harness.EngineResponse)
 
 	idsMu          sync.Mutex
 	nextServerID   uint64
@@ -311,6 +342,7 @@ func newProxyConn(p *proxy, id uint64, ctx context.Context, cancel context.Cance
 		outbound:         outbound,
 		localSlots:       make(chan struct{}, proxyLocalConcurrency),
 		initRequests:     map[string]struct{}{},
+		localServerReqs:  map[string]func(harness.EngineResponse){},
 		serverRequests:   map[string]json.RawMessage{},
 		clientRequests:   map[string]json.RawMessage{},
 		clientAttempts:   map[string]clientUploadAttempt{},
@@ -415,6 +447,7 @@ func (c *proxyConn) routeUpstreamLine(line []byte) error {
 					c.finishInitialize(false)
 					return c.sendLine(mapped)
 				}
+				c.recordNativeCapabilities(env.Result)
 				c.markInitialized()
 				if merged, ok := c.mergeInitializeResult(mapped, env); ok {
 					return c.sendLine(merged)
@@ -502,6 +535,8 @@ func (c *proxyConn) handleClientFrame(msg []byte) error {
 	switch route(env.Method, env.Params) {
 	case routeLocal:
 		return c.dispatchLocal(env)
+	case routeAvenor:
+		return c.dispatchAvenor(env)
 	default:
 		if isSubmissionMethod(env.Method) && attachmentsContainBlobRef(env.Params) {
 			return c.dispatchUpload(env, line)
@@ -520,6 +555,17 @@ func (c *proxyConn) handleClientResponse(id json.RawMessage, line []byte) error 
 	var key string
 	if err := json.Unmarshal(id, &key); err != nil {
 		slog.Debug("proxy: dropping response with non-string id", "id", string(id))
+		return nil
+	}
+	if done, ok := c.takeLocalRequest(key); ok {
+		var env struct {
+			Result json.RawMessage `json:"result"`
+			Error  json.RawMessage `json:"error"`
+		}
+		if err := json.Unmarshal(line, &env); err != nil {
+			return nil
+		}
+		done(harness.EngineResponse{Result: env.Result, Error: env.Error})
 		return nil
 	}
 	c.idsMu.Lock()
@@ -574,19 +620,117 @@ func (c *proxyConn) dispatchLocal(env rpcEnvelope) error {
 		}
 		result, rerr := c.ext.Dispatch(method, params, c)
 		if len(id) == 0 {
+			c.runAfterReply()
 			return
 		}
 		if rerr != nil {
 			if err := c.sendError(id, rerr); err != nil {
 				c.stop()
 			}
+			c.runAfterReply()
 			return
 		}
 		if err := c.sendResult(id, result); err != nil {
 			c.stop()
 		}
+		c.runAfterReply()
 	}()
 	return nil
+}
+
+func (c *proxyConn) dispatchAvenor(env rpcEnvelope) error {
+	id := append(json.RawMessage(nil), env.ID...)
+	method := env.Method
+	params := append(json.RawMessage(nil), env.Params...)
+	c.initMu.Lock()
+	initialized := c.initialized
+	initPending := c.initPending > 0
+	c.initMu.Unlock()
+	if !initialized && !initPending {
+		if len(id) > 0 {
+			if err := c.sendError(id, rpcErrorf(codeNotInitialized, dataNotInitialized, "the client must call poo/initialize first")); err != nil {
+				c.stop()
+				return err
+			}
+		}
+		return nil
+	}
+	release, ok := c.acquireLocalSlot(id)
+	if !ok {
+		return nil
+	}
+	c.localWG.Add(1)
+	go func() {
+		defer c.localWG.Done()
+		defer release()
+		if !initialized && !c.waitInitialized() {
+			if len(id) > 0 {
+				if err := c.sendError(id, rpcErrorf(codeNotInitialized, dataNotInitialized, "the client must call poo/initialize first")); err != nil {
+					c.stop()
+				}
+			}
+			c.runAfterReply()
+			return
+		}
+		var result any
+		var rerr *rpcError
+		if method == "derby/session.caps" {
+			result, rerr = c.sessionCaps(params)
+		} else if c.p.avenor != nil {
+			result, rerr = c.p.avenor.Dispatch(method, params, c)
+		} else {
+			rerr = rpcErrorf(codeServerError, "unavailable", "avenor session engine is unavailable")
+		}
+		if len(id) == 0 {
+			c.runAfterReply()
+			return
+		}
+		if rerr != nil {
+			if err := c.sendError(id, rerr); err != nil {
+				c.stop()
+			}
+			c.runAfterReply()
+			return
+		}
+		if err := c.sendResult(id, result); err != nil {
+			c.stop()
+		}
+		c.runAfterReply()
+	}()
+	return nil
+}
+
+func (c *proxyConn) sessionCaps(params json.RawMessage) (any, *rpcError) {
+	var p struct {
+		SessionID *string `json:"session_id"`
+	}
+	if err := decodeParams(params, &p); err != nil {
+		return nil, paramsError(err)
+	}
+	if p.SessionID == nil || *p.SessionID == "" {
+		return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "session_id is required")
+	}
+	if strings.HasPrefix(*p.SessionID, "av-") {
+		if c.p.avenor == nil {
+			return nil, rpcErrorf(codeServerError, "unavailable", "avenor session engine is unavailable")
+		}
+		return c.p.avenor.Caps(*p.SessionID)
+	}
+	return struct {
+		Steer          bool `json:"steer"`
+		Interrupt      bool `json:"interrupt"`
+		Fork           bool `json:"fork"`
+		Attachments    bool `json:"attachments"`
+		ConfigureModel bool `json:"configure_model"`
+		Subthreads     bool `json:"subthreads"`
+	}{
+		Steer:          true,
+		Interrupt:      true,
+		Fork:           c.nativeForkCapable(),
+		Attachments:    true,
+		ConfigureModel: true,
+		Subthreads:     false,
+	}, nil
 }
 
 func (c *proxyConn) acquireLocalSlot(id json.RawMessage) (func(), bool) {
@@ -642,9 +786,106 @@ func (c *proxyConn) Notify(method string, params any) error {
 		return err
 	}
 	if !c.outbound.push(line) {
-		return errors.New("proxy: connection closed")
+		go c.stop()
+		return errors.New("proxy: connection closed or queue full")
 	}
 	return nil
+}
+
+// PermissionAnswers reports whether this connection negotiated
+// permission_answers in poo/initialize.
+func (c *proxyConn) PermissionAnswers() bool {
+	c.initMu.Lock()
+	defer c.initMu.Unlock()
+	return c.permissionAnswers
+}
+
+func (c *proxyConn) setPermissionAnswers(value bool) {
+	c.initMu.Lock()
+	c.permissionAnswers = value
+	c.initMu.Unlock()
+}
+
+func (c *proxyConn) nativeForkCapable() bool {
+	c.initMu.Lock()
+	defer c.initMu.Unlock()
+	return c.nativeFork
+}
+
+func (c *proxyConn) setNativeFork(value bool) {
+	c.initMu.Lock()
+	c.nativeFork = value
+	c.initMu.Unlock()
+}
+
+// AfterReply queues work to run once the current request's response has been
+// placed on the outbound queue.
+func (c *proxyConn) AfterReply(fn func()) {
+	c.afterReplyMu.Lock()
+	c.afterReply = append(c.afterReply, fn)
+	c.afterReplyMu.Unlock()
+}
+
+func (c *proxyConn) runAfterReply() {
+	c.afterReplyMu.Lock()
+	fns := c.afterReply
+	c.afterReply = nil
+	c.afterReplyMu.Unlock()
+	for _, fn := range fns {
+		fn()
+	}
+}
+
+// Request sends a server-initiated JSON-RPC request to the client and routes
+// its response back to done.
+func (c *proxyConn) Request(method string, params any, done func(harness.EngineResponse)) error {
+	if method == "" {
+		return errors.New("proxy: request has an empty method")
+	}
+	encoded, err := json.Marshal(params)
+	if err != nil {
+		return err
+	}
+	c.localReqMu.Lock()
+	c.nextLocalServer++
+	id := fmt.Sprintf("l%d-%d", c.id, c.nextLocalServer)
+	c.localServerReqs[id] = done
+	c.localReqMu.Unlock()
+	line, err := json.Marshal(struct {
+		JSONRPC string          `json:"jsonrpc"`
+		ID      string          `json:"id"`
+		Method  string          `json:"method"`
+		Params  json.RawMessage `json:"params"`
+	}{
+		JSONRPC: "2.0",
+		ID:      id,
+		Method:  method,
+		Params:  encoded,
+	})
+	if err != nil {
+		c.localReqMu.Lock()
+		delete(c.localServerReqs, id)
+		c.localReqMu.Unlock()
+		return err
+	}
+	if !c.outbound.push(line) {
+		c.localReqMu.Lock()
+		delete(c.localServerReqs, id)
+		c.localReqMu.Unlock()
+		go c.stop()
+		return errors.New("proxy: connection closed or queue full")
+	}
+	return nil
+}
+
+func (c *proxyConn) takeLocalRequest(id string) (func(harness.EngineResponse), bool) {
+	c.localReqMu.Lock()
+	defer c.localReqMu.Unlock()
+	done, ok := c.localServerReqs[id]
+	if ok {
+		delete(c.localServerReqs, id)
+	}
+	return done, ok
 }
 
 func (c *proxyConn) beginInitialize(id json.RawMessage) {
@@ -871,6 +1112,10 @@ func (c *proxyConn) forwardClientRequest(id json.RawMessage, line []byte) error 
 }
 
 func (c *proxyConn) forwardInitialize(id json.RawMessage, line []byte) error {
+	var frame rpcEnvelope
+	if json.Unmarshal(line, &frame) == nil {
+		c.recordClientCapabilities(frame.Params)
+	}
 	if len(id) == 0 {
 		return c.writeUpstream(c.ctx, line)
 	}
@@ -887,6 +1132,35 @@ func (c *proxyConn) forwardInitialize(id json.RawMessage, line []byte) error {
 		return err
 	}
 	return nil
+}
+
+func (c *proxyConn) recordClientCapabilities(params json.RawMessage) {
+	var p struct {
+		Client struct {
+			Capabilities struct {
+				PermissionAnswers bool `json:"permission_answers"`
+				LiveState         bool `json:"live_state"`
+			} `json:"capabilities"`
+		} `json:"client"`
+	}
+	if len(params) == 0 || json.Unmarshal(params, &p) != nil {
+		return
+	}
+	c.setPermissionAnswers(p.Client.Capabilities.PermissionAnswers)
+}
+
+func (c *proxyConn) recordNativeCapabilities(result json.RawMessage) {
+	var fields struct {
+		Capabilities map[string]json.RawMessage `json:"capabilities"`
+	}
+	if len(result) == 0 || json.Unmarshal(result, &fields) != nil {
+		return
+	}
+	var fork bool
+	if raw, ok := fields.Capabilities["fork"]; ok {
+		_ = json.Unmarshal(raw, &fork)
+	}
+	c.setNativeFork(fork)
 }
 
 func (c *proxyConn) mintInternalIDLocked() string {

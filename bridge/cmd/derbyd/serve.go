@@ -15,7 +15,9 @@ import (
 	"time"
 
 	"github.com/sdougbrown/derby/bridge/internal/api"
+	"github.com/sdougbrown/derby/bridge/internal/avenor"
 	"github.com/sdougbrown/derby/bridge/internal/config"
+	"github.com/sdougbrown/derby/bridge/internal/harness"
 	"github.com/sdougbrown/derby/bridge/internal/platform"
 	"github.com/sdougbrown/derby/bridge/internal/store"
 )
@@ -151,6 +153,7 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 	}
 	var catalog *api.CatalogService
 	var runtime serveRuntime
+	var engine *harness.Manager
 	lock, err := openV2(cfg, func() error {
 		opened, err := openV2Catalog(cfg, true)
 		if err != nil {
@@ -168,14 +171,26 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 		if err != nil {
 			return err
 		}
+		engine, err = harness.NewManager(ctx, harness.Options{
+			StateRoot:  cfg.Roots.StateRoot,
+			Supervisor: &avenor.Supervisor{StateRoot: cfg.Roots.StateRoot, LogRoot: cfg.Roots.LogRoot},
+		})
+		if err != nil {
+			slog.Warn("avenor session engine did not start", "error", err)
+			engine = nil
+		} else {
+			gate.engine = engine
+		}
 		p := newProxy(unixUpstream{path: socket}, derbyExtension{
 			bindings: bindings,
 			requests: requests,
 			catalog:  opened,
 			avenor:   newAvenorSurface(options.avenor),
 			node:     newNodeSurface(nodeOptions(cfg, version)),
+			engine:   engine,
 		}, version)
 		p.gate = gate
+		p.avenor = &avenorRouter{engine: engine, gate: gate, bindings: bindings, requests: requests}
 		p.uploads = opened
 		p.IdleTimeout = options.idleTimeout
 		catalog = opened
@@ -183,7 +198,13 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 		return nil
 	})
 	if err != nil {
+		if engine != nil {
+			_ = engine.Close()
+		}
 		return err
+	}
+	if engine != nil {
+		defer func() { err = errors.Join(err, engine.Close()) }()
 	}
 	defer func() {
 		if errors.Is(err, errHubTeardownPending) {

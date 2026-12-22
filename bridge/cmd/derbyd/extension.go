@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/sdougbrown/derby/bridge/internal/api"
+	"github.com/sdougbrown/derby/bridge/internal/harness"
 	"github.com/sdougbrown/derby/bridge/internal/store"
 )
 
@@ -171,11 +172,13 @@ func isJSONNull(raw json.RawMessage) bool {
 }
 
 type derbyExtension struct {
-	bindings *store.Bindings
-	requests *admissions
-	catalog  *api.CatalogService
-	avenor   *avenorSurface
-	node     *nodeSurface
+	bindings         *store.Bindings
+	requests         *admissions
+	catalog          *api.CatalogService
+	avenor           *avenorSurface
+	engine           *harness.Manager
+	node             *nodeSurface
+	harnessAvailable func() bool
 }
 
 var catalogReads = []map[string]readMethod{projectReads, sourceReads, gitReads}
@@ -226,12 +229,19 @@ func (d derbyExtension) Capabilities() map[string]any {
 	if d.node != nil {
 		capabilities["derby.node"] = map[string]any{"version": 1}
 	}
+	if d.engine != nil && d.harnessReady() {
+		capabilities["derby.harness"] = map[string]any{
+			"version":   1,
+			"harnesses": []string{harness.HarnessAgy},
+		}
+	}
 	return capabilities
 }
 
 type bindingView struct {
 	SessionID string `json:"session_id"`
 	ProjectID string `json:"project_id,omitempty"`
+	Harness   string `json:"harness,omitempty"`
 }
 
 func (d derbyExtension) Dispatch(method string, raw json.RawMessage, notify notifier) (any, *rpcError) {
@@ -253,7 +263,7 @@ func (d derbyExtension) Dispatch(method string, raw json.RawMessage, notify noti
 				return nil, rpcErrorf(codeServerError, "invalid_request", "session IDs must not be empty")
 			}
 			if row, ok := lookup(id); ok && !row.Deleted {
-				rows = append(rows, bindingView{SessionID: id, ProjectID: row.ProjectID})
+				rows = append(rows, bindingView{SessionID: id, ProjectID: row.ProjectID, Harness: row.Harness})
 			}
 		}
 		return struct {

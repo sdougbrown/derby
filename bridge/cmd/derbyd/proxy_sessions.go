@@ -10,11 +10,13 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/sdougbrown/derby/bridge/internal/domain"
+	"github.com/sdougbrown/derby/bridge/internal/harness"
 	"github.com/sdougbrown/derby/bridge/internal/ledger"
 	"github.com/sdougbrown/derby/bridge/internal/projects"
 	"github.com/sdougbrown/derby/bridge/internal/store"
@@ -43,6 +45,7 @@ type sessionGate struct {
 	beforeListLock func()
 	hiddenMu       sync.Mutex
 	hidden         map[string]struct{}
+	engine         *harness.Manager
 }
 
 func newSessionGate(bindings gateBindings, listProjects func() ([]projects.ProjectRecord, error), root, profile string, requests *admissions) (*sessionGate, error) {
@@ -218,6 +221,30 @@ func (g *sessionGate) projectRoot(id string) (string, *rpcError) {
 	return "", rpcErrorf(codeServerError, "not_found", "project not found")
 }
 
+// resolveWorkingDir applies the session_create working_dir rules: "-" makes
+// an isolated workspace, a slug resolves to its registered canonical root, and
+// anything else is refused.
+func (g *sessionGate) resolveWorkingDir(workingDir string) (projectID, dir, workspace string, rpcErr *rpcError) {
+	if workingDir == "-" {
+		created, err := os.MkdirTemp(g.workspaces, "session-")
+		if err != nil {
+			return "", "", "", rpcErrorf(codeServerError, "service_unavailable", "%s", err)
+		}
+		canonical, err := ledger.CanonicalRoot(created)
+		if err != nil {
+			_ = os.Remove(created)
+			return "", "", "", rpcErrorf(codeServerError, "service_unavailable", "%s", err)
+		}
+		return "", canonical, canonical, nil
+	}
+	projectID = workingDir
+	root, rpcErr := g.projectRoot(projectID)
+	if rpcErr != nil {
+		return "", "", "", rpcErr
+	}
+	return projectID, root, "", nil
+}
+
 func (g *sessionGate) handleCreate(c *proxyConn, id json.RawMessage, raw json.RawMessage) {
 	done, rpcErr := g.begin()
 	if rpcErr != nil {
@@ -249,32 +276,12 @@ func (g *sessionGate) handleCreate(c *proxyConn, id json.RawMessage, raw json.Ra
 		c.gateError(id, rpcErr)
 		return
 	}
-	var projectID, dir, workspace string
-	if workingDir == "-" {
-		created, err := os.MkdirTemp(g.workspaces, "session-")
-		if err != nil {
-			c.gateError(id, rpcErrorf(codeServerError, "service_unavailable", "%s", err))
-			return
-		}
-		canonical, err := ledger.CanonicalRoot(created)
-		if err != nil {
-			_ = os.Remove(created)
-			c.gateError(id, rpcErrorf(codeServerError, "service_unavailable", "%s", err))
-			return
-		}
-		workspace = canonical
-		dir = canonical
-		workingDir = canonical
-	} else {
-		projectID = workingDir
-		root, rpcErr := g.projectRoot(projectID)
-		if rpcErr != nil {
-			c.gateError(id, rpcErr)
-			return
-		}
-		dir = root
-		workingDir = root
+	projectID, dir, workspace, resolveErr := g.resolveWorkingDir(workingDir)
+	if resolveErr != nil {
+		c.gateError(id, resolveErr)
+		return
 	}
+	workingDir = dir
 	if err := setGateParam(params, "working_dir", workingDir); err != nil {
 		cleanupWorkspace(workspace)
 		c.gateError(id, rpcErrorf(codeInternalError, "internal_error", "%s", err))
@@ -434,6 +441,20 @@ func (g *sessionGate) finishPublication(c *proxyConn, id json.RawMessage, respon
 		c.gateError(id, rpcErrorf(codeServerError, "service_unavailable", "session response named no session"))
 		return
 	}
+	if strings.HasPrefix(sessionID, "av-") {
+		cleanupWorkspace(workspace)
+		closeParams, _ := json.Marshal(map[string]string{"session_id": sessionID})
+		closeCtx, cancel := context.WithTimeout(c.ctx, gateCompensateWait)
+		_, _ = c.internalCall(closeCtx, "session/close", closeParams)
+		cancel()
+		if hideErr := g.bindings.Hide(sessionID); hideErr != nil {
+			g.markHidden(sessionID)
+		} else {
+			g.clearHidden(sessionID)
+		}
+		c.gateError(id, rpcErrorf(codeServerError, "service_unavailable", "native session returned reserved av- id"))
+		return
+	}
 	if err := g.bindings.Publish(sessionID, projectID, dir); err != nil {
 		g.markHidden(sessionID)
 		closeParams, _ := json.Marshal(map[string]string{"session_id": sessionID})
@@ -568,11 +589,55 @@ func (g *sessionGate) handleList(c *proxyConn, id json.RawMessage, raw json.RawM
 		}
 		currentBefore = lastID
 	}
-	hasMore := len(collected) > limit
+	liveOnly, _, _ := gateBoolParam(params, "live_only")
+	engineRows := g.engineListRows(limit, before, liveOnly, hidden, lookup)
+	merged := make([]json.RawMessage, 0, len(collected)+len(engineRows))
+	merged = append(merged, collected...)
+	merged = append(merged, engineRows...)
+	sort.SliceStable(merged, func(i, j int) bool {
+		return rowSessionID(merged[i]) > rowSessionID(merged[j])
+	})
+	hasMore := len(merged) > limit
 	if hasMore {
-		collected = collected[:limit]
+		merged = merged[:limit]
 	}
-	c.gateRawResult(id, encodeListResult(collected, hasMore))
+	c.gateRawResult(id, encodeListResult(merged, hasMore))
+}
+
+func (g *sessionGate) engineListRows(limit int, before string, liveOnly bool, hidden []string, lookup func(string) (store.Binding, bool)) []json.RawMessage {
+	if g.engine == nil {
+		return nil
+	}
+	rows := g.engine.ListRows()
+	filtered := make([]harness.SessionRow, 0, len(rows))
+	for _, row := range rows {
+		if before != "" && row.SessionID >= before {
+			continue
+		}
+		if liveOnly && !row.Live {
+			continue
+		}
+		if slices.Contains(hidden, row.SessionID) {
+			continue
+		}
+		if binding, ok := lookup(row.SessionID); ok && binding.Deleted {
+			continue
+		}
+		filtered = append(filtered, row)
+	}
+	sort.SliceStable(filtered, func(i, j int) bool { return filtered[i].SessionID > filtered[j].SessionID })
+	if len(filtered) > limit+1 {
+		filtered = filtered[:limit+1]
+	}
+	out := make([]json.RawMessage, 0, len(filtered))
+	for _, row := range filtered {
+		data, err := json.Marshal(row)
+		if err != nil {
+			continue
+		}
+		out = append(out, data)
+	}
+	return out
 }
 
 type listPage struct {

@@ -1,0 +1,570 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/sdougbrown/derby/bridge/internal/avenor"
+	"github.com/sdougbrown/derby/bridge/internal/avenor/avenortest"
+	"github.com/sdougbrown/derby/bridge/internal/harness"
+	"github.com/sdougbrown/derby/bridge/internal/projects"
+	"github.com/sdougbrown/derby/bridge/internal/store"
+)
+
+type cmdEngineSupervisor struct {
+	fs *avenortest.Supervisor
+}
+
+func (s *cmdEngineSupervisor) Ensure(ctx context.Context) (*avenor.Control, string, error) {
+	control, err := avenor.DialOwner(ctx, s.fs.Path())
+	if err != nil {
+		return nil, "", err
+	}
+	return control, control.CapabilityID(), nil
+}
+
+func (s *cmdEngineSupervisor) Attach(ctx context.Context) (*avenor.Control, string, error) {
+	control, err := avenor.DialOwner(ctx, s.fs.Path())
+	if err != nil {
+		return nil, "", err
+	}
+	return control, control.CapabilityID(), nil
+}
+
+type avProxyEnv struct {
+	t        *testing.T
+	root     string
+	bindings *store.Bindings
+	gate     *sessionGate
+	engine   *harness.Manager
+	fs       *avenortest.Supervisor
+	up       *fakeUpstream
+	conn     *fakeUpstreamConn
+	ws       *websocket.Conn
+}
+
+func newAVProxyEnv(t *testing.T, initResult string) (*avProxyEnv, *fakeUpstreamConn, *fakeUpstream) {
+	t.Helper()
+	root := t.TempDir()
+	bindings, err := store.OpenBindings(filepath.Join(t.TempDir(), "bindings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := testGate(t, bindings, func() ([]projects.ProjectRecord, error) { return nil, nil }, root, "")
+	fs := avenortest.NewAt(t, filepath.Join(root, "avenor", "derby.sock"))
+	eng, err := harness.NewManager(context.Background(), harness.Options{
+		StateRoot:  root,
+		Supervisor: &cmdEngineSupervisor{fs: fs},
+		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	t.Cleanup(func() { _ = eng.Close() })
+	gate.engine = eng
+	ext := derbyExtension{bindings: bindings, engine: eng}
+	up := newFakeUpstream()
+	p := newProxy(up, ext, "test-version")
+	p.gate = gate
+	p.avenor = &avenorRouter{engine: eng, gate: gate, bindings: bindings}
+	ws, _ := startTestProxy(t, p)
+	conn := awaitFakeConn(t, up)
+	env := &avProxyEnv{t: t, root: root, bindings: bindings, gate: gate, engine: eng, fs: fs, up: up, conn: conn}
+	initializeWS(t, ws, conn, initResult)
+	env.ws = ws
+	return env, conn, up
+}
+
+func initializeWS(t *testing.T, ws *websocket.Conn, conn *fakeUpstreamConn, initResult string) {
+	t.Helper()
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"init","method":"poo/initialize","params":{"client":{"name":"test","version":"1","capabilities":{"permission_answers":true,"live_state":true}},"protocol_versions":[1]}}`)
+	line := awaitUpstreamWrite(t, conn)
+	req := decodeRawMap(t, line)
+	if string(req["method"]) != `"poo/initialize"` {
+		t.Fatalf("upstream method = %s", req["method"])
+	}
+	if initResult == "" {
+		initResult = fakeInitializeResult
+	}
+	conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":%s}`, req["id"], initResult))
+	reply := decodeTestFrame(t, readWSFrame(t, ws))
+	if reply.Error != nil || string(reply.ID) != `"init"` {
+		t.Fatalf("initialize reply = %+v", reply)
+	}
+}
+
+func readWSReply(t *testing.T, ws *websocket.Conn, id string) testFrame {
+	t.Helper()
+	deadline := time.NewTimer(testProxyWait)
+	defer deadline.Stop()
+	for {
+		select {
+		case <-deadline.C:
+			t.Fatalf("timed out waiting for reply %s", id)
+		default:
+		}
+		frame := decodeTestFrame(t, readWSFrame(t, ws))
+		if len(frame.Method) == 0 && string(frame.ID) == `"`+id+`"` {
+			return frame
+		}
+		if len(frame.ID) != 0 && string(frame.ID) == `"`+id+`"` {
+			return frame
+		}
+	}
+}
+
+func wsRequest(t *testing.T, ws *websocket.Conn, id, method string, params any) testFrame {
+	t.Helper()
+	body := map[string]any{"jsonrpc": "2.0", "id": id, "method": method}
+	if params != nil {
+		body["params"] = params
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeWSFrame(t, ws, string(data))
+	return readWSReply(t, ws, id)
+}
+
+func TestProxyRoutesAvSessionsToEngine(t *testing.T) {
+	env, conn, _ := newAVProxyEnv(t, "")
+	ws := env.ws
+	beforeWrites := len(conn.written())
+	if beforeWrites != 1 {
+		t.Fatalf("upstream writes after initialize = %d, want 1", beforeWrites)
+	}
+	created := wsRequest(t, ws, "create", "derby/harness.create", map[string]any{"harness": "agy", "working_dir": "-"})
+	if created.Error != nil {
+		t.Fatalf("harness.create: %+v", created.Error)
+	}
+	var info harness.SessionInfo
+	if err := json.Unmarshal(created.Result, &info); err != nil {
+		t.Fatalf("create result %s: %v", created.Result, err)
+	}
+	if !strings.HasPrefix(info.SessionID, "av-") || info.Mode != "logged" || info.Opening <= 0 {
+		t.Fatalf("SessionInfo = %+v", info)
+	}
+	if writes := conn.written(); len(writes) != beforeWrites {
+		t.Fatalf("harness.create reached upstream: %q", writes[beforeWrites:])
+	}
+	row, ok := env.bindings.Lookup(info.SessionID)
+	if !ok || row.Harness != "agy" || row.ProjectID != "" || row.Deleted {
+		t.Fatalf("binding = %+v ok=%v", row, ok)
+	}
+	bindingsReply := wsRequest(t, ws, "bindings", "derby/conversations.bindings", map[string]any{"session_ids": []string{info.SessionID}})
+	if bindingsReply.Error != nil {
+		t.Fatalf("bindings: %+v", bindingsReply.Error)
+	}
+	if !strings.Contains(string(bindingsReply.Result), `"harness":"agy"`) {
+		t.Fatalf("bindings result = %s, want harness agy", bindingsReply.Result)
+	}
+
+	prompt := wsRequest(t, ws, "prompt", "run/prompt", map[string]any{"session_id": info.SessionID, "text": "hello"})
+	if prompt.Error != nil {
+		t.Fatalf("prompt: %+v", prompt.Error)
+	}
+	var pr struct {
+		RunID string `json:"run_id"`
+	}
+	if err := json.Unmarshal(prompt.Result, &pr); err != nil || pr.RunID == "" {
+		t.Fatalf("prompt result = %s (%v)", prompt.Result, err)
+	}
+	if writes := conn.written(); len(writes) != beforeWrites {
+		t.Fatalf("av run/prompt reached upstream: %q", writes[beforeWrites:])
+	}
+	spawns := env.fs.SpawnRequests()
+	if len(spawns) != 1 || spawns[0].Params["backend"] != "agy" {
+		t.Fatalf("spawns = %+v", spawns)
+	}
+
+	unsupported := wsRequest(t, ws, "msg", "run/message", map[string]any{"session_id": info.SessionID, "text": "steer"})
+	if unsupported.Error == nil || rpcDataCode(unsupported.Error.Data) != "unsupported" ||
+		!strings.Contains(unsupported.Error.Message, "run/message") {
+		t.Fatalf("run/message on av session = %+v", unsupported.Error)
+	}
+	if writes := conn.written(); len(writes) != beforeWrites {
+		t.Fatalf("unsupported av method reached upstream: %q", writes[beforeWrites:])
+	}
+
+	history := wsRequest(t, ws, "history", "session/history", map[string]any{"session_id": info.SessionID})
+	if history.Error != nil {
+		t.Fatalf("history: %+v", history.Error)
+	}
+	var hr struct {
+		Items []harness.HistoryItem `json:"items"`
+	}
+	if err := json.Unmarshal(history.Result, &hr); err != nil || len(hr.Items) == 0 || hr.Items[0].Role == nil || *hr.Items[0].Role != "user" {
+		t.Fatalf("history result = %s (%v)", history.Result, err)
+	}
+
+	attached := wsRequest(t, ws, "attach", "session/attach", map[string]any{"session_id": info.SessionID, "after_seq": 0})
+	if attached.Error != nil {
+		t.Fatalf("attach: %+v", attached.Error)
+	}
+	var ar struct {
+		Opening          int64 `json:"opening"`
+		Replayed         int   `json:"replayed"`
+		HistoryBeforeSeq int64 `json:"history_before_seq"`
+	}
+	if err := json.Unmarshal(attached.Result, &ar); err != nil || ar.Opening <= 0 || ar.Replayed < 2 {
+		t.Fatalf("attach result = %s (%v)", attached.Result, err)
+	}
+
+	caps := wsRequest(t, ws, "caps-av", "derby/session.caps", map[string]any{"session_id": info.SessionID})
+	if caps.Error != nil {
+		t.Fatalf("session.caps: %+v", caps.Error)
+	}
+	var sc harness.SessionCaps
+	if err := json.Unmarshal(caps.Result, &sc); err != nil {
+		t.Fatalf("caps result %s: %v", caps.Result, err)
+	}
+	if !sc.Interrupt || sc.Steer || sc.Fork || sc.Attachments || sc.ConfigureModel || sc.Subthreads {
+		t.Fatalf("agy caps = %+v", sc)
+	}
+	if writes := conn.written(); len(writes) != beforeWrites {
+		t.Fatalf("av caps reached upstream: %q", writes[beforeWrites:])
+	}
+}
+
+func TestUnknownAvIDNotFound(t *testing.T) {
+	env, conn, _ := newAVProxyEnv(t, "")
+	ws := env.ws
+	beforeWrites := len(conn.written())
+	unknown := "av-01ARZ3NDEKTSV4RRFFQ69G5FA0"
+	malformed := "av-not-a-ulid"
+	cases := []struct {
+		id     string
+		method string
+		params any
+	}{
+		{"load", "session/load", map[string]any{"session_id": unknown}},
+		{"attach", "session/attach", map[string]any{"session_id": unknown}},
+		{"history", "session/history", map[string]any{"session_id": unknown}},
+		{"prompt", "run/prompt", map[string]any{"session_id": unknown, "text": "hi"}},
+		{"caps", "derby/session.caps", map[string]any{"session_id": unknown}},
+		{"malformed", "session/load", map[string]any{"session_id": malformed}},
+		{"unsupported", "session/get", map[string]any{"session_id": unknown}},
+	}
+	for _, tc := range cases {
+		reply := wsRequest(t, ws, tc.id, tc.method, tc.params)
+		if reply.Error == nil {
+			t.Fatalf("%s unknown av id succeeded: %s", tc.method, reply.Result)
+		}
+		if rpcDataCode(reply.Error.Data) != "session_not_found" {
+			t.Fatalf("%s %s error = %+v, want session_not_found", tc.method, tc.id, reply.Error)
+		}
+	}
+	if writes := conn.written(); len(writes) != beforeWrites {
+		t.Fatalf("unknown av id reached upstream: %q", writes[beforeWrites:])
+	}
+	if _, err := os.Stat(filepath.Join(env.root, "avenor-sessions", unknown)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unknown av id touched filesystem: %v", err)
+	}
+}
+
+func TestSessionCapsNativeAndAgy(t *testing.T) {
+	withFork := `{"protocol_version":1,"build":{"name":"poo","version":"v0.34.1","poo_version":"v0.34.1"},"profiles":[],"default_profile":"base","models":{},"capabilities":{"decider":false,"compaction":true,"feeds":true,"jobs":true,"history_origin":true,"attachment_refs":false,"fork":true}}`
+	withoutFork := fakeInitializeResult
+	for _, tc := range []struct {
+		name     string
+		init     string
+		wantFork bool
+	}{
+		{"fork available", withFork, true},
+		{"fork unavailable", withoutFork, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, conn, _ := newAVProxyEnv(t, tc.init)
+			ws := env.ws
+			beforeWrites := len(conn.written())
+			reply := wsRequest(t, ws, "caps-native", "derby/session.caps", map[string]any{"session_id": "native-session"})
+			if reply.Error != nil {
+				t.Fatalf("native caps: %+v", reply.Error)
+			}
+			var caps struct {
+				Steer          bool `json:"steer"`
+				Interrupt      bool `json:"interrupt"`
+				Fork           bool `json:"fork"`
+				Attachments    bool `json:"attachments"`
+				ConfigureModel bool `json:"configure_model"`
+				Subthreads     bool `json:"subthreads"`
+			}
+			if err := json.Unmarshal(reply.Result, &caps); err != nil {
+				t.Fatal(err)
+			}
+			if !caps.Steer || !caps.Interrupt || caps.Fork != tc.wantFork || !caps.Attachments || !caps.ConfigureModel || caps.Subthreads {
+				t.Fatalf("native caps = %+v", caps)
+			}
+			if writes := conn.written(); len(writes) != beforeWrites {
+				t.Fatalf("native caps reached upstream: %q", writes[beforeWrites:])
+			}
+
+			created := wsRequest(t, ws, "create", "derby/harness.create", map[string]any{"harness": "agy", "working_dir": "-"})
+			if created.Error != nil {
+				t.Fatalf("harness.create: %+v", created.Error)
+			}
+			var info harness.SessionInfo
+			if err := json.Unmarshal(created.Result, &info); err != nil {
+				t.Fatal(err)
+			}
+			agyReply := wsRequest(t, ws, "caps-agy", "derby/session.caps", map[string]any{"session_id": info.SessionID})
+			if agyReply.Error != nil {
+				t.Fatalf("agy caps: %+v", agyReply.Error)
+			}
+			var agy harness.SessionCaps
+			if err := json.Unmarshal(agyReply.Result, &agy); err != nil {
+				t.Fatal(err)
+			}
+			if !agy.Interrupt || agy.Steer || agy.Fork || agy.Attachments || agy.ConfigureModel || agy.Subthreads {
+				t.Fatalf("agy caps = %+v", agy)
+			}
+		})
+	}
+}
+
+type nativeListRow struct {
+	id   string
+	live bool
+	raw  string
+}
+
+type nativeListRequest struct {
+	Limit    int    `json:"limit"`
+	Before   string `json:"before"`
+	LiveOnly bool   `json:"live_only"`
+}
+
+type nativeListRecorder struct {
+	mu       sync.Mutex
+	requests []nativeListRequest
+}
+
+func serveNativeList(t *testing.T, conn *fakeUpstreamConn, rows []nativeListRow) *nativeListRecorder {
+	t.Helper()
+	sortNativeRows(rows)
+	rec := &nativeListRecorder{}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	var once sync.Once
+	t.Cleanup(func() {
+		once.Do(func() { close(stop) })
+		<-done
+	})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			case line := <-conn.wrote:
+				var req struct {
+					ID     json.RawMessage `json:"id"`
+					Method string          `json:"method"`
+					Params json.RawMessage `json:"params"`
+				}
+				if json.Unmarshal(line, &req) != nil || req.Method != "session/list" {
+					continue
+				}
+				var p nativeListRequest
+				if len(req.Params) > 0 {
+					_ = json.Unmarshal(req.Params, &p)
+				}
+				rec.mu.Lock()
+				rec.requests = append(rec.requests, p)
+				rec.mu.Unlock()
+				if p.Limit <= 0 {
+					p.Limit = 50
+				}
+				if p.Limit > 500 {
+					p.Limit = 500
+				}
+				var filtered []nativeListRow
+				for _, row := range rows {
+					if p.Before != "" && row.id >= p.Before {
+						continue
+					}
+					if p.LiveOnly && !row.live {
+						continue
+					}
+					filtered = append(filtered, row)
+				}
+				hasMore := len(filtered) > p.Limit
+				if hasMore {
+					filtered = filtered[:p.Limit]
+				}
+				var b strings.Builder
+				b.WriteString(`{"jsonrpc":"2.0","id":`)
+				b.Write(req.ID)
+				b.WriteString(`,"result":{"sessions":[`)
+				for i, row := range filtered {
+					if i > 0 {
+						b.WriteByte(',')
+					}
+					b.WriteString(row.raw)
+				}
+				b.WriteString(`],"has_more":`)
+				if hasMore {
+					b.WriteString("true")
+				} else {
+					b.WriteString("false")
+				}
+				b.WriteString(`}}`)
+				select {
+				case conn.toProxy <- []byte(b.String()):
+				case <-conn.closed:
+					return
+				case <-stop:
+					return
+				}
+			}
+		}
+	}()
+	return rec
+}
+
+func sortNativeRows(rows []nativeListRow) {
+	for i := 1; i < len(rows); i++ {
+		for j := i; j > 0 && rows[j].id > rows[j-1].id; j-- {
+			rows[j], rows[j-1] = rows[j-1], rows[j]
+		}
+	}
+}
+
+func TestSessionListMergesSources(t *testing.T) {
+	env, _conn, _ := newAVProxyEnv(t, "")
+	ctx := context.Background()
+	work := t.TempDir()
+	info1, err1 := env.engine.Create(ctx, harness.CreateRequest{Harness: "agy", WorkingDir: work, ProjectID: "proj"}, nil)
+	if err1 != nil {
+		t.Fatalf("create av 1: %v", err1)
+	}
+	info2, err2 := env.engine.Create(ctx, harness.CreateRequest{Harness: "agy", WorkingDir: work, ProjectID: "proj"}, nil)
+	if err2 != nil {
+		t.Fatalf("create av 2: %v", err2)
+	}
+	avHigh, avLow := info1, info2
+	if avLow.SessionID > avHigh.SessionID {
+		avHigh, avLow = avLow, avHigh
+	}
+	promptRaw, _ := json.Marshal(map[string]any{"session_id": avHigh.SessionID, "text": "make live"})
+	if _, rerr := env.engine.Dispatch("run/prompt", promptRaw, nil); rerr != nil {
+		t.Fatalf("prompt av high: %v", rerr)
+	}
+
+	// Native list responder is installed on a fresh proxy connection, because
+	// the env connection was used only for initialize.
+	upRows := []nativeListRow{
+		{id: "zzz", live: true, raw: `{"session_id":"zzz","working_dir":"/w/zzz","mode":"logged","created_at":"2026-01-01T00:00:00Z","open":true}`},
+		{id: "a00", live: false, raw: `{"session_id":"a00","working_dir":"/w/a00","mode":"logged","created_at":"2026-01-01T00:00:00Z","open":false}`},
+		{id: "000", live: true, raw: `{"session_id":"000","working_dir":"/w/000","mode":"logged","created_at":"2026-01-01T00:00:00Z","open":true}`},
+	}
+	serveNativeList(t, _conn, upRows)
+	ws := env.ws
+
+	list := func(clientID string, params map[string]any) ([]map[string]any, bool) {
+		t.Helper()
+		reply := wsRequest(t, ws, clientID, "session/list", params)
+		if reply.Error != nil {
+			t.Fatalf("session/list %v: %+v", params, reply.Error)
+		}
+		var page struct {
+			Sessions []json.RawMessage `json:"sessions"`
+			HasMore  bool              `json:"has_more"`
+		}
+		if err := json.Unmarshal(reply.Result, &page); err != nil {
+			t.Fatal(err)
+		}
+		out := make([]map[string]any, 0, len(page.Sessions))
+		for _, row := range page.Sessions {
+			var fields map[string]any
+			if err := json.Unmarshal(row, &fields); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, fields)
+		}
+		return out, page.HasMore
+	}
+	ids := func(rows []map[string]any) []string {
+		out := make([]string, 0, len(rows))
+		for _, row := range rows {
+			out = append(out, row["session_id"].(string))
+		}
+		return out
+	}
+
+	page1, more1 := list("l1", map[string]any{"limit": 2})
+	if got, want := ids(page1), []string{"zzz", avHigh.SessionID}; !reflectStringSlice(got, want) || !more1 {
+		t.Fatalf("page1 = %v more=%v, want %v true", got, more1, want)
+	}
+	if page1[1]["mode"] != "logged" || page1[1]["live"] != true || page1[1]["running"] != true || page1[1]["open"] != true {
+		t.Fatalf("live av row = %#v", page1[1])
+	}
+	page2, more2 := list("l2", map[string]any{"limit": 2, "before": avHigh.SessionID})
+	if got, want := ids(page2), []string{avLow.SessionID, "a00"}; !reflectStringSlice(got, want) || !more2 {
+		t.Fatalf("page2 = %v more=%v, want %v true", got, more2, want)
+	}
+	if page2[0]["live"] != false || page2[0]["running"] != false {
+		t.Fatalf("idle av row = %#v", page2[0])
+	}
+	page3, more3 := list("l3", map[string]any{"limit": 2, "before": "a00"})
+	if got, want := ids(page3), []string{"000"}; !reflectStringSlice(got, want) || more3 {
+		t.Fatalf("page3 = %v more=%v, want %v false", got, more3, want)
+	}
+	live1, moreL1 := list("l4", map[string]any{"limit": 2, "live_only": true})
+	if got, want := ids(live1), []string{"zzz", avHigh.SessionID}; !reflectStringSlice(got, want) || !moreL1 {
+		t.Fatalf("live page1 = %v more=%v, want %v true", got, moreL1, want)
+	}
+	live2, moreL2 := list("l5", map[string]any{"limit": 2, "before": avHigh.SessionID, "live_only": true})
+	if got, want := ids(live2), []string{"000"}; !reflectStringSlice(got, want) || moreL2 {
+		t.Fatalf("live page2 = %v more=%v, want %v false", got, moreL2, want)
+	}
+}
+
+func reflectStringSlice(got, want []string) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range got {
+		if got[i] != want[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func TestHarnessCapabilityAdvertisement(t *testing.T) {
+	empty := t.TempDir()
+	t.Setenv("PATH", empty)
+	ext := derbyExtension{engine: new(harness.Manager)}
+	if _, ok := ext.Capabilities()["derby.harness"]; ok {
+		t.Fatal("derby.harness advertised without binaries on PATH")
+	}
+	bin := t.TempDir()
+	for _, name := range []string{"agy", "avenor"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin)
+	capability, ok := ext.Capabilities()["derby.harness"]
+	if !ok {
+		t.Fatal("derby.harness missing with agy and avenor on PATH")
+	}
+	data, _ := json.Marshal(capability)
+	if string(data) != `{"harnesses":["agy"],"version":1}` {
+		t.Fatalf("derby.harness capability = %s", data)
+	}
+}
