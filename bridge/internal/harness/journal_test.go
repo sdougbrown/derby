@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -33,11 +36,91 @@ func testMeta() Meta {
 	}
 }
 
+func TestDeltaStorageScalesWithChangedTools(t *testing.T) {
+	tools := make(map[string]ToolState)
+	for i := range 4096 {
+		tools[fmt.Sprint(i)] = ToolState{Tool: "read"}
+	}
+	prev := State{Run: &RunState{RunID: "r", Tools: tools}}
+	next := cloneState(prev)
+	next.Run.Tools["0"] = ToolState{Tool: "read", Done: true}
+	var retained [48]Batch
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	for i := range retained {
+		b := Batch{B: int64(i + 1), State: &next}
+		b.compact(prev)
+		if len(b.Delta.Run.Tools) != 1 || !b.Delta.Run.Tools["0"].Done {
+			t.Fatal("expected only the changed handle")
+		}
+		retained[i] = b
+	}
+	runtime.ReadMemStats(&after)
+	runtime.KeepAlive(retained)
+	// len alone cannot distinguish a one-entry map from a full map with 4095 deletions.
+	if n := after.TotalAlloc - before.TotalAlloc; n > 2<<20 {
+		t.Fatalf("48 one-tool deltas allocated %d bytes", n)
+	}
+}
+
+func TestReopenedCheckpointMatchesFullReplay(t *testing.T) {
+	rng := rand.New(rand.NewPCG(71, 13))
+	for trial := range 200 {
+		j := openTestJournal(t)
+		initial := State{SessionID: testMeta().ID}
+		admit := AdmitInfo{RunID: "r", At: fixedClock()}
+		state, events, hist := Admit(initial, admit)
+		if err := j.Append(Batch{Kind: BatchIngest, State: &state, Ev: events, Hist: hist}); err != nil {
+			t.Fatal(err)
+		}
+		inputs := make([]AvenorEvent, 63+trial%3*32+rng.IntN(4))
+		var handle string
+		for i := range inputs {
+			ev := AvenorEvent{Event: "agent.message_chunk", Text: fmt.Sprintf("λ%d:%d", i, rng.Uint32())}
+			switch rng.IntN(10) {
+			case 0, 1, 2:
+				ev.Event = "agent.thought_chunk"
+			case 3, 4:
+				if handle == "" {
+					handle = fmt.Sprint(i)
+					ev = AvenorEvent{Event: "tool.call", ToolCallID: handle, Name: "read"}
+				} else {
+					ev = AvenorEvent{Event: "tool.call_update", ToolCallID: handle, Status: "completed"}
+					handle = ""
+				}
+			}
+			inputs[i] = ev
+			state, events, hist = Step(state, ev)
+			if err := j.Append(Batch{Kind: BatchIngest, State: &state, Ev: events, Hist: hist}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := j.Close(); err != nil {
+			t.Fatal(err)
+		}
+		r, err := Open(j.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := r.State()
+		if err := r.Close(); err != nil {
+			t.Fatal(err)
+		}
+		want, _, _ := Admit(initial, admit)
+		for _, ev := range inputs {
+			want, _, _ = Step(want, ev)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("trial %d after %d events: got %+v run %+v, want %+v run %+v", trial, len(inputs), got, got.Run, want, want.Run)
+		}
+	}
+}
+
 func TestJournalCheckpointsBoundSize(t *testing.T) {
 	j := openTestJournal(t)
 	state := State{SessionID: testMeta().ID, Run: &RunState{RunID: "r"}}
-	const chunk = "0123456789abcdefghij"
 	for i := 1; i <= 10000; i++ {
+		chunk := fmt.Sprintf("%020d", i)
 		state.Run.AssistantText += chunk
 		state.NextSeq++
 		if err := j.Append(Batch{Kind: BatchIngest, State: &state, Ev: []Event{{Type: "message.delta", Kind: strPtr("text"), Text: strPtr(chunk)}}}); err != nil {

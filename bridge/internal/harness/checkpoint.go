@@ -13,8 +13,23 @@ func (b *Batch) compact(previous State) {
 	if b.State == nil {
 		return
 	}
-	state := cloneState(*b.State)
+	state := *b.State
 	checkpoint := b.B%64 == 0 || eventsOrHistorySettled(b.Ev, b.Hist)
+	if r, p := state.Run, previous.Run; !checkpoint && r != nil && p != nil && r.RunID == p.RunID {
+		delta := *r
+		delta.Tools = nil
+		for k, v := range r.Tools {
+			if old, ok := p.Tools[k]; !ok || old != v {
+				if delta.Tools == nil {
+					delta.Tools = make(map[string]ToolState)
+				}
+				delta.Tools[k] = v
+			}
+		}
+		state.Run = &delta
+	} else {
+		state = cloneState(state)
+	}
 	if r, p := state.Run, previous.Run; r != nil && p != nil && r.RunID == p.RunID {
 		prefix := textPrefix{}
 		if strings.HasPrefix(r.AssistantText, p.AssistantText) {
@@ -27,14 +42,6 @@ func (b *Batch) compact(previous State) {
 		}
 		if prefix != (textPrefix{}) {
 			b.Prefix = &prefix
-		}
-		// Only changed tool handles belong in a delta.
-		if !checkpoint {
-			for k, v := range r.Tools {
-				if old, ok := p.Tools[k]; ok && old == v {
-					delete(r.Tools, k)
-				}
-			}
 		}
 	}
 	if checkpoint {
