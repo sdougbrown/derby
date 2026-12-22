@@ -1015,7 +1015,7 @@ func TestGateCreateTempWorkspaceAgainstPooServer(t *testing.T) {
 		t.Fatalf("session/list did not return created session %q: %s", created.SessionID, listReply.Result)
 	}
 
-	resolver := bindingSessionDirectory(bindings)
+	resolver := bindingSessionDirectory(bindings, nil)
 	dir, err := resolver(t.Context(), created.SessionID)
 	if err != nil {
 		t.Fatalf("binding resolver: %v", err)
@@ -1073,7 +1073,7 @@ func TestBindingSessionDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	resolver := bindingSessionDirectory(bindings)
+	resolver := bindingSessionDirectory(bindings, nil)
 	got, err := resolver(ctx, "bound")
 	if err != nil || got != canonical {
 		t.Fatalf("bound = %q, %v, want %q", got, err, canonical)

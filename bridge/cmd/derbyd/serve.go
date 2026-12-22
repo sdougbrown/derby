@@ -121,10 +121,11 @@ var serveFixtureFlags = func(*flag.FlagSet, config.Config) func(context.Context,
 }
 
 type serveRuntime struct {
-	proxy    *proxy
-	catalog  *api.CatalogService
-	requests *admissions
-	bindings *store.Bindings
+	proxy      *proxy
+	catalog    *api.CatalogService
+	requests   *admissions
+	bindings   *store.Bindings
+	sessionDir func(context.Context, string) (string, error)
 }
 
 func serveV2(ctx context.Context, cfg config.Config, version string, options serveOptions, stdout io.Writer) (err error) {
@@ -166,7 +167,7 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 		p.uploads = opened
 		p.IdleTimeout = options.idleTimeout
 		catalog = opened
-		runtime = serveRuntime{proxy: p, catalog: opened, requests: requests, bindings: bindings}
+		runtime = serveRuntime{proxy: p, catalog: opened, requests: requests, bindings: bindings, sessionDir: pooSessionDirectoryLookup(socket, version)}
 		return nil
 	})
 	if err != nil {
@@ -244,7 +245,7 @@ func serveHTTP(ctx context.Context, opts serveOptions, stdout io.Writer, entry i
 	if runtime.catalog != nil {
 		transfers := http.NewServeMux()
 		runtime.catalog.BindUploadRoutes(transfers)
-		runtime.catalog.BindPastedFiles(transfers, bindingSessionDirectory(runtime.bindings))
+		runtime.catalog.BindPastedFiles(transfers, bindingSessionDirectory(runtime.bindings, runtime.sessionDir))
 		runtime.catalog.BindArtifactRoute(transfers)
 		mux.Handle("/api/v1/", runtime.catalog.BoundTransfers(transfers))
 	}

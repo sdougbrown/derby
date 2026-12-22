@@ -60,20 +60,56 @@ func newSessionGate(bindings gateBindings, listProjects func() ([]projects.Proje
 	}, nil
 }
 
-func bindingSessionDirectory(bindings *store.Bindings) func(ctx context.Context, id string) (string, error) {
-	return func(_ context.Context, id string) (string, error) {
-		row, ok := bindings.Lookup(id)
-		if !ok || row.Deleted || row.Dir == "" {
+func bindingSessionDirectory(bindings *store.Bindings, upstream func(context.Context, string) (string, error)) func(ctx context.Context, id string) (string, error) {
+	var cacheMu sync.Mutex
+	cache := map[string]string{}
+	validate := func(dir string) (string, error) {
+		if dir == "" {
 			return "", os.ErrNotExist
 		}
-		if !filepath.IsAbs(row.Dir) {
+		if !filepath.IsAbs(dir) {
 			return "", ledger.ErrUnsafe
 		}
-		root, err := ledger.CanonicalRoot(row.Dir)
-		if err != nil || root != row.Dir {
+		root, err := ledger.CanonicalRoot(dir)
+		if err != nil || root != dir {
 			return "", ledger.ErrUnsafe
 		}
 		return root, nil
+	}
+	return func(ctx context.Context, id string) (string, error) {
+		row, bound := bindings.Lookup(id)
+		if bound {
+			if row.Deleted {
+				return "", os.ErrNotExist
+			}
+			if row.Dir != "" {
+				return validate(row.Dir)
+			}
+		}
+		cacheMu.Lock()
+		dir, cached := cache[id]
+		cacheMu.Unlock()
+		if cached {
+			return dir, nil
+		}
+		if upstream == nil {
+			return "", os.ErrNotExist
+		}
+		resolved, err := upstream(ctx, id)
+		if err != nil {
+			return "", err
+		}
+		dir, err = validate(resolved)
+		if err != nil {
+			return "", err
+		}
+		cacheMu.Lock()
+		cache[id] = dir
+		cacheMu.Unlock()
+		if bound {
+			_ = bindings.BackfillDir(id, dir)
+		}
+		return dir, nil
 	}
 }
 

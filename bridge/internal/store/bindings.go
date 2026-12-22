@@ -86,6 +86,18 @@ func (b *Bindings) Publish(id, projectID, dir string) error {
 	return b.write(id, Binding{ProjectID: projectID, Dir: dir})
 }
 
+// BackfillDir records the directory for an existing binding whose Dir is empty.
+func (b *Bindings) BackfillDir(id, dir string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	row, ok := b.rows[id]
+	if !ok || row.Deleted || row.Dir != "" || dir == "" {
+		return nil
+	}
+	row.Dir = dir
+	return b.write(id, row)
+}
+
 // Hide durably records an id as never listed, even when no binding exists.
 func (b *Bindings) Hide(id string) error {
 	b.mu.Lock()

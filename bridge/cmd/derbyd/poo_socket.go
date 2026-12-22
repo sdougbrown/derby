@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"time"
 
 	"github.com/sdougbrown/derby/bridge/internal/api"
@@ -11,6 +12,7 @@ import (
 const (
 	pooStartupTimeout    = 5 * time.Second
 	pooLookupTimeout     = 5 * time.Second
+	pooSessionListLimit  = 500
 	pooInternalRequestID = "derbyd-internal"
 )
 
@@ -33,6 +35,18 @@ func pooReachable(ctx context.Context, socket, version string) error {
 	}
 	defer conn.Close()
 	return pooInitialize(ctx, conn, version)
+}
+
+func pooConnect(ctx context.Context, socket, version string) (upstreamConn, error) {
+	conn, err := (unixUpstream{path: socket}).Dial(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := pooInitialize(ctx, conn, version); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
 }
 
 func pooInitialize(ctx context.Context, conn upstreamConn, version string) error {
@@ -92,6 +106,59 @@ func pooCall(ctx context.Context, conn upstreamConn, method string, params any) 
 			return json.RawMessage("null"), nil, nil
 		}
 		return env.Result, nil, nil
+	}
+}
+
+func pooSessionDirectoryLookup(socket, version string) func(context.Context, string) (string, error) {
+	return func(ctx context.Context, sessionID string) (string, error) {
+		ctx, cancel := context.WithTimeout(ctx, pooLookupTimeout)
+		defer cancel()
+		conn, err := pooConnect(ctx, socket, version)
+		if err != nil {
+			return "", err
+		}
+		defer conn.Close()
+		before := ""
+		for {
+			params := struct {
+				Limit  int    `json:"limit"`
+				Before string `json:"before,omitempty"`
+			}{Limit: pooSessionListLimit, Before: before}
+			raw, rerr, err := pooCall(ctx, conn, "session/list", params)
+			if err != nil {
+				return "", err
+			}
+			if rerr != nil {
+				return "", rerr
+			}
+			var page struct {
+				Sessions []struct {
+					SessionID  string `json:"session_id"`
+					WorkingDir string `json:"working_dir"`
+				} `json:"sessions"`
+				HasMore bool `json:"has_more"`
+			}
+			if err := json.Unmarshal(raw, &page); err != nil {
+				return "", err
+			}
+			for _, row := range page.Sessions {
+				if row.SessionID != sessionID {
+					continue
+				}
+				if row.WorkingDir == "" {
+					return "", os.ErrNotExist
+				}
+				return row.WorkingDir, nil
+			}
+			if !page.HasMore || len(page.Sessions) == 0 {
+				return "", os.ErrNotExist
+			}
+			last := page.Sessions[len(page.Sessions)-1].SessionID
+			if last == "" || last == before {
+				return "", os.ErrNotExist
+			}
+			before = last
+		}
 	}
 }
 
