@@ -14,6 +14,7 @@ type uploadCatalog struct {
 	Uploads                []uploads.Record        `json:"uploads"`
 	Reservations           []idempotencyRecord     `json:"reservations"`
 	SubmissionReservations []submissionReservation `json:"submission_reservations,omitempty"`
+	SubmissionAcceptances  []submissionAcceptance  `json:"submission_acceptances,omitempty"`
 }
 
 func (s *CatalogService) uploadCatalogPath() string {
@@ -45,6 +46,11 @@ func (s *CatalogService) loadUploadSnapshot() (uploadCatalog, error) {
 	}
 	for _, reservation := range catalog.SubmissionReservations {
 		if err := reservation.Validate(); err != nil {
+			return catalog, err
+		}
+	}
+	for _, acceptance := range catalog.SubmissionAcceptances {
+		if err := acceptance.Validate(); err != nil {
 			return catalog, err
 		}
 	}

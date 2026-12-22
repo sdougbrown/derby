@@ -56,6 +56,36 @@ type SubmissionResult struct {
 	ErrorCode string `json:"error_code,omitempty"`
 }
 
+// submissionAcceptance attributes an accepted (session, submission) to the
+// attempt fingerprint that received its receipt.
+type submissionAcceptance struct {
+	SessionID    string `json:"session_id"`
+	SubmissionID string `json:"submission_id"`
+	Fingerprint  string `json:"fingerprint"`
+	ExpiresAt    string `json:"expires_at"`
+}
+
+func (a submissionAcceptance) Validate() error {
+	if strings.TrimSpace(a.SessionID) == "" {
+		return domain.ValidationError{Field: "session_id", Code: "invalid_value", Message: "must be nonblank"}
+	}
+	if !validSubmissionID(a.SubmissionID) {
+		return domain.ValidationError{Field: "submission_id", Code: "invalid_value", Message: "must be nonblank and at most 128 bytes"}
+	}
+	if err := domain.ValidateHex64("fingerprint", a.Fingerprint); err != nil {
+		return err
+	}
+	return domain.ValidateTimestamp("expires_at", a.ExpiresAt)
+}
+
+func (a submissionAcceptance) live(now time.Time) bool {
+	expiresAt, err := time.Parse(domain.TimestampLayout, a.ExpiresAt)
+	if err != nil {
+		return false
+	}
+	return now.UTC().Before(expiresAt)
+}
+
 type submissionReservation struct {
 	AttemptID    string             `json:"attempt_id"`
 	SessionID    string             `json:"session_id"`
@@ -301,6 +331,21 @@ func (s *CatalogService) AcceptAttempt(attemptID string, receipt SubmissionRecei
 			return err
 		}
 		snapshot.SubmissionReservations[index] = record
+		acceptance := submissionAcceptance{
+			SessionID:    record.SessionID,
+			SubmissionID: record.SubmissionID,
+			Fingerprint:  record.Fingerprint,
+			ExpiresAt:    s.now().UTC().Add(submissionReservationTTL).Format(domain.TimestampLayout),
+		}
+		if err := acceptance.Validate(); err != nil {
+			s.mu.Unlock()
+			return err
+		}
+		if noteIndex := findSubmissionAcceptance(snapshot.SubmissionAcceptances, submissionGroupKey{sessionID: record.SessionID, submissionID: record.SubmissionID}); noteIndex >= 0 {
+			snapshot.SubmissionAcceptances[noteIndex] = acceptance
+		} else {
+			snapshot.SubmissionAcceptances = append(snapshot.SubmissionAcceptances, acceptance)
+		}
 		if err := s.writeUploadSnapshot(snapshot); err != nil {
 			s.mu.Unlock()
 			return err
@@ -345,6 +390,33 @@ func (s *CatalogService) ReleaseAttempt(attemptID string) error {
 type submissionGroupKey struct {
 	sessionID    string
 	submissionID string
+}
+
+func findSubmissionAcceptance(acceptances []submissionAcceptance, key submissionGroupKey) int {
+	for i, acceptance := range acceptances {
+		if acceptance.SessionID == key.sessionID && acceptance.SubmissionID == key.submissionID {
+			return i
+		}
+	}
+	return -1
+}
+
+func (s *CatalogService) liveSubmissionAcceptance(key submissionGroupKey) (submissionAcceptance, bool, error) {
+	s.mu.RLock()
+	snapshot, err := s.loadUploadSnapshot()
+	s.mu.RUnlock()
+	if err != nil {
+		return submissionAcceptance{}, false, err
+	}
+	index := findSubmissionAcceptance(snapshot.SubmissionAcceptances, key)
+	if index < 0 {
+		return submissionAcceptance{}, false, nil
+	}
+	acceptance := snapshot.SubmissionAcceptances[index]
+	if !acceptance.live(s.now()) {
+		return submissionAcceptance{}, false, nil
+	}
+	return acceptance, true, nil
 }
 
 // ReconcileSubmissions settles durable reservation attempts against
@@ -394,6 +466,22 @@ func (s *CatalogService) ReconcileSubmissions(ctx context.Context, lookup func(c
 		case "accepted":
 			receipt := SubmissionReceipt{RunID: result.RunID, InputID: result.InputID}
 			if receipt.Validate() != nil {
+				continue
+			}
+			acceptance, noted, err := s.liveSubmissionAcceptance(key)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			if noted {
+				for _, record := range group {
+					if record.Fingerprint != acceptance.Fingerprint {
+						continue
+					}
+					if err := s.AcceptAttempt(record.AttemptID, receipt); err != nil {
+						errs = append(errs, err)
+					}
+				}
 				continue
 			}
 			identical := true

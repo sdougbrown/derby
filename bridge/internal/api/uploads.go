@@ -802,6 +802,17 @@ func (s *CatalogService) SweepExpiredUploads() error {
 	}
 	if pruned {
 		snapshot.SubmissionReservations = kept
+	}
+	keptAcceptances := snapshot.SubmissionAcceptances[:0]
+	for _, acceptance := range snapshot.SubmissionAcceptances {
+		if !acceptance.live(now) {
+			pruned = true
+			continue
+		}
+		keptAcceptances = append(keptAcceptances, acceptance)
+	}
+	if pruned {
+		snapshot.SubmissionAcceptances = keptAcceptances
 		if err := s.writeUploadSnapshot(snapshot); err != nil {
 			return err
 		}

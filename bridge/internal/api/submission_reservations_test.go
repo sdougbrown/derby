@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sdougbrown/derby/bridge/internal/domain"
 	"github.com/sdougbrown/derby/bridge/internal/uploads"
 )
 
@@ -431,6 +432,66 @@ func TestReconcileIdenticalGroupRetainsAll(t *testing.T) {
 		if _, err := os.Stat(catalog.uploadContentPath(blob)); err != nil {
 			t.Fatalf("identical upload %s content missing: %v", blob, err)
 		}
+	}
+}
+
+func TestReconcileRetryAfterRetainedAcceptanceStaysReserved(t *testing.T) {
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	handler, catalog := newUploadHandler(t, seedCatalogState(t), func() time.Time { return now })
+	acceptedBlob := putReservationUpload(t, handler, catalog, "retained-accepted")
+	conflictingBlob := putReservationUpload(t, handler, catalog, "retained-conflicting")
+	acceptedAttempt := reserveSubmissionForTest(t, catalog, "session", "retained", submissionFingerprint("accepted"), acceptedBlob)
+	conflictingAttempt := reserveSubmissionForTest(t, catalog, "session", "retained", submissionFingerprint("conflicting"), conflictingBlob)
+
+	if err := catalog.AcceptAttempt(acceptedAttempt, SubmissionReceipt{RunID: "run-accepted"}); err != nil {
+		t.Fatalf("accept attempt: %v", err)
+	}
+	state := loadReservationCatalog(t, catalog)
+	if _, ok := findReservationAttempt(state, acceptedAttempt); ok {
+		t.Fatal("accepted attempt remained")
+	}
+	if len(state.SubmissionAcceptances) != 1 {
+		t.Fatalf("acceptance notes = %+v, want one", state.SubmissionAcceptances)
+	}
+	note := state.SubmissionAcceptances[0]
+	if note.SessionID != "session" || note.SubmissionID != "retained" || note.Fingerprint != submissionFingerprint("accepted") {
+		t.Fatalf("acceptance note = %+v", note)
+	}
+	if want := now.Add(submissionReservationTTL).Format(domain.TimestampLayout); note.ExpiresAt != want {
+		t.Fatalf("acceptance note expires_at = %s, want %s", note.ExpiresAt, want)
+	}
+
+	lookup := func(context.Context, string, string) (SubmissionResult, error) {
+		return SubmissionResult{Status: "accepted", RunID: "run-accepted"}, nil
+	}
+	if err := catalog.ReconcileSubmissions(t.Context(), lookup); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	state = loadReservationCatalog(t, catalog)
+	record, ok := findReservationAttempt(state, conflictingAttempt)
+	if !ok {
+		t.Fatal("conflicting attempt was released or accepted")
+	}
+	if record.Receipt != nil {
+		t.Fatalf("conflicting attempt recorded receipt %+v", record.Receipt)
+	}
+	if upload := findUploadRecord(t, state, conflictingBlob); upload.Retention != nil {
+		t.Fatalf("conflicting blob retained: %+v", upload.Retention)
+	}
+	if upload := findUploadRecord(t, state, acceptedBlob); upload.Retention == nil || upload.Retention.RunID != "run-accepted" {
+		t.Fatalf("accepted blob retention = %+v", upload.Retention)
+	}
+
+	now = now.Add(8 * 24 * time.Hour)
+	if err := catalog.SweepExpiredUploads(); err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	state = loadReservationCatalog(t, catalog)
+	if len(state.SubmissionAcceptances) != 0 {
+		t.Fatalf("expired acceptance notes remained: %+v", state.SubmissionAcceptances)
+	}
+	if _, ok := findReservationAttempt(state, conflictingAttempt); ok {
+		t.Fatal("expired conflicting attempt remained after sweep")
 	}
 }
 
