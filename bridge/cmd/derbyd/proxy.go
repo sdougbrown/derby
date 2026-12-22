@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -43,6 +44,29 @@ type upstreamConn interface {
 type unixUpstream struct {
 	path      string
 	readLimit int64
+	peerUID   func(*net.UnixConn) (uint32, error)
+}
+
+var errPooSocketForeign = errors.New("poo server socket is owned by another user")
+
+func unixConnPeerUID(conn *net.UnixConn) (uint32, error) {
+	raw, err := conn.SyscallConn()
+	if err != nil {
+		return 0, err
+	}
+	var (
+		uid    uint32
+		uidErr error
+	)
+	if err := raw.Control(func(fd uintptr) {
+		uid, uidErr = peerUID(int(fd))
+	}); err != nil {
+		return 0, err
+	}
+	if uidErr != nil {
+		return 0, uidErr
+	}
+	return uid, nil
 }
 
 func (u unixUpstream) Dial(ctx context.Context) (upstreamConn, error) {
@@ -50,6 +74,24 @@ func (u unixUpstream) Dial(ctx context.Context) (upstreamConn, error) {
 	conn, err := dialer.DialContext(ctx, "unix", u.path)
 	if err != nil {
 		return nil, err
+	}
+	unixPeer, ok := conn.(*net.UnixConn)
+	if !ok {
+		_ = conn.Close()
+		return nil, fmt.Errorf("poo server socket %s is not a Unix socket", u.path)
+	}
+	check := u.peerUID
+	if check == nil {
+		check = unixConnPeerUID
+	}
+	uid, err := check(unixPeer)
+	if err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("verify poo server socket %s peer: %w", u.path, err)
+	}
+	if uid != uint32(os.Geteuid()) {
+		_ = conn.Close()
+		return nil, errPooSocketForeign
 	}
 	return &unixConn{conn: conn, reader: bufio.NewReader(conn), readLimit: u.lineLimit()}, nil
 }

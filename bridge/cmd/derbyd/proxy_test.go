@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -237,6 +239,63 @@ func (f fakeProxyExtension) Dispatch(method string, raw json.RawMessage, notify 
 }
 
 func (f fakeProxyExtension) Capabilities() map[string]any { return map[string]any{} }
+
+func TestPooUpstreamRejectsForeignPeer(t *testing.T) {
+	dir, err := os.MkdirTemp("", "derby-poopeer-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "s.sock")
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	readErr := make(chan error, 1)
+	go func() {
+		conn, err := ln.AcceptUnix()
+		if err != nil {
+			readErr <- err
+			return
+		}
+		defer conn.Close()
+		_ = conn.SetReadDeadline(time.Now().Add(testProxyWait))
+		buf := make([]byte, 1)
+		n, err := conn.Read(buf)
+		if n != 0 {
+			readErr <- fmt.Errorf("foreign peer received %d bytes before close", n)
+			return
+		}
+		readErr <- err
+	}()
+	foreign := uint32(os.Geteuid()) + 1
+	up := unixUpstream{
+		path: socket,
+		peerUID: func(*net.UnixConn) (uint32, error) {
+			return foreign, nil
+		},
+	}
+	_, err = up.Dial(t.Context())
+	if err == nil || !errors.Is(err, errPooSocketForeign) || !strings.Contains(err.Error(), "poo server socket is owned by another user") {
+		t.Fatalf("foreign peer dial error = %v, want foreign socket refusal", err)
+	}
+	select {
+	case err := <-readErr:
+		if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
+			t.Fatalf("listener read after mismatch = %v, want close without data", err)
+		}
+	case <-time.After(testProxyWait):
+		t.Fatal("foreign peer connection was not closed")
+	}
+
+	up.peerUID = func(*net.UnixConn) (uint32, error) { return uint32(os.Geteuid()), nil }
+	conn, err := up.Dial(t.Context())
+	if err != nil {
+		t.Fatalf("same-uid dial: %v", err)
+	}
+	_ = conn.Close()
+}
 
 func TestProxyCompactsMultilineFrame(t *testing.T) {
 	up := newFakeUpstream()
