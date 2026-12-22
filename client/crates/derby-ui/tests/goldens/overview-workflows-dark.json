@@ -1091,12 +1091,12 @@
                                                         720.0,
                                                         12.0
                                                       ],
-                                                      "name": "2 pending  ·  3 satisfied  ·  1 running",
+                                                      "name": "3 satisfied  ·  1 running  ·  2 pending",
                                                       "role": "label"
                                                     }
                                                   ],
                                                   "key": "workflow-wf_01m9nexgexka2sc84pdd627skz",
-                                                  "name": "wf_01m9n…, derby-release@3, active, 2 pending, 3 satisfied, 1 running",
+                                                  "name": "wf_01m9n…, derby-release@3, active, 3 satisfied, 1 running, 2 pending",
                                                   "role": "button"
                                                 },
                                                 {
@@ -1135,12 +1135,12 @@
                                                         720.0,
                                                         12.0
                                                       ],
-                                                      "name": "1 waiting  ·  2 satisfied",
+                                                      "name": "2 satisfied  ·  1 waiting",
                                                       "role": "label"
                                                     }
                                                   ],
                                                   "key": "workflow-wf_01m9nf7c4t2b8zq1xw6e0r5mna",
-                                                  "name": "wf_01m9n…, nightly-watch@1, waiting, 1 waiting, 2 satisfied",
+                                                  "name": "wf_01m9n…, nightly-watch@1, waiting, 2 satisfied, 1 waiting",
                                                   "role": "button"
                                                 },
                                                 {

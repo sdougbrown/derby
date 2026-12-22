@@ -55,6 +55,15 @@ fn state_color(state: &str, style: WorkStyle) -> rune::Color {
     }
 }
 
+fn state_rank(state: &str) -> u8 {
+    match state {
+        "done" | "satisfied" | "succeeded" | "completed" => 0,
+        "running" | "active" | "working" => 1,
+        "failed" | "cancelled" => 3,
+        _ => 2,
+    }
+}
+
 pub(super) fn view(s: &State, frame: Frame, workflows: &Workflows, style: WorkStyle) -> El {
     let body = match &workflows.detail {
         Some(detail) => detail_view(frame, detail, style),
@@ -97,9 +106,10 @@ fn list(s: &State, frame: Frame, workflows: &Workflows, style: WorkStyle) -> El 
         let id = workflow.workflow_id.to_string();
         let target = id.clone();
         let template = format!("{}@{}", workflow.template_id, workflow.template_version);
-        let counts: Vec<String> = workflow
-            .node_counts
-            .iter()
+        let mut states: Vec<_> = workflow.node_counts.iter().collect();
+        states.sort_by_key(|(state, _)| (state_rank(state), *state));
+        let counts: Vec<String> = states
+            .into_iter()
             .map(|(state, count)| format!("{count} {state}"))
             .collect();
         body = body.child(
