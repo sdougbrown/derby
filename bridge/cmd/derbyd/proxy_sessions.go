@@ -337,6 +337,14 @@ func (g *sessionGate) handleFork(c *proxyConn, id json.RawMessage, raw json.RawM
 		c.gateError(id, rpcErr)
 		return
 	}
+	if !validSessionID(sourceID) {
+		c.gateError(id, rpcErrorf(codeInvalidParams, dataInvalidParams, "the session id is not a plain name"))
+		return
+	}
+	if g.hiddenSession(sourceID) {
+		c.gateError(id, rpcErrorf(codeServerError, "not_found", "session not found"))
+		return
+	}
 	encoded, err := json.Marshal(params)
 	if err != nil {
 		c.gateError(id, rpcErrorf(codeInternalError, "internal_error", "%s", err))

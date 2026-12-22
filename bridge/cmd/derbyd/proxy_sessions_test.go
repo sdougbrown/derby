@@ -516,6 +516,45 @@ func TestGateForkInheritsBinding(t *testing.T) {
 	}
 }
 
+func TestGateForkRefusesHiddenSource(t *testing.T) {
+	root := t.TempDir()
+	bindings, err := store.OpenBindings(filepath.Join(t.TempDir(), "bindings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bindings.Publish("tombstoned", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := bindings.Hide("tombstoned"); err != nil {
+		t.Fatal(err)
+	}
+	gate := testGate(t, bindings, func() ([]projects.ProjectRecord, error) { return nil, nil }, root, "")
+	gate.markHidden("pending-hidden")
+	conn, ws := startGateProxy(t, gate)
+
+	for _, tc := range []struct {
+		id, source string
+		code       int
+		dataCode   string
+	}{
+		{"tombstone", "tombstoned", codeServerError, "not_found"},
+		{"pending", "pending-hidden", codeServerError, "not_found"},
+		{"invalid", "../escape", codeInvalidParams, dataInvalidParams},
+	} {
+		writeWSFrame(t, ws, fmt.Sprintf(`{"jsonrpc":"2.0","id":%q,"method":"session/fork","params":{"session_id":%q}}`, tc.id, tc.source))
+		reply := decodeTestFrame(t, readWSFrame(t, ws))
+		if reply.Error == nil || reply.Error.Code != tc.code || rpcDataCode(reply.Error.Data) != tc.dataCode {
+			t.Fatalf("fork %s reply = %+v, want %d/%s", tc.source, reply, tc.code, tc.dataCode)
+		}
+	}
+	if writes := conn.written(); len(writes) != 0 {
+		t.Fatalf("refused fork reached upstream: %q", writes)
+	}
+	if row, ok := bindings.Lookup("pending-hidden"); ok {
+		t.Fatalf("refused fork published a binding: %+v", row)
+	}
+}
+
 type fakeListRow struct {
 	id  string
 	raw string
