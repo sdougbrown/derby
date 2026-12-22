@@ -326,6 +326,7 @@ func TestPlacementsInvalidPolicy(t *testing.T) {
 }
 
 func TestProbeCached(t *testing.T) {
+	prober := NewProber()
 	var probes atomic.Int32
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
@@ -338,12 +339,12 @@ func TestProbeCached(t *testing.T) {
 		return "v0.34.1", nil
 	}
 
-	first := Probe(context.Background(), opts)
+	first := prober.Probe(context.Background(), opts)
 	if probes.Load() != 1 {
 		t.Fatalf("first probe count = %d, want 1", probes.Load())
 	}
 	now = now.Add(30 * time.Second)
-	second := Probe(context.Background(), opts)
+	second := prober.Probe(context.Background(), opts)
 	if probes.Load() != 1 {
 		t.Fatalf("cached probe re-ran: count = %d, want 1", probes.Load())
 	}
@@ -351,7 +352,7 @@ func TestProbeCached(t *testing.T) {
 		t.Fatalf("cached probed_at changed: %q -> %q", first.ProbedAt, second.ProbedAt)
 	}
 	now = now.Add(31 * time.Second)
-	third := Probe(context.Background(), opts)
+	third := prober.Probe(context.Background(), opts)
 	if probes.Load() != 2 {
 		t.Fatalf("expired cache did not re-probe: count = %d, want 2", probes.Load())
 	}
@@ -361,11 +362,147 @@ func TestProbeCached(t *testing.T) {
 	now = now.Add(5 * time.Second)
 	refresh := opts
 	refresh.Refresh = true
-	fourth := Probe(context.Background(), refresh)
+	fourth := prober.Probe(context.Background(), refresh)
 	if probes.Load() != 3 {
 		t.Fatalf("refresh did not re-probe: count = %d, want 3", probes.Load())
 	}
 	if fourth.ProbedAt == third.ProbedAt {
 		t.Fatalf("refresh kept probed_at %q", fourth.ProbedAt)
+	}
+}
+
+func pooVersion(info Info) string {
+	for _, harness := range info.Harnesses {
+		if harness.ID == "poo" {
+			return harness.Version
+		}
+	}
+	return ""
+}
+
+func TestProberCoalescesConcurrentProbes(t *testing.T) {
+	prober := NewProber()
+	fixed := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	var nowCalls atomic.Int32
+	secondInProbe := make(chan struct{})
+	resumeSecond := make(chan struct{})
+	var probes atomic.Int32
+	firstStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	firstReturning := make(chan struct{})
+	opts := baseOptions(t)
+	opts.Refresh = false
+	opts.Now = func() time.Time {
+		if nowCalls.Add(1) == 2 {
+			close(secondInProbe)
+			<-resumeSecond
+		}
+		return fixed
+	}
+	opts.PooHandshake = func(ctx context.Context) (string, error) {
+		if probes.Add(1) == 1 {
+			close(firstStarted)
+			select {
+			case <-releaseFirst:
+				close(firstReturning)
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+		}
+		return "v0.34.1", nil
+	}
+
+	first := make(chan Info, 1)
+	go func() { first <- prober.Probe(context.Background(), opts) }()
+	<-firstStarted
+	second := make(chan Info, 1)
+	go func() { second <- prober.Probe(context.Background(), opts) }()
+	<-secondInProbe
+	close(releaseFirst)
+	<-firstReturning
+	close(resumeSecond)
+
+	firstInfo := <-first
+	secondInfo := <-second
+	if got := probes.Load(); got != 1 {
+		t.Fatalf("concurrent uncached probes ran %d times, want 1", got)
+	}
+	if firstInfo.ProbedAt != secondInfo.ProbedAt {
+		t.Fatalf("coalesced probes returned different snapshots: %q and %q", firstInfo.ProbedAt, secondInfo.ProbedAt)
+	}
+	if got := pooVersion(secondInfo); got != "v0.34.1" {
+		t.Fatalf("second probe version = %q, want v0.34.1", got)
+	}
+	if got := pooVersion(prober.Probe(context.Background(), opts)); got != "v0.34.1" {
+		t.Fatalf("cached version = %q, want v0.34.1", got)
+	}
+	if got := probes.Load(); got != 1 {
+		t.Fatalf("cached call re-ran the probe: count = %d, want 1", got)
+	}
+}
+
+func TestProberRefreshBeatsOlderInFlight(t *testing.T) {
+	prober := NewProber()
+	olderAt := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	newerAt := olderAt.Add(10 * time.Second)
+	readAt := newerAt.Add(5 * time.Second)
+
+	oldStarted := make(chan struct{})
+	releaseOld := make(chan struct{})
+	oldOpts := baseOptions(t)
+	oldOpts.Now = fixedNow(olderAt)
+	oldOpts.Refresh = false
+	oldOpts.PooHandshake = func(ctx context.Context) (string, error) {
+		close(oldStarted)
+		select {
+		case <-releaseOld:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+		return "v0.1.0", nil
+	}
+	oldDone := make(chan Info, 1)
+	go func() { oldDone <- prober.Probe(context.Background(), oldOpts) }()
+	<-oldStarted
+
+	var newerProbes atomic.Int32
+	newerOpts := baseOptions(t)
+	newerOpts.Now = fixedNow(newerAt)
+	newerOpts.Refresh = true
+	newerOpts.PooHandshake = func(context.Context) (string, error) {
+		newerProbes.Add(1)
+		return "v0.2.0", nil
+	}
+	newer := prober.Probe(context.Background(), newerOpts)
+	if newerProbes.Load() != 1 {
+		t.Fatalf("refresh probe ran %d times, want 1", newerProbes.Load())
+	}
+	if got := pooVersion(newer); got != "v0.2.0" {
+		t.Fatalf("refresh version = %q, want v0.2.0", got)
+	}
+
+	close(releaseOld)
+	older := <-oldDone
+	if got := pooVersion(older); got != "v0.1.0" {
+		t.Fatalf("older in-flight version = %q, want v0.1.0", got)
+	}
+
+	var cachedProbes atomic.Int32
+	readOpts := baseOptions(t)
+	readOpts.Now = fixedNow(readAt)
+	readOpts.Refresh = false
+	readOpts.PooHandshake = func(context.Context) (string, error) {
+		cachedProbes.Add(1)
+		return "v0.9.9", nil
+	}
+	cached := prober.Probe(context.Background(), readOpts)
+	if cachedProbes.Load() != 0 {
+		t.Fatalf("cache miss after refresh: probes = %d, want 0", cachedProbes.Load())
+	}
+	if got := pooVersion(cached); got != "v0.2.0" {
+		t.Fatalf("cached version = %q, want newer v0.2.0", got)
+	}
+	if cached.ProbedAt != newer.ProbedAt {
+		t.Fatalf("cached probed_at = %q, want newer %q", cached.ProbedAt, newer.ProbedAt)
 	}
 }

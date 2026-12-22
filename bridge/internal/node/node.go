@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -102,18 +101,36 @@ var viaAvenorHarnesses = []viaAvenorHarness{
 }
 
 type cacheEntry struct {
-	info Info
-	at   time.Time
+	info       Info
+	at         time.Time
+	generation uint64
 }
 
-var cache = struct {
-	sync.Mutex
-	entries map[string]cacheEntry
-}{entries: map[string]cacheEntry{}}
+type probeCall struct {
+	done       chan struct{}
+	info       Info
+	generation uint64
+}
 
-// Probe returns the node snapshot. Repeated calls with the same Options within
-// cacheTTL reuse the previous result unless Options.Refresh is true.
-func Probe(ctx context.Context, opts Options) Info {
+// Prober holds the cache for one host's node snapshot and coalesces concurrent
+// probes so one refresh cannot overwrite a newer result.
+type Prober struct {
+	mu         sync.Mutex
+	cache      *cacheEntry
+	inflight   *probeCall
+	generation uint64
+}
+
+// NewProber returns an empty prober.
+func NewProber() *Prober {
+	return &Prober{}
+}
+
+// Probe returns the node snapshot. Repeated calls within cacheTTL reuse the
+// previous result unless Options.Refresh is true. Concurrent uncached calls
+// share one probe, and a refresh started later wins over an older in-flight
+// result.
+func (p *Prober) Probe(ctx context.Context, opts Options) Info {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -131,40 +148,42 @@ func Probe(ctx context.Context, opts Options) Info {
 	}
 	version := opts.Version
 
+	p.mu.Lock()
 	nowTime := now()
-	key := cacheKey(opts, now)
-	if !opts.Refresh {
-		cache.Lock()
-		entry, ok := cache.entries[key]
-		cache.Unlock()
-		if ok && !nowTime.Before(entry.at) && nowTime.Sub(entry.at) < cacheTTL {
-			return entry.info
-		}
+	if p.inflight != nil && !opts.Refresh {
+		call := p.inflight
+		p.mu.Unlock()
+		<-call.done
+		return call.info
 	}
+	if !opts.Refresh && p.cache != nil && !nowTime.Before(p.cache.at) && nowTime.Sub(p.cache.at) < cacheTTL {
+		info := p.cache.info
+		p.mu.Unlock()
+		return info
+	}
+	p.generation++
+	call := &probeCall{done: make(chan struct{}), generation: p.generation}
+	p.inflight = call
+	p.mu.Unlock()
 
 	info := probeAll(ctx, opts, lookPath, runVersion, version, nowTime)
-	if ctx.Err() == nil {
-		cache.Lock()
-		cache.entries[key] = cacheEntry{info: info, at: nowTime}
-		cache.Unlock()
+
+	p.mu.Lock()
+	call.info = info
+	if p.inflight == call {
+		p.inflight = nil
 	}
+	if ctx.Err() == nil && (p.cache == nil || call.generation >= p.cache.generation) {
+		p.cache = &cacheEntry{info: info, at: nowTime, generation: call.generation}
+	}
+	close(call.done)
+	p.mu.Unlock()
 	return info
 }
 
-func cacheKey(opts Options, now func() time.Time) string {
-	fn := func(value any) uintptr {
-		if value == nil {
-			return 0
-		}
-		ref := reflect.ValueOf(value)
-		if ref.Kind() == reflect.Func {
-			return ref.Pointer()
-		}
-		return 0
-	}
-	return fmt.Sprintf("%x|%x|%x|%x|%s|%t|%s|%s|%s|%s",
-		fn(opts.PooHandshake), fn(opts.LookPath), fn(opts.RunVersion), fn(now),
-		opts.PolicyPath, opts.PolicyExplicit, opts.Hostname, opts.OS, opts.Arch, opts.Version)
+// Probe returns the node snapshot using a fresh Prober.
+func Probe(ctx context.Context, opts Options) Info {
+	return NewProber().Probe(ctx, opts)
 }
 
 // RunVersion runs a version command under ctx and returns its output.

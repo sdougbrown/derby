@@ -20,11 +20,12 @@ const (
 )
 
 type nodeSurface struct {
+	prober  *node.Prober
 	options node.Options
 }
 
 func newNodeSurface(options node.Options) *nodeSurface {
-	return &nodeSurface{options: options}
+	return &nodeSurface{prober: node.NewProber(), options: options}
 }
 
 func dispatchNodeInfo(ctx context.Context, surface *nodeSurface, raw json.RawMessage) (any, *rpcError) {
@@ -36,7 +37,7 @@ func dispatchNodeInfo(ctx context.Context, surface *nodeSurface, raw json.RawMes
 	}
 	options := surface.options
 	options.Refresh = params.Refresh
-	return node.Probe(ctx, options), nil
+	return surface.prober.Probe(ctx, options), nil
 }
 
 func nodeOptions(cfg config.Config, version string) node.Options {
