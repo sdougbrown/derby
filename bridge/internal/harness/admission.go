@@ -263,6 +263,16 @@ type promptParams struct {
 	Delivered    json.RawMessage   `json:"delivered"`
 }
 
+func ensureForAdmission(ctx context.Context, s Supervisor) (*avenor.Control, string, func(), error) {
+	if owner, ok := s.(interface {
+		EnsureForAdmission(context.Context) (*avenor.Control, string, func(), error)
+	}); ok {
+		return owner.EnsureForAdmission(ctx)
+	}
+	c, gen, err := s.Ensure(ctx)
+	return c, gen, nil, err
+}
+
 func (a *sessionActor) prompt(ctx context.Context, p promptParams, target Target) (any, *EngineError) {
 	if p.SessionID == "" {
 		return nil, engineErr(EngineCodeInvalidParams, DataInvalidParams, "session_id is required")
@@ -337,11 +347,14 @@ func (a *sessionActor) prompt(ctx context.Context, p promptParams, target Target
 	}
 	a.reserving = true
 	a.mu.Unlock()
-	control, gen, err := a.manager.supervisor.Ensure(ctx)
+	control, gen, releaseLease, err := ensureForAdmission(ctx, a.manager.supervisor)
 	var release func()
 	defer func() {
 		if control != nil {
 			_ = control.Close()
+		}
+		if releaseLease != nil {
+			releaseLease()
 		}
 		if release != nil {
 			afterReply(target, release)

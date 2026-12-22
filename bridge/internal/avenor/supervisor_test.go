@@ -770,6 +770,48 @@ func TestSupervisorReapsOnReadinessFailure(t *testing.T) {
 	}
 }
 
+func TestReplacementWaitsForAdmissionLease(t *testing.T) {
+	root := t.TempDir()
+	fs := avenortest.NewAt(t, filepath.Join(root, "avenor", "derby.sock"))
+	if err := writeSupervisorLaunch(filepath.Join(root, "avenor"), supervisorLaunchRecord{CapabilityID: fs.CapabilityID(), EnvHash: extraEnvHash(nil)}); err != nil {
+		t.Fatal(err)
+	}
+	s := &Supervisor{StateRoot: root}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	c, gen, release, err := s.EnsureForAdmission(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	defer release()
+	waiting := make(chan struct{})
+	other := &Supervisor{StateRoot: root, ExtraEnv: map[string]string{"NEW": "value"}, ensureLockWaitHook: func() { close(waiting) }, runner: &fakeRunner{startFn: func(command) (process, error) { return nil, errors.New("unexpected replacement") }}, forceChild: true, AvenorBinary: "/missing"}
+	done := make(chan error, 1)
+	go func() {
+		c, g, err := other.Ensure(ctx)
+		if c != nil {
+			c.Close()
+		}
+		if err == nil && g != gen {
+			err = errors.New("generation changed")
+		}
+		done <- err
+	}()
+	select {
+	case <-waiting:
+	case err := <-done:
+		t.Fatalf("replacement raced admission: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	fs.SetRows(runRow("rt_new", "status", "running"))
+	release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestReconnectAfterRestartIsNewGeneration(t *testing.T) {
 	stateRoot := t.TempDir()
 	socketPath := filepath.Join(stateRoot, "avenor", "derby.sock")

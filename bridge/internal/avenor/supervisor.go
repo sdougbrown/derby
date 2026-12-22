@@ -82,8 +82,6 @@ type Supervisor struct {
 	ForceChildProcess  bool
 	ensureLockWaitHook func()
 
-	ensureMu sync.Mutex
-
 	mu           sync.Mutex
 	launchRunner commandRunner
 	unit         string
@@ -164,27 +162,40 @@ func (s *Supervisor) PolicyForGeneration(gen string) (placement.Binding, bool) {
 // state root, starting one when no existing supervisor authenticates. The
 // returned generation is the owner capability_id.
 func (s *Supervisor) Ensure(ctx context.Context) (*Control, string, error) {
+	c, gen, release, err := s.EnsureForAdmission(ctx)
+	if release != nil {
+		release()
+	}
+	return c, gen, err
+}
+
+// EnsureForAdmission leases the replacement lock through the caller's outcome batch.
+func (s *Supervisor) EnsureForAdmission(ctx context.Context) (*Control, string, func(), error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	stateRoot, err := s.absoluteStateRoot()
+	root, err := s.absoluteStateRoot()
 	if err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
-	avenorDir := filepath.Join(stateRoot, "avenor")
-	if err := os.MkdirAll(avenorDir, 0o700); err != nil {
-		return nil, "", fmt.Errorf("create avenor state directory: %w", err)
+	dir := filepath.Join(root, "avenor")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, "", nil, err
 	}
+	unlock, err := acquireEnsureLock(ctx, filepath.Join(dir, "ensure.lock"), s.ensureLockWaitHook)
+	if err != nil {
+		return nil, "", nil, fmt.Errorf("lock avenor ensure lock: %w", err)
+	}
+	c, gen, err := s.ensureLocked(ctx, root, dir)
+	if err != nil {
+		unlock()
+		return nil, "", nil, err
+	}
+	return c, gen, sync.OnceFunc(unlock), nil
+}
+
+func (s *Supervisor) ensureLocked(ctx context.Context, stateRoot, avenorDir string) (*Control, string, error) {
 	socketPath := filepath.Join(avenorDir, "derby.sock")
-
-	s.ensureMu.Lock()
-	defer s.ensureMu.Unlock()
-	unlock, err := acquireEnsureLock(filepath.Join(avenorDir, "ensure.lock"), s.ensureLockWaitHook)
-	if err != nil {
-		return nil, "", fmt.Errorf("lock avenor ensure lock: %w", err)
-	}
-	defer unlock()
-
 	runner := s.runner
 	if runner == nil {
 		runner = execRunner{}
@@ -373,7 +384,7 @@ func socketAbsentOrDead(ctx context.Context, socketPath string) bool {
 	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENOENT)
 }
 
-func acquireEnsureLock(path string, waitHook func()) (func(), error) {
+func acquireEnsureLock(ctx context.Context, path string, waitHook func()) (func(), error) {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
@@ -384,10 +395,12 @@ func acquireEnsureLock(path string, waitHook func()) (func(), error) {
 		if waitHook != nil {
 			waitHook()
 		}
-		for {
-			err = syscall.Flock(fd, syscall.LOCK_EX)
-			if !errors.Is(err, syscall.EINTR) {
-				break
+		for errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.EINTR) {
+			select {
+			case <-ctx.Done():
+				err = ctx.Err()
+			case <-time.After(supervisorPollInterval):
+				err = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB)
 			}
 		}
 	}
