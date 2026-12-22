@@ -195,3 +195,82 @@ func TestRunsDecoratesCurrentTool(t *testing.T) {
 		t.Fatalf("current_tool = %q, want decorated value", result.Runs[0].CurrentTool)
 	}
 }
+
+func TestWatchLagNotifiesAndResubscribes(t *testing.T) {
+	socketsDir := shortSocketsDir(t)
+	fs := avenortest.NewAt(t, SupervisorSocket(socketsDir, "poo", "ses_lag"))
+	fs.SetRows(map[string]any{"runtime_id": "rt_1", "backend": "poo"})
+	fs.SetHistory("rt_1", []map[string]any{
+		{"event": "tool.call", "runtime_id": "rt_1", "seq": 2, "toolCallId": "call_2", "title": "after lag", "kind": "execute"},
+	}, 2)
+	w := fastWatcher(socketsDir)
+
+	notifications := make(chan struct{}, 64)
+	cancel := w.Watch("ses_lag", func() { notifications <- struct{}{} })
+	t.Cleanup(cancel)
+	fs.WaitSubscriptionCount(t, 1)
+
+	waitTool := func(want, what string) {
+		t.Helper()
+		deadline := time.NewTimer(3 * time.Second)
+		defer deadline.Stop()
+		for {
+			got := w.CurrentTool("ses_lag", "rt_1")
+			if got == want {
+				return
+			}
+			select {
+			case <-notifications:
+			case <-deadline.C:
+				t.Fatalf("timed out waiting for %s; current tool = %q, want %q", what, got, want)
+			}
+		}
+	}
+	waitNotify := func(what string) {
+		t.Helper()
+		select {
+		case <-notifications:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("timed out waiting for %s notification", what)
+		}
+	}
+
+	fs.PushEvent(map[string]any{
+		"event": "tool.call", "runtime_id": "rt_1", "seq": 1,
+		"toolCallId": "call_1", "title": "before lag", "kind": "execute",
+	})
+	waitTool("before lag", "initial tool")
+
+	fs.PushLagged(1)
+	waitNotify("lag refresh")
+	waitTool("after lag", "replay after first lag")
+	fs.WaitSubscribeRequests(t, 3)
+	if reqs := fs.SubscribeRequests(); !hasReplayRequest(reqs, "rt_1", 1) {
+		t.Fatalf("subscribe requests after first lag = %+v, want replay rt_1 after_seq 1", reqs)
+	}
+
+	fs.SetHistory("rt_1", []map[string]any{
+		{"event": "agent.status", "runtime_id": "rt_1", "seq": 4, "phase": "idle"},
+	}, 4)
+	fs.PushEvent(map[string]any{
+		"event": "tool.call", "runtime_id": "rt_1", "seq": 3,
+		"toolCallId": "call_3", "title": "third", "kind": "execute",
+	})
+	waitTool("third", "tool after replay")
+
+	fs.PushLagged(1)
+	waitTool("", "stale state cleared after second lag")
+	fs.WaitSubscribeRequests(t, 5)
+	if reqs := fs.SubscribeRequests(); !hasReplayRequest(reqs, "rt_1", 3) {
+		t.Fatalf("subscribe requests after second lag = %+v, want replay rt_1 after_seq 3", reqs)
+	}
+}
+
+func hasReplayRequest(requests []avenortest.SubscribeRequest, runtimeID string, afterSeq int64) bool {
+	for _, req := range requests {
+		if req.RuntimeID == runtimeID && req.Replay && req.AfterSeq == afterSeq {
+			return true
+		}
+	}
+	return false
+}

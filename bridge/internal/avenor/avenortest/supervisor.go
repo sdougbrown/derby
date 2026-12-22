@@ -69,12 +69,22 @@ type Supervisor struct {
 	latestSeq      map[string]int64
 	results        map[string]map[string]any
 	subscribers    map[*fakeConn]subscriberState
+	subChanged     chan struct{}
+	subscribeReqs  []SubscribeRequest
 	conns          map[*fakeConn]struct{}
 	connClosed     chan *fakeConn
 	spawnRequests  []SpawnRequest
 	promptRequests []PromptRequest
 	cancelRequests []string
 	answerRequests []AnswerRequest
+}
+
+// SubscribeRequest records one subscribe call.
+type SubscribeRequest struct {
+	RuntimeID string
+	Replay    bool
+	Limit     int
+	AfterSeq  int64
 }
 
 // SpawnRequest records one spawn or spawn_mcp call.
@@ -139,6 +149,7 @@ func NewAt(t testing.TB, path string) *Supervisor {
 		results:     make(map[string]map[string]any),
 		conns:       make(map[*fakeConn]struct{}),
 		subscribers: make(map[*fakeConn]subscriberState),
+		subChanged:  make(chan struct{}),
 		connClosed:  make(chan *fakeConn, 16),
 	}
 	if err := fs.writeOwnerRecord(); err != nil {
@@ -299,6 +310,62 @@ func (fs *Supervisor) SpawnRequests() []SpawnRequest {
 	return out
 }
 
+// SubscribeRequests returns a copy of the subscribe requests seen.
+func (fs *Supervisor) SubscribeRequests() []SubscribeRequest {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	return append([]SubscribeRequest(nil), fs.subscribeReqs...)
+}
+
+// WaitSubscriptionCount waits until at least want connections are subscribed.
+func (fs *Supervisor) WaitSubscriptionCount(t testing.TB, want int) {
+	t.Helper()
+	deadline := time.NewTimer(3 * time.Second)
+	defer deadline.Stop()
+	for {
+		fs.mu.Lock()
+		if len(fs.subscribers) >= want {
+			fs.mu.Unlock()
+			return
+		}
+		changed := fs.subChanged
+		fs.mu.Unlock()
+		select {
+		case <-changed:
+		case <-deadline.C:
+			t.Fatalf("timed out waiting for %d subscriptions", want)
+		}
+	}
+}
+
+// WaitSubscribeRequests waits until at least want subscribe requests were seen.
+func (fs *Supervisor) WaitSubscribeRequests(t testing.TB, want int) {
+	t.Helper()
+	deadline := time.NewTimer(3 * time.Second)
+	defer deadline.Stop()
+	for {
+		fs.mu.Lock()
+		if len(fs.subscribeReqs) >= want {
+			fs.mu.Unlock()
+			return
+		}
+		changed := fs.subChanged
+		fs.mu.Unlock()
+		select {
+		case <-changed:
+		case <-deadline.C:
+			t.Fatalf("timed out waiting for %d subscribe requests", want)
+		}
+	}
+}
+
+func (fs *Supervisor) signalSubscriptionChangeLocked() {
+	if fs.subChanged != nil {
+		close(fs.subChanged)
+	}
+	fs.subChanged = make(chan struct{})
+}
+
 // PromptRequests returns a copy of the prompt requests seen.
 func (fs *Supervisor) PromptRequests() []PromptRequest {
 	fs.mu.Lock()
@@ -365,7 +432,10 @@ func (fs *Supervisor) serve(fc *fakeConn) {
 		_ = fc.conn.Close()
 		fs.mu.Lock()
 		delete(fs.conns, fc)
-		delete(fs.subscribers, fc)
+		if _, ok := fs.subscribers[fc]; ok {
+			delete(fs.subscribers, fc)
+			fs.signalSubscriptionChangeLocked()
+		}
 		fs.mu.Unlock()
 		select {
 		case fs.connClosed <- fc:
@@ -599,7 +669,14 @@ func (fs *Supervisor) handle(fc *fakeConn, id json.RawMessage, method string, pa
 			return
 		}
 		fs.mu.Lock()
+		fs.subscribeReqs = append(fs.subscribeReqs, SubscribeRequest{
+			RuntimeID: runtimeID,
+			Replay:    replay,
+			Limit:     limit,
+			AfterSeq:  afterSeq,
+		})
 		fs.subscribers[fc] = subscriberState{runtimeID: runtimeID, afterSeq: afterSeq}
+		fs.signalSubscriptionChangeLocked()
 		var replayEvents []map[string]any
 		if replay {
 			raw := fs.history[runtimeID]

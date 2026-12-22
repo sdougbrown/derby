@@ -2,6 +2,8 @@ package avenor
 
 import (
 	"context"
+	"errors"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -42,6 +44,7 @@ type watchedSession struct {
 
 	toolMu  sync.Mutex
 	current map[string]watchedTool
+	lastSeq map[string]int64
 }
 
 type watchedTool struct {
@@ -94,6 +97,7 @@ func (w *Watcher) Watch(sessionID string, notify func()) func() {
 			done:       make(chan struct{}),
 			callbacks:  map[int]func(){},
 			current:    map[string]watchedTool{},
+			lastSeq:    map[string]int64{},
 		}
 		w.sessions[sessionID] = ws
 		go ws.run()
@@ -157,11 +161,12 @@ func (ws *watchedSession) run() {
 	defer close(ws.done)
 	_, retryMin, retryMax := ws.watcher.config()
 	backoff := retryMin
+	var replay map[string]int64
 	for {
 		if ws.ctx.Err() != nil {
 			return
 		}
-		control, err := Dial(ws.ctx, ws.socketPath)
+		controls, subscriptions, err := ws.subscribe(ws.ctx, replay)
 		if err != nil {
 			if !ws.sleep(backoff) {
 				return
@@ -169,21 +174,17 @@ func (ws *watchedSession) run() {
 			backoff = nextBackoff(backoff, retryMax)
 			continue
 		}
-		subscription, err := control.Subscribe(ws.ctx, "", false, 0, 0)
-		if err != nil {
-			_ = control.Close()
-			if ws.ctx.Err() != nil {
-				return
-			}
-			if !ws.sleep(backoff) {
-				return
-			}
-			backoff = nextBackoff(backoff, retryMax)
-			continue
-		}
+		replay = nil
 		backoff = retryMin
-		ws.consume(subscription.Events())
-		_ = control.Close()
+		lagged := ws.consume(subscriptions)
+		for _, control := range controls {
+			_ = control.Close()
+		}
+		if lagged {
+			ws.markStale()
+			ws.scheduleNotify()
+			replay = ws.sequenceSnapshot()
+		}
 		if ws.ctx.Err() != nil {
 			return
 		}
@@ -194,16 +195,93 @@ func (ws *watchedSession) run() {
 	}
 }
 
-func (ws *watchedSession) consume(events <-chan map[string]any) {
+func (ws *watchedSession) subscribe(ctx context.Context, replay map[string]int64) ([]*Control, []*Subscription, error) {
+	var controls []*Control
+	var subscriptions []*Subscription
+	closeAll := func() {
+		for _, control := range controls {
+			_ = control.Close()
+		}
+	}
+	dialSubscribe := func(runtimeID string, withReplay bool, afterSeq int64) error {
+		control, err := Dial(ctx, ws.socketPath)
+		if err != nil {
+			return err
+		}
+		controls = append(controls, control)
+		subscription, err := control.Subscribe(ctx, runtimeID, withReplay, subscribeBufferSize, afterSeq)
+		if err != nil {
+			return err
+		}
+		subscriptions = append(subscriptions, subscription)
+		return nil
+	}
+	if len(replay) == 0 {
+		if err := dialSubscribe("", false, 0); err != nil {
+			closeAll()
+			return nil, nil, err
+		}
+		return controls, subscriptions, nil
+	}
+	if err := dialSubscribe("", false, 0); err != nil {
+		closeAll()
+		return nil, nil, err
+	}
+	runtimeIDs := make([]string, 0, len(replay))
+	for runtimeID := range replay {
+		runtimeIDs = append(runtimeIDs, runtimeID)
+	}
+	sort.Strings(runtimeIDs)
+	for _, runtimeID := range runtimeIDs {
+		if err := dialSubscribe(runtimeID, true, replay[runtimeID]); err != nil {
+			closeAll()
+			return nil, nil, err
+		}
+	}
+	return controls, subscriptions, nil
+}
+
+func (ws *watchedSession) consume(subscriptions []*Subscription) bool {
+	ctx, cancel := context.WithCancel(ws.ctx)
+	var wg sync.WaitGroup
+	defer func() {
+		cancel()
+		wg.Wait()
+	}()
+	events := make(chan map[string]any)
+	ended := make(chan error, len(subscriptions))
+	for _, subscription := range subscriptions {
+		wg.Add(1)
+		go func(subscription *Subscription) {
+			defer wg.Done()
+			for {
+				select {
+				case <-ctx.Done():
+					ended <- nil
+					return
+				case event, ok := <-subscription.Events():
+					if !ok {
+						ended <- subscription.Err()
+						return
+					}
+					select {
+					case events <- event:
+					case <-ctx.Done():
+						ended <- nil
+						return
+					}
+				}
+			}
+		}(subscription)
+	}
 	for {
 		select {
 		case <-ws.ctx.Done():
-			return
-		case event, ok := <-events:
-			if !ok {
-				return
-			}
+			return false
+		case event := <-events:
 			ws.onEvent(event)
+		case err := <-ended:
+			return errors.Is(err, ErrLagged)
 		}
 	}
 }
@@ -229,10 +307,49 @@ func nextBackoff(current, max time.Duration) time.Duration {
 
 func (ws *watchedSession) onEvent(event map[string]any) {
 	kind := stringField(event, "event")
+	runtimeID := stringField(event, "runtime_id")
+	seq := int64Field(event, "seq")
+	if runtimeID != "" && seq > 0 {
+		ws.toolMu.Lock()
+		seen := seq <= ws.lastSeq[runtimeID]
+		ws.toolMu.Unlock()
+		if seen {
+			return
+		}
+	}
 	ws.trackTool(kind, event)
+	if runtimeID != "" && seq > 0 {
+		ws.toolMu.Lock()
+		if ws.lastSeq == nil {
+			ws.lastSeq = map[string]int64{}
+		}
+		if seq > ws.lastSeq[runtimeID] {
+			ws.lastSeq[runtimeID] = seq
+		}
+		ws.toolMu.Unlock()
+	}
 	if isLifecycleEvent(kind) {
 		ws.scheduleNotify()
 	}
+}
+
+func (ws *watchedSession) markStale() {
+	ws.toolMu.Lock()
+	ws.current = map[string]watchedTool{}
+	ws.toolMu.Unlock()
+}
+
+func (ws *watchedSession) sequenceSnapshot() map[string]int64 {
+	ws.toolMu.Lock()
+	defer ws.toolMu.Unlock()
+	if len(ws.lastSeq) == 0 {
+		return nil
+	}
+	out := make(map[string]int64, len(ws.lastSeq))
+	for runtimeID, seq := range ws.lastSeq {
+		out[runtimeID] = seq
+	}
+	return out
 }
 
 // isLifecycleEvent reports the event kinds that can change what a run row
