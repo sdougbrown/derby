@@ -2,12 +2,16 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
@@ -85,73 +89,183 @@ func openPooServerLog(cfg config.Config) (*os.File, string, error) {
 	return file, path, nil
 }
 
-func stopPooChild(cmd *exec.Cmd, done <-chan error) {
-	if cmd == nil || cmd.Process == nil {
+type pooCommandRunner interface {
+	Output(ctx context.Context, name string, args ...string) (string, error)
+	Run(ctx context.Context, name string, args ...string) error
+}
+
+type execPooCommandRunner struct{}
+
+func (execPooCommandRunner) Output(ctx context.Context, name string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = platform.SubprocessEnvironment(os.Environ())
+	out, err := cmd.Output()
+	return string(out), err
+}
+
+func (execPooCommandRunner) Run(ctx context.Context, name string, args ...string) error {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = platform.SubprocessEnvironment(os.Environ())
+	return cmd.Run()
+}
+
+var pooCommands pooCommandRunner = execPooCommandRunner{}
+
+func pooSystemdAvailable(ctx context.Context, runner pooCommandRunner) bool {
+	checkCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	out, _ := runner.Output(checkCtx, "systemctl", "--user", "is-system-running")
+	state := strings.TrimSpace(out)
+	return state == "running" || state == "degraded"
+}
+
+func pooSystemdUnit(socket string) string {
+	sum := sha256.Sum256([]byte(socket))
+	return "derby-poo-" + hex.EncodeToString(sum[:4])
+}
+
+type pooChild struct {
+	cmd     *exec.Cmd
+	done    chan struct{}
+	waitErr error
+	unit    string
+	runner  pooCommandRunner
+}
+
+func (c *pooChild) exited() bool {
+	if c == nil {
+		return true
+	}
+	if c.done != nil {
+		select {
+		case <-c.done:
+			return true
+		default:
+			return false
+		}
+	}
+	if c.unit != "" && c.runner != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		out, err := c.runner.Output(ctx, "systemctl", "--user", "is-active", c.unit)
+		state := strings.TrimSpace(out)
+		if err != nil && state == "" {
+			return false
+		}
+		return state != "active" && state != "activating"
+	}
+	return false
+}
+
+func (c *pooChild) processErr() error {
+	if c == nil {
+		return nil
+	}
+	return c.waitErr
+}
+
+func (c *pooChild) stop() {
+	if c == nil {
 		return
 	}
-	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-	_ = cmd.Process.Kill()
-	timer := time.NewTimer(5 * time.Second)
-	defer timer.Stop()
-	select {
-	case <-done:
-	case <-timer.C:
+	if c.unit != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if c.runner != nil {
+			_ = c.runner.Run(ctx, "systemctl", "--user", "stop", c.unit)
+		}
+		return
+	}
+	if c.cmd == nil || c.cmd.Process == nil || c.exited() {
+		return
+	}
+	_ = syscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL)
+	_ = c.cmd.Process.Kill()
+	if c.done != nil {
+		timer := time.NewTimer(5 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-c.done:
+		case <-timer.C:
+		}
 	}
 }
 
-func spawnPooServer(ctx context.Context, cfg config.Config, socket, version, settings string) (*exec.Cmd, error) {
+func spawnPooServer(ctx context.Context, cfg config.Config, socket, version, settings string, runner pooCommandRunner) (*pooChild, error) {
 	binary, err := locatePooBinary(cfg)
 	if err != nil {
 		return nil, err
 	}
-	logFile, logPath, err := openPooServerLog(cfg)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", errPooStartFailed, err)
+	if runner == nil {
+		runner = execPooCommandRunner{}
 	}
 	args := []string{"server", "--listen", socket}
 	if settings != "" {
 		args = append(args, "--settings", settings)
 	}
-	cmd := exec.Command(binary, args...)
-	cmd.Env = platform.SubprocessEnvironment(os.Environ())
-	cmd.Stdout = logFile
-	cmd.Stderr = logFile
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := cmd.Start(); err != nil {
+	var (
+		child   *pooChild
+		logPath string
+	)
+	if runtime.GOOS == "linux" && pooSystemdAvailable(ctx, runner) {
+		unit := pooSystemdUnit(socket)
+		runArgs := []string{"--user", "--collect", "--unit", unit, "--", binary}
+		runArgs = append(runArgs, args...)
+		if err := runner.Run(ctx, "systemd-run", runArgs...); err != nil {
+			return nil, fmt.Errorf("%w: start poo server unit %s: %v", errPooStartFailed, unit, err)
+		}
+		child = &pooChild{unit: unit, runner: runner}
+	} else {
+		logFile, path, err := openPooServerLog(cfg)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", errPooStartFailed, err)
+		}
+		logPath = path
+		cmd := exec.Command(binary, args...)
+		cmd.Env = platform.SubprocessEnvironment(os.Environ())
+		cmd.Stdout = logFile
+		cmd.Stderr = logFile
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		if err := cmd.Start(); err != nil {
+			_ = logFile.Close()
+			return nil, fmt.Errorf("%w: %v", errPooStartFailed, err)
+		}
 		_ = logFile.Close()
-		return nil, fmt.Errorf("%w: %v", errPooStartFailed, err)
+		child = &pooChild{cmd: cmd, done: make(chan struct{})}
+		go func() {
+			child.waitErr = cmd.Wait()
+			close(child.done)
+		}()
 	}
-	_ = logFile.Close()
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
 
 	deadline := time.Now().Add(pooReadyTimeout)
 	exited := false
 	var exitErr error
 	for {
 		if ctx.Err() != nil {
-			if !exited {
-				stopPooChild(cmd, done)
-			}
+			child.stop()
 			return nil, ctx.Err()
 		}
 		attemptCtx, cancel := context.WithTimeout(ctx, pooReadyAttemptBudget)
 		_, err := pooServerInfo(attemptCtx, socket, version)
 		cancel()
 		if err == nil {
-			return cmd, nil
+			return child, nil
 		}
-		if !exited {
-			select {
-			case exitErr = <-done:
-				exited = true
-			default:
-			}
+		if !exited && child.exited() {
+			exited = true
+			exitErr = child.processErr()
 		}
 		if time.Now().After(deadline) {
 			if !exited {
-				stopPooChild(cmd, done)
+				child.stop()
+				if child.unit != "" {
+					return nil, fmt.Errorf("%w: poo server unit %s did not become ready at %s within %s", errPooStartFailed, child.unit, socket, pooReadyTimeout)
+				}
 				return nil, fmt.Errorf("%w: poo server did not become ready at %s within %s (see %s)", errPooStartFailed, socket, pooReadyTimeout, logPath)
+			}
+			if child.unit != "" {
+				return nil, fmt.Errorf("%w: poo server unit %s exited before becoming ready at %s", errPooStartFailed, child.unit, socket)
 			}
 			return nil, fmt.Errorf("%w: poo server exited before becoming ready: %v (see %s)", errPooStartFailed, exitErr, logPath)
 		}
@@ -159,9 +273,7 @@ func spawnPooServer(ctx context.Context, cfg config.Config, socket, version, set
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			if !exited {
-				stopPooChild(cmd, done)
-			}
+			child.stop()
 			return nil, ctx.Err()
 		case <-timer.C:
 		}
@@ -183,7 +295,7 @@ func ensurePooServer(ctx context.Context, cfg config.Config, socket, version str
 	if _, err := locatePooBinary(cfg); err != nil {
 		return false, err
 	}
-	if _, err := spawnPooServer(ctx, cfg, socket, version, settings); err != nil {
+	if _, err := spawnPooServer(ctx, cfg, socket, version, settings, pooCommands); err != nil {
 		return false, err
 	}
 	return true, nil

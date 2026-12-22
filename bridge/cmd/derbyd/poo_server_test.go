@@ -10,8 +10,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -19,9 +21,8 @@ import (
 	"github.com/sdougbrown/derby/bridge/internal/config"
 )
 
-func stubPooSocket(t *testing.T) string {
+func stubPooServerAt(t *testing.T, socket string) {
 	t.Helper()
-	socket := localPath(t)
 	ln, err := net.Listen("unix", socket)
 	if err != nil {
 		t.Fatal(err)
@@ -73,7 +74,58 @@ func stubPooSocket(t *testing.T) string {
 			}(conn)
 		}
 	}()
+}
+
+func stubPooSocket(t *testing.T) string {
+	t.Helper()
+	socket := localPath(t)
+	stubPooServerAt(t, socket)
 	return socket
+}
+
+type offlinePooCommandRunner struct{}
+
+func (offlinePooCommandRunner) Output(context.Context, string, ...string) (string, error) {
+	return "", errors.New("systemd offline")
+}
+
+func (offlinePooCommandRunner) Run(context.Context, string, ...string) error {
+	return errors.New("systemd offline")
+}
+
+type pooCommandCall struct {
+	name string
+	args []string
+}
+
+type fakePooCommandRunner struct {
+	mu       sync.Mutex
+	outputFn func(name string, args []string) (string, error)
+	runFn    func(name string, args []string) error
+	runs     []pooCommandCall
+}
+
+func (f *fakePooCommandRunner) Output(_ context.Context, name string, args ...string) (string, error) {
+	if f.outputFn == nil {
+		return "", errors.New("unexpected output call")
+	}
+	return f.outputFn(name, args)
+}
+
+func (f *fakePooCommandRunner) Run(_ context.Context, name string, args ...string) error {
+	f.mu.Lock()
+	f.runs = append(f.runs, pooCommandCall{name: name, args: append([]string(nil), args...)})
+	f.mu.Unlock()
+	if f.runFn == nil {
+		return nil
+	}
+	return f.runFn(name, args)
+}
+
+func (f *fakePooCommandRunner) Runs() []pooCommandCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]pooCommandCall(nil), f.runs...)
 }
 
 func testServeConfig(t *testing.T) config.Config {
@@ -383,4 +435,114 @@ func TestServiceCheckReportsPooSocket(t *testing.T) {
 			t.Fatalf("local missing binary check = %+v", check)
 		}
 	})
+}
+
+func TestAutoSpawnUsesSystemdRunWhenAvailable(t *testing.T) {
+	for _, state := range []struct {
+		name string
+		out  string
+	}{
+		{name: "running", out: "running\n"},
+		{name: "degraded", out: "degraded\n"},
+	} {
+		t.Run(state.name, func(t *testing.T) {
+			socket := localPath(t)
+			binary := writeExecutable(t, filepath.Join(t.TempDir(), "poo"))
+			cfg := testServeConfig(t)
+			cfg.Service = &config.ServiceConfig{LocalSocket: localPath(t), PooSocket: socket, PooBinary: binary}
+			runner := &fakePooCommandRunner{}
+			runner.outputFn = func(name string, args []string) (string, error) {
+				if name != "systemctl" {
+					t.Fatalf("unexpected output command: %s %q", name, args)
+				}
+				switch {
+				case slices.Equal(args, []string{"--user", "is-system-running"}):
+					return state.out, nil
+				case slices.Equal(args, []string{"--user", "is-active", pooSystemdUnit(socket)}):
+					return "active\n", nil
+				default:
+					t.Fatalf("unexpected systemctl output: %q", args)
+					return "", nil
+				}
+			}
+			runner.runFn = func(name string, args []string) error {
+				switch name {
+				case "systemd-run":
+					stubPooServerAt(t, socket)
+					return nil
+				case "systemctl":
+					if !slices.Equal(args, []string{"--user", "stop", pooSystemdUnit(socket)}) {
+						t.Fatalf("unexpected stop args: %q", args)
+					}
+					return nil
+				default:
+					t.Fatalf("unexpected run command: %s %q", name, args)
+					return nil
+				}
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			child, err := spawnPooServer(ctx, cfg, socket, "test", "", runner)
+			if err != nil {
+				t.Fatalf("spawnPooServer: %v", err)
+			}
+			if child.unit != pooSystemdUnit(socket) {
+				t.Fatalf("child unit = %q, want %q", child.unit, pooSystemdUnit(socket))
+			}
+			child.stop()
+			runs := runner.Runs()
+			if len(runs) != 2 {
+				t.Fatalf("runs = %+v, want systemd-run and stop", runs)
+			}
+			unit := pooSystemdUnit(socket)
+			wantArgs := append([]string{"--user", "--collect", "--unit", unit, "--", binary}, "server", "--listen", socket)
+			if runs[0].name != "systemd-run" || !slices.Equal(runs[0].args, wantArgs) {
+				t.Fatalf("systemd-run = %s %q, want systemd-run %q", runs[0].name, runs[0].args, wantArgs)
+			}
+			if !slices.Equal(runs[1].args, []string{"--user", "stop", unit}) {
+				t.Fatalf("stop = %q, want systemctl --user stop %s", runs[1].args, unit)
+			}
+		})
+	}
+}
+
+func TestAutoSpawnStopsSystemdUnitOnReadinessFailure(t *testing.T) {
+	socket := localPath(t)
+	binary := writeExecutable(t, filepath.Join(t.TempDir(), "poo"))
+	cfg := testServeConfig(t)
+	cfg.Service = &config.ServiceConfig{LocalSocket: localPath(t), PooSocket: socket, PooBinary: binary}
+	unit := pooSystemdUnit(socket)
+	runner := &fakePooCommandRunner{
+		outputFn: func(name string, args []string) (string, error) {
+			if name != "systemctl" {
+				t.Fatalf("unexpected output command: %s %q", name, args)
+			}
+			if slices.Equal(args, []string{"--user", "is-system-running"}) {
+				return "running\n", nil
+			}
+			if slices.Equal(args, []string{"--user", "is-active", unit}) {
+				return "active\n", nil
+			}
+			t.Fatalf("unexpected systemctl output: %q", args)
+			return "", nil
+		},
+		runFn: func(name string, args []string) error {
+			if name == "systemctl" && slices.Equal(args, []string{"--user", "stop", unit}) {
+				return nil
+			}
+			return nil
+		},
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	if _, err := spawnPooServer(ctx, cfg, socket, "test", "", runner); err == nil {
+		t.Fatal("spawnPooServer succeeded without a listening server")
+	}
+	runs := runner.Runs()
+	if len(runs) < 2 || runs[0].name != "systemd-run" {
+		t.Fatalf("runs = %+v, want systemd-run followed by stop", runs)
+	}
+	if !slices.Equal(runs[1].args, []string{"--user", "stop", unit}) {
+		t.Fatalf("readiness failure stop = %s %q, want systemctl --user stop %s", runs[1].name, runs[1].args, unit)
+	}
 }

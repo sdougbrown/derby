@@ -14,5 +14,9 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "derbyd tests: unset XDG_CONFIG_HOME:", err)
 		os.Exit(1)
 	}
+	// Tests must not reach the host's systemd user manager and create
+	// transient poo units. Tests that exercise the systemd path inject their
+	// own runner.
+	pooCommands = offlinePooCommandRunner{}
 	os.Exit(m.Run())
 }
