@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"syscall"
@@ -22,21 +24,116 @@ var ErrNoSupervisor = errors.New("avenor supervisor not available")
 // ErrNotFound reports that a runtime is absent from the supervisor tree.
 var ErrNotFound = errors.New("not_found")
 
+// Owner record and authentication errors mirror Avenor's client contract.
+var (
+	ErrOwnerRecordMissing   = errors.New("owner record missing")
+	ErrStaleOwnerRecord     = errors.New("stale owner record")
+	ErrOwnerUnauthenticated = errors.New("owner unauthenticated")
+	ErrUnsupportedOwnerAuth = errors.New("unsupported owner authentication")
+	ErrOwnerAuthTimeout     = errors.New("owner authentication timed out")
+)
+
 const (
 	defaultCallTimeout  = 3 * time.Second
 	maxControlLineBytes = 4 << 20
 	subscribeBufferSize = 256
+
+	ownerRecordVersion  = 1
+	ownerRecordMaxBytes = 64 << 10
+	OwnerAuthVersion    = 1
+
+	CodePermissionDenied     = -32010
+	CodeOwnerUnauthenticated = -32011
+	CodeUnsupportedOwnerAuth = -32012
+	CodeOwnerAuthTimeout     = -32013
 )
+
+// OwnerAttachTimeout bounds a whole owner attach: record load, dial, peer check
+// and the authentication handshake, matching Avenor's client.
+const OwnerAttachTimeout = 5 * time.Second
 
 // RPCError is a JSON-RPC error returned by an Avenor control socket.
 type RPCError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
+	Code    int             `json:"code"`
+	Message string          `json:"message"`
+	Data    json.RawMessage `json:"data,omitempty"`
 }
 
 func (e *RPCError) Error() string {
 	return fmt.Sprintf("avenor rpc error %d: %s", e.Code, e.Message)
 }
+
+// OwnerRecord is the credential record Avenor publishes beside a control
+// socket as <socket>.owner.json.
+type OwnerRecord struct {
+	Version        int            `json:"version"`
+	Socket         string         `json:"socket"`
+	SocketIdentity SocketIdentity `json:"socket_identity"`
+	CapabilityID   string         `json:"capability_id"`
+	Secret         string         `json:"secret"`
+	OwnerPID       int            `json:"owner_pid"`
+}
+
+// SocketIdentity is a device/inode pair encoded as decimal strings so it
+// survives JSON readers that truncate integers.
+type SocketIdentity struct {
+	Dev string `json:"dev"`
+	Ino string `json:"ino"`
+}
+
+// OwnerAuthRequest and OwnerAuthResult are the authenticate_owner wire shapes.
+type OwnerAuthRequest struct {
+	Version      int    `json:"version"`
+	CapabilityID string `json:"capability_id"`
+	Secret       string `json:"secret"`
+}
+
+type OwnerAuthResult struct {
+	Version       int    `json:"version"`
+	Authenticated bool   `json:"authenticated"`
+	CapabilityID  string `json:"capability_id"`
+}
+
+// OwnerAuthError reports a rejection from authenticate_owner. Unwrap returns
+// ErrOwnerUnauthenticated, ErrUnsupportedOwnerAuth or ErrOwnerAuthTimeout.
+type OwnerAuthError struct {
+	Code   int
+	Reason string
+	kind   error
+}
+
+func (e *OwnerAuthError) Error() string {
+	if e.Reason != "" {
+		return fmt.Sprintf("avenor owner authentication: %s (%s)", e.kind, e.Reason)
+	}
+	return fmt.Sprintf("avenor owner authentication: %s", e.kind)
+}
+
+func (e *OwnerAuthError) Unwrap() error { return e.kind }
+
+// ForeignPeerError reports that a control socket is served by another uid.
+type ForeignPeerError struct {
+	SocketPath string
+	PeerUID    uint32
+	EUID       uint32
+}
+
+func (e *ForeignPeerError) Error() string {
+	return fmt.Sprintf("control socket %s peer uid %d does not match euid %d", e.SocketPath, e.PeerUID, e.EUID)
+}
+
+// ownerCapability is the credential loaded from an owner record.
+type ownerCapability struct {
+	ID     string
+	Secret string
+}
+
+// Seams the owner attach tests replace. Production leaves them at their
+// defaults.
+var (
+	peerUIDFunc           = peerUID
+	beforeOwnerAttachDial = func() {}
+)
 
 // HistoryPage is the bounded event window returned by the history method.
 type HistoryPage struct {
@@ -72,8 +169,241 @@ type Control struct {
 	closed   bool
 	closeErr error
 
+	capabilityID string
+
 	shutdownOnce sync.Once
 	readerDone   chan struct{}
+}
+
+// OwnerRecordPath is the record published beside socketPath.
+func OwnerRecordPath(socketPath string) string { return socketPath + ".owner.json" }
+
+// LoadOwnerRecord validates and decodes the owner record published beside
+// socketPath using Avenor's publication rules.
+func LoadOwnerRecord(socketPath string) (OwnerRecord, error) {
+	path := OwnerRecordPath(socketPath)
+	if err := rejectSymlinkedParent(path); err != nil {
+		return OwnerRecord{}, fmt.Errorf("%w: %v", ErrStaleOwnerRecord, err)
+	}
+	inspected, err := inspectOwnerRecord(path)
+	if err != nil {
+		return OwnerRecord{}, err
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return OwnerRecord{}, fmt.Errorf("%w: open %s: %v", ErrStaleOwnerRecord, path, err)
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil {
+		return OwnerRecord{}, fmt.Errorf("%w: stat %s: %v", ErrStaleOwnerRecord, path, err)
+	}
+	if !os.SameFile(inspected, opened) {
+		return OwnerRecord{}, fmt.Errorf("%w: %s changed while reading", ErrStaleOwnerRecord, path)
+	}
+
+	decoder := json.NewDecoder(io.LimitReader(file, ownerRecordMaxBytes))
+	decoder.DisallowUnknownFields()
+	var record OwnerRecord
+	if err := decoder.Decode(&record); err != nil {
+		return OwnerRecord{}, fmt.Errorf("%w: decode %s: %v", ErrStaleOwnerRecord, path, err)
+	}
+	if record.Version != ownerRecordVersion {
+		return OwnerRecord{}, fmt.Errorf("%w: %s has version %d", ErrStaleOwnerRecord, path, record.Version)
+	}
+	if record.Socket != socketPath {
+		return OwnerRecord{}, fmt.Errorf("%w: %s names socket %s", ErrStaleOwnerRecord, path, record.Socket)
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return OwnerRecord{}, fmt.Errorf("%w: %s has trailing data", ErrStaleOwnerRecord, path)
+	}
+	return record, nil
+}
+
+func rejectSymlinkedParent(path string) error {
+	parent := filepath.Dir(path)
+	info, err := os.Lstat(parent)
+	if err != nil {
+		return fmt.Errorf("stat %s: %w", parent, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("owner record path %s has a symlinked parent %s", path, parent)
+	}
+	return nil
+}
+
+func inspectOwnerRecord(path string) (os.FileInfo, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("%w: %s", ErrOwnerRecordMissing, path)
+		}
+		return nil, fmt.Errorf("%w: stat %s: %v", ErrStaleOwnerRecord, path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: %s is not a regular file", ErrStaleOwnerRecord, path)
+	}
+	if info.Mode().Perm() != 0o600 {
+		return nil, fmt.Errorf("%w: %s has mode %04o, want 0600", ErrStaleOwnerRecord, path, info.Mode().Perm())
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || st.Uid != uint32(os.Geteuid()) {
+		return nil, fmt.Errorf("%w: %s is not owned by uid %d", ErrStaleOwnerRecord, path, os.Geteuid())
+	}
+	if info.Size() > ownerRecordMaxBytes {
+		return nil, fmt.Errorf("%w: %s is too large", ErrStaleOwnerRecord, path)
+	}
+	return info, nil
+}
+
+// ValidateOwnerRecord requires socketPath to be the socket the record names.
+func ValidateOwnerRecord(socketPath string, record OwnerRecord) error {
+	info, err := os.Lstat(socketPath)
+	if err != nil {
+		return fmt.Errorf("%w: stat %s: %v", ErrStaleOwnerRecord, socketPath, err)
+	}
+	if info.Mode()&os.ModeSocket == 0 {
+		return fmt.Errorf("%w: %s is not a socket", ErrStaleOwnerRecord, socketPath)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fmt.Errorf("%w: stat %s: unsupported stat type", ErrStaleOwnerRecord, socketPath)
+	}
+	live := SocketIdentity{
+		Dev: strconv.FormatUint(uint64(st.Dev), 10),
+		Ino: strconv.FormatUint(st.Ino, 10),
+	}
+	if live != record.SocketIdentity {
+		return fmt.Errorf("%w: %s does not match the published record", ErrStaleOwnerRecord, socketPath)
+	}
+	return nil
+}
+
+// DialOwner loads and validates the owner record beside socketPath, dials the
+// socket, verifies the peer uid and socket identity, and authenticates as the
+// owner. The whole attach is bounded by OwnerAttachTimeout.
+func DialOwner(ctx context.Context, socketPath string) (*Control, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	deadline := time.Now().Add(OwnerAttachTimeout)
+	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
+		deadline = ctxDeadline
+	}
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+
+	record, err := LoadOwnerRecord(socketPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := ValidateOwnerRecord(socketPath, record); err != nil {
+		return nil, err
+	}
+	beforeOwnerAttachDial()
+
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "unix", socketPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENOTDIR) {
+			return nil, fmt.Errorf("%w: %w", ErrNoSupervisor, err)
+		}
+		return nil, err
+	}
+	unixConn, ok := conn.(*net.UnixConn)
+	if !ok {
+		_ = conn.Close()
+		return nil, fmt.Errorf("dial control socket %s: not a unix socket", socketPath)
+	}
+	uid, err := peerUIDFunc(unixConn)
+	if err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("read peer credentials for control socket %s: %w", socketPath, err)
+	}
+	if euid := uint32(os.Geteuid()); uid != euid {
+		_ = conn.Close()
+		return nil, &ForeignPeerError{SocketPath: socketPath, PeerUID: uid, EUID: euid}
+	}
+	// The path can be rebound between the pre-dial check and the dial, so the
+	// connected socket must still be the record's before any credential is
+	// presented.
+	if err := ValidateOwnerRecord(socketPath, record); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+
+	c := newControl(conn)
+	go c.readLoop()
+	if err := c.authenticateOwner(ctx, ownerCapability{ID: record.CapabilityID, Secret: record.Secret}); err != nil {
+		_ = c.Close()
+		return nil, err
+	}
+	c.setCapabilityID(record.CapabilityID)
+	return c, nil
+}
+
+func newControl(conn net.Conn) *Control {
+	return &Control{
+		conn:       conn,
+		pending:    make(map[int64]chan rpcResponse),
+		subs:       make(map[chan map[string]any]struct{}),
+		readerDone: make(chan struct{}),
+	}
+}
+
+// CapabilityID reports the owner capability generation this connection
+// authenticated with. A plain Dial has no capability id.
+func (c *Control) CapabilityID() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.capabilityID
+}
+
+func (c *Control) setCapabilityID(id string) {
+	c.mu.Lock()
+	c.capabilityID = id
+	c.mu.Unlock()
+}
+
+func (c *Control) authenticateOwner(ctx context.Context, cap ownerCapability) error {
+	var res OwnerAuthResult
+	params := OwnerAuthRequest{Version: OwnerAuthVersion, CapabilityID: cap.ID, Secret: cap.Secret}
+	if err := c.call(ctx, "authenticate_owner", params, &res); err != nil {
+		return classifyOwnerAuthError(err)
+	}
+	if !res.Authenticated || res.Version != OwnerAuthVersion || res.CapabilityID != cap.ID {
+		return &OwnerAuthError{kind: ErrUnsupportedOwnerAuth, Reason: "unexpected-result"}
+	}
+	return nil
+}
+
+func classifyOwnerAuthError(err error) error {
+	var rpcErr *RPCError
+	if !errors.As(err, &rpcErr) {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return &OwnerAuthError{kind: ErrOwnerAuthTimeout}
+		}
+		return err
+	}
+	reason := ""
+	if len(rpcErr.Data) > 0 {
+		var data struct {
+			Reason string `json:"reason"`
+		}
+		if json.Unmarshal(rpcErr.Data, &data) == nil {
+			reason = data.Reason
+		}
+	}
+	switch rpcErr.Code {
+	case CodeOwnerUnauthenticated:
+		return &OwnerAuthError{Code: rpcErr.Code, Reason: reason, kind: ErrOwnerUnauthenticated}
+	case CodeUnsupportedOwnerAuth:
+		return &OwnerAuthError{Code: rpcErr.Code, Reason: reason, kind: ErrUnsupportedOwnerAuth}
+	case CodeOwnerAuthTimeout:
+		return &OwnerAuthError{Code: rpcErr.Code, Reason: reason, kind: ErrOwnerAuthTimeout}
+	default:
+		return &OwnerAuthError{Code: rpcErr.Code, Reason: reason, kind: ErrUnsupportedOwnerAuth}
+	}
 }
 
 // Dial connects to a supervisor control socket. Missing and refused sockets
@@ -93,12 +423,7 @@ func Dial(ctx context.Context, path string) (*Control, error) {
 		}
 		return nil, err
 	}
-	c := &Control{
-		conn:       conn,
-		pending:    make(map[int64]chan rpcResponse),
-		subs:       make(map[chan map[string]any]struct{}),
-		readerDone: make(chan struct{}),
-	}
+	c := newControl(conn)
 	go c.readLoop()
 	return c, nil
 }
@@ -348,6 +673,135 @@ func (c *Control) Result(ctx context.Context, runtimeID string) (map[string]any,
 	}
 	var out map[string]any
 	if err := c.call(ctx, "result", params, &out); err != nil {
+		return nil, err
+	}
+	if out == nil {
+		out = map[string]any{}
+	}
+	return out, nil
+}
+
+// SpawnParams are the control spawn request fields Derby uses, with Avenor's
+// JSON names.
+type SpawnParams struct {
+	Backend        string `json:"backend,omitempty"`
+	Prompt         string `json:"prompt,omitempty"`
+	Dir            string `json:"dir"`
+	Model          string `json:"model,omitempty"`
+	Thinking       string `json:"thinking,omitempty"`
+	SessionID      string `json:"session_id,omitempty"`
+	Label          string `json:"label,omitempty"`
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
+	AutoApprove    bool   `json:"auto_approve,omitempty"`
+	OnEvent        string `json:"on_event,omitempty"`
+}
+
+// SpawnMCPParams is SpawnParams plus the placement selected for spawn_mcp.
+type SpawnMCPParams struct {
+	SpawnParams
+	Placement string `json:"placement,omitempty"`
+}
+
+// SpawnResult is the control spawn result for one runtime.
+type SpawnResult struct {
+	RuntimeID        string `json:"runtime_id"`
+	SessionID        string `json:"session_id"`
+	OnEvent          string `json:"on_event"`
+	SentinelFile     string `json:"sentinel_file"`
+	BrokerURL        string `json:"broker_url,omitempty"`
+	ParentWarning    string `json:"parent_warning,omitempty"`
+	AnswerToken      string `json:"answer_token,omitempty"`
+	CancelToken      string `json:"cancel_token,omitempty"`
+	PromptToken      string `json:"prompt_token,omitempty"`
+	Agent            string `json:"agent,omitempty"`
+	AgentProfile     string `json:"agent_profile,omitempty"`
+	Model            string `json:"model,omitempty"`
+	Backend          string `json:"backend,omitempty"`
+	EffectiveAgent   string `json:"effective_agent,omitempty"`
+	EffectiveModel   string `json:"effective_model,omitempty"`
+	EffectiveBackend string `json:"effective_backend,omitempty"`
+}
+
+// Spawn starts one runtime on an owner-authenticated supervisor.
+func (c *Control) Spawn(ctx context.Context, params SpawnParams) (SpawnResult, error) {
+	var result SpawnResult
+	if err := c.call(ctx, "spawn", params, &result); err != nil {
+		return SpawnResult{}, err
+	}
+	return result, nil
+}
+
+// SpawnMCP starts one runtime through spawn_mcp with a placement.
+func (c *Control) SpawnMCP(ctx context.Context, params SpawnMCPParams) (SpawnResult, error) {
+	var result SpawnResult
+	if err := c.call(ctx, "spawn_mcp", params, &result); err != nil {
+		return SpawnResult{}, err
+	}
+	return result, nil
+}
+
+// Prompt dispatches one prompt to a runtime.
+func (c *Control) Prompt(ctx context.Context, runtimeID, text, mode, requestID string) error {
+	params := struct {
+		RuntimeID string `json:"runtime_id"`
+		Text      string `json:"text"`
+		Mode      string `json:"mode,omitempty"`
+		RequestID string `json:"request_id,omitempty"`
+	}{RuntimeID: runtimeID, Text: text, Mode: mode, RequestID: requestID}
+	var result struct {
+		Accepted bool `json:"accepted"`
+	}
+	if err := c.call(ctx, "prompt", params, &result); err != nil {
+		return err
+	}
+	if !result.Accepted {
+		return errors.New("avenor prompt: not accepted")
+	}
+	return nil
+}
+
+// Cancel cancels one runtime.
+func (c *Control) Cancel(ctx context.Context, runtimeID string) error {
+	var result struct {
+		OK bool `json:"ok"`
+	}
+	if err := c.call(ctx, "cancel", map[string]any{"runtime_id": runtimeID}, &result); err != nil {
+		return err
+	}
+	if !result.OK {
+		return errors.New("avenor cancel: not acknowledged")
+	}
+	return nil
+}
+
+// AnswerPermission answers a pending permission request on one runtime.
+func (c *Control) AnswerPermission(ctx context.Context, runtimeID, requestID, optionID string) error {
+	params := struct {
+		RuntimeID string `json:"runtime_id"`
+		RequestID string `json:"request_id"`
+		OptionID  string `json:"option_id"`
+	}{RuntimeID: runtimeID, RequestID: requestID, OptionID: optionID}
+	var result struct {
+		Accepted bool `json:"accepted"`
+	}
+	if err := c.call(ctx, "answer_permission", params, &result); err != nil {
+		return err
+	}
+	if !result.Accepted {
+		return errors.New("avenor answer_permission: not accepted")
+	}
+	return nil
+}
+
+// Status returns one runtime's status, or the supervisor snapshot when
+// runtimeID is empty.
+func (c *Control) Status(ctx context.Context, runtimeID string) (map[string]any, error) {
+	params := map[string]any{}
+	if runtimeID != "" {
+		params["runtime_id"] = runtimeID
+	}
+	var out map[string]any
+	if err := c.call(ctx, "status", params, &out); err != nil {
 		return nil, err
 	}
 	if out == nil {

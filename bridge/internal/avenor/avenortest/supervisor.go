@@ -5,18 +5,36 @@ package avenortest
 
 import (
 	"bufio"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net"
 	"os"
+	"path/filepath"
+	"strconv"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
 
 type fakeConn struct {
-	conn net.Conn
-	mu   sync.Mutex
+	conn  net.Conn
+	mu    sync.Mutex
+	owner bool
+}
+
+func (c *fakeConn) setOwner(owner bool) {
+	c.mu.Lock()
+	c.owner = owner
+	c.mu.Unlock()
+}
+
+func (c *fakeConn) isOwner() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.owner
 }
 
 func (c *fakeConn) writeJSON(v any) error {
@@ -31,15 +49,18 @@ func (c *fakeConn) writeJSON(v any) error {
 	return err
 }
 
-// Supervisor serves the ungated control methods (list, history, result,
-// subscribe) over one NDJSON Unix socket, and pushes events to subscribers on
-// demand.
+// Supervisor serves an Avenor supervisor control socket, including the
+// published owner record and authenticate_owner handshake, over one NDJSON
+// Unix socket.
 type Supervisor struct {
 	t        testing.TB
 	path     string
 	listener net.Listener
 
 	mu          sync.Mutex
+	capability  string
+	secret      string
+	authCalls   int
 	rows        []map[string]any
 	history     map[string][]map[string]any
 	latestSeq   map[string]int64
@@ -53,6 +74,9 @@ type Supervisor struct {
 // socket file at path is removed first, so a rerun in the same directory works.
 func NewAt(t testing.TB, path string) *Supervisor {
 	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatalf("mkdir for %s: %v", path, err)
+	}
 	_ = os.Remove(path)
 	listener, err := net.Listen("unix", path)
 	if err != nil {
@@ -62,6 +86,8 @@ func NewAt(t testing.TB, path string) *Supervisor {
 		t:           t,
 		path:        path,
 		listener:    listener,
+		capability:  randomHex(t, 16),
+		secret:      randomHex(t, 32),
 		history:     make(map[string][]map[string]any),
 		latestSeq:   make(map[string]int64),
 		results:     make(map[string]map[string]any),
@@ -69,11 +95,132 @@ func NewAt(t testing.TB, path string) *Supervisor {
 		subscribers: make(map[*fakeConn]struct{}),
 		connClosed:  make(chan *fakeConn, 16),
 	}
-	t.Cleanup(func() {
+	if err := fs.writeOwnerRecord(); err != nil {
 		_ = listener.Close()
+		t.Fatalf("write owner record for %s: %v", path, err)
+	}
+	t.Cleanup(func() {
+		fs.mu.Lock()
+		listener := fs.listener
+		fs.listener = nil
+		conns := make([]*fakeConn, 0, len(fs.conns))
+		for fc := range fs.conns {
+			conns = append(conns, fc)
+		}
+		fs.mu.Unlock()
+		if listener != nil {
+			_ = listener.Close()
+		}
+		for _, fc := range conns {
+			_ = fc.conn.Close()
+		}
 	})
-	go fs.acceptLoop()
+	go fs.acceptLoop(listener)
 	return fs
+}
+
+func randomHex(t testing.TB, n int) string {
+	t.Helper()
+	buf := make([]byte, n)
+	if _, err := rand.Read(buf); err != nil {
+		t.Fatalf("random hex: %v", err)
+	}
+	return hex.EncodeToString(buf)
+}
+
+type ownerRecord struct {
+	Version        int            `json:"version"`
+	Socket         string         `json:"socket"`
+	SocketIdentity socketIdentity `json:"socket_identity"`
+	CapabilityID   string         `json:"capability_id"`
+	Secret         string         `json:"secret"`
+	OwnerPID       int            `json:"owner_pid"`
+}
+
+type socketIdentity struct {
+	Dev string `json:"dev"`
+	Ino string `json:"ino"`
+}
+
+func (fs *Supervisor) writeOwnerRecord() error {
+	info, err := os.Lstat(fs.path)
+	if err != nil {
+		return err
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return errors.New("unsupported stat type")
+	}
+	record := ownerRecord{
+		Version: 1,
+		Socket:  fs.path,
+		SocketIdentity: socketIdentity{
+			Dev: strconv.FormatUint(uint64(st.Dev), 10),
+			Ino: strconv.FormatUint(st.Ino, 10),
+		},
+		CapabilityID: fs.capability,
+		Secret:       fs.secret,
+		OwnerPID:     os.Getpid(),
+	}
+	data, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	recordPath := fs.path + ".owner.json"
+	_ = os.Remove(recordPath)
+	return os.WriteFile(recordPath, data, 0o600)
+}
+
+// CapabilityID reports the generation the fake supervisor currently serves.
+func (fs *Supervisor) CapabilityID() string {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	return fs.capability
+}
+
+// AuthCalls reports how many authenticate_owner requests the fake received.
+func (fs *Supervisor) AuthCalls() int {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	return fs.authCalls
+}
+
+// Restart simulates a supervisor replacement: existing connections close, the
+// socket is rebound with a fresh identity and owner record, and a new
+// capability_id is published.
+func (fs *Supervisor) Restart() {
+	fs.t.Helper()
+	fs.mu.Lock()
+	oldListener := fs.listener
+	fs.listener = nil
+	conns := make([]*fakeConn, 0, len(fs.conns))
+	for fc := range fs.conns {
+		conns = append(conns, fc)
+	}
+	fs.capability = randomHex(fs.t, 16)
+	fs.secret = randomHex(fs.t, 32)
+	fs.mu.Unlock()
+	if oldListener != nil {
+		_ = oldListener.Close()
+	}
+	for _, fc := range conns {
+		_ = fc.conn.Close()
+	}
+	_ = os.Remove(fs.path)
+	_ = os.Remove(fs.path + ".owner.json")
+	listener, err := net.Listen("unix", fs.path)
+	if err != nil {
+		fs.t.Fatalf("restart listen %s: %v", fs.path, err)
+	}
+	fs.mu.Lock()
+	fs.listener = listener
+	err = fs.writeOwnerRecord()
+	fs.mu.Unlock()
+	if err != nil {
+		_ = listener.Close()
+		fs.t.Fatalf("restart owner record %s: %v", fs.path, err)
+	}
+	go fs.acceptLoop(listener)
 }
 
 // Path reports the socket path the supervisor listens on.
@@ -101,9 +248,9 @@ func (fs *Supervisor) SetResult(runtimeID string, result map[string]any) {
 	fs.results[runtimeID] = result
 }
 
-func (fs *Supervisor) acceptLoop() {
+func (fs *Supervisor) acceptLoop(listener net.Listener) {
 	for {
-		conn, err := fs.listener.Accept()
+		conn, err := listener.Accept()
 		if err != nil {
 			return
 		}
@@ -154,8 +301,17 @@ func (fs *Supervisor) handle(fc *fakeConn, id json.RawMessage, method string, pa
 			"error":   map[string]any{"code": code, "message": message},
 		})
 	}
+	failureData := func(code int, message string, data any) {
+		_ = fc.writeJSON(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      id,
+			"error":   map[string]any{"code": code, "message": message, "data": data},
+		})
+	}
 
 	switch method {
+	case "authenticate_owner":
+		fs.handleAuthenticateOwner(fc, params, success, failureData)
 	case "list":
 		fs.mu.Lock()
 		rows := append([]map[string]any{}, fs.rows...)
@@ -209,6 +365,28 @@ func (fs *Supervisor) handle(fc *fakeConn, id json.RawMessage, method string, pa
 	default:
 		failure(-32601, "method not found")
 	}
+}
+
+func (fs *Supervisor) handleAuthenticateOwner(fc *fakeConn, params map[string]any, success func(any), failureData func(int, string, any)) {
+	fs.mu.Lock()
+	fs.authCalls++
+	capability, secret := fs.capability, fs.secret
+	fs.mu.Unlock()
+	version := int(int64Param(params["version"]))
+	if version != 1 {
+		fc.setOwner(false)
+		failureData(-32012, "unsupported owner authentication", map[string]any{"version": 1, "reason": "version-" + strconv.Itoa(version)})
+		return
+	}
+	capabilityID, _ := params["capability_id"].(string)
+	presented, _ := params["secret"].(string)
+	if capabilityID != capability || presented != secret {
+		fc.setOwner(false)
+		failureData(-32011, "unauthenticated", map[string]any{"version": 1, "reason": "capability-mismatch"})
+		return
+	}
+	fc.setOwner(true)
+	success(map[string]any{"version": 1, "authenticated": true, "capability_id": capability})
 }
 
 // PushEvent sends one event notification to every subscribed connection.
