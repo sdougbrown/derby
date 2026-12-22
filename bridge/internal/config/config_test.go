@@ -85,8 +85,8 @@ func TestDefaultPooSocket(t *testing.T) {
 		configured string
 		want       string
 	}{
-		{"env wins", "linux", map[string]string{"POO_SERVER": "unix:///run/env.sock", "XDG_RUNTIME_DIR": runtimeDir, "HOME": home}, "/run/configured.sock", "/run/env.sock"},
-		{"configured wins", "linux", map[string]string{"XDG_RUNTIME_DIR": runtimeDir, "HOME": home}, "/run/configured.sock", "/run/configured.sock"},
+		{"configured wins over env", "linux", map[string]string{"POO_SERVER": "unix:///run/env.sock", "XDG_RUNTIME_DIR": runtimeDir, "HOME": home}, "/run/configured.sock", "/run/configured.sock"},
+		{"env used when unconfigured", "linux", map[string]string{"POO_SERVER": "unix:///run/env.sock", "XDG_RUNTIME_DIR": runtimeDir, "HOME": home}, "", "/run/env.sock"},
 		{"linux runtime dir", "linux", map[string]string{"XDG_RUNTIME_DIR": runtimeDir, "HOME": home}, "", filepath.Join(runtimeDir, "poo", "server.sock")},
 		{"linux relative runtime dir", "linux", map[string]string{"XDG_RUNTIME_DIR": "runtime", "HOME": home}, "", filepath.Join(home, ".local", "state", "poo", "server.sock")},
 		{"darwin home state", "darwin", map[string]string{"XDG_RUNTIME_DIR": runtimeDir, "HOME": home}, "", filepath.Join(home, ".local", "state", "poo", "server.sock")},

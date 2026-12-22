@@ -16,8 +16,9 @@ const (
 	MaxUnixSocketPathLen = 103
 )
 
-// DefaultPooSocket resolves the poo server socket the way poo does:
-// $POO_SERVER, then the configured service.poo_socket, then an absolute
+// DefaultPooSocket resolves the poo server socket. An explicit
+// service.poo_socket in Derby's config wins over the inherited $POO_SERVER
+// environment variable; without either, it uses an absolute
 // $XDG_RUNTIME_DIR/poo/server.sock on Linux, then
 // $HOME/.local/state/poo/server.sock.
 func DefaultPooSocket(lookup platform.LookupEnv, configured string) (string, error) {
@@ -28,11 +29,11 @@ func defaultPooSocket(goos string, lookup platform.LookupEnv, configured string)
 	if lookup == nil {
 		lookup = os.LookupEnv
 	}
-	if addr, _ := lookup(PooServerEnv); addr != "" {
-		return ValidatePooSocketPath(addr)
-	}
 	if configured != "" {
 		return ValidatePooSocketPath(configured)
+	}
+	if addr, _ := lookup(PooServerEnv); addr != "" {
+		return ValidatePooSocketPath(addr)
 	}
 	if goos == "linux" {
 		if dir, _ := lookup("XDG_RUNTIME_DIR"); filepath.IsAbs(dir) {
