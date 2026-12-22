@@ -14,11 +14,12 @@ const indexFile = "index.json"
 type journalIndex struct {
 	Pending string `json:"pending,omitempty"`
 	Live    bool   `json:"live,omitempty"`
+	Asks    int    `json:"asks,omitempty"`
 	Closed  bool   `json:"closed,omitempty"`
 	LastAt  string `json:"last_at,omitempty"`
 }
 
-func (i journalIndex) active() bool { return i.Live || i.Pending != "" }
+func (i journalIndex) active() bool { return i.Live || i.Pending != "" || i.Asks > 0 }
 func (i journalIndex) next(b Batch) journalIndex {
 	if b.Admit != nil {
 		i.Pending = b.Admit.OpID
@@ -27,8 +28,15 @@ func (i journalIndex) next(b Batch) journalIndex {
 		i.Pending = ""
 	}
 	if b.Link != nil {
-		i.Live = !b.Link.Retired && b.Link.RT != ""
+		i.Live = (!b.Link.Retired || b.Link.Degraded) && b.Link.RT != ""
 	}
+	if b.Ask != nil {
+		i.Asks++
+	}
+	if b.Answer != nil && i.Asks > 0 {
+		i.Asks--
+	}
+	i.Asks = max(0, i.Asks-len(b.Expiries))
 	if s := b.reducer(); s != nil {
 		i.Closed = s.Closed
 		if !i.active() {

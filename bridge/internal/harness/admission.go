@@ -28,6 +28,9 @@ func (a *sessionActor) startupRecovery(ctx context.Context) {
 		}
 	}
 	link := a.link
+	if a.degraded != nil {
+		a.cancelDegradedLocked(ctx)
+	}
 	runWithoutLink := link == nil && a.state.Run != nil
 	a.mu.Unlock()
 
@@ -432,9 +435,12 @@ func (a *sessionActor) prompt(ctx context.Context, p promptParams, target Target
 		}
 	}
 	// Never overlap a resumed backend session with a still-running degraded runtime.
-	if old := a.degraded; old != nil && old.Gen == gen {
-		status, err := control.Status(ctx, old.RT)
-		if !isDefinitiveRuntimeAbsent(err) && !ended(status) && !parked(status) {
+	if a.degraded != nil {
+		a.checkDegradedLocked(ctx, control, gen, false)
+		if err := a.brokenErrorLocked(); err != nil {
+			return nil, err
+		}
+		if a.degraded != nil {
 			return nil, engineErr(EngineCodeServerError, DataBusy, "awaiting degraded runtime teardown")
 		}
 	}
@@ -606,6 +612,45 @@ func (a *sessionActor) cancel(ctx context.Context, p cancelParams) (any, *Engine
 	}
 	return struct{}{}, nil
 }
+func (a *sessionActor) cancelDegradedLocked(ctx context.Context) {
+	if a.degraded == nil || a.manager.supervisor == nil || a.broken != nil {
+		return
+	}
+	call, cancel := context.WithTimeout(ctx, recoveryCallTimeout)
+	defer cancel()
+	control, gen, err := a.manager.supervisor.Attach(call)
+	if err != nil {
+		return
+	}
+	defer control.Close()
+	a.checkDegradedLocked(call, control, gen, true)
+}
+
+// A successful cancel only acknowledges the request. Until status confirms
+// exit the old runtime can still own the backend session, even when idle.
+func (a *sessionActor) checkDegradedLocked(ctx context.Context, control *avenor.Control, gen string, requestCancel bool) {
+	old := *a.degraded
+	if old.Gen == gen {
+		if requestCancel {
+			_ = control.Cancel(ctx, old.RT)
+		}
+		status, err := control.Status(ctx, old.RT)
+		if !ended(status) && !isDefinitiveRuntimeAbsent(err) {
+			return
+		}
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	old.Degraded = false
+	if a.appendLocked(Batch{Kind: BatchLink, Link: &old, State: &a.state}) != nil {
+		return
+	}
+	a.degraded = nil
+	a.bumpRevLocked()
+	a.notifyLiveStateLocked()
+}
+
 func (a *sessionActor) cancelLocked(ctx context.Context) *EngineError {
 	link := a.link
 	if link == nil {
@@ -680,6 +725,12 @@ func (a *sessionActor) closeSession(ctx context.Context) (any, *EngineError) {
 	}
 	if a.recovering.Load() || a.reserving || a.linkPaused() {
 		return nil, engineErr(EngineCodeServerError, DataBusy, "admission pending")
+	}
+	if a.degraded != nil {
+		a.cancelDegradedLocked(ctx)
+		if a.degraded != nil {
+			return nil, engineErr(EngineCodeServerError, DataBusy, "awaiting degraded runtime teardown")
+		}
 	}
 	if a.link != nil || a.state.Run != nil {
 		if err := a.cancelLocked(ctx); err != nil {

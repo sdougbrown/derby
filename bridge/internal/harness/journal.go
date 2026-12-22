@@ -128,19 +128,20 @@ type AnswerRecord struct {
 
 // Batch is one committed journal line.
 type Batch struct {
-	B       int64          `json:"b"`
-	Kind    string         `json:"kind"`
-	Src     *SourceRange   `json:"src,omitempty"`
-	Ev      []Event        `json:"ev,omitempty"`
-	Hist    []HistoryItem  `json:"hist,omitempty"`
-	State   *State         `json:"state,omitempty"`
-	Delta   *State         `json:"delta,omitempty"`
-	Prefix  *textPrefix    `json:"prefix,omitempty"`
-	Admit   *AdmitRecord   `json:"admit,omitempty"`
-	Outcome *OutcomeRecord `json:"outcome,omitempty"`
-	Link    *LinkRecord    `json:"link,omitempty"`
-	Ask     *AskRecord     `json:"ask,omitempty"`
-	Answer  *AnswerRecord  `json:"answer,omitempty"`
+	B        int64          `json:"b"`
+	Kind     string         `json:"kind"`
+	Src      *SourceRange   `json:"src,omitempty"`
+	Ev       []Event        `json:"ev,omitempty"`
+	Hist     []HistoryItem  `json:"hist,omitempty"`
+	State    *State         `json:"state,omitempty"`
+	Delta    *State         `json:"delta,omitempty"`
+	Prefix   *textPrefix    `json:"prefix,omitempty"`
+	Admit    *AdmitRecord   `json:"admit,omitempty"`
+	Outcome  *OutcomeRecord `json:"outcome,omitempty"`
+	Link     *LinkRecord    `json:"link,omitempty"`
+	Ask      *AskRecord     `json:"ask,omitempty"`
+	Answer   *AnswerRecord  `json:"answer,omitempty"`
+	Expiries []AnswerRecord `json:"expiries,omitempty"`
 }
 
 // Journal is the single-writer view of one session directory.

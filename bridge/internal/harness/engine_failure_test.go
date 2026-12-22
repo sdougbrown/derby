@@ -150,6 +150,65 @@ func TestEngineTerminalFailureKeepsCursor(t *testing.T) {
 		t.Fatalf("state=%+v cursor=%d", e.live(id), link.lastSeq)
 	}
 }
+func TestGapCancelsPermissionAndWaitsForTerminalStatus(t *testing.T) {
+	e := newEngineEnv(t, nil)
+	id, _, rt := e.start()
+	e.fs.DeferCancel()
+	e.fs.SetStatus(rt, map[string]any{"status": "running", "pending_permission": true})
+	a := e.mgr.sessions[id]
+	a.mu.Lock()
+	link := a.link
+	a.processEventLocked(link, AvenorEvent{Event: "session.start", SessionID: "source", Seq: 1})
+	a.processEventLocked(link, AvenorEvent{Event: "permission.request", RequestID: "blocked", Seq: 2})
+	a.gapLocked(link, 4)
+	a.mu.Unlock()
+	if got := e.fs.CancelRequests(); len(got) != 1 {
+		t.Errorf("cancel requests: %v", got)
+	}
+	batches := a.journal.Batches(0)
+	last := batches[len(batches)-1]
+	if last.Link == nil || !last.Link.Retired || len(last.Ev) == 0 || last.Ev[len(last.Ev)-1].Type != "permission.answered" {
+		t.Error("retirement and permission expiry not committed together")
+	}
+	e.fs.SetStatus(rt, map[string]any{"status": "idle"})
+	e.reopen()
+	if e.live(id).Admission != "closing" {
+		t.Fatal("lost teardown on restart")
+	}
+	if _, err := e.prompt(e.client, id, "busy", "again"); err == nil || err.DataCode != DataBusy {
+		t.Fatalf("parked is not terminal: %v", err)
+	}
+	e.fs.SetStatus(rt, map[string]any{"status": "ended"})
+	if _, err := e.prompt(e.client, id, "next", "again"); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.spawnRequests(); len(got) != 2 || got[1].Params["session_id"] != "source" {
+		t.Fatal("did not resume original backend")
+	}
+}
+
+func TestUnansweredAskKeepsRetiredJournalRecoveryActive(t *testing.T) {
+	e := newEngineEnv(t, nil)
+	id := e.create()
+	a := e.mgr.sessions[id]
+	for _, b := range []Batch{
+		{Kind: BatchLink, Link: &LinkRecord{Gen: "g", RT: "rt"}},
+		{Kind: BatchAsk, Ask: &AskRecord{AskID: "old", Gen: "g", RT: "rt", RunID: "r"}},
+		{Kind: BatchLink, Link: &LinkRecord{Gen: "g", RT: "rt", Retired: true}},
+	} {
+		if err := a.journal.Append(b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.reopen()
+	a = e.mgr.sessions[id]
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.asks["old"] == nil || !a.asks["old"].answered || a.journal.index.active() {
+		t.Fatal("startup skipped stale permission expiry or left the index active")
+	}
+}
+
 func TestGapRetiresLinkAndRespawns(t *testing.T) {
 	e := newEngineEnv(t, nil)
 	id, _, rt := e.start()
@@ -162,7 +221,7 @@ func TestGapRetiresLinkAndRespawns(t *testing.T) {
 	a.mu.Unlock()
 	a.ingestRaw(link, sr, eventChunk(rt, 5, "lost"))
 	e.client.waitEvent(t, "run.settled")
-	e.fs.SetStatus(rt, map[string]any{"runtime_id": rt, "status": "idle"})
+	e.fs.SetStatus(rt, map[string]any{"runtime_id": rt, "status": "ended"})
 	e.reopen()
 	if _, err := e.prompt(e.client, id, "next", "again"); err != nil {
 		t.Fatal(err)

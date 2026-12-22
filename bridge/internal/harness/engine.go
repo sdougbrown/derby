@@ -483,8 +483,11 @@ func (a *sessionActor) loadJournalLocked() {
 				entry.rec = rec
 			}
 		}
+		answers := batch.Expiries
 		if batch.Answer != nil {
-			ans := *batch.Answer
+			answers = []AnswerRecord{*batch.Answer}
+		}
+		for _, ans := range answers {
 			entry := a.asks[ans.AskID]
 			if entry != nil {
 				entry.answered = true
@@ -803,7 +806,7 @@ func (a *sessionActor) admissionLocked() string {
 	if a.state.Closed || a.closedSession {
 		return "closing"
 	}
-	if a.closing {
+	if a.closing || a.degraded != nil {
 		return "closing"
 	}
 	if a.recovering.Load() || a.reserving || a.state.Run != nil || a.hasUnreconciledAdmitLocked() || a.linkPaused() {

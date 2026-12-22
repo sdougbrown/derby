@@ -297,12 +297,17 @@ func (a *sessionActor) completeAnswerLocked(ask *askState, decision, answeredBy,
 		}
 	}
 	a.state = state
+	a.publishEventsLocked(events)
+	a.markAnsweredLocked(ask, *answer, winner)
+}
+
+func (a *sessionActor) markAnsweredLocked(ask *askState, answer AnswerRecord, winner Target) {
+	decision, answeredBy := answer.Decision, answer.AnsweredBy
 	ask.sent = nil
 	ask.answered = true
 	ask.decision = decision
 	ask.answeredBy = answeredBy
-	ask.provenance = provenance
-	a.publishEventsLocked(events)
+	ask.provenance = answer.Provenance
 	for i := range a.clients {
 		att := a.clients[i]
 		if !att.live || att.target == winner {

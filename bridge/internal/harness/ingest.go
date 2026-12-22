@@ -122,6 +122,7 @@ func (a *sessionActor) gapLocked(link *linkState, next int64) {
 	a.manager.logger.Error("unresolved avenor source gap", "session", a.id, "last", link.lastSeq, "next", next)
 	link.rec.Degraded = true
 	a.processEventLocked(link, AvenorEvent{Event: "session.end", StopReason: "error", EndKind: "run"})
+	a.cancelDegradedLocked(a.manager.recoveryCtx)
 }
 
 // startSubscription attaches a dedicated control connection per runtime and
@@ -345,6 +346,18 @@ func (a *sessionActor) processEventLocked(link *linkState, ev AvenorEvent) {
 		rec := link.rec
 		rec.Retired = true
 		batch.Link = &rec
+		for _, id := range a.askOrder {
+			ask := a.asks[id]
+			if ask == nil || ask.answered || ask.rec.Gen != rec.Gen || ask.rec.RT != rec.RT {
+				continue
+			}
+			answer := AnswerRecord{AskID: id, Decision: "deny", Reason: "policy", AnsweredBy: "derby", Provenance: "expired"}
+			batch.Expiries = append(batch.Expiries, answer)
+			next, evs, rows := ResolvePermission(state, AnswerInfo{AskID: id, RunID: ask.rec.RunID, Decision: answer.Decision, Reason: answer.Reason, AnsweredBy: answer.AnsweredBy, Provenance: answer.Provenance, At: a.manager.clock()})
+			state = next
+			batch.Ev = append(batch.Ev, evs...)
+			batch.Hist = append(batch.Hist, rows...)
+		}
 	}
 	if a.appendLocked(batch) != nil {
 		return
@@ -360,7 +373,10 @@ func (a *sessionActor) processEventLocked(link *linkState, ev AvenorEvent) {
 	if askRec != nil {
 		a.recordAskLocked(askRec)
 	}
-	a.publishEventsLocked(events)
+	a.publishEventsLocked(batch.Ev)
+	for _, answer := range batch.Expiries {
+		a.markAnsweredLocked(a.asks[answer.AskID], answer, nil)
+	}
 	if askRec != nil {
 		a.deliverAskToClientsLocked(askRec, events)
 	}
@@ -369,7 +385,6 @@ func (a *sessionActor) processEventLocked(link *linkState, ev AvenorEvent) {
 		if link.rec.Degraded {
 			a.degraded = batch.Link
 		}
-		a.expireAsksLocked(link.rec.Gen, link.rec.RT)
 		a.retireLinkLocked(link, false)
 		a.closing = false
 	}
