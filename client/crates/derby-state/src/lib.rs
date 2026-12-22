@@ -138,7 +138,17 @@ impl Recovery {
 }
 
 #[derive(Debug, Default)]
+enum CapsState {
+    #[default]
+    NotRequested,
+    Pending,
+    Ready(SessionCapsResult),
+    Failed,
+}
+
+#[derive(Debug, Default)]
 pub struct Session {
+    id: String,
     opening: Option<i64>,
     // The reply that confirmed or retired the attachment on this connection.
     confirmed_by: Option<RequestId>,
@@ -158,8 +168,7 @@ pub struct Session {
     live: Live,
     fault: Option<Fault>,
     skills: Vec<poo::SkillInfo>,
-    caps: Option<SessionCapsResult>,
-    caps_requested: bool,
+    caps: CapsState,
 }
 
 impl Session {
@@ -202,10 +211,14 @@ impl Session {
     pub fn skills(&self) -> &[poo::SkillInfo] {
         &self.skills
     }
-    /// The session's host-advertised capabilities, or the native defaults when
-    /// the host has not answered (or does not support `derby/session.caps`).
+    /// The session's host-advertised capabilities, or safe defaults when the
+    /// host has not answered (or does not support `derby/session.caps`).
     pub fn caps(&self) -> SessionCapsResult {
-        self.caps.unwrap_or_else(native_caps)
+        match &self.caps {
+            CapsState::Ready(caps) => *caps,
+            _ if self.id.starts_with("av-") => restrictive_caps(),
+            _ => native_caps(),
+        }
     }
     /// Phase of the run carried by the last confirmed live snapshot, if any.
     pub fn run_phase(&self) -> Option<&str> {
@@ -438,6 +451,18 @@ pub fn native_caps() -> SessionCapsResult {
         interrupt: true,
         steer: true,
         subthreads: true,
+    }
+}
+
+/// Avenor sessions may interrupt until their capabilities arrive.
+fn restrictive_caps() -> SessionCapsResult {
+    SessionCapsResult {
+        attachments: false,
+        configure_model: false,
+        fork: false,
+        interrupt: true,
+        steer: false,
+        subthreads: false,
     }
 }
 
@@ -684,6 +709,12 @@ impl Store {
             }
         }
         for session in self.sessions.values_mut() {
+            session.caps = match session.caps {
+                CapsState::Ready(caps) => CapsState::Ready(caps),
+                CapsState::NotRequested | CapsState::Pending | CapsState::Failed => {
+                    CapsState::NotRequested
+                }
+            };
             session.settings.retire();
             let phase = match session.phase {
                 Phase::Subscribed | Phase::Recovering(_) | Phase::Blocked if !shared => {
@@ -1015,6 +1046,7 @@ impl Store {
         let live = self.live_enabled();
         let submissions = self.submissions_enabled();
         let session = self.sessions.entry(id.into()).or_default();
+        session.id = id.into();
         if submissions && session.submission.needs_attachment() {
             return session.submission_attachment(id, true, live);
         }
@@ -1330,7 +1362,8 @@ impl Store {
                         continue;
                     }
                     let establishing = self.establishing(&id).is_some();
-                    let s = self.sessions.entry(id).or_default();
+                    let s = self.sessions.entry(id.clone()).or_default();
+                    s.id = id;
                     s.durable = row.mode != "ephemeral";
                     if !row.open && !establishing && !s.locked() {
                         s.uncertain_load = None;
@@ -1341,6 +1374,7 @@ impl Store {
             }
             (_, Ok(CallResult::SessionCreate(info) | CallResult::SessionFork(info))) => {
                 let s = self.sessions.entry(info.session_id.clone()).or_default();
+                s.id = info.session_id.clone();
                 created(
                     s,
                     call,
@@ -1359,6 +1393,7 @@ impl Store {
             (_, Ok(CallResult::HarnessCreate(info))) => {
                 let id = info.session_id.to_string();
                 let s = self.sessions.entry(id.clone()).or_default();
+                s.id = id.clone();
                 created(
                     s,
                     call,
@@ -1568,6 +1603,7 @@ fn opened(
     if !replay_contiguous(&replay, s.seq) {
         return s.recover(id, Recovery::ReplayGap);
     }
+    s.id = id.into();
     let mut commands = vec![];
     for event in replay {
         let seq = event.position().expect("validated replay position").1;
@@ -1578,8 +1614,8 @@ fn opened(
     if live && s.opening.is_some() && !s.live.fresh && !pull_pending(operations, id, s.opening) {
         commands.push(s.pull(id));
     }
-    if harness && !s.caps_requested {
-        s.caps_requested = true;
+    if harness && matches!(s.caps, CapsState::NotRequested | CapsState::Failed) {
+        s.caps = CapsState::Pending;
         commands.push(request(Method::SessionCaps, json!({"session_id": id})));
     }
     commands
@@ -1672,12 +1708,14 @@ fn session_reply(
         }
         (OperationKind::Caps, outcome) => {
             match outcome {
-                Ok(CallResult::SessionCaps(caps)) => s.caps = Some(caps),
+                Ok(CallResult::SessionCaps(caps)) => s.caps = CapsState::Ready(caps),
                 Err(error) => {
                     log::warn!("session caps unavailable for {id}: {error:?}");
+                    s.caps = CapsState::Failed;
                 }
                 Ok(_) => {
                     log::warn!("session caps reply for {id} had an unexpected shape");
+                    s.caps = CapsState::Failed;
                 }
             }
             vec![]

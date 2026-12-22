@@ -1,6 +1,8 @@
 use derby_state::{Command, Connection, Store, native_caps};
-use derby_wire::{Incoming, Method, PendingCalls, RequestId};
+use derby_wire::{Incoming, Method, PendingCalls, RequestId, derby::SessionCapsResult};
 use serde_json::{Value, json};
+
+const AGY_ID: &str = "av-01arz3ndektsv4rrffq69g5fav";
 
 struct Client {
     store: Store,
@@ -20,25 +22,33 @@ impl Client {
     }
 
     fn initialize(&mut self) -> Vec<Command> {
+        self.initialize_live(false)
+    }
+
+    fn initialize_live(&mut self, live: bool) -> Vec<Command> {
         let id = self.pending.register(Method::Initialize);
         self.store
             .sent(self.connection, id, Method::Initialize, &json!({}));
+        let mut caps = json!({
+            "compaction": false,
+            "decider": false,
+            "feeds": false,
+            "history_origin": false,
+            "jobs": false,
+            "attach": true,
+            "derby": {"version": 1},
+            "derby.harness": {"version": 1, "harnesses": ["agy"]}
+        });
+        if live {
+            caps["live_state"] = json!(true);
+        }
         let frame = json!({
             "jsonrpc": "2.0",
             "id": id,
             "result": {
                 "protocol_version": 1,
                 "build": {"name": "derbyd", "version": "1", "poo_version": "v0.34.1"},
-                "capabilities": {
-                    "compaction": false,
-                    "decider": false,
-                    "feeds": false,
-                    "history_origin": false,
-                    "jobs": false,
-                    "attach": true,
-                    "derby": {"version": 1},
-                    "derby.harness": {"version": 1, "harnesses": ["agy"]}
-                },
+                "capabilities": caps,
                 "models": {}
             }
         });
@@ -92,22 +102,50 @@ impl Client {
     }
 }
 
-fn create(c: &mut Client) -> Vec<Command> {
+fn create_with(c: &mut Client, session_id: &str) -> Vec<Command> {
     let id = c.send(Method::SessionCreate, json!({"working_dir": "-"}));
     c.reply(
         id,
-        json!({"session_id": "s", "opening": 2, "mode": "logged", "models": {}}),
+        json!({"session_id": session_id, "opening": 2, "mode": "logged", "models": {}}),
     )
 }
 
-fn caps_command(commands: &[Command]) -> &Command {
+fn create(c: &mut Client) -> Vec<Command> {
+    create_with(c, "s")
+}
+
+fn caps_command<'a>(commands: &'a [Command], session_id: &str) -> &'a Command {
     let caps = commands
         .iter()
         .find(|command| matches!(command.request_parts(), Some((Method::SessionCaps, _))))
         .expect("session caps request");
     let (_, params) = caps.request_parts().unwrap();
-    assert_eq!(params, &json!({"session_id": "s"}));
+    assert_eq!(params, &json!({"session_id": session_id}));
     caps
+}
+
+fn restrictive_caps() -> SessionCapsResult {
+    SessionCapsResult {
+        attachments: false,
+        configure_model: false,
+        fork: false,
+        interrupt: true,
+        steer: false,
+        subthreads: false,
+    }
+}
+
+fn reconnect_and_attach(c: &mut Client) -> Vec<Command> {
+    c.store.disconnected(c.connection);
+    c.connection = c.store.connected();
+    c.pending = PendingCalls::default();
+    let commands = c.initialize_live(true);
+    let attach = commands
+        .iter()
+        .find(|command| matches!(command.request_parts(), Some((Method::SessionAttach, _))))
+        .expect("reconnect attach");
+    let id = c.dispatch(attach);
+    c.reply(id, json!({"session_id": "s", "opening": 2, "replayed": 0}))
 }
 
 #[test]
@@ -115,10 +153,61 @@ fn caps_failure_keeps_defaults() {
     let mut c = Client::new();
     assert!(c.initialize().is_empty());
     let commands = create(&mut c);
-    let id = c.dispatch(caps_command(&commands));
+    let id = c.dispatch(caps_command(&commands, "s"));
     assert!(c.fail(id).is_empty());
     assert_eq!(c.store.session_caps("s"), Some(native_caps()));
     assert_eq!(c.store.session("s").unwrap().caps(), native_caps());
+}
+
+#[test]
+fn caps_pending_uses_restrictive_defaults() {
+    let mut c = Client::new();
+    assert!(c.initialize().is_empty());
+    let commands = create_with(&mut c, AGY_ID);
+    assert_eq!(c.store.session_caps(AGY_ID), Some(restrictive_caps()));
+    let id = c.dispatch(caps_command(&commands, AGY_ID));
+    assert_eq!(c.store.session(AGY_ID).unwrap().caps(), restrictive_caps());
+    assert!(c.fail(id).is_empty());
+    assert_eq!(c.store.session_caps(AGY_ID), Some(restrictive_caps()));
+    assert_ne!(restrictive_caps(), native_caps());
+}
+
+#[test]
+fn caps_retry_after_failure() {
+    let mut c = Client::new();
+    assert!(c.initialize().is_empty());
+    let commands = create(&mut c);
+    let id = c.dispatch(caps_command(&commands, "s"));
+    assert!(c.fail(id).is_empty());
+    let close = c.send(Method::SessionClose, json!({"session_id": "s"}));
+    assert!(c.reply(close, json!({})).is_empty());
+    let load = c.store.load("s").expect("load after close");
+    let load_id = c.dispatch(&load);
+    let commands = c.reply(
+        load_id,
+        json!({"session_id": "s", "opening": 2, "mode": "logged", "models": {}}),
+    );
+    let caps = caps_command(&commands, "s");
+    let id = c.dispatch(caps);
+    c.reply(
+        id,
+        json!({
+            "steer": false,
+            "interrupt": true,
+            "fork": false,
+            "attachments": false,
+            "configure_model": false,
+            "subthreads": false
+        }),
+    );
+    assert_eq!(c.store.session_caps("s"), Some(restrictive_caps()));
+
+    let mut lost = Client::new();
+    assert!(lost.initialize().is_empty());
+    let commands = create(&mut lost);
+    let _in_flight = lost.dispatch(caps_command(&commands, "s"));
+    let commands = reconnect_and_attach(&mut lost);
+    caps_command(&commands, "s");
 }
 
 #[test]
@@ -126,7 +215,7 @@ fn caps_are_fetched_once_and_applied() {
     let mut c = Client::new();
     assert!(c.initialize().is_empty());
     let commands = create(&mut c);
-    let id = c.dispatch(caps_command(&commands));
+    let id = c.dispatch(caps_command(&commands, "s"));
     c.reply(
         id,
         json!({
