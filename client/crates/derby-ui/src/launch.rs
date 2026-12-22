@@ -592,7 +592,7 @@ pub(crate) fn menu_scene(s: &mut State) {
 pub(crate) fn node_scene(s: &mut State) {
     chooser_scene(s);
     s.model.node = Some(derby_wire::NodeCapability { version: 1 });
-    s.model.node_info = Some(
+    s.model.node_info = Some(derby_state::NodeInfoState::Ready(Box::new(
         serde_json::from_value(serde_json::json!({
             "node": {
                 "hostname": "rocky",
@@ -614,7 +614,7 @@ pub(crate) fn node_scene(s: &mut State) {
             "probed_at": "2026-12-22T12:00:00Z"
         }))
         .expect("node fixture"),
-    );
+    )));
 }
 
 pub(crate) fn hosts_scene(s: &mut State, choice: bool) {

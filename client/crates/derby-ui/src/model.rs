@@ -152,7 +152,7 @@ pub struct Model {
     work_id: Option<String>,
     pub(crate) avenor: Option<derby_wire::AvenorCapability>,
     pub(crate) node: Option<derby_wire::NodeCapability>,
-    pub(crate) node_info: Option<derby_wire::derby::NodeInfo>,
+    pub(crate) node_info: Option<derby_state::NodeInfoState>,
     pub(crate) overview: Option<crate::overview::Overview>,
     mode: Mode,
     pub(crate) runs: crate::live::run::Inspector,
@@ -420,8 +420,8 @@ impl Model {
         self.avenor
     }
 
-    /// The most recent node snapshot this host reported.
-    pub(crate) fn node_info(&self) -> Option<&derby_wire::derby::NodeInfo> {
+    /// The node-info state this host reported.
+    pub(crate) fn node_info(&self) -> Option<&derby_state::NodeInfoState> {
         self.node_info.as_ref()
     }
 

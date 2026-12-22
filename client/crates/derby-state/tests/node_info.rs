@@ -75,6 +75,10 @@ fn node_info_fetched_after_initialize() {
     assert_eq!(*method, Method::NodeInfo);
     assert_eq!(params, &json!({}));
     assert_eq!(store.node_capability().map(|c| c.version), Some(1));
+    assert_eq!(
+        store.node_info_state(),
+        Some(&derby_state::NodeInfoState::Loading)
+    );
     assert!(store.node_info().is_none());
 
     let mut pending = PendingCalls::default();
@@ -139,4 +143,61 @@ fn node_info_is_not_requested_without_the_capability() {
     let connection = other.connected();
     assert!(initialize(&mut other, connection, Some(json!({"version": 2}))).is_empty());
     assert!(other.node_capability().is_none());
+}
+
+#[test]
+fn node_info_failure_is_stored_until_refresh_succeeds() {
+    let mut store = Store::default();
+    let connection = store.connected();
+    let commands = initialize(&mut store, connection, Some(json!({"version": 1})));
+    assert_eq!(commands.len(), 1, "{commands:?}");
+    let mut pending = PendingCalls::default();
+    let id = pending.register(Method::NodeInfo);
+    assert!(store.sent_command(connection, id, &commands[0]));
+    let frame = json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {
+            "code": -32000,
+            "message": "node probe unavailable",
+            "data": {"code": "service_unavailable"}
+        }
+    });
+    let Incoming::Response(response) = Incoming::decode(&frame.to_string()).unwrap() else {
+        panic!("expected response");
+    };
+    let reply = pending.resolve(response).unwrap();
+    assert!(reply.outcome.is_err(), "{reply:?}");
+    assert!(store.reply(connection, reply).is_empty());
+    assert!(store.node_info().is_none());
+    assert_eq!(
+        store.node_info_state(),
+        Some(&derby_state::NodeInfoState::Failed(
+            "node probe unavailable".into()
+        ))
+    );
+
+    let refresh_id = pending.register(Method::NodeInfo);
+    store.sent(
+        connection,
+        refresh_id,
+        Method::NodeInfo,
+        &json!({"refresh": true}),
+    );
+    let frame = json!({
+        "jsonrpc": "2.0",
+        "id": refresh_id,
+        "result": node_info("rocky", false),
+    });
+    let Incoming::Response(response) = Incoming::decode(&frame.to_string()).unwrap() else {
+        panic!("expected response");
+    };
+    let reply = pending.resolve(response).unwrap();
+    assert!(store.reply(connection, reply).is_empty());
+    let info = store.node_info().expect("node info ready after refresh");
+    assert_eq!(info.node.hostname, "rocky");
+    assert!(matches!(
+        store.node_info_state(),
+        Some(derby_state::NodeInfoState::Ready(_))
+    ));
 }

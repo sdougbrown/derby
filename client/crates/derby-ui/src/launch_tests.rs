@@ -811,7 +811,7 @@ fn node_section_lists_supported_and_detected() {
 
     let mut error = State::default();
     node_scene(&mut error);
-    error.model.node_info = Some(
+    error.model.node_info = Some(derby_state::NodeInfoState::Ready(Box::new(
         serde_json::from_value(serde_json::json!({
             "node": {
                 "hostname": "rocky",
@@ -830,7 +830,7 @@ fn node_section_lists_supported_and_detected() {
             "probed_at": "2026-12-22T12:01:00Z"
         }))
         .unwrap(),
-    );
+    )));
     let rt = ui(error);
     assert!(rt.find("node-placements-error").is_some());
     assert!(
@@ -844,7 +844,7 @@ fn node_section_lists_supported_and_detected() {
 fn node_section_shows_unreachable_poo_reason() {
     let mut s = State::default();
     node_scene(&mut s);
-    s.model.node_info = Some(
+    s.model.node_info = Some(derby_state::NodeInfoState::Ready(Box::new(
         serde_json::from_value(serde_json::json!({
             "node": {
                 "hostname": "rocky",
@@ -862,12 +862,44 @@ fn node_section_shows_unreachable_poo_reason() {
             "probed_at": "2026-12-22T12:00:00Z"
         }))
         .unwrap(),
-    );
+    )));
     let rt = ui(s);
     assert!(rt.find("node-harness-poo").is_some());
     let tree = rt.accessibility_json().to_string();
     assert!(
         tree.contains("poo · poo server unreachable"),
         "missing unreachable poo row in {tree}"
+    );
+}
+
+#[test]
+fn node_info_failure_shows_retry() {
+    let mut s = State::default();
+    node_scene(&mut s);
+    s.model.node_info = Some(derby_state::NodeInfoState::Failed(
+        "node probe unavailable".into(),
+    ));
+    let rt = ui(s);
+    assert!(rt.find("node-info").is_some());
+    assert!(rt.find("node-refresh").is_some());
+    let tree = rt.accessibility_json().to_string();
+    assert!(
+        tree.contains("node probe unavailable"),
+        "missing failure message in {tree}"
+    );
+}
+
+#[test]
+fn node_section_renders_loading() {
+    let mut s = State::default();
+    node_scene(&mut s);
+    s.model.node_info = Some(derby_state::NodeInfoState::Loading);
+    let rt = ui(s);
+    assert!(rt.find("node-info").is_some());
+    assert!(rt.find("node-loading").is_some());
+    let tree = rt.accessibility_json().to_string();
+    assert!(
+        tree.contains("Loading node info"),
+        "missing loading message in {tree}"
     );
 }

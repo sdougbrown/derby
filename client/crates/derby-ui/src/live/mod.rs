@@ -141,8 +141,8 @@ pub(crate) struct Snapshot {
     pub avenor: Option<derby_wire::AvenorCapability>,
     /// The `derby.node` capability this connection advertised.
     pub node: Option<derby_wire::NodeCapability>,
-    /// The most recent node snapshot for this host.
-    pub node_info: Option<derby_wire::derby::NodeInfo>,
+    /// The node-info state for this host.
+    pub node_info: Option<derby_state::NodeInfoState>,
 }
 enum Input {
     Request(work::Request),
@@ -511,7 +511,7 @@ fn pump<L: Link, T: Transfer>(
             through,
             avenor: driver.store().avenor(),
             node: driver.store().node_capability(),
-            node_info: driver.store().node_info().cloned(),
+            node_info: driver.store().node_info_state().cloned(),
             form: selected
                 .as_ref()
                 .map(|id| settings::project(driver.store(), id, &composer.actions))

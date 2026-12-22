@@ -81,6 +81,14 @@ pub enum Fault {
     },
 }
 
+/// The node-info section state for one host connection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NodeInfoState {
+    Loading,
+    Ready(Box<NodeInfo>),
+    Failed(String),
+}
+
 #[derive(Debug, Default)]
 enum Phase {
     #[default]
@@ -423,8 +431,8 @@ pub struct Store {
     avenor: Option<AvenorCapability>,
     /// The extension's `derby.node` capability, when this connection advertised one.
     node: Option<NodeCapability>,
-    /// The last node snapshot this host returned.
-    node_info: Option<NodeInfo>,
+    /// The node snapshot state for this host connection.
+    node_info: Option<NodeInfoState>,
     /// The session whose run tree the view last asked about.
     runs_focus: Option<String>,
     operations: HashMap<RequestId, Operation>,
@@ -585,10 +593,17 @@ impl Store {
         self.node
     }
 
-    /// The most recent node snapshot for this host, if the host advertised
-    /// `derby.node` and its answer has arrived.
-    pub fn node_info(&self) -> Option<&NodeInfo> {
+    /// The node-info state for this host, if the host advertised `derby.node`.
+    pub fn node_info_state(&self) -> Option<&NodeInfoState> {
         self.node_info.as_ref()
+    }
+
+    /// The most recent node snapshot for this host, once it has loaded.
+    pub fn node_info(&self) -> Option<&NodeInfo> {
+        match self.node_info.as_ref()? {
+            NodeInfoState::Ready(info) => Some(info.as_ref()),
+            _ => None,
+        }
     }
 
     pub fn session(&self, id: &str) -> Option<&Session> {
@@ -699,6 +714,7 @@ impl Store {
         }
         commands.extend(self.resolve_submissions(None, None));
         if self.node.is_some_and(|capability| capability.version == 1) {
+            self.node_info = Some(NodeInfoState::Loading);
             commands.push(node_info_request(false));
         }
         commands.extend(self.drive_view());
@@ -1260,9 +1276,12 @@ impl Store {
                 self.initialized(connection, result.poo.capabilities)
             }
             (OperationKind::NodeInfo, outcome) => {
-                if let Ok(CallResult::NodeInfo(info)) = outcome {
-                    self.node_info = Some(*info);
-                }
+                self.node_info = Some(match outcome {
+                    Ok(CallResult::NodeInfo(info)) => NodeInfoState::Ready(info),
+                    Ok(_) => NodeInfoState::Failed("unexpected node info reply".into()),
+                    Err(ReplyError::Server(error)) => NodeInfoState::Failed(error.message.clone()),
+                    Err(ReplyError::Decode(error)) => NodeInfoState::Failed(error.to_string()),
+                });
                 vec![]
             }
             (OperationKind::List(observed), Ok(CallResult::SessionList(result))) => {

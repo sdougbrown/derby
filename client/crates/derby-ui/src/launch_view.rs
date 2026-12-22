@@ -309,7 +309,8 @@ fn tool_line(name: &str, tool: &derby_wire::derby::NodeTool) -> (String, bool) {
 }
 
 fn node_section(s: &State, f: Frame) -> Option<El> {
-    let info = s.model.node_info()?;
+    s.model.node?;
+    let state = s.model.node_info()?;
     let k = f.k;
     let heading = row()
         .w_full()
@@ -329,7 +330,25 @@ fn node_section(s: &State, f: Frame) -> Option<El> {
         .w_full()
         .gap(8.0)
         .child(el().h(1.0).w_full().fill(k.c.border_base))
-        .child(heading)
+        .child(heading);
+    let info = match state {
+        derby_state::NodeInfoState::Loading => {
+            return Some(
+                list.child(
+                    text("Loading node info…")
+                        .key("node-loading")
+                        .font(k.ty.ui)
+                        .color(k.c.text_muted)
+                        .wrap(),
+                ),
+            );
+        }
+        derby_state::NodeInfoState::Failed(message) => {
+            return Some(list.child(warning(f, message).key("node-error")));
+        }
+        derby_state::NodeInfoState::Ready(info) => info,
+    };
+    list = list
         .child(
             text(format!(
                 "{} · {} {}",
