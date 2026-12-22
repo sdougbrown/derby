@@ -351,6 +351,17 @@ struct Loopback {
     signal: SyncSender<()>,
 }
 
+fn scratch_dir(scratch: &Path, prefix: &str) -> tempfile::TempDir {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(prefix);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    builder.tempdir_in(scratch).unwrap()
+}
+
 fn loopback(images: bool) -> Option<Loopback> {
     let (signal, wake) = mpsc::sync_channel(1);
     let wait = Wait {
@@ -363,10 +374,7 @@ fn loopback(images: bool) -> Option<Loopback> {
         .unwrap();
     let scratch = repo.join(".cache");
     fs::create_dir_all(&scratch).unwrap();
-    let root = tempfile::Builder::new()
-        .prefix("poo-ws-e2e-")
-        .tempdir_in(scratch)
-        .unwrap();
+    let root = scratch_dir(&scratch, "poo-ws-e2e-");
     let binary = root.path().join(if cfg!(windows) {
         "derbyd.exe"
     } else {
@@ -705,10 +713,7 @@ fn derbyd_live_tailnet_owner_and_browser_origin() {
         .unwrap();
     let scratch = repo.join(".cache");
     fs::create_dir_all(&scratch).unwrap();
-    let root = tempfile::Builder::new()
-        .prefix("derby-test-")
-        .tempdir_in(scratch)
-        .unwrap();
+    let root = scratch_dir(&scratch, "derby-test-");
     let hostname = root
         .path()
         .file_name()
