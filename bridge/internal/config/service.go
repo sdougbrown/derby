@@ -38,6 +38,14 @@ func (s ServiceConfig) Validate() error {
 	if s.PooSettings != "" && (!filepath.IsAbs(s.PooSettings) || strings.IndexFunc(s.PooSettings, unicode.IsControl) >= 0) {
 		return invalidService("service.poo_settings", "expected an absolute path")
 	}
+	if s.PooSocket != "" {
+		if _, err := ValidatePooSocketPath(s.PooSocket); err != nil {
+			return invalidService("service.poo_socket", err.Error())
+		}
+	}
+	if s.PooBinary != "" && (!filepath.IsAbs(s.PooBinary) || strings.IndexFunc(s.PooBinary, unicode.IsControl) >= 0) {
+		return invalidService("service.poo_binary", "expected an absolute path")
+	}
 	remote := s.TailnetHostname != "" || s.OwnerLogin != "" || s.AuthKeyFile != "" || s.TSNetStateDir != ""
 	if s.LocalSocket != "" {
 		if remote {

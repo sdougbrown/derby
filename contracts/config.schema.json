@@ -71,7 +71,21 @@
         "owner_login": {"type": "string", "minLength": 1},
         "auth_key_file": {"$ref": "#/$defs/absolutePath"},
         "tsnet_state_dir": {"$ref": "#/$defs/absolutePath"},
-        "poo_settings": {"$ref": "#/$defs/absolutePath"}
+        "poo_socket": {
+          "description": "Absolute Unix socket of an external poo server. Defaults to $POO_SERVER, then $XDG_RUNTIME_DIR/poo/server.sock on Linux, else $HOME/.local/state/poo/server.sock. Maximum 103 bytes, without .. components.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 103,
+          "pattern": "^(?:/(?!\\.{1,2}(?:/|$))[^/?#\\x00-\\x1f\\x7f-\\x9f]+)+$"
+        },
+        "poo_binary": {
+          "description": "Absolute path to the poo binary used when derbyd auto-spawns poo server in local desktop mode; falls back to PATH.",
+          "$ref": "#/$defs/absolutePath"
+        },
+        "poo_settings": {
+          "description": "Legacy poo settings file. Applies only when derbyd auto-spawns poo server in local desktop mode; an external poo server owns its own settings.",
+          "$ref": "#/$defs/absolutePath"
+        }
       }
     },
     "avenor": {

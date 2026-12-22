@@ -1,0 +1,86 @@
+{
+  "limits": {
+    "artifacts": {
+      "max_total_bytes_per_job": 52428800
+    },
+    "events": {
+      "max_journal_bytes": 20971520,
+      "max_stderr_bytes": 5242880,
+      "max_stdout_bytes": 5242880
+    },
+    "http": {
+      "idle_timeout_seconds": 30,
+      "max_concurrent_requests": 64,
+      "max_json_body_bytes": 1048576,
+      "max_request_header_bytes": 32768,
+      "read_timeout_seconds": 30,
+      "sse_keepalive_seconds": 15,
+      "write_timeout_seconds": 30
+    },
+    "jobs": {
+      "max_attachments_per_job": 10,
+      "max_concurrent_jobs": 2
+    },
+    "source": {
+      "max_search_matches": 200,
+      "max_text_file_bytes": 1048576
+    },
+    "uploads": {
+      "max_single_upload_bytes": 26214400,
+      "unclaimed_retention_seconds": 86400
+    }
+  },
+  "pagination": {
+    "default_page_size": 50,
+    "max_page_size": 100
+  },
+  "schema_version": "derby.config.v1",
+  "service": {
+    "local_socket": "/run/derby/local.sock",
+    "poo_socket": "run/poo/server.sock"
+  },
+  "validation": {
+    "auth": {
+      "minimum_token_bits": 256
+    },
+    "generated_ui": {
+      "max_depth": 8,
+      "max_nodes": 100,
+      "max_text_bytes_per_field": 8192,
+      "max_total_json_bytes": 65536
+    },
+    "git": {
+      "commit_message_max_bytes": 4096,
+      "commit_message_min_bytes": 1
+    },
+    "project": {
+      "forbidden_path_prefixes": [
+        ".env."
+      ],
+      "forbidden_path_segments": [
+        ".git",
+        "..",
+        ".",
+        "node_modules",
+        "dist",
+        "build",
+        "vendor",
+        "Pods",
+        "DerivedData",
+        ".build",
+        ".gradle",
+        ".ssh",
+        ".aws",
+        ".env",
+        ".npmrc",
+        ".pypirc",
+        ".netrc"
+      ],
+      "slug_pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
+    },
+    "source": {
+      "allow_utf8_edits_only": true,
+      "require_original_sha256": true
+    }
+  }
+}

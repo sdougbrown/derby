@@ -59,6 +59,8 @@ type ServiceConfig struct {
 	OwnerLogin      string `json:"owner_login,omitempty"`
 	AuthKeyFile     string `json:"auth_key_file,omitempty"`
 	TSNetStateDir   string `json:"tsnet_state_dir,omitempty"`
+	PooSocket       string `json:"poo_socket,omitempty"`
+	PooBinary       string `json:"poo_binary,omitempty"`
 	PooSettings     string `json:"poo_settings,omitempty"`
 }
 

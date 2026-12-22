@@ -29,6 +29,7 @@ func TestServiceModes(t *testing.T) {
 	local := `"local_socket":"` + path + `"`
 	for _, tc := range []struct{ fields, field string }{
 		{remote, ""}, {local + `,"poo_settings":"/settings"`, ""},
+		{local + `,"poo_socket":"/run/poo.sock","poo_binary":"/usr/bin/poo"`, ""},
 		{"", "service"}, {`"poo_settings":"/settings"`, "service"},
 		{local + `,` + remote, "service.local_socket"},
 		{local + `,"owner_login":"me"`, "service.local_socket"},
@@ -36,6 +37,9 @@ func TestServiceModes(t *testing.T) {
 		{remote + `,"local_socket":null`, "service.local_socket"},
 		{`"tailnet_hostname":"derby"`, "service.owner_login"},
 		{local + `,"poo_settings":"relative"`, "service.poo_settings"},
+		{local + `,"poo_socket":"relative/poo.sock"`, "service.poo_socket"},
+		{local + `,"poo_socket":"/run/../poo.sock"`, "service.poo_socket"},
+		{local + `,"poo_binary":"relative/poo"`, "service.poo_binary"},
 	} {
 		data, err := json.Marshal(base)
 		if err != nil {
@@ -65,6 +69,43 @@ func TestServiceModes(t *testing.T) {
 		var refusal domain.ValidationError
 		if err := base.Validate(); !errors.As(err, &refusal) || refusal.Field != "service.local_socket" {
 			t.Errorf("%q: %v", bad, err)
+		}
+	}
+}
+
+func TestDefaultPooSocket(t *testing.T) {
+	t.Parallel()
+
+	runtimeDir := filepath.Join(t.TempDir(), "runtime")
+	home := filepath.Join(t.TempDir(), "home")
+	for _, tc := range []struct {
+		name       string
+		goos       string
+		env        map[string]string
+		configured string
+		want       string
+	}{
+		{"env wins", "linux", map[string]string{"POO_SERVER": "unix:///run/env.sock", "XDG_RUNTIME_DIR": runtimeDir, "HOME": home}, "/run/configured.sock", "/run/env.sock"},
+		{"configured wins", "linux", map[string]string{"XDG_RUNTIME_DIR": runtimeDir, "HOME": home}, "/run/configured.sock", "/run/configured.sock"},
+		{"linux runtime dir", "linux", map[string]string{"XDG_RUNTIME_DIR": runtimeDir, "HOME": home}, "", filepath.Join(runtimeDir, "poo", "server.sock")},
+		{"linux relative runtime dir", "linux", map[string]string{"XDG_RUNTIME_DIR": "runtime", "HOME": home}, "", filepath.Join(home, ".local", "state", "poo", "server.sock")},
+		{"darwin home state", "darwin", map[string]string{"XDG_RUNTIME_DIR": runtimeDir, "HOME": home}, "", filepath.Join(home, ".local", "state", "poo", "server.sock")},
+	} {
+		got, err := defaultPooSocket(tc.goos, lookupFromMap(tc.env), tc.configured)
+		if err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	if _, err := DefaultPooSocket(lookupFromMap(map[string]string{"POO_SERVER": "relative/s.sock"}), ""); err == nil {
+		t.Fatal("expected relative POO_SERVER to be rejected")
+	}
+	for _, bad := range []string{"relative", "/", "/run/../poo.sock", "/" + strings.Repeat("a", 103)} {
+		if _, err := ValidatePooSocketPath(bad); err == nil {
+			t.Errorf("%q: expected rejection", bad)
 		}
 	}
 }
