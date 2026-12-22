@@ -98,6 +98,7 @@ type LinkRecord struct {
 	RT               string `json:"rt"`
 	BackendSessionID string `json:"backend_session_id"`
 	OnEvent          string `json:"on_event"`
+	Degraded         bool   `json:"degraded,omitempty"`
 	Retired          bool   `json:"retired,omitempty"`
 }
 

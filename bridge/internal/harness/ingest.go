@@ -116,11 +116,12 @@ func (a *sessionActor) ingestRaw(link *linkState, sr *subscriptionRun, raw map[s
 	a.processEventLocked(link, ev)
 }
 func (a *sessionActor) gapLocked(link *linkState, next int64) {
-	if !a.degraded {
-		a.manager.logger.Error("unresolved avenor source gap", "session", a.id, "last", link.lastSeq, "next", next)
+	if a.link != link {
+		return
 	}
-	a.degraded = true
-	a.settleProviderErrorLocked(link)
+	a.manager.logger.Error("unresolved avenor source gap", "session", a.id, "last", link.lastSeq, "next", next)
+	link.rec.Degraded = true
+	a.processEventLocked(link, AvenorEvent{Event: "session.end", StopReason: "error", EndKind: "run"})
 }
 
 // startSubscription attaches a dedicated control connection per runtime and
@@ -236,19 +237,6 @@ func (a *sessionActor) interruptRunLocked(link *linkState) {
 	a.appendIngestLocked(link, events, hist, state)
 }
 
-func (a *sessionActor) settleProviderErrorLocked(link *linkState) {
-	if a.state.Run == nil {
-		return
-	}
-	state, events, hist := Step(a.state, AvenorEvent{Event: "session.end", StopReason: "error"})
-	if len(events) == 0 && len(hist) == 0 {
-		return
-	}
-	a.appendIngestLocked(link, events, hist, state)
-	a.bumpRevLocked()
-	a.notifyLiveStateLocked()
-}
-
 func (a *sessionActor) appendIngestLocked(link *linkState, events []Event, hist []HistoryItem, state State) {
 	if a.journal == nil {
 		return
@@ -354,6 +342,9 @@ func (a *sessionActor) processEventLocked(link *linkState, ev AvenorEvent) {
 	}
 	settled := eventsOrHistorySettled(events, hist)
 	if terminalRun {
+		if link.rec.Degraded {
+			a.degraded = batch.Link
+		}
 		a.expireAsksLocked(link.rec.Gen, link.rec.RT)
 		a.retireLinkLocked(link, false)
 		a.closing = false

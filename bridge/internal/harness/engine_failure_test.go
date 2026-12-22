@@ -146,6 +146,28 @@ func TestEngineTerminalFailureKeepsCursor(t *testing.T) {
 		t.Fatalf("state=%+v cursor=%d", e.live(id), link.lastSeq)
 	}
 }
+func TestGapRetiresLinkAndRespawns(t *testing.T) {
+	e := newEngineEnv(t, nil)
+	id, _, rt := e.start()
+	a := e.mgr.sessions[id]
+	e.file()
+	a.mu.Lock()
+	link := a.link
+	sr := link.sub
+	a.processEventLocked(link, AvenorEvent{Event: "session.start", SessionID: "source", Seq: 1})
+	a.mu.Unlock()
+	a.ingestRaw(link, sr, eventChunk(rt, 5, "lost"))
+	e.client.waitEvent(t, "run.settled")
+	e.fs.SetStatus(rt, map[string]any{"runtime_id": rt, "status": "idle"})
+	e.reopen()
+	if _, err := e.prompt(e.client, id, "next", "again"); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.spawnRequests(); len(got) != 2 || got[1].Params["session_id"] != "source" {
+		t.Fatal("did not respawn on the original session")
+	}
+}
+
 func TestEngineShortFileGap(t *testing.T) {
 	e := newEngineEnv(t, nil)
 	id, _, rt := e.start()

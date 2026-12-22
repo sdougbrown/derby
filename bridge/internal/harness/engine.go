@@ -267,7 +267,7 @@ type sessionActor struct {
 	closedSession    bool
 	reserving        bool
 	closing          bool
-	degraded         bool
+	degraded         *LinkRecord
 	backendSessionID string
 	nextAdmit        int
 }
@@ -427,6 +427,10 @@ func (a *sessionActor) loadJournalLocked() {
 			rec := *batch.Link
 			if rec.BackendSessionID != "" {
 				a.backendSessionID = rec.BackendSessionID
+			}
+			a.degraded = nil
+			if rec.Degraded {
+				a.degraded = &rec
 			}
 			if rec.Retired || rec.RT == "" {
 				a.link = nil

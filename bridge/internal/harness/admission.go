@@ -130,6 +130,7 @@ func (a *sessionActor) recordOutcomeLocked(entry *admitState, out *OutcomeRecord
 	entry.outcome = out
 	if link != nil {
 		a.state = state
+		a.degraded = nil
 		a.link = link
 		if out.BackendSessionID != "" {
 			a.backendSessionID = out.BackendSessionID
@@ -206,6 +207,12 @@ func (a *sessionActor) handleRuntimeGoneLocked(link *linkState) {
 	a.closing = false
 	a.bumpRevLocked()
 	a.notifyLiveStateLocked()
+}
+
+func parked(status map[string]any) bool {
+	phase := strings.ToLower(stringFromMap(status, "phase"))
+	s := strings.ToLower(stringFromMap(status, "status"))
+	return (s == "idle" || s == "parked") && (phase == "" || phase == "done" || phase == "parked")
 }
 
 func ended(status map[string]any) bool {
@@ -381,8 +388,6 @@ func (a *sessionActor) prompt(ctx context.Context, p promptParams, target Target
 			return nil, err
 		}
 		if a.link == link {
-			phase := strings.ToLower(stringFromMap(status, "phase"))
-			s := strings.ToLower(stringFromMap(status, "status"))
 			switch {
 			case isDefinitiveRuntimeAbsent(statusErr) || ended(status):
 				a.finishCancelTeardownLocked(link)
@@ -390,12 +395,19 @@ func (a *sessionActor) prompt(ctx context.Context, p promptParams, target Target
 				return nil, engineErr(EngineCodeServerError, DataBusy, "session closing")
 			case statusErr != nil:
 				return nil, outcomeReplyError("unknown", "", statusErr.Error())
-			case (s == "idle" || s == "parked") && (phase == "" || phase == "done" || phase == "parked"):
+			case parked(status):
 				admit.Kind = "prompt"
 				admit.RT = link.rec.RT
 			default:
 				return nil, engineErr(EngineCodeServerError, DataBusy, "runtime not verified parked")
 			}
+		}
+	}
+	// Never overlap a resumed backend session with a still-running degraded runtime.
+	if old := a.degraded; old != nil && old.Gen == gen {
+		status, err := control.Status(ctx, old.RT)
+		if !isDefinitiveRuntimeAbsent(err) && !ended(status) && !parked(status) {
+			return nil, engineErr(EngineCodeServerError, DataBusy, "awaiting degraded runtime teardown")
 		}
 	}
 	stateCopy := cloneState(a.state)
