@@ -210,3 +210,53 @@ func TestEngineRetriesSubscription(t *testing.T) {
 	e.push(eventEnd(rt, 1))
 	waitForCondition(t, "settlement", func() bool { return e.live(id).Run == nil })
 }
+
+func TestEngineCancelDrainsFile(t *testing.T) {
+	e := newEngineEnv(t, nil)
+	id, run, rt := e.start()
+	e.file(eventChunk(rt, 1, "last"), eventRunEnd(rt, 2, "end_turn"))
+	if _, err := e.dispatch("run/cancel", cancelParams{id, run}, e.client); err != nil {
+		t.Fatal(err)
+	}
+	events := e.client.events()
+	if events[2].Text == nil || *events[2].Text != "last" || *events[len(events)-1].Reason != "end_turn" {
+		t.Fatalf("events: %v", e.client.eventTypes())
+	}
+}
+func TestEngineFailedCancelReopens(t *testing.T) {
+	e := newEngineEnv(t, nil)
+	id, run, rt := e.start()
+	e.mgr.supervisor = ensureHook{e.sup, func() error { return errors.New("offline") }}
+	if _, err := e.dispatch("run/cancel", cancelParams{id, run}, e.client); err == nil {
+		t.Fatal("cancel succeeded")
+	}
+	e.push(eventEnd(rt, 1))
+	e.client.waitEvent(t, "run.settled")
+	if e.live(id).Admission != "open" {
+		t.Fatal("closing latched")
+	}
+}
+func TestEngineCloseSettles(t *testing.T) {
+	e := newEngineEnv(t, nil)
+	id, _, _ := e.start()
+	if _, err := e.dispatch("session/close", closeParams{id}, e.client); err != nil || e.live(id).Run != nil {
+		t.Fatalf("close: %v state=%+v", err, e.live(id))
+	}
+	e.reopen()
+	if e.mgr.ListRows()[0].Open {
+		t.Fatal("closed session reopened")
+	}
+}
+func TestEngineCloseFailure(t *testing.T) {
+	e := newEngineEnv(t, nil)
+	id, _, _ := e.start()
+	e.mgr.supervisor = ensureHook{e.sup, func() error { return errors.New("offline") }}
+	if _, err := e.dispatch("session/close", closeParams{id}, e.client); err == nil {
+		t.Error("ignored cancel failure")
+	}
+	e.mgr.supervisor = e.sup
+	e.failAppend(id, 1)
+	if _, err := e.dispatch("session/close", closeParams{id}, e.client); err == nil || e.live(id).Admission != "broken" {
+		t.Error("ignored persistence failure")
+	}
+}

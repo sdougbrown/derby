@@ -529,138 +529,102 @@ func (a *sessionActor) cancel(ctx context.Context, p cancelParams) (any, *Engine
 		a.mu.Unlock()
 		return nil, engineErr(EngineCodeServerError, DataRunNotFound, "the session %q has no active run %q", a.id, p.RunID)
 	}
-	link := a.link
-	if link == nil {
-		// No runtime is attached; settle the stranded run once.
-		a.closing = false
-		state, events, hist := Step(a.state, AvenorEvent{Event: "session.end", StopReason: "cancelled", EndKind: "run"})
-		a.appendIngestLocked(nil, events, hist, state, nil)
-		a.bumpRevLocked()
-		a.notifyLiveStateLocked()
-		a.mu.Unlock()
-		return struct{}{}, nil
-	}
-	a.closing = true
-	a.bumpRevLocked()
-	a.notifyLiveStateLocked()
-	rt := link.rec.RT
-	gen := link.rec.Gen
-	a.mu.Unlock()
-
-	if a.manager.supervisor == nil {
-		return nil, engineErr(EngineCodeServerError, DataUnavailable, "avenor supervisor unavailable")
-	}
-	control, currentGen, err := a.manager.supervisor.Ensure(ctx)
-	if err != nil {
-		return nil, engineErr(EngineCodeServerError, DataUnavailable, "avenor supervisor unavailable: %v", err)
-	}
-	defer func() { _ = control.Close() }()
-	if currentGen != gen {
-		a.mu.Lock()
-		if a.link == link {
-			a.handleGenerationLossLocked(link, errGenerationChanged)
-		}
-		a.mu.Unlock()
-		return struct{}{}, nil
-	}
-	cancelErr := control.Cancel(ctx, rt)
-	if cancelErr != nil && !isDefinitiveRuntimeAbsent(cancelErr) {
-		if isTransportError(cancelErr) {
-			return nil, engineErr(EngineCodeServerError, DataUnavailable, "cancel run: %v", cancelErr)
-		}
-		return nil, engineErr(EngineCodeServerError, DataUnavailable, "cancel run: %v", cancelErr)
-	}
-
-	// Observe the runtime's terminal state when the supervisor already reports it.
-	status, statusErr := control.Status(ctx, rt)
-	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.link != link {
-		return struct{}{}, nil
+	if a.linkPaused() {
+		return nil, engineErr(EngineCodeServerError, DataBusy, "admission pending reply")
 	}
-	if cancelErr != nil && isDefinitiveRuntimeAbsent(cancelErr) {
-		a.finishCancelTeardownLocked(link)
-		return struct{}{}, nil
-	}
-	if statusErr == nil {
-		statusStr := strings.ToLower(stringFromMap(status, "status"))
-		if statusStr == "ended" || statusStr == "done" || statusStr == "failed" || statusStr == "killed" || statusStr == "timeout" || statusStr == "" {
-			a.finishCancelTeardownLocked(link)
-			return struct{}{}, nil
-		}
+	if err := a.cancelLocked(ctx); err != nil {
+		return nil, err
 	}
 	return struct{}{}, nil
 }
-
+func (a *sessionActor) cancelLocked(ctx context.Context) *EngineError {
+	link := a.link
+	if link == nil {
+		a.finishCancelTeardownLocked(nil)
+		return a.brokenErrorLocked()
+	}
+	if a.manager.supervisor == nil {
+		return engineErr(EngineCodeServerError, DataUnavailable, "no supervisor")
+	}
+	control, gen, err := a.manager.supervisor.Ensure(ctx)
+	if err != nil {
+		return engineErr(EngineCodeServerError, DataUnavailable, "cancel: %v", err)
+	}
+	defer control.Close()
+	if gen != link.rec.Gen {
+		a.handleGenerationLossLocked(link, errGenerationChanged)
+		return a.brokenErrorLocked()
+	}
+	err = control.Cancel(ctx, link.rec.RT)
+	if err != nil && !isDefinitiveRuntimeAbsent(err) {
+		return engineErr(EngineCodeServerError, DataUnavailable, "cancel: %v", err)
+	}
+	a.closing = true
+	if err != nil {
+		a.finishCancelTeardownLocked(link)
+	} else {
+		status, statusErr := control.Status(ctx, link.rec.RT)
+		if ended(status) || isDefinitiveRuntimeAbsent(statusErr) {
+			a.finishCancelTeardownLocked(link)
+		} else {
+			a.bumpRevLocked()
+			a.notifyLiveStateLocked()
+		}
+	}
+	return a.brokenErrorLocked()
+}
 func (a *sessionActor) finishCancelTeardownLocked(link *linkState) {
-	if a.link != link {
-		return
+	if link != nil {
+		_ = a.resyncFromFileLocked(link)
+		if a.link != link || a.broken != nil {
+			return
+		}
 	}
 	if a.state.Run != nil {
 		state, events, hist := Step(a.state, AvenorEvent{Event: "session.end", StopReason: "cancelled", EndKind: "run"})
 		a.appendIngestLocked(link, events, hist, state, nil)
 	}
-	a.expireAsksLocked(link.rec.Gen, link.rec.RT)
-	a.retireLinkLocked(link, true)
+	if link != nil {
+		a.expireAsksLocked(link.rec.Gen, link.rec.RT)
+		a.retireLinkLocked(link, true)
+	}
+	if a.broken != nil {
+		return
+	}
 	a.closing = false
 	a.bumpRevLocked()
 	a.notifyLiveStateLocked()
 }
-
 func (a *sessionActor) closeSession(ctx context.Context) (any, *EngineError) {
 	a.mu.Lock()
-	if a.broken != nil {
-		a.mu.Unlock()
-		return nil, engineErr(EngineCodeServerError, DataSessionBroken, "session journal is broken")
+	defer a.mu.Unlock()
+	if err := a.brokenErrorLocked(); err != nil {
+		return nil, err
 	}
-	if a.reserving || a.linkPaused() {
-		a.mu.Unlock()
-		return nil, engineErr(EngineCodeServerError, DataBusy, "admission in progress")
-	}
-	if a.closedSession || a.state.Closed {
-		a.mu.Unlock()
+	if a.state.Closed {
 		return struct{}{}, nil
 	}
-	link := a.link
-	rt := ""
-	gen := ""
-	if link != nil {
-		rt, gen = link.rec.RT, link.rec.Gen
+	if a.reserving || a.linkPaused() {
+		return nil, engineErr(EngineCodeServerError, DataBusy, "admission pending")
 	}
-	a.state.Closed = true
-	a.closedSession = true
-	a.closing = false
-	state := cloneState(a.state)
-	if link != nil {
-		retired := link.rec
-		retired.Retired = true
-		if a.journal != nil {
-			_ = a.journal.Append(Batch{Kind: BatchLink, Link: &retired, State: &state})
+	if a.link != nil || a.state.Run != nil {
+		if err := a.cancelLocked(ctx); err != nil {
+			return nil, err
 		}
-		if link.paused != nil {
-			close(link.paused)
-			link.paused = nil
+		if a.link != nil {
+			return nil, engineErr(EngineCodeServerError, DataBusy, "awaiting runtime teardown")
 		}
-		if link.sub != nil {
-			link.sub.terminate()
-			link.sub = nil
-		}
-		a.link = nil
-	} else if a.journal != nil {
-		_ = a.journal.Append(Batch{Kind: BatchLink, State: &state})
 	}
 	a.expireAsksLocked("", "")
+	state := cloneState(a.state)
+	state.Closed = true
+	if err := a.appendLocked(Batch{Kind: BatchLink, State: &state}); err != nil {
+		return nil, err
+	}
+	a.state = state
+	a.closedSession = true
 	a.bumpRevLocked()
 	a.notifyLiveStateLocked()
-	a.mu.Unlock()
-	if rt != "" && a.manager.supervisor != nil {
-		control, current, err := a.manager.supervisor.Ensure(ctx)
-		if err == nil {
-			if current == gen {
-				_ = control.Cancel(ctx, rt)
-			}
-			_ = control.Close()
-		}
-	}
 	return struct{}{}, nil
 }
