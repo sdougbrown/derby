@@ -282,7 +282,7 @@ func (p *proxy) serveConn(ctx context.Context, ws *websocket.Conn) error {
 	uconn, err := p.dialUpstream(connCtx)
 	if err != nil {
 		cancel()
-		_ = ws.CloseNow()
+		_ = ws.Close(websocket.StatusInternalError, "poo server unavailable")
 		return err
 	}
 	c := newProxyConn(p, connID, connCtx, cancel, ws, uconn, newByteQueue(proxyQueueMessages, proxyQueueBytes))

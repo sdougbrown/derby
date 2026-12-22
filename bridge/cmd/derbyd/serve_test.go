@@ -6,14 +6,15 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/sdougbrown/derby/bridge/internal/store"
-	"github.com/sdougbrown/poo/core"
-	"github.com/sdougbrown/poo/wire"
-	"github.com/sdougbrown/poo/wire/protocol"
 )
 
 type shutdownTestHub struct {
@@ -58,61 +59,74 @@ func TestTimeoutRetainsRootLockUntilTeardown(t *testing.T) {
 	})
 }
 
-type releaseFailureFactory struct {
-	wire.Factory
-	failure error
-}
+type acceptOwner struct{}
 
-func (f releaseFailureFactory) Create(ctx context.Context, p protocol.CreateParams, env wire.FactoryEnv) (*core.Session, *wire.Info, error) {
-	session, info, err := f.Factory.Create(ctx, p, env)
-	if err == nil {
-		release := info.Release
-		info.Release = func() error { return errors.Join(release(), f.failure) }
-	}
-	return session, info, err
-}
+func (acceptOwner) IsOwner(context.Context, *http.Request) bool { return true }
 
-func TestShutdownReportsRealHubSessionReleaseFailure(t *testing.T) {
-	factory, native, _, _ := testFactory(t)
-	failure := errors.New("could not release session")
-	factory.Factory = releaseFailureFactory{Factory: native, failure: failure}
-	hub := wire.NewHub()
-	client, peer := net.Pipe()
-	defer client.Close()
-	defer peer.Close()
-	deadline := time.Now().Add(10 * time.Second)
-	if err := client.SetDeadline(deadline); err != nil {
+type rejectOwner struct{}
+
+func (rejectOwner) IsOwner(context.Context, *http.Request) bool { return false }
+
+func TestWebSocketEndpointRefusesOwnerWithPooBody(t *testing.T) {
+	p := newProxy(newFakeUpstream(), derbyExtension{}, "test-version")
+	connections := newProxyConnections()
+	srv := httptest.NewServer(newWebSocketEndpoint(p, rejectOwner{}, connections))
+	t.Cleanup(srv.Close)
+	req, err := http.NewRequestWithContext(t.Context(), "GET", srv.URL+"/ws", nil)
+	if err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan error, 1)
-	go func() {
-		done <- wire.Serve(wire.Options{In: peer, Out: peer, Hub: hub, Factory: factory})
-	}()
-	dec := json.NewDecoder(client)
-	for _, frame := range []string{
-		`{"jsonrpc":"2.0","id":1,"method":"poo/initialize","params":{"client":{"name":"derby-test","version":"1"},"protocol_versions":[1]}}`,
-		`{"jsonrpc":"2.0","id":2,"method":"session/create","params":{"working_dir":"-"}}`,
-	} {
-		if _, err := io.WriteString(client, frame+"\n"); err != nil {
-			t.Fatal(err)
-		}
-		var response protocol.Response
-		if err := dec.Decode(&response); err != nil || response.Error != nil || response.Result == nil {
-			t.Fatalf("request %s: %+v, %v", frame, response, err)
-		}
+	res, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
 	}
-	_ = client.Close()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(time.Until(deadline)):
-		t.Fatal("wire did not drain after EOF")
+	body, readErr := io.ReadAll(res.Body)
+	res.Body.Close()
+	if readErr != nil {
+		t.Fatal(readErr)
 	}
+	const want = `{"jsonrpc":"2.0","id":null,"error":{"code":-32000,"message":"authentication required","data":{"code":"unauthenticated","detail":"authentication required"}}}` + "\n"
+	if res.StatusCode != http.StatusForbidden || res.Header.Get("Content-Type") != "application/json" || string(body) != want {
+		t.Fatalf("refusal = %d %q %s, want 403 application/json %s", res.StatusCode, res.Header.Get("Content-Type"), body, want)
+	}
+}
+
+func TestShutdownClosesProxyConnections(t *testing.T) {
+	up := newFakeUpstream()
+	p := newProxy(up, derbyExtension{}, "test-version")
+	connections := newProxyConnections()
+	srv := httptest.NewServer(newWebSocketEndpoint(p, acceptOwner{}, connections))
+	t.Cleanup(srv.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), testProxyWait)
+	defer cancel()
+	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatalf("dial proxy websocket: %v", err)
+	}
+	defer func() { _ = ws.CloseNow() }()
+	conn := awaitFakeConn(t, up)
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":1,"method":"session/list","params":{}}`)
+	_ = awaitUpstreamWrite(t, conn)
+
 	noop := func() error { return nil }
-	if err := (serveShutdown{stop: noop, drain: func() {}, hub: hub, stopSockets: noop, maintain: noop, unlock: noop}).run(); !errors.Is(err, failure) {
-		t.Fatalf("shutdown = %v, want release failure", err)
+	if err := (serveShutdown{
+		stop: noop, drain: func() {}, hub: connections, stopSockets: noop, maintain: noop, unlock: noop,
+	}).run(); err != nil {
+		t.Fatalf("shutdown: %v", err)
+	}
+	awaitClosed(t, conn)
+	for _, line := range conn.written() {
+		var frame struct {
+			Method string `json:"method"`
+		}
+		if json.Unmarshal(line, &frame) == nil && frame.Method == "session/close" {
+			t.Fatalf("shutdown sent session/close: %s", line)
+		}
+	}
+	readCtx, readCancel := context.WithTimeout(t.Context(), testProxyWait)
+	defer readCancel()
+	if _, _, err := ws.Read(readCtx); err == nil {
+		t.Fatal("websocket stayed open after shutdown")
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,7 +17,6 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/sdougbrown/derby/bridge/internal/store"
-	"github.com/sdougbrown/poo/wire/protocol"
 )
 
 const testProxyWait = 5 * time.Second
@@ -454,9 +454,16 @@ func TestProxyInitializeMergesDerby(t *testing.T) {
 			t.Fatalf("initialize result missing %q: %v", key, result)
 		}
 	}
-	var generated protocol.InitializeResult
+	var generated struct {
+		ProtocolVersion int `json:"protocol_version"`
+		Build           struct {
+			Name       string `json:"name"`
+			Version    string `json:"version"`
+			PooVersion string `json:"poo_version"`
+		} `json:"build"`
+	}
 	if err := json.Unmarshal(reply.Result, &generated); err != nil {
-		t.Fatalf("initialize result does not decode into protocol.InitializeResult: %v", err)
+		t.Fatalf("initialize result does not decode into the expected shape: %v", err)
 	}
 	if generated.ProtocolVersion != 1 || generated.Build.Name != "derbyd" || generated.Build.Version != "test-version" || generated.Build.PooVersion != "v0.34.1" {
 		t.Fatalf("decoded initialize result = %+v", generated)
@@ -551,6 +558,26 @@ func TestProxyDisconnectClosesUpstreamWithoutSessionClose(t *testing.T) {
 	})
 }
 
+func TestProxyDialFailureClosesWithUnavailable(t *testing.T) {
+	up := newFakeUpstream()
+	up.dialErr = errors.New("dial unix /private/secret/poo.sock: no such file")
+	p := newProxy(up, derbyExtension{}, "test-version")
+	ws, _ := startTestProxy(t, p)
+	readCtx, cancel := context.WithTimeout(context.Background(), testProxyWait)
+	defer cancel()
+	_, _, err := ws.Read(readCtx)
+	if websocket.CloseStatus(err) != websocket.StatusInternalError {
+		t.Fatalf("close status = %v (%v), want %d", websocket.CloseStatus(err), err, websocket.StatusInternalError)
+	}
+	var closeErr websocket.CloseError
+	if !errors.As(err, &closeErr) {
+		t.Fatalf("read error = %v, want a close error", err)
+	}
+	if closeErr.Reason != "poo server unavailable" {
+		t.Fatalf("close reason = %q, want %q", closeErr.Reason, "poo server unavailable")
+	}
+}
+
 func TestProxyInitializeAgainstPooServer(t *testing.T) {
 	fixture := startPooServerFixture(t)
 	p := newProxy(unixUpstream{path: fixture.socket}, derbyExtension{}, "test-version")
@@ -596,9 +623,15 @@ func TestProxyInitializeAgainstPooServer(t *testing.T) {
 	if _, ok := result["methods"]; ok {
 		t.Fatalf("initialize result advertises methods: %s", result["methods"])
 	}
-	var generated protocol.InitializeResult
+	var generated struct {
+		ProtocolVersion int `json:"protocol_version"`
+		Build           struct {
+			Name       string `json:"name"`
+			PooVersion string `json:"poo_version"`
+		} `json:"build"`
+	}
 	if err := json.Unmarshal(reply.Result, &generated); err != nil {
-		t.Fatalf("initialize result does not decode into protocol.InitializeResult: %v", err)
+		t.Fatalf("initialize result does not decode into the expected shape: %v", err)
 	}
 	if generated.ProtocolVersion != 1 || generated.Build.Name != "derbyd" || generated.Build.PooVersion != pooFixtureVersion {
 		t.Fatalf("decoded initialize result = %+v", generated)
