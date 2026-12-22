@@ -45,6 +45,11 @@ func (a *sessionActor) startupRecovery(ctx context.Context) {
 	if link != nil && a.broken == nil {
 		a.recoverLink(ctx, link)
 	}
+	a.mu.Lock()
+	if a.link == nil && a.broken == nil {
+		a.expireAsksLocked("", "")
+	}
+	a.mu.Unlock()
 }
 
 func (a *sessionActor) reconcileAdmit(ctx context.Context, opID string) {
@@ -186,9 +191,7 @@ func (a *sessionActor) recoverLink(ctx context.Context, link *linkState) {
 		a.handleRuntimeGoneLocked(link)
 		return
 	}
-	if pending, _ := status["pending_permission"].(bool); pending {
-		a.reconcilePendingAskLocked(link.rec.Gen, link.rec.RT, status)
-	}
+	a.reconcilePendingAskLocked(link.rec.Gen, link.rec.RT, status)
 	a.startSubscriptionLocked(ctx, link)
 }
 

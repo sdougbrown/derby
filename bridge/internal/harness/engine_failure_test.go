@@ -260,3 +260,67 @@ func TestEngineCloseFailure(t *testing.T) {
 		t.Error("ignored persistence failure")
 	}
 }
+
+func TestEngineExactOneTimeAllow(t *testing.T) {
+	for _, tc := range []struct {
+		opts []AvenorOption
+		want string
+	}{{[]AvenorOption{{OptionID: "x", Kind: "allow_once"}}, "x"}, {[]AvenorOption{{OptionID: "allow_always", Kind: "allow"}, {OptionID: "x", Kind: "allow"}}, "deny"}} {
+		id, _, _, _ := choosePermissionOption(append(tc.opts, AvenorOption{OptionID: "deny"}), "allow", "")
+		if id != tc.want {
+			t.Errorf("%v: got %s want %s", tc.opts, id, tc.want)
+		}
+	}
+}
+func askSource(rt string) map[string]any {
+	return map[string]any{"event": "permission.request", "runtime_id": rt, "seq": 1, "request_id": "old", "options": []AvenorOption{{Kind: "allow", OptionID: "allow_once"}}}
+}
+func TestEngineReconcilePermissions(t *testing.T) {
+	for _, mode := range []string{"absent", "changed", "status-only"} {
+		t.Run(mode, func(t *testing.T) {
+			e := newEngineEnv(t, nil)
+			id, _, rt := e.start()
+			if mode != "status-only" {
+				e.push(askSource(rt))
+				e.client.waitEvent(t, "permission.asked")
+			}
+			s := map[string]any{"status": "running"}
+			want := 0
+			if mode != "absent" {
+				s["permission"] = map[string]any{"request_id": "new", "description": "new ask"}
+				want = 1
+			}
+			e.fs.SetStatus(rt, s)
+			e.reopen()
+			c := newTestClient(true)
+			if _, err := e.dispatch("session/attach", attachParams{SessionID: id}, c); err != nil {
+				t.Fatal(err)
+			}
+			if len(c.asks) != want || want == 1 && c.asks[0].Ask.Summary != "new ask" {
+				t.Fatalf("%s: asks=%+v", mode, c.asks)
+			}
+			if mode != "status-only" {
+				ev := c.waitEvent(t, "permission.answered")
+				if *ev.Decision != "deny" || *ev.Provenance != "expired" {
+					t.Fatal(ev)
+				}
+			}
+		})
+	}
+}
+func TestEngineExpiredAnswerChecksBlocked(t *testing.T) {
+	for _, blocked := range []bool{false, true} {
+		e := newEngineEnv(t, nil)
+		e.client.askCapable = true
+		id, _, rt := e.start()
+		e.push(askSource(rt))
+		ask := e.client.waitEvent(t, "permission.asked")
+		e.fs.SetStatus(rt, map[string]any{"pending_permission": blocked, "status": "running", "permission": map[string]any{"request_id": "old"}})
+		e.mgr.supervisor = ensureHook{e.sup, func() error { return errors.New("offline") }}
+		e.mgr.sessions[id].resolveAsk(*ask.AskID, e.client, "allow", "")
+		ev := e.client.waitEvent(t, "permission.answered")
+		if *ev.Decision != "deny" || *ev.Provenance != "expired" || (len(e.fs.CancelRequests()) > 0) != blocked {
+			t.Errorf("blocked=%v decision=%v cancels=%v", blocked, *ev.Decision, e.fs.CancelRequests())
+		}
+	}
+}

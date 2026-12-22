@@ -3,10 +3,7 @@ package harness
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
-
-	"github.com/sdougbrown/derby/bridge/internal/avenor"
 )
 
 type resolvedNotification struct {
@@ -66,6 +63,7 @@ func removeTarget(list []Target, target Target) []Target {
 			out = append(out, item)
 		}
 	}
+	clear(list[len(out):])
 	return out
 }
 
@@ -140,9 +138,7 @@ func (a *sessionActor) deliverPendingAsksToLocked(att *clientAttachment) {
 
 func (a *sessionActor) clearTargetFromAsksLocked(target Target) {
 	for _, ask := range a.asks {
-		if !ask.answered {
-			ask.sent = removeTarget(ask.sent, target)
-		}
+		ask.sent = removeTarget(ask.sent, target)
 	}
 }
 
@@ -166,6 +162,7 @@ func (m *Manager) CloseClient(target Target) {
 				out = append(out, att)
 			}
 		}
+		clear(actor.clients[len(out):])
 		actor.clients = out
 		actor.clearTargetFromAsksLocked(target)
 		actor.mu.Unlock()
@@ -177,7 +174,7 @@ func (a *sessionActor) resolveAsk(askID string, winner Target, requested, messag
 	defer cancel()
 
 	a.mu.Lock()
-	if a.broken != nil {
+	if a.broken != nil || a.closed {
 		a.mu.Unlock()
 		return
 	}
@@ -193,106 +190,47 @@ func (a *sessionActor) resolveAsk(askID string, winner Target, requested, messag
 		a.notifyResolved(winner, askID, decision, answeredBy)
 		return
 	}
-	if a.closedSession || a.state.Closed {
-		a.expireAskLocked(ask, "deny", "policy", "expired", "")
-		a.mu.Unlock()
-		a.notifyResolved(winner, askID, "deny", "derby")
+	defer a.mu.Unlock()
+	if !targetSent(ask, winner) {
 		return
 	}
-	options := parseOptions(ask.rec.Options)
-	optionID, finalDecision, answeredBy, ok := choosePermissionOption(options, requested, message)
-	if !ok {
-		// No unambiguous option exists: deny through Derby when possible and
-		// expire the ask if the runtime is already unavailable.
-		a.expireAskLocked(ask, "deny", "policy", "expired", "")
-		rt := ask.rec.RT
-		gen := ask.rec.Gen
-		a.mu.Unlock()
-		a.cancelBlockedRuntime(ctx, gen, rt)
-		a.notifyResolved(winner, askID, "deny", "derby")
+	option, decision, by, ok := choosePermissionOption(parseOptions(ask.rec.Options), requested, message)
+	if ok && a.manager.supervisor != nil && !a.state.Closed {
+		control, gen, err := a.manager.supervisor.Ensure(ctx)
+		if err == nil {
+			defer control.Close()
+			if gen == ask.rec.Gen && control.AnswerPermissionWithMessage(ctx, ask.rec.RT, ask.rec.RequestID, option, message) == nil {
+				a.completeAnswerLocked(ask, decision, by, "client", "policy", message, winner)
+				return
+			}
+		}
+	}
+	a.expireAskLocked(ask, "deny", "policy", "expired", "")
+	if a.broken != nil || a.manager.supervisor == nil || a.link == nil || a.link.rec.RT != ask.rec.RT || a.link.rec.Gen != ask.rec.Gen {
 		return
 	}
-	if a.manager.supervisor == nil {
-		a.expireAskLocked(ask, finalDecision, "policy", "expired", message)
-		a.mu.Unlock()
-		a.notifyResolved(winner, askID, finalDecision, "derby")
-		return
-	}
-	control, gen, err := a.manager.supervisor.Ensure(ctx)
+	// Recheck on a fresh control: a lost answer reply may already have unblocked the runtime.
+	check, cancelCheck := context.WithTimeout(context.Background(), engineCallTimeout)
+	defer cancelCheck()
+	control, gen, err := a.manager.supervisor.Attach(check)
 	if err != nil {
-		a.expireAskLocked(ask, finalDecision, "policy", "expired", message)
-		a.mu.Unlock()
-		a.notifyResolved(winner, askID, finalDecision, "derby")
 		return
 	}
-	defer func() { _ = control.Close() }()
+	defer control.Close()
 	if gen != ask.rec.Gen {
-		a.expireAskLocked(ask, "deny", "policy", "expired", "")
-		rt, askGen := ask.rec.RT, ask.rec.Gen
-		a.mu.Unlock()
-		a.cancelBlockedRuntime(ctx, askGen, rt)
-		a.notifyResolved(winner, askID, "deny", "derby")
 		return
 	}
-	err = control.AnswerPermissionWithMessage(ctx, ask.rec.RT, ask.rec.RequestID, optionID, message)
-	if err != nil {
-		if isStalePermissionError(err) {
-			a.expireAskLocked(ask, "deny", "policy", "expired", "")
-			rt, askGen := ask.rec.RT, ask.rec.Gen
-			a.mu.Unlock()
-			a.cancelBlockedRuntime(ctx, askGen, rt)
-			a.notifyResolved(winner, askID, "deny", "derby")
-			return
-		}
-		// A transport failure leaves the ask unusable from this control plane.
-		a.expireAskLocked(ask, "deny", "policy", "expired", "")
-		a.mu.Unlock()
-		a.notifyResolved(winner, askID, "deny", "derby")
-		return
-	}
-	provenance := "client"
-	if answeredBy == "derby" {
-		provenance = "client"
-	}
-	a.completeAnswerLocked(ask, finalDecision, answeredBy, provenance, "policy", message, winner)
-	a.mu.Unlock()
-}
-
-func (a *sessionActor) cancelBlockedRuntime(ctx context.Context, gen, rt string) {
-	if a.manager.supervisor == nil || rt == "" {
-		return
-	}
-	control, current, err := a.manager.supervisor.Ensure(ctx)
+	status, err := control.Status(check, ask.rec.RT)
 	if err != nil {
 		return
 	}
-	defer func() { _ = control.Close() }()
-	if gen != "" && current != gen {
-		return
-	}
-	_ = control.Cancel(ctx, rt)
-}
-
-func isStalePermissionError(err error) bool {
-	text := strings.ToLower(err.Error())
-	for _, marker := range []string{
-		"owned by another resolver",
-		"already resolved",
-		"no registered resolver",
-		"no_pending_permission",
-		"not pending",
-		"not found",
-		"has ended",
-	} {
-		if strings.Contains(text, marker) {
-			return true
+	if pending, request := pendingPermission(status); pending && (request == "" || request == ask.rec.RequestID) {
+		if err := control.Cancel(check, ask.rec.RT); err == nil {
+			a.closing = true
+			a.bumpRevLocked()
+			a.notifyLiveStateLocked()
 		}
 	}
-	var rpcErr *avenor.RPCError
-	if errors.As(err, &rpcErr) && rpcErr.Code == -32001 {
-		return true
-	}
-	return false
 }
 
 func (a *sessionActor) expireAsksLocked(gen, rt string) {
@@ -351,13 +289,12 @@ func (a *sessionActor) completeAnswerLocked(ask *askState, decision, answeredBy,
 			State:  &state,
 			Answer: answer,
 		}
-		if err := a.journal.Append(batch); err != nil {
-			a.manager.logger.Error("harness journal append failed", "session", a.id, "error", err)
-			a.degraded = true
+		if a.appendLocked(batch) != nil {
 			return
 		}
 	}
 	a.state = state
+	ask.sent = nil
 	ask.answered = true
 	ask.decision = decision
 	ask.answeredBy = answeredBy
@@ -383,9 +320,6 @@ func (a *sessionActor) notifyResolved(target Target, askID, decision, answeredBy
 	}
 	if decision == "" {
 		decision = "defer"
-	}
-	if a.broken != nil {
-		return
 	}
 	_ = target.Notify("permission/resolved", resolvedNotification{
 		SessionID: a.id, AskID: askID, Decision: decision, AnsweredBy: answeredBy,
@@ -419,32 +353,22 @@ func choosePermissionOption(options []AvenorOption, requested, message string) (
 		return "", "", "", false
 	}
 	findAllowOnce := func() (AvenorOption, bool) {
-		var candidates []AvenorOption
+		var once, allows []AvenorOption
 		for _, opt := range options {
-			kind := normalizeOptionKind(opt.Kind)
-			if kind != "allow" {
-				continue
+			if opt.Kind == "allow_once" || opt.OptionID == "allow_once" {
+				once = append(once, opt)
 			}
-			id := strings.ToLower(opt.OptionID)
-			if strings.Contains(id, "always") {
-				continue
+			if normalizeOptionKind(opt.Kind) == "allow" || strings.HasPrefix(opt.Kind, "allow_") || strings.HasPrefix(opt.OptionID, "allow_") {
+				allows = append(allows, opt)
 			}
-			if opt.OptionID == "allow_once" {
-				if opt.RequiresMessage && message == "" {
-					return AvenorOption{}, false
-				}
-				return opt, true
-			}
-			candidates = append(candidates, opt)
 		}
-		if len(candidates) == 1 {
-			opt := candidates[0]
-			if opt.RequiresMessage && message == "" {
-				return AvenorOption{}, false
-			}
-			return opt, true
+		var opt AvenorOption
+		if len(once) == 1 {
+			opt = once[0]
+		} else if len(once) == 0 && len(allows) == 1 && allows[0].Kind == "allow" {
+			opt = allows[0]
 		}
-		return AvenorOption{}, false
+		return opt, opt.OptionID != "" && !strings.Contains(strings.ToLower(opt.OptionID+opt.Kind), "always") && (!opt.RequiresMessage || message != "")
 	}
 	findDeny := func() (AvenorOption, bool) {
 		var denyKind []AvenorOption
@@ -508,23 +432,30 @@ func optionsFromStatus(raw any) []AvenorOption {
 	return options
 }
 
-func (a *sessionActor) reconcilePendingAskLocked(gen, rt string, status map[string]any) {
+func pendingPermission(status map[string]any) (bool, string) {
 	perm, _ := status["permission"].(map[string]any)
-	if perm == nil {
-		return
-	}
-	requestID := stringFromMap(perm, "request_id", "requestId")
-	if requestID == "" {
-		return
-	}
-	for _, ask := range a.asks {
-		if ask.rec.RequestID == requestID {
-			return
+	request := stringFromMap(perm, "request_id", "requestId")
+	pending, ok := status["pending_permission"].(bool)
+	return pending || !ok && request != "", request
+}
+func (a *sessionActor) reconcilePendingAskLocked(gen, rt string, status map[string]any) {
+	pending, requestID := pendingPermission(status)
+	matched := false
+	for _, id := range a.askOrder {
+		ask := a.asks[id]
+		if ask.answered {
+			continue
 		}
+		if pending && requestID != "" && ask.rec.Gen == gen && ask.rec.RT == rt && ask.rec.RequestID == requestID {
+			matched = true
+			continue
+		}
+		a.expireAskLocked(ask, "deny", "policy", "expired", "")
 	}
-	if a.state.Run == nil {
+	if !pending || matched || requestID == "" || a.state.Run == nil || a.broken != nil {
 		return
 	}
+	perm, _ := status["permission"].(map[string]any)
 	kind := stringFromMap(perm, "kind", "tool_kind")
 	tool := firstNonEmpty(stringFromMap(perm, "tool", "name"), kind, "tool")
 	description := firstNonEmpty(
@@ -543,36 +474,5 @@ func (a *sessionActor) reconcilePendingAskLocked(gen, rt string, status map[stri
 		Message:     stringFromMap(perm, "message"),
 		Options:     options,
 	}
-	state, events, hist := Step(a.state, ev)
-	if len(events) == 0 || events[0].Type != "permission.asked" || events[0].AskID == nil {
-		return
-	}
-	optionsJSON, _ := json.Marshal(options)
-	askEvent := events[0]
-	class, reason := "side_effecting", "policy"
-	if askEvent.Class != nil {
-		class = *askEvent.Class
-	}
-	askRec := &AskRecord{
-		AskID:     *events[0].AskID,
-		Gen:       gen,
-		RT:        rt,
-		RunID:     a.state.Run.RunID,
-		RequestID: requestID,
-		Tool:      tool,
-		Summary:   description,
-		Class:     class,
-		Reason:    reason,
-		Options:   optionsJSON,
-	}
-	if a.journal != nil {
-		batch := Batch{Kind: BatchAsk, Ev: events, Hist: hist, State: &state, Ask: askRec}
-		if err := a.journal.Append(batch); err != nil {
-			a.manager.logger.Error("harness journal append failed", "session", a.id, "error", err)
-			return
-		}
-	}
-	a.state = state
-	a.recordAskLocked(askRec)
-	a.publishEventsLocked(events)
+	a.processEventLocked(a.link, ev)
 }
