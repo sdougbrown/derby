@@ -1,9 +1,12 @@
 package harness
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/sdougbrown/derby/bridge/internal/avenor"
@@ -165,6 +168,34 @@ func TestGapRetiresLinkAndRespawns(t *testing.T) {
 	}
 	if got := e.spawnRequests(); len(got) != 2 || got[1].Params["session_id"] != "source" {
 		t.Fatal("did not respawn on the original session")
+	}
+}
+
+func TestAskArrivingDuringRecoveryKept(t *testing.T) {
+	e := newEngineEnv(t, nil)
+	id, _, rt := e.start()
+	dir := e.mgr.sessions[id].dir
+	if err := e.mgr.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ev := map[string]any{"runtime_id": rt, "event": "permission.request", "seq": 1, "request_id": "during-recovery", "tool": "bash"}
+	e.file(ev)
+	e.fs.BeforeStatus(func() {
+		data, _ := os.ReadFile(filepath.Join(dir, JournalFile))
+		if bytes.Contains(data, []byte("during-recovery")) {
+			e.fs.SetStatus(rt, map[string]any{"status": "running", "pending_permission": true, "permission": ev})
+		}
+	})
+	e.reopen()
+	a := e.mgr.sessions[id]
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.askOrder) != 1 || a.asks[a.askOrder[0]].answered {
+		t.Fatal("recovery expired the arriving ask")
+	}
+	a.processEventLocked(a.link, AvenorEvent{Event: "permission.request", RequestID: "during-recovery", Seq: 2})
+	if len(a.askOrder) != 1 || a.link.lastSeq != 2 {
+		t.Fatal("replay duplicated request or lost cursor")
 	}
 }
 

@@ -259,6 +259,15 @@ func (a *sessionActor) appendIngestLocked(link *linkState, events []Event, hist 
 	}
 }
 
+func (a *sessionActor) seenAskLocked(link *linkState, id string) bool {
+	for _, ask := range a.asks {
+		if ask.rec.Gen == link.rec.Gen && ask.rec.RT == link.rec.RT && ask.rec.RequestID == id {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *sessionActor) processEventLocked(link *linkState, ev AvenorEvent) {
 	if a.link != link || a.broken != nil || ev.Seq > 0 && ev.Seq <= link.lastSeq {
 		return
@@ -268,7 +277,12 @@ func (a *sessionActor) processEventLocked(link *linkState, ev AvenorEvent) {
 	var hist []HistoryItem
 	var state State
 	var askRec *AskRecord
-	if ev.Event == "permission.request" {
+	if ev.Event == "permission.request" && ev.RequestID != "" && a.seenAskLocked(link, ev.RequestID) {
+		if ev.Seq == 0 {
+			return
+		}
+		state = a.state
+	} else if ev.Event == "permission.request" {
 		state, events, hist = Step(a.state, ev)
 		if len(events) > 0 && events[0].Type == "permission.asked" && events[0].AskID != nil {
 			opts, _ := json.Marshal(ev.Options)

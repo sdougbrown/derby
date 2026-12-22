@@ -167,6 +167,14 @@ func (a *sessionActor) recoverLink(ctx context.Context, link *linkState) {
 		a.mu.Unlock()
 		return
 	}
+	a.mu.Lock()
+	_ = a.resyncFromFileLocked(link)
+	active := a.link == link
+	a.mu.Unlock()
+	if !active {
+		control.Close()
+		return
+	}
 	status, statusErr := control.Status(ctx, link.rec.RT)
 	_ = control.Close()
 
@@ -181,10 +189,6 @@ func (a *sessionActor) recoverLink(ctx context.Context, link *linkState) {
 			return
 		}
 		a.handleGenerationLossLocked(link, statusErr)
-		return
-	}
-	_ = a.resyncFromFileLocked(link)
-	if a.link != link {
 		return
 	}
 	if ended(status) {
