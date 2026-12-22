@@ -175,6 +175,7 @@ type derbyExtension struct {
 	requests *admissions
 	catalog  *api.CatalogService
 	avenor   *avenorSurface
+	node     *nodeSurface
 }
 
 var catalogReads = []map[string]readMethod{projectReads, sourceReads, gitReads}
@@ -203,7 +204,10 @@ func (d derbyExtension) Methods() []string {
 			methods = append(methods, method)
 		}
 	}
-	if d.catalog != nil || d.avenor != nil {
+	if d.node != nil {
+		methods = append(methods, nodeInfoMethod)
+	}
+	if d.catalog != nil || d.avenor != nil || d.node != nil {
 		slices.Sort(methods)
 	}
 	return methods
@@ -218,6 +222,9 @@ func (d derbyExtension) Capabilities() map[string]any {
 			"operator":  d.avenor.operator,
 			"workflows": d.avenor.workflows.Root != "",
 		}
+	}
+	if d.node != nil {
+		capabilities["derby.node"] = map[string]any{"version": 1}
 	}
 	return capabilities
 }
@@ -310,6 +317,11 @@ func (d derbyExtension) Dispatch(method string, raw json.RawMessage, notify noti
 			if read := avenorReads[method]; read != nil {
 				return read(ctx, d.avenor, raw, notify)
 			}
+		}
+		if d.node != nil && method == nodeInfoMethod {
+			ctx, cancel := context.WithTimeout(context.Background(), nodeReadTimeout)
+			defer cancel()
+			return dispatchNodeInfo(ctx, d.node, raw)
 		}
 		return nil, rpcErrorf(codeMethodNotFound, dataMethodNotFound, "no method %q", method)
 	}

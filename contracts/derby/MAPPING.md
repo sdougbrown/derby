@@ -193,3 +193,13 @@ Avenor's runs, conversations, groups and workflows join the addendum under one `
 `derby/avenor.changed` is a hint, not data: the client re-pulls `derby/avenor.runs` and debounces at 250 ms per session, matching the `live_state` pull rule.
 
 Two data codes are new: `unavailable` for a feature that is switched off or unreachable (the message names the reason: `hub-not-configured`, `hub-unreachable`, `operator-not-configured`, `sockets-unreadable`, `workflow-root-unreadable`), and `version_conflict` for the hub's summary compare-and-swap. Poo's error data carries a code and a detail string only, so a `version_conflict` refusal's `detail` is the conflict object's compact JSON (`current_version`, `current_summary`, `summary_updated_by`, `summary_updated_at`). Nothing else about a hub refusal is forwarded: a client reads the group again with `derby/avenor.group_read`.
+
+## Node (2026-12)
+
+Node info is diagnostics only: nothing in it starts a process or changes configuration.
+
+| Method | Reads | Writes | Refusals |
+|---|---|---|---|
+| `derby/node.info` | node identity, harnesses, Avenor/Paddock versions, launch-wrapper placements; `refresh` bypasses the 60 s probe cache | — | `service_unavailable` |
+
+`poo/initialize` advertises `derby.node: {version: 1}` beside `derby`. Placements come from the Avenor launch-wrapper policy (`avenor.launch_wrapper_policy`, else `$XDG_CONFIG_HOME/avenor/launch-wrapper-policy.json`, else `~/.config/avenor/launch-wrapper-policy.json`); a missing explicit path or an invalid policy reports `placements_error`. A placement is `paddock` when `argv[0]` is named `paddock`.

@@ -173,6 +173,7 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 			requests: requests,
 			catalog:  opened,
 			avenor:   newAvenorSurface(options.avenor),
+			node:     newNodeSurface(nodeOptions(cfg, version)),
 		}, version)
 		p.gate = gate
 		p.uploads = opened

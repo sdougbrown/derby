@@ -1876,6 +1876,9 @@
         },
         {
           "$ref": "#/$defs/AvenorWorkflowEventsRequest"
+        },
+        {
+          "$ref": "#/$defs/NodeInfoRequest"
         }
       ]
     },
@@ -3724,6 +3727,9 @@
             },
             {
               "$ref": "#/$defs/AvenorWorkflowEventsResult"
+            },
+            {
+              "$ref": "#/$defs/NodeInfo"
             }
           ]
         }
@@ -3778,6 +3784,203 @@
     "Timestamp": {
       "type": "string",
       "format": "date-time"
+    },
+    "NodeCapability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version"
+      ],
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        }
+      },
+      "description": "The derby.node capability in poo/initialize: Derby answers derby/node.info on this host."
+    },
+    "NodeDetails": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "hostname",
+        "os",
+        "arch",
+        "derbyd_version"
+      ],
+      "properties": {
+        "hostname": {
+          "type": "string"
+        },
+        "os": {
+          "type": "string"
+        },
+        "arch": {
+          "type": "string"
+        },
+        "derbyd_version": {
+          "type": "string"
+        }
+      }
+    },
+    "NodeHarness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "via",
+        "detected",
+        "supported"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "via": {
+          "type": "string",
+          "enum": [
+            "poo-server",
+            "avenor"
+          ]
+        },
+        "detected": {
+          "type": "boolean"
+        },
+        "supported": {
+          "type": "boolean"
+        },
+        "version": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "description": "One harness Derby knows about. poo and agy are always present; other Avenor backends appear only when detected."
+    },
+    "NodeInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "node",
+        "harnesses",
+        "avenor",
+        "paddock",
+        "placements",
+        "probed_at"
+      ],
+      "properties": {
+        "node": {
+          "$ref": "#/$defs/NodeDetails"
+        },
+        "harnesses": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NodeHarness"
+          }
+        },
+        "avenor": {
+          "$ref": "#/$defs/NodeTool"
+        },
+        "paddock": {
+          "$ref": "#/$defs/NodeTool"
+        },
+        "placements": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NodePlacement"
+          }
+        },
+        "placements_error": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "probed_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "description": "Diagnostics snapshot of the node: installed tools, supported harnesses and launch-wrapper placements."
+    },
+    "NodeInfoErrorCode": {
+      "type": "string",
+      "enum": [
+        "service_unavailable"
+      ]
+    },
+    "NodeInfoParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "refresh": {
+          "type": "boolean"
+        }
+      }
+    },
+    "NodeInfoRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/node.info"
+        },
+        "params": {
+          "$ref": "#/$defs/NodeInfoParams"
+        }
+      },
+      "description": "Read the node snapshot; refresh bypasses the probe cache."
+    },
+    "NodePlacement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "description",
+        "paddock"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string"
+        },
+        "paddock": {
+          "type": "boolean"
+        }
+      },
+      "description": "One launch wrapper from the Avenor launch-wrapper policy; paddock is true when argv[0] is named paddock."
+    },
+    "NodeTool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "detected"
+      ],
+      "properties": {
+        "detected": {
+          "type": "boolean"
+        },
+        "version": {
+          "type": "string"
+        }
+      }
     },
     "methods": {
       "derby/conversations.bindings": {
@@ -4150,6 +4353,18 @@
         },
         "error_code": {
           "$ref": "#/$defs/AvenorWorkflowEventsErrorCode"
+        }
+      },
+      "derby/node.info": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/NodeInfoParams"
+        },
+        "result": {
+          "$ref": "#/$defs/NodeInfo"
+        },
+        "error_code": {
+          "$ref": "#/$defs/NodeInfoErrorCode"
         }
       },
       "derby/avenor.changed": {
