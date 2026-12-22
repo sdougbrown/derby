@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/sdougbrown/derby/bridge/internal/api"
 	"github.com/sdougbrown/derby/bridge/internal/projects"
 	"github.com/sdougbrown/derby/bridge/internal/store"
+	"github.com/sdougbrown/poo/core"
 )
 
 var (
@@ -116,6 +118,7 @@ type proxyUploadRecord struct {
 }
 
 type proxySubmissionReservation struct {
+	AttemptID    string   `json:"attempt_id"`
 	SessionID    string   `json:"session_id"`
 	SubmissionID string   `json:"submission_id"`
 	Method       string   `json:"method"`
@@ -662,6 +665,289 @@ func TestProxyAttachmentValidationMatchesPoo(t *testing.T) {
 			}
 			if reservations := fixture.state(t).SubmissionReservations; len(reservations) != 0 {
 				t.Fatalf("invalid attachments wrote reservations: %+v", reservations)
+			}
+		})
+	}
+}
+
+type blockingUploadBackend struct {
+	uploadBackend
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (b *blockingUploadBackend) ReadAttemptUploads(ctx context.Context, attemptID string) ([]api.ResolvedAttachment, error) {
+	b.once.Do(func() { close(b.entered) })
+	select {
+	case <-b.release:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return b.uploadBackend.ReadAttemptUploads(ctx, attemptID)
+}
+
+func TestAttemptsNeverShareClaims(t *testing.T) {
+	clock := newMutableClock(time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC))
+	fixture := newProxyUploadFixture(t, clock.now)
+	firstBlob := fixture.putImage(t, "attempts-first", "image/png", testPNG)
+	secondBlob := fixture.putImage(t, "attempts-second", "image/png", testPNG)
+
+	up := newFakeUpstream()
+	p := newProxy(up, derbyExtension{}, "test-version")
+	p.uploads = fixture.catalog
+	ws, _ := startTestProxy(t, p)
+	conn := awaitFakeConn(t, up)
+
+	forwardedIDs := make([]json.RawMessage, 2)
+	for i, blob := range []string{firstBlob, secondBlob} {
+		writeWSFrame(t, ws, fmt.Sprintf(`{"jsonrpc":"2.0","id":"req-%d","method":"run/prompt","params":{"session_id":"session","submission_id":"shared-submission","text":"look","attachments":[{"blob_id":%q}]}}`, i, blob))
+		forwarded := decodeRawMap(t, awaitUpstreamWrite(t, conn))
+		forwardedIDs[i] = forwarded["id"]
+	}
+	state := fixture.state(t)
+	if len(state.SubmissionReservations) != 2 {
+		t.Fatalf("attempt reservations = %+v, want two", state.SubmissionReservations)
+	}
+	seen := map[string]bool{}
+	for _, blob := range []string{firstBlob, secondBlob} {
+		found := false
+		for _, reservation := range state.SubmissionReservations {
+			if len(reservation.BlobIDs) == 1 && reservation.BlobIDs[0] == blob {
+				seen[reservation.AttemptID] = true
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("attempt for %s missing from %+v", blob, state.SubmissionReservations)
+		}
+	}
+	if len(seen) != 2 {
+		t.Fatalf("attempt ids = %v, want two distinct attempts", seen)
+	}
+
+	for i, forwardedID := range forwardedIDs {
+		conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"run_id":"run-shared"}}`, forwardedID))
+		reply := decodeTestFrame(t, readWSFrame(t, ws))
+		if reply.Error != nil || string(reply.ID) != fmt.Sprintf(`"req-%d"`, i) {
+			t.Fatalf("reply %d = %+v", i, reply)
+		}
+	}
+	state = fixture.state(t)
+	if len(state.SubmissionReservations) != 0 {
+		t.Fatalf("reservations after acceptance = %+v, want none", state.SubmissionReservations)
+	}
+	for _, blob := range []string{firstBlob, secondBlob} {
+		upload := fixture.uploadState(t, blob)
+		if upload.Retention == nil || upload.Retention.RunID != "run-shared" || upload.Retention.SubmissionID != "shared-submission" {
+			t.Fatalf("upload %s retention = %+v", blob, upload.Retention)
+		}
+		if _, err := os.Stat(fixture.uploadContentPath(blob)); err != nil {
+			t.Fatalf("upload %s content missing: %v", blob, err)
+		}
+	}
+}
+
+func TestRetryRefusalKeepsEarlierAttempt(t *testing.T) {
+	clock := newMutableClock(time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC))
+	fixture := newProxyUploadFixture(t, clock.now)
+	earlierBlob := fixture.putImage(t, "retry-earlier", "image/png", testPNG)
+	retryBlob := fixture.putImage(t, "retry-later", "image/png", testPNG)
+
+	up := newFakeUpstream()
+	p := newProxy(up, derbyExtension{}, "test-version")
+	p.uploads = fixture.catalog
+	ws, _ := startTestProxy(t, p)
+	conn := awaitFakeConn(t, up)
+
+	writeWSFrame(t, ws, fmt.Sprintf(`{"jsonrpc":"2.0","id":"one","method":"run/prompt","params":{"session_id":"session","submission_id":"retry-submission","text":"look","attachments":[{"blob_id":%q}]}}`, earlierBlob))
+	oneForwarded := decodeRawMap(t, awaitUpstreamWrite(t, conn))
+	writeWSFrame(t, ws, fmt.Sprintf(`{"jsonrpc":"2.0","id":"two","method":"run/prompt","params":{"session_id":"session","submission_id":"retry-submission","text":"look","attachments":[{"blob_id":%q}]}}`, retryBlob))
+	twoForwarded := decodeRawMap(t, awaitUpstreamWrite(t, conn))
+
+	state := fixture.state(t)
+	if len(state.SubmissionReservations) != 2 {
+		t.Fatalf("attempt reservations = %+v, want two", state.SubmissionReservations)
+	}
+	earlierAttempt := ""
+	for _, reservation := range state.SubmissionReservations {
+		if len(reservation.BlobIDs) == 1 && reservation.BlobIDs[0] == earlierBlob {
+			earlierAttempt = reservation.AttemptID
+		}
+	}
+	if earlierAttempt == "" {
+		t.Fatalf("earlier attempt missing from %+v", state.SubmissionReservations)
+	}
+
+	conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"the session is not open","data":{"code":"session_not_found","detail":"the session is not open"}}}`, twoForwarded["id"]))
+	reply := decodeTestFrame(t, readWSFrame(t, ws))
+	if reply.Error == nil || rpcDataCode(reply.Error.Data) != "session_not_found" || string(reply.ID) != `"two"` {
+		t.Fatalf("retry refusal reply = %+v", reply)
+	}
+	state = fixture.state(t)
+	if len(state.SubmissionReservations) != 1 {
+		t.Fatalf("reservations after retry refusal = %+v, want earlier only", state.SubmissionReservations)
+	}
+	remaining := state.SubmissionReservations[0]
+	if remaining.AttemptID != earlierAttempt || len(remaining.BlobIDs) != 1 || remaining.BlobIDs[0] != earlierBlob {
+		t.Fatalf("remaining attempt = %+v, want attempt %s with %s", remaining, earlierAttempt, earlierBlob)
+	}
+
+	clock.advance(48 * time.Hour)
+	if err := fixture.catalog.SweepExpiredUploads(); err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if _, err := os.Stat(fixture.uploadContentPath(earlierBlob)); err != nil {
+		t.Fatalf("earlier reserved blob was swept: %v", err)
+	}
+	if _, err := os.Stat(fixture.uploadContentPath(retryBlob)); !os.IsNotExist(err) {
+		t.Fatalf("refused retry blob content remains: %v", err)
+	}
+
+	conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"run_id":"run-1"}}`, oneForwarded["id"]))
+	accepted := decodeTestFrame(t, readWSFrame(t, ws))
+	if accepted.Error != nil || string(accepted.Result) != `{"run_id":"run-1"}` {
+		t.Fatalf("earlier acceptance reply = %+v", accepted)
+	}
+	state = fixture.state(t)
+	if len(state.SubmissionReservations) != 0 {
+		t.Fatalf("reservations after earlier acceptance = %+v, want none", state.SubmissionReservations)
+	}
+	earlierUpload := fixture.uploadState(t, earlierBlob)
+	if earlierUpload.Retention == nil || earlierUpload.Retention.RunID != "run-1" {
+		t.Fatalf("earlier retention = %+v", earlierUpload.Retention)
+	}
+	if retryUpload := fixture.uploadState(t, retryBlob); retryUpload.Retention != nil {
+		t.Fatalf("retry blob retained: %+v", retryUpload.Retention)
+	}
+}
+
+func TestUploadFrameOrderPreserved(t *testing.T) {
+	clock := newMutableClock(time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC))
+	fixture := newProxyUploadFixture(t, clock.now)
+	blob := fixture.putImage(t, "frame-order", "image/png", testPNG)
+
+	up := newFakeUpstream()
+	p := newProxy(up, derbyExtension{}, "test-version")
+	blocker := &blockingUploadBackend{
+		uploadBackend: fixture.catalog,
+		entered:       make(chan struct{}),
+		release:       make(chan struct{}),
+	}
+	p.uploads = blocker
+	ws, _ := startTestProxy(t, p)
+	conn := awaitFakeConn(t, up)
+
+	writeWSFrame(t, ws, fmt.Sprintf(`{"jsonrpc":"2.0","id":"prompt","method":"run/prompt","params":{"session_id":"session","submission_id":"frame-order","text":"look","attachments":[{"blob_id":%q}]}}`, blob))
+	<-blocker.entered
+	if reservations := fixture.state(t).SubmissionReservations; len(reservations) != 1 {
+		t.Fatalf("reservations while preparing = %+v, want one", reservations)
+	}
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"cancel","method":"run/cancel","params":{"session_id":"session"}}`)
+	close(blocker.release)
+
+	first := decodeRawMap(t, awaitUpstreamWrite(t, conn))
+	if string(first["method"]) != `"run/prompt"` {
+		t.Fatalf("first upstream frame = %s, want run/prompt", first["method"])
+	}
+	second := decodeRawMap(t, awaitUpstreamWrite(t, conn))
+	if string(second["method"]) != `"run/cancel"` {
+		t.Fatalf("second upstream frame = %s, want run/cancel", second["method"])
+	}
+}
+
+func TestCombinedAttachmentBytesRefused(t *testing.T) {
+	clock := newMutableClock(time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC))
+	fixture := newProxyUploadFixture(t, clock.now)
+	blobData := make([]byte, core.MaxImageBytes-1024)
+	copy(blobData, testPNG)
+	blob := fixture.putImage(t, "combined-blob", "image/png", blobData)
+	inlineData := make([]byte, 2048)
+	copy(inlineData, testPNG)
+	total := len(blobData) + len(inlineData)
+
+	up := newFakeUpstream()
+	p := newProxy(up, derbyExtension{}, "test-version")
+	p.uploads = fixture.catalog
+	ws, _ := startTestProxy(t, p)
+	conn := awaitFakeConn(t, up)
+
+	request := fmt.Sprintf(`{"jsonrpc":"2.0","id":"req","method":"run/prompt","params":{"session_id":"session","submission_id":"combined","text":"look","attachments":[{"data":%q,"media_type":"image/png"},{"blob_id":%q}]}}`,
+		base64.StdEncoding.EncodeToString(inlineData), blob)
+	writeWSFrame(t, ws, request)
+	reply := decodeTestFrame(t, readWSFrame(t, ws))
+	wantMessage := fmt.Sprintf("poo: the attachments are %d bytes in total, larger than the %d a model takes", total, core.MaxImageBytes)
+	if reply.Error == nil || reply.Error.Code != codeInvalidParams || rpcDataCode(reply.Error.Data) != dataInvalidParams || reply.Error.Message != wantMessage {
+		t.Fatalf("reply error = %+v, want invalid_params %q", reply.Error, wantMessage)
+	}
+	if writes := conn.written(); len(writes) != 0 {
+		t.Fatalf("over-budget prompt reached upstream: %q", writes)
+	}
+	state := fixture.state(t)
+	if len(state.SubmissionReservations) != 0 {
+		t.Fatalf("over-budget attempt kept reservation: %+v", state.SubmissionReservations)
+	}
+	if upload := fixture.uploadState(t, blob); upload.Retention != nil {
+		t.Fatalf("over-budget upload retained: %+v", upload.Retention)
+	}
+	clock.advance(48 * time.Hour)
+	if err := fixture.catalog.SweepExpiredUploads(); err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if _, err := os.Stat(fixture.uploadContentPath(blob)); !os.IsNotExist(err) {
+		t.Fatalf("over-budget upload content remains: %v", err)
+	}
+}
+
+func TestUnknownErrorKeepsReservation(t *testing.T) {
+	cases := []struct {
+		name      string
+		errorBody string
+	}{
+		{
+			name:      "unknown data code",
+			errorBody: `{"code":-32603,"message":"internal failure","data":{"code":"internal_error","detail":"internal failure"}}`,
+		},
+		{
+			name:      "missing data",
+			errorBody: `{"code":-32603,"message":"internal failure"}`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			clock := newMutableClock(time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC))
+			fixture := newProxyUploadFixture(t, clock.now)
+			blob := fixture.putImage(t, "unknown-error", "image/png", testPNG)
+
+			up := newFakeUpstream()
+			p := newProxy(up, derbyExtension{}, "test-version")
+			p.uploads = fixture.catalog
+			ws, _ := startTestProxy(t, p)
+			conn := awaitFakeConn(t, up)
+
+			writeWSFrame(t, ws, fmt.Sprintf(`{"jsonrpc":"2.0","id":"req","method":"run/prompt","params":{"session_id":"session","submission_id":"unknown-error","text":"look","attachments":[{"blob_id":%q}]}}`, blob))
+			forwarded := decodeRawMap(t, awaitUpstreamWrite(t, conn))
+			conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"error":%s}`, forwarded["id"], tc.errorBody))
+			reply := decodeTestFrame(t, readWSFrame(t, ws))
+			if reply.Error == nil || string(reply.ID) != `"req"` {
+				t.Fatalf("reply = %+v", reply)
+			}
+			state := fixture.state(t)
+			if len(state.SubmissionReservations) != 1 {
+				t.Fatalf("unknown error deleted reservation: %+v", state.SubmissionReservations)
+			}
+			if upload := fixture.uploadState(t, blob); upload.Retention != nil {
+				t.Fatalf("unknown error retained upload: %+v", upload.Retention)
+			}
+			clock.advance(48 * time.Hour)
+			if err := fixture.catalog.SweepExpiredUploads(); err != nil {
+				t.Fatalf("sweep: %v", err)
+			}
+			if _, err := os.Stat(fixture.uploadContentPath(blob)); err != nil {
+				t.Fatalf("reserved upload was swept: %v", err)
+			}
+			if got := fixture.uploadState(t, blob); got.State != "claimable" {
+				t.Fatalf("reserved upload state = %s, want claimable", got.State)
 			}
 		})
 	}
