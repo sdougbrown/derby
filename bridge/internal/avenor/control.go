@@ -31,6 +31,7 @@ var (
 	ErrOwnerUnauthenticated = errors.New("owner unauthenticated")
 	ErrUnsupportedOwnerAuth = errors.New("unsupported owner authentication")
 	ErrOwnerAuthTimeout     = errors.New("owner authentication timed out")
+	ErrLagged               = errors.New("avenor subscription lagged")
 )
 
 const (
@@ -165,7 +166,7 @@ type Control struct {
 	mu       sync.Mutex
 	nextID   int64
 	pending  map[int64]chan rpcResponse
-	subs     map[chan map[string]any]struct{}
+	subs     map[*Subscription]struct{}
 	closed   bool
 	closeErr error
 
@@ -346,7 +347,7 @@ func newControl(conn net.Conn) *Control {
 	return &Control{
 		conn:       conn,
 		pending:    make(map[int64]chan rpcResponse),
-		subs:       make(map[chan map[string]any]struct{}),
+		subs:       make(map[*Subscription]struct{}),
 		readerDone: make(chan struct{}),
 	}
 }
@@ -458,8 +459,8 @@ func (c *Control) shutdown(err error) {
 			delete(c.pending, id)
 		}
 		for sub := range c.subs {
-			close(sub)
 			delete(c.subs, sub)
+			sub.close(err)
 		}
 		c.mu.Unlock()
 		_ = c.conn.Close()
@@ -541,24 +542,115 @@ func decodeRequestID(raw json.RawMessage) (int64, bool) {
 	return parsed, true
 }
 
+// Subscription is one bounded live event subscription. Its channel closes when
+// the subscription ends; Err reports why, including ErrLagged when events were
+// dropped.
+type Subscription struct {
+	c         *Control
+	runtimeID string
+	ch        chan map[string]any
+	done      chan struct{}
+
+	mu     sync.Mutex
+	err    error
+	closed bool
+}
+
+func newSubscription(c *Control, runtimeID string) *Subscription {
+	return &Subscription{
+		c:         c,
+		runtimeID: runtimeID,
+		ch:        make(chan map[string]any, subscribeBufferSize),
+		done:      make(chan struct{}),
+	}
+}
+
+// Events returns the subscription's delivery channel.
+func (s *Subscription) Events() <-chan map[string]any { return s.ch }
+
+// Done closes when the subscription has closed, even while buffered events
+// remain unread on Events.
+func (s *Subscription) Done() <-chan struct{} { return s.done }
+
+// Err reports why the subscription closed: ErrLagged on overflow or a
+// subscriber.lagged notification, the control connection error on disconnect,
+// or nil after Close.
+func (s *Subscription) Err() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.err
+}
+
+// Close ends the subscription.
+func (s *Subscription) Close() error {
+	if s.c != nil {
+		s.c.removeSub(s)
+	}
+	return nil
+}
+
+func (s *Subscription) matches(params map[string]any) bool {
+	if s.runtimeID == "" {
+		return true
+	}
+	runtimeID, _ := params["runtime_id"].(string)
+	return runtimeID == "" || runtimeID == s.runtimeID
+}
+
+func (s *Subscription) offer(params map[string]any) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
+	select {
+	case s.ch <- params:
+		return true
+	default:
+		s.closed = true
+		s.err = ErrLagged
+		close(s.done)
+		close(s.ch)
+		return false
+	}
+}
+
+func (s *Subscription) close(err error) {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.closed = true
+	s.err = err
+	close(s.done)
+	close(s.ch)
+	s.mu.Unlock()
+}
+
 func (c *Control) deliverNotification(params map[string]any) {
+	name, _ := params["event"].(string)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
 		return
 	}
+	if name == "subscriber.lagged" {
+		runtimeID, _ := params["runtime_id"].(string)
+		for sub := range c.subs {
+			if runtimeID == "" || sub.runtimeID == "" || sub.runtimeID == runtimeID {
+				delete(c.subs, sub)
+				sub.close(ErrLagged)
+			}
+		}
+		return
+	}
 	for sub := range c.subs {
-		select {
-		case sub <- params:
-		default:
-			select {
-			case <-sub:
-			default:
-			}
-			select {
-			case sub <- params:
-			default:
-			}
+		if !sub.matches(params) {
+			continue
+		}
+		if !sub.offer(params) {
+			delete(c.subs, sub)
 		}
 	}
 }
@@ -810,10 +902,20 @@ func (c *Control) Status(ctx context.Context, runtimeID string) (map[string]any,
 	return out, nil
 }
 
-// Subscribe starts an unfiltered live event subscription. The returned
-// channel closes when the connection closes.
-func (c *Control) Subscribe(ctx context.Context) (<-chan map[string]any, error) {
-	ch := make(chan map[string]any, subscribeBufferSize)
+type subscribeParams struct {
+	RuntimeID string `json:"runtime_id"`
+	Replay    bool   `json:"replay,omitempty"`
+	Limit     int    `json:"limit,omitempty"`
+	AfterSeq  int64  `json:"after_seq,omitempty"`
+}
+
+// Subscribe starts a live event subscription, optionally for one runtime and
+// with replay after a sequence number.
+func (c *Control) Subscribe(ctx context.Context, runtimeID string, replay bool, limit int, afterSeq int64) (*Subscription, error) {
+	if runtimeID == "" && (replay || afterSeq > 0) {
+		return nil, errors.New("subscribe: runtime_id is required with replay or after_seq")
+	}
+	sub := newSubscription(c, runtimeID)
 	c.mu.Lock()
 	if c.closed {
 		err := c.closeErr
@@ -823,21 +925,22 @@ func (c *Control) Subscribe(ctx context.Context) (<-chan map[string]any, error) 
 		}
 		return nil, err
 	}
-	c.subs[ch] = struct{}{}
+	c.subs[sub] = struct{}{}
 	c.mu.Unlock()
 
-	if err := c.call(ctx, "subscribe", map[string]any{}, nil); err != nil {
-		c.removeSub(ch)
+	params := subscribeParams{RuntimeID: runtimeID, Replay: replay, Limit: limit, AfterSeq: afterSeq}
+	if err := c.call(ctx, "subscribe", params, nil); err != nil {
+		c.removeSub(sub)
 		return nil, err
 	}
-	return ch, nil
+	return sub, nil
 }
 
-func (c *Control) removeSub(ch chan map[string]any) {
+func (c *Control) removeSub(sub *Subscription) {
 	c.mu.Lock()
-	if _, ok := c.subs[ch]; ok {
-		delete(c.subs, ch)
-		close(ch)
+	if _, ok := c.subs[sub]; ok {
+		delete(c.subs, sub)
+		sub.close(nil)
 	}
 	c.mu.Unlock()
 }

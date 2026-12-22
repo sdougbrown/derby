@@ -39,10 +39,11 @@ func TestControlRoundTripAndClose(t *testing.T) {
 	if err != nil || result["final_output"] != "done" {
 		t.Fatalf("Result = %v, %v", result, err)
 	}
-	events, err := c.Subscribe(ctx)
+	subscription, err := c.Subscribe(ctx, "", false, 0, 0)
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
+	events := subscription.Events()
 	fs.PushEvent(map[string]any{"event": "agent.status", "phase": "waiting"})
 	select {
 	case ev := <-events:

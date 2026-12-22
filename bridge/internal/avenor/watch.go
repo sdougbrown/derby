@@ -169,7 +169,7 @@ func (ws *watchedSession) run() {
 			backoff = nextBackoff(backoff, retryMax)
 			continue
 		}
-		events, err := control.Subscribe(ws.ctx)
+		subscription, err := control.Subscribe(ws.ctx, "", false, 0, 0)
 		if err != nil {
 			_ = control.Close()
 			if ws.ctx.Err() != nil {
@@ -182,7 +182,7 @@ func (ws *watchedSession) run() {
 			continue
 		}
 		backoff = retryMin
-		ws.consume(events)
+		ws.consume(subscription.Events())
 		_ = control.Close()
 		if ws.ctx.Err() != nil {
 			return

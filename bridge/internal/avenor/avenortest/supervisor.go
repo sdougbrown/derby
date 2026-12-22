@@ -66,8 +66,25 @@ type Supervisor struct {
 	latestSeq   map[string]int64
 	results     map[string]map[string]any
 	conns       map[*fakeConn]struct{}
-	subscribers map[*fakeConn]struct{}
+	subscribers map[*fakeConn]subscriberState
 	connClosed  chan *fakeConn
+}
+
+type subscriberState struct {
+	runtimeID string
+	afterSeq  int64
+}
+
+func (s subscriberState) matches(event map[string]any) bool {
+	if s.runtimeID != "" {
+		if runtimeID, _ := event["runtime_id"].(string); runtimeID != "" && runtimeID != s.runtimeID {
+			return false
+		}
+	}
+	if seq := int64Field(event, "seq"); seq != 0 && seq <= s.afterSeq {
+		return false
+	}
+	return true
 }
 
 // NewAt listens on path and serves until the listener closes. An existing
@@ -92,7 +109,7 @@ func NewAt(t testing.TB, path string) *Supervisor {
 		latestSeq:   make(map[string]int64),
 		results:     make(map[string]map[string]any),
 		conns:       make(map[*fakeConn]struct{}),
-		subscribers: make(map[*fakeConn]struct{}),
+		subscribers: make(map[*fakeConn]subscriberState),
 		connClosed:  make(chan *fakeConn, 16),
 	}
 	if err := fs.writeOwnerRecord(); err != nil {
@@ -199,6 +216,7 @@ func (fs *Supervisor) Restart() {
 	}
 	fs.capability = randomHex(fs.t, 16)
 	fs.secret = randomHex(fs.t, 32)
+	fs.subscribers = make(map[*fakeConn]subscriberState)
 	fs.mu.Unlock()
 	if oldListener != nil {
 		_ = oldListener.Close()
@@ -358,10 +376,41 @@ func (fs *Supervisor) handle(fc *fakeConn, id json.RawMessage, method string, pa
 		fs.mu.Unlock()
 		success(result)
 	case "subscribe":
+		runtimeID, _ := params["runtime_id"].(string)
+		replay, _ := params["replay"].(bool)
+		afterSeq := int64Param(params["after_seq"])
+		limit := int(int64Param(params["limit"]))
+		if runtimeID == "" && (replay || afterSeq > 0) {
+			failure(-32602, "invalid params")
+			return
+		}
 		fs.mu.Lock()
-		fs.subscribers[fc] = struct{}{}
+		fs.subscribers[fc] = subscriberState{runtimeID: runtimeID, afterSeq: afterSeq}
+		var replayEvents []map[string]any
+		if replay {
+			raw := fs.history[runtimeID]
+			for _, ev := range raw {
+				if int64Field(ev, "seq") > afterSeq {
+					replayEvents = append(replayEvents, ev)
+				}
+			}
+		}
 		fs.mu.Unlock()
+		if limit <= 0 {
+			limit = 64
+		}
+		if limit > 256 {
+			limit = 256
+		}
+		if len(replayEvents) > limit {
+			replayEvents = replayEvents[len(replayEvents)-limit:]
+		}
 		success(map[string]any{"subscribed": true})
+		for _, ev := range replayEvents {
+			if err := fc.writeJSON(map[string]any{"jsonrpc": "2.0", "method": "event", "params": ev}); err != nil {
+				break
+			}
+		}
 	default:
 		failure(-32601, "method not found")
 	}
@@ -389,8 +438,59 @@ func (fs *Supervisor) handleAuthenticateOwner(fc *fakeConn, params map[string]an
 	success(map[string]any{"version": 1, "authenticated": true, "capability_id": capability})
 }
 
-// PushEvent sends one event notification to every subscribed connection.
+// PushEvent sends one event notification to every subscribed connection whose
+// subscription matches it.
 func (fs *Supervisor) PushEvent(event map[string]any) {
+	fs.mu.Lock()
+	subs := make([]*fakeConn, 0, len(fs.subscribers))
+	states := make(map[*fakeConn]subscriberState, len(fs.subscribers))
+	for fc, state := range fs.subscribers {
+		subs = append(subs, fc)
+		states[fc] = state
+	}
+	fs.mu.Unlock()
+	for _, fc := range subs {
+		if !states[fc].matches(event) {
+			continue
+		}
+		_ = fc.writeJSON(map[string]any{
+			"jsonrpc": "2.0",
+			"method":  "event",
+			"params":  event,
+		})
+	}
+}
+
+// Flood writes count events to every subscriber in one burst, enough to
+// overflow a bounded client subscription buffer.
+func (fs *Supervisor) Flood(runtimeID string, count int) {
+	fs.mu.Lock()
+	subs := make([]*fakeConn, 0, len(fs.subscribers))
+	states := make(map[*fakeConn]subscriberState, len(fs.subscribers))
+	for fc, state := range fs.subscribers {
+		subs = append(subs, fc)
+		states[fc] = state
+	}
+	fs.mu.Unlock()
+	for _, fc := range subs {
+		if runtimeID != "" && states[fc].runtimeID != "" && states[fc].runtimeID != runtimeID {
+			continue
+		}
+		for i := 0; i < count; i++ {
+			event := map[string]any{"event": "agent.message_chunk", "index": i}
+			if runtimeID != "" {
+				event["runtime_id"] = runtimeID
+			}
+			if err := fc.writeJSON(map[string]any{"jsonrpc": "2.0", "method": "event", "params": event}); err != nil {
+				break
+			}
+		}
+	}
+}
+
+// PushLagged sends Avenor's subscriber.lagged notification to every
+// subscribed connection.
+func (fs *Supervisor) PushLagged(dropped int) {
 	fs.mu.Lock()
 	subs := make([]*fakeConn, 0, len(fs.subscribers))
 	for fc := range fs.subscribers {
@@ -401,7 +501,7 @@ func (fs *Supervisor) PushEvent(event map[string]any) {
 		_ = fc.writeJSON(map[string]any{
 			"jsonrpc": "2.0",
 			"method":  "event",
-			"params":  event,
+			"params":  map[string]any{"event": "subscriber.lagged", "dropped_count": dropped, "ts": time.Now().UnixMilli()},
 		})
 	}
 }
