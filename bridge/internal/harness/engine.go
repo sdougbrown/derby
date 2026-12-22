@@ -138,6 +138,7 @@ type Manager struct {
 
 	cancel       context.CancelFunc
 	recoveryDone chan struct{}
+	sweepDone    chan struct{}
 	mu           sync.RWMutex
 	sessions     map[string]*sessionActor
 	closed       bool
@@ -253,6 +254,8 @@ type sessionActor struct {
 	dir     string
 	meta    Meta
 	journal *Journal
+	users   int
+	lastUse time.Time
 	opening int
 	broken  error
 
@@ -328,7 +331,7 @@ func NewManager(ctx context.Context, opts Options) (*Manager, error) {
 			}
 			id := entry.Name()
 			dir := filepath.Join(m.sessionsDir, id)
-			actor := m.openActor(dir, id)
+			actor := m.indexActor(dir, id)
 			if actor == nil {
 				continue
 			}
@@ -337,12 +340,13 @@ func NewManager(ctx context.Context, opts Options) (*Manager, error) {
 	}
 	var pending []*sessionActor
 	for _, a := range m.sessions {
-		if a.link != nil || a.state.Run != nil || a.hasUnreconciledAdmitLocked() {
-			a.recovering.Store(true)
+		if a.recovering.Load() {
 			pending = append(pending, a)
 		}
 	}
 	ctx, m.cancel = context.WithCancel(ctx)
+	m.sweepDone = make(chan struct{})
+	go m.sweep(ctx)
 	m.recoveryDone = make(chan struct{})
 	go func() {
 		defer close(m.recoveryDone)
@@ -352,60 +356,14 @@ func NewManager(ctx context.Context, opts Options) (*Manager, error) {
 			if pass.Err() != nil {
 				return
 			}
+			a.mu.Lock()
+			a.openLocked()
+			a.mu.Unlock()
 			a.startupRecovery(pass)
 			a.recovering.Store(false)
 		}
 	}()
 	return m, nil
-}
-
-func (m *Manager) openActor(dir, dirName string) *sessionActor {
-	journal, err := Open(dir)
-	if err != nil {
-		if errors.Is(err, ErrNoSession) {
-			return nil
-		}
-		meta := Meta{ID: dirName}
-		if data, readErr := os.ReadFile(filepath.Join(dir, MetaFile)); readErr == nil {
-			var parsed Meta
-			if json.Unmarshal(data, &parsed) == nil && parsed.ID != "" {
-				meta = parsed
-			}
-		}
-		m.logger.Error("harness session journal did not open", "session", meta.ID, "dir", dir, "error", err)
-		actor := &sessionActor{
-			manager:     m,
-			id:          meta.ID,
-			dir:         dir,
-			meta:        meta,
-			broken:      err,
-			admits:      map[string]*admitState{},
-			submissions: map[string]string{},
-			asks:        map[string]*askState{},
-			rev:         1,
-		}
-		return actor
-	}
-	meta := journal.Meta()
-	actor := &sessionActor{
-		manager:     m,
-		id:          meta.ID,
-		dir:         dir,
-		meta:        meta,
-		journal:     journal,
-		opening:     journal.Opening(),
-		state:       journal.State(),
-		admits:      map[string]*admitState{},
-		submissions: map[string]string{},
-		asks:        map[string]*askState{},
-		rev:         1,
-	}
-	if actor.state.SessionID == "" {
-		actor.state.SessionID = actor.id
-	}
-	actor.closedSession = actor.state.Closed
-	actor.loadJournalLocked()
-	return actor
 }
 
 func (a *sessionActor) loadJournalLocked() {
@@ -528,6 +486,7 @@ func (m *Manager) Close() error {
 	}
 	m.mu.Unlock()
 	<-m.recoveryDone
+	<-m.sweepDone
 	var first error
 	for _, actor := range actors {
 		if err := actor.close(); err != nil && first == nil {
@@ -663,6 +622,7 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest, target Target) 
 		asks:        map[string]*askState{},
 		rev:         1,
 	}
+	actor.lastUse = m.clock()
 	m.sessions[id] = actor
 	if target != nil {
 		actor.clients = append(actor.clients, &clientAttachment{target: clientTarget(target), live: true, cursor: 0})
@@ -776,6 +736,7 @@ func (a *sessionActor) listRow() SessionRow {
 func (a *sessionActor) appendLocked(batch Batch) *EngineError {
 	if a.broken == nil {
 		if err := a.journal.Append(batch); err == nil {
+			a.lastUse = a.manager.clock()
 			return nil
 		} else {
 			a.broken = err

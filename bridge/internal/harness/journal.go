@@ -155,6 +155,7 @@ type Journal struct {
 	size     int64
 	batches  []Batch
 	state    State
+	index    journalIndex
 	closed   bool
 	broken   bool
 }
@@ -332,7 +333,11 @@ func Open(dir string) (*Journal, error) {
 		releaseLock()
 		return nil, err
 	}
-	return &Journal{
+	var index journalIndex
+	for _, b := range batches {
+		index = index.next(b)
+	}
+	return &Journal{index: index,
 		dir:      dir,
 		meta:     meta,
 		opening:  opening,
@@ -416,6 +421,14 @@ func (j *Journal) Append(batch Batch) error {
 	} else if batch.B != next {
 		return fmt.Errorf("%w: batch %d out of order, want %d", ErrJournalBroken, batch.B, next)
 	}
+	index := j.index.next(batch)
+	// Publish activation before the WAL, deactivation only after sync. A crash
+	// can cause a redundant recovery, never a missed one.
+	if index.active() && !j.index.active() {
+		if err := j.saveIndex(index); err != nil {
+			return err
+		}
+	}
 	nextState := batch.State
 	batch.compact(j.state)
 	line, err := json.Marshal(batch)
@@ -441,6 +454,13 @@ func (j *Journal) Append(batch Batch) error {
 		j.state = cloneState(*nextState)
 	}
 	j.batches = append(j.batches, batch)
+	if !index.active() && index != j.index {
+		if err := j.saveIndex(index); err != nil {
+			j.broken = true
+			return err
+		}
+	}
+	j.index = index
 	return nil
 }
 

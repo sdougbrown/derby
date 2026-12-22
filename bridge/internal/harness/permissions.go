@@ -162,6 +162,9 @@ func (m *Manager) CloseClient(target Target) {
 				out = append(out, att)
 			}
 		}
+		if len(out) != len(actor.clients) {
+			actor.lastUse = actor.manager.clock()
+		}
 		clear(actor.clients[len(out):])
 		actor.clients = out
 		actor.clearTargetFromAsksLocked(target)

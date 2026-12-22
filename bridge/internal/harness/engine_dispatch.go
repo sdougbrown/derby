@@ -95,10 +95,11 @@ func (m *Manager) Dispatch(method string, raw json.RawMessage, target Target) (a
 		if p.SessionID == "" {
 			return nil, engineErr(EngineCodeInvalidParams, DataInvalidParams, "session_id is required")
 		}
-		actor, err := m.lookup(p.SessionID)
+		actor, err := m.acquire(p.SessionID, method == "run/prompt")
 		if err != nil {
 			return nil, err
 		}
+		defer actor.release()
 		return actor.load(ctx, target)
 	case "session/attach":
 		var p attachParams
@@ -111,10 +112,11 @@ func (m *Manager) Dispatch(method string, raw json.RawMessage, target Target) (a
 		if p.AfterSeq < 0 {
 			return nil, engineErr(EngineCodeInvalidParams, DataInvalidParams, "after_seq must not be negative")
 		}
-		actor, err := m.lookup(p.SessionID)
+		actor, err := m.acquire(p.SessionID, method == "run/prompt")
 		if err != nil {
 			return nil, err
 		}
+		defer actor.release()
 		return actor.attach(ctx, target, p.AfterSeq)
 	case "session/detach":
 		var p detachParams
@@ -124,10 +126,11 @@ func (m *Manager) Dispatch(method string, raw json.RawMessage, target Target) (a
 		if p.SessionID == "" {
 			return nil, engineErr(EngineCodeInvalidParams, DataInvalidParams, "session_id is required")
 		}
-		actor, err := m.lookup(p.SessionID)
+		actor, err := m.acquire(p.SessionID, method == "run/prompt")
 		if err != nil {
 			return nil, err
 		}
+		defer actor.release()
 		return actor.detach(target)
 	case "session/history":
 		var p historyParams
@@ -140,10 +143,11 @@ func (m *Manager) Dispatch(method string, raw json.RawMessage, target Target) (a
 		if p.BeforeSeq < 0 || p.Limit < 0 {
 			return nil, engineErr(EngineCodeInvalidParams, DataInvalidParams, "before_seq and limit must not be negative")
 		}
-		actor, err := m.lookup(p.SessionID)
+		actor, err := m.acquire(p.SessionID, method == "run/prompt")
 		if err != nil {
 			return nil, err
 		}
+		defer actor.release()
 		actor.mu.Lock()
 		defer actor.mu.Unlock()
 		if actor.broken != nil {
@@ -169,10 +173,11 @@ func (m *Manager) Dispatch(method string, raw json.RawMessage, target Target) (a
 		if p.SessionID == "" {
 			return nil, engineErr(EngineCodeInvalidParams, DataInvalidParams, "session_id is required")
 		}
-		actor, err := m.lookup(p.SessionID)
+		actor, err := m.acquire(p.SessionID, method == "run/prompt")
 		if err != nil {
 			return nil, err
 		}
+		defer actor.release()
 		actor.mu.Lock()
 		defer actor.mu.Unlock()
 		snapshot := liveStateSnapshot{
@@ -196,10 +201,11 @@ func (m *Manager) Dispatch(method string, raw json.RawMessage, target Target) (a
 		if !validSubmissionID(p.SubmissionID) {
 			return nil, engineErr(EngineCodeInvalidParams, DataInvalidParams, "submission_id must be nonblank and at most 128 bytes")
 		}
-		actor, err := m.lookup(p.SessionID)
+		actor, err := m.acquire(p.SessionID, method == "run/prompt")
 		if err != nil {
 			return nil, err
 		}
+		defer actor.release()
 		actor.mu.Lock()
 		defer actor.mu.Unlock()
 		if actor.broken != nil {
@@ -231,20 +237,22 @@ func (m *Manager) Dispatch(method string, raw json.RawMessage, target Target) (a
 		if err := decodeEngineParams(raw, &p); err != nil {
 			return nil, err
 		}
-		actor, err := m.lookup(p.SessionID)
+		actor, err := m.acquire(p.SessionID, method == "run/prompt")
 		if err != nil {
 			return nil, err
 		}
+		defer actor.release()
 		return actor.prompt(ctx, p, target)
 	case "run/cancel":
 		var p cancelParams
 		if err := decodeEngineParams(raw, &p); err != nil {
 			return nil, err
 		}
-		actor, err := m.lookup(p.SessionID)
+		actor, err := m.acquire(p.SessionID, method == "run/prompt")
 		if err != nil {
 			return nil, err
 		}
+		defer actor.release()
 		return actor.cancel(ctx, p)
 	case "session/close":
 		var p closeParams
@@ -254,10 +262,11 @@ func (m *Manager) Dispatch(method string, raw json.RawMessage, target Target) (a
 		if p.SessionID == "" {
 			return nil, engineErr(EngineCodeInvalidParams, DataInvalidParams, "session_id is required")
 		}
-		actor, err := m.lookup(p.SessionID)
+		actor, err := m.acquire(p.SessionID, method == "run/prompt")
 		if err != nil {
 			return nil, err
 		}
+		defer actor.release()
 		return actor.closeSession(ctx)
 	default:
 		var fields struct {
