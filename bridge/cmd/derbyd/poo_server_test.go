@@ -139,12 +139,7 @@ func killProcessGroup(t *testing.T, pid int) {
 			t.Errorf("process %d still present after kill", pid)
 			return
 		}
-		select {
-		case <-t.Context().Done():
-			t.Errorf("waiting for process %d after kill: %v", pid, t.Context().Err())
-			return
-		case <-ticker.C:
-		}
+		<-ticker.C
 	}
 }
 
