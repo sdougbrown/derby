@@ -27,6 +27,18 @@ type hookBindings struct {
 }
 
 func (h *hookBindings) Publish(id, projectID, dir string) error {
+	return h.publish(id, func() error {
+		return h.Bindings.Publish(id, projectID, dir)
+	})
+}
+
+func (h *hookBindings) PublishWithHarnessPlacement(id, projectID, dir, harness, placement string) error {
+	return h.publish(id, func() error {
+		return h.Bindings.PublishWithHarnessPlacement(id, projectID, dir, harness, placement)
+	})
+}
+
+func (h *hookBindings) publish(id string, write func() error) error {
 	h.mu.Lock()
 	beforePublish := h.beforePublish
 	publishErr := h.publishErr
@@ -37,7 +49,7 @@ func (h *hookBindings) Publish(id, projectID, dir string) error {
 	if publishErr != nil {
 		return publishErr
 	}
-	return h.Bindings.Publish(id, projectID, dir)
+	return write()
 }
 
 func (h *hookBindings) Hide(id string) error {

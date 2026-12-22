@@ -591,6 +591,90 @@ func TestProxyFailedInitializePreservesAsks(t *testing.T) {
 		t.Fatal("failed initialize enabled asks")
 	}
 }
+func TestAvenorCreateHoldsPublicationLock(t *testing.T) {
+	root := t.TempDir()
+	bindings, err := store.OpenBindings(filepath.Join(t.TempDir(), "bindings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	atPublish := make(chan struct{})
+	releasePublish := make(chan struct{})
+	var hookOnce sync.Once
+	wrapped := &hookBindings{Bindings: bindings, beforePublish: func(string) {
+		hookOnce.Do(func() { close(atPublish) })
+		<-releasePublish
+	}}
+	gate := testGate(t, wrapped, func() ([]projects.ProjectRecord, error) { return nil, nil }, root, "")
+	fs := avenortest.NewAt(t, filepath.Join(root, "avenor", "derby.sock"))
+	eng, err := harness.NewManager(context.Background(), harness.Options{
+		StateRoot:  root,
+		Supervisor: &cmdEngineSupervisor{fs: fs},
+		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	t.Cleanup(func() { _ = eng.Close() })
+	gate.engine = eng
+	up := newFakeUpstream()
+	p := newProxy(up, derbyExtension{bindings: bindings, engine: eng}, "test-version")
+	p.gate = gate
+	p.avenor = &avenorRouter{engine: eng, gate: gate, bindings: wrapped}
+	ws, _ := startTestProxy(t, p)
+	conn := awaitFakeConn(t, up)
+	initializeWS(t, ws, conn, "")
+	beforeWrites := len(conn.written())
+
+	listAtLock := make(chan struct{})
+	var listOnce sync.Once
+	gate.beforeListLock = func() { listOnce.Do(func() { close(listAtLock) }) }
+
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"create","method":"derby/harness.create","params":{"harness":"agy","working_dir":"-"}}`)
+	<-atPublish
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"list","method":"session/list","params":{"limit":10}}`)
+	<-listAtLock
+	select {
+	case line := <-conn.wrote:
+		t.Fatalf("list reached upstream while publication was blocked: %s", line)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if writes := conn.written(); len(writes) != beforeWrites {
+		t.Fatalf("upstream received %d frames while publication was blocked, want only initialize", len(writes))
+	}
+	serveNativeList(t, conn, nil)
+	close(releasePublish)
+
+	var created harness.SessionInfo
+	seen := map[string]bool{}
+	for len(seen) < 2 {
+		frame := decodeTestFrame(t, readWSFrame(t, ws))
+		if frame.Error != nil {
+			t.Fatalf("frame %s error = %+v", frame.ID, frame.Error)
+		}
+		var key string
+		if err := json.Unmarshal(frame.ID, &key); err != nil {
+			t.Fatalf("frame id %s: %v", frame.ID, err)
+		}
+		seen[key] = true
+		switch key {
+		case "create":
+			if err := json.Unmarshal(frame.Result, &created); err != nil || !strings.HasPrefix(created.SessionID, "av-") {
+				t.Fatalf("create result = %s (%v)", frame.Result, err)
+			}
+		case "list":
+			if !strings.Contains(string(frame.Result), created.SessionID) {
+				t.Fatalf("list reply = %s, want created %s", frame.Result, created.SessionID)
+			}
+		default:
+			t.Fatalf("unexpected reply id %q", key)
+		}
+	}
+	row, ok := bindings.Lookup(created.SessionID)
+	if !ok || row.Deleted || row.Harness != "agy" {
+		t.Fatalf("created binding = %+v, %v", row, ok)
+	}
+}
+
 func TestProxyReservedNativeCollision(t *testing.T) {
 	e, conn, _ := newAVProxyEnv(t, "")
 	created := wsRequest(t, e.ws, "create", "derby/harness.create", map[string]any{"harness": "agy", "working_dir": "-"})

@@ -115,6 +115,8 @@ func (r *avenorRouter) create(raw json.RawMessage, target harness.Target) (any, 
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), routerCallTimeout)
 	defer cancel()
+	r.gate.publication.Lock()
+	defer r.gate.publication.Unlock()
 	info, createErr := r.engine.Create(ctx, harness.CreateRequest{
 		Harness:    *p.Harness,
 		WorkingDir: dir,
