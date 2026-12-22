@@ -3,86 +3,260 @@
 package main
 
 import (
-	"bytes"
+	"bufio"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
-	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
+	"reflect"
+	"runtime"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	ws "github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
-	pooclient "github.com/sdougbrown/poo/client"
-	pooconfig "github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/core"
-	"github.com/sdougbrown/poo/server"
-	"github.com/sdougbrown/poo/server/standard"
-	"github.com/sdougbrown/poo/session"
-	"github.com/sdougbrown/poo/wire"
-	"github.com/sdougbrown/poo/wire/conformance"
-	"github.com/sdougbrown/poo/wire/protocol"
+	"github.com/sdougbrown/derby/bridge/internal/config"
 )
 
 const sessionTestOwner = "shared-store-test"
 
+const (
+	methodInitialize = "poo/initialize"
+	methodCreate     = "session/create"
+	methodFork       = "session/fork"
+	methodList       = "session/list"
+	methodLoad       = "session/load"
+	methodAttach     = "session/attach"
+	methodHistory    = "session/history"
+	methodPrompt     = "run/prompt"
+)
+
+type e2eToolInfo struct {
+	Name       string `json:"name"`
+	Class      string `json:"class"`
+	Background string `json:"background"`
+}
+
+type e2eLineage struct {
+	SessionID string `json:"session_id"`
+	Seq       int64  `json:"seq"`
+}
+
+type e2eSessionInfo struct {
+	SessionID  string        `json:"session_id"`
+	SessionDir string        `json:"session_dir,omitempty"`
+	WorkingDir string        `json:"working_dir,omitempty"`
+	Tools      []e2eToolInfo `json:"tools"`
+	Lineage    *e2eLineage   `json:"lineage"`
+}
+
+type e2ePromptResult struct {
+	RunID string `json:"run_id"`
+}
+
+type e2eSessionRow struct {
+	SessionID  string `json:"session_id"`
+	WorkingDir string `json:"working_dir"`
+}
+
+type e2eListResult struct {
+	Sessions []e2eSessionRow `json:"sessions"`
+	HasMore  bool            `json:"has_more"`
+}
+
+type e2eAttachResult struct {
+	SessionID string `json:"session_id"`
+	Opening   int64  `json:"opening"`
+	Replayed  int64  `json:"replayed"`
+}
+
+type e2eHistoryItem struct {
+	Seq  int64  `json:"seq"`
+	Type string `json:"type"`
+	Role string `json:"role"`
+	Text string `json:"text"`
+}
+
+type e2eHistoryResult struct {
+	Items   []e2eHistoryItem `json:"items"`
+	HasMore bool             `json:"has_more"`
+}
+
+type e2eSettled struct {
+	RunID  string `json:"run_id"`
+	Reason string `json:"reason"`
+}
+
 func TestLoopbackOffersSameToolsAsPooServe(t *testing.T) {
-	dir, binDir := t.TempDir(), t.TempDir()
-	binary := filepath.Join(binDir, "poo")
-	build, cancelBuild := context.WithTimeout(t.Context(), 3*time.Minute)
-	defer cancelBuild()
-	module, err := exec.CommandContext(build, "go", "list", "-m", "-f", "{{.Dir}}", "github.com/sdougbrown/poo").Output()
-	mustReadFixture(t, err)
-	// Build from poo's module so the CLI's own dependency replacements apply.
-	compile := exec.CommandContext(build, "go", "build", "-mod=readonly", "-o", binary, "./cmd/poo")
-	compile.Dir = strings.TrimSpace(string(module))
-	compile.Env = append(os.Environ(), "GOWORK=off")
-	if out, err := compile.CombinedOutput(); err != nil {
-		t.Fatalf("build pinned poo: %v\n%s", err, out)
-	}
-	t.Setenv("HOME", dir)
-	t.Setenv("XDG_CONFIG_HOME", dir)
-	for _, name := range pooconfig.EnvOverrideNames {
-		t.Setenv(name, "")
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	model, customize := fixtureSettingsModel()
+	t.Cleanup(model.Close)
+	fixture := startPooServerFixtureWith(t, customize)
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	path, closeModel, err := fixtureModel(ctx, dir, new(control))
-	mustReadFixture(t, err)
-	defer closeModel()
-	addr, stop := startSessionTestHost(t, ctx, privateTestRoot(t), path, pooconfig.Overrides{})
+	cfg := testServeConfig(t)
+	cfg.Service = &config.ServiceConfig{LocalSocket: localPath(t), PooSocket: fixture.socket}
+	addr, stop := startSessionTestHost(t, ctx, cfg, sessionTestOwner)
 	defer stop()
 	derby := dialSessionTest(t, ctx, addr)
 
-	cmd := exec.CommandContext(ctx, binary, "serve", "--settings", path, "--working-dir", dir)
-	cmd.Stderr = os.Stderr
+	dir := t.TempDir()
+	cmd := exec.Command(fixture.binary, "serve", "--settings", fixture.settingsPath, "--working-dir", dir)
+	cmd.Dir = fixture.workDir
+	cmd.Env = fixture.env
+	stderr := &lockedBuffer{}
+	cmd.Stderr = stderr
 	stdin, err := cmd.StdinPipe()
 	mustReadFixture(t, err)
 	stdout, err := cmd.StdoutPipe()
 	mustReadFixture(t, err)
 	mustReadFixture(t, cmd.Start())
-	cli := pooclient.Start(stdout, stdin)
-	defer func() {
-		_ = stdin.Close()
-		<-cli.Done()
-		if err := cmd.Wait(); err != nil {
-			t.Errorf("poo serve exit: %v", err)
+	stopped := false
+	stopCLI := func() {
+		if stopped {
+			return
 		}
-	}()
-	mustReadFixture(t, cli.Call(protocol.MethodInitialize, protocol.InitializeParams{ProtocolVersions: []int{1}}, nil))
+		stopped = true
+		_ = stdin.Close()
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("poo serve exit: %v\n%s", err, stderr.String())
+			}
+		case <-time.After(5 * time.Second):
+			_ = cmd.Process.Kill()
+			<-done
+		}
+	}
+	defer stopCLI()
+	reader := bufio.NewReader(stdout)
+	nextID := 0
+	callCLI := func(method string, params any, out any) {
+		t.Helper()
+		nextID++
+		request := map[string]any{"jsonrpc": "2.0", "id": nextID, "method": method}
+		if params != nil {
+			request["params"] = params
+		}
+		encoded, err := json.Marshal(request)
+		mustReadFixture(t, err)
+		_, err = stdin.Write(append(encoded, '\n'))
+		mustReadFixture(t, err)
+		for {
+			line, err := reader.ReadBytes('\n')
+			if err != nil {
+				t.Fatalf("read poo serve reply to %s: %v\n%s", method, err, stderr.String())
+			}
+			var response struct {
+				ID     json.RawMessage `json:"id"`
+				Method string          `json:"method"`
+				Result json.RawMessage `json:"result"`
+				Error  *rpcError       `json:"error"`
+			}
+			if json.Unmarshal(line, &response) != nil || response.Method != "" {
+				continue
+			}
+			if strings.TrimSpace(string(response.ID)) != strconv.Itoa(nextID) {
+				continue
+			}
+			if response.Error != nil {
+				t.Fatalf("%s refused: %v", method, response.Error)
+			}
+			if out != nil {
+				mustReadFixture(t, json.Unmarshal(response.Result, out))
+			}
+			return
+		}
+	}
+	callCLI(methodInitialize, map[string]any{
+		"protocol_versions": []int{1},
+		"client":            map[string]any{"name": "poo-serve-test", "version": "test"},
+	}, nil)
 	for _, profile := range []string{"", "search"} {
-		var got, want protocol.SessionInfo
-		mustReadFixture(t, cli.Call(protocol.MethodSessionCreate, protocol.CreateParams{WorkingDir: dir, Profile: profile}, &want))
-		derby.call(protocol.MethodSessionCreate, protocol.CreateParams{Profile: profile, WorkingDir: "-"}, &got)
-		if !slices.Equal(got.Tools, want.Tools) {
+		var want e2eSessionInfo
+		callCLI(methodCreate, map[string]any{"working_dir": dir, "profile": profile}, &want)
+		var got e2eSessionInfo
+		derby.call(methodCreate, map[string]any{"profile": profile, "working_dir": "-"}, &got)
+		if !reflect.DeepEqual(got.Tools, want.Tools) {
 			t.Errorf("profile %q tool offers differ: derbyd %v; poo serve %v", profile, got.Tools, want.Tools)
+		}
+	}
+}
+
+func findOwnerPooSettings(t *testing.T) string {
+	t.Helper()
+	if path := os.Getenv("POO_SETTINGS"); path != "" {
+		return path
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dirs []string
+	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
+		dirs = append(dirs, filepath.Join(xdg, "poo"))
+	}
+	dirs = append(dirs, filepath.Join(home, ".config", "poo"))
+	if runtime.GOOS == "darwin" {
+		dirs = append(dirs, filepath.Join(home, "Library", "Application Support", "poo"))
+	}
+	for _, dir := range dirs {
+		for _, name := range []string{"settings.json", "settings.yaml", "settings.yml", "settings.toml"} {
+			path := filepath.Join(dir, name)
+			if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+				return path
+			}
+		}
+	}
+	t.Fatal("cannot discover the owner's poo settings")
+	return ""
+}
+
+func startOwnerPooServer(t *testing.T, ctx context.Context, binary, socket string, args []string) {
+	t.Helper()
+	cmd := exec.CommandContext(ctx, binary, args...)
+	cmd.Env = envWithout(os.Environ(), "POO_SERVER", "POO_SETTINGS")
+	stderr := &lockedBuffer{}
+	cmd.Stdout = io.Discard
+	cmd.Stderr = stderr
+	mustReadFixture(t, cmd.Start())
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	t.Cleanup(func() {
+		_ = cmd.Process.Signal(os.Interrupt)
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			_ = cmd.Process.Kill()
+			<-done
+		}
+	})
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		if _, err := pooServerInfo(ctx, socket, "test"); err == nil {
+			return
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("poo server exited before listening: %v\n%s", err, stderr.String())
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("poo server did not listen on %s: %s", socket, stderr.String())
+		}
+		timer := time.NewTimer(50 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			t.Fatal("poo server readiness timed out")
+		case <-timer.C:
 		}
 	}
 }
@@ -91,84 +265,59 @@ func TestLoopbackLivePooConfig(t *testing.T) {
 	if os.Getenv("DERBY_LIVE_POO_CONFIG") != "1" || os.Getenv("CI") != "" {
 		t.Skip("SKIP: real poo configuration requires DERBY_LIVE_POO_CONFIG=1 outside CI")
 	}
-	t.Setenv(pooconfig.EnvSettings, "")
-	t.Chdir(t.TempDir())
-	path, err := pooconfig.FindSettings("", "")
-	if err != nil || path == "" {
-		t.Fatal("cannot discover the owner's poo settings")
-	}
-	settings, err := pooconfig.Load(path)
-	if err != nil {
-		t.Fatalf("cannot load the owner's poo settings (%T)", err)
-	}
-	root := privateTestRoot(t)
-	opts := pooServerOptions(settings, pooconfig.Overrides{}, root, "test")
-	profile, err := pooconfig.ResolveProfileName(opts.BuildOptions())
-	if err != nil {
-		t.Fatalf("cannot resolve the owner's poo profile (%T)", err)
-	}
-	if profile != "code" {
-		t.Fatal("owner's default profile is not code")
-	}
-	t.Logf("owner settings loaded; poo serve profile is %s", profile)
-	source, err := pooconfig.SessionDirectory(settings, pooconfig.Overrides{})
-	if err != nil {
-		t.Fatal("cannot resolve the owner's poo session directory")
-	}
+	settingsPath := findOwnerPooSettings(t)
 	dir := filepath.Join(t.TempDir(), "sessions")
-	store := os.DirFS(source)
-	if err := fs.WalkDir(store, ".", func(_ string, entry fs.DirEntry, err error) error {
-		if err == nil && entry.Name() == "auth.yaml" {
-			return errors.New("unexpected credential file in session store")
-		}
-		return err
-	}); err != nil {
-		t.Fatal("cannot verify the live session store is safe to copy")
-	}
-	if err := os.CopyFS(dir, store); err != nil {
-		t.Fatalf("cannot make a private copy of poo's session directory (%T)", err)
-	}
+	mustReadFixture(t, os.MkdirAll(dir, 0o700))
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
-	addr, stop := startSessionTestHost(t, ctx, root, path, pooconfig.Overrides{SessionDir: dir})
+	binary := pooFixtureBinary(t)
+	socket := localPath(t)
+	startOwnerPooServer(t, ctx, binary, socket, []string{"server", "--listen", socket, "--settings", settingsPath, "--session-dir", dir})
+
+	root := privateTestRoot(t)
+	cfg := readFixtureConfig(t, root)
+	cfg.Roots.StateRoot = root
+	cfg.Service = &config.ServiceConfig{LocalSocket: localPath(t), PooSocket: socket}
+	addr, stop := startSessionTestHost(t, ctx, cfg, sessionTestOwner)
 	defer stop()
-	t.Log("derbyd reached loopback startup")
 	client := dialSessionTest(t, ctx, addr)
 	for _, requested := range []string{"", "interactive"} {
-		var created protocol.SessionInfo
-		client.call(protocol.MethodSessionCreate, protocol.CreateParams{WorkingDir: "-", Profile: requested}, &created)
+		var created e2eSessionInfo
+		client.call(methodCreate, map[string]any{"working_dir": "-", "profile": requested}, &created)
 		if created.SessionID == "" || created.SessionDir != dir {
 			t.Fatal("session/create did not use the private poo session copy")
 		}
 		if requested == "interactive" {
-			if !slices.ContainsFunc(created.Tools, func(tool protocol.ToolInfo) bool { return tool.Name == "avenor_spawn" }) {
+			found := false
+			for _, tool := range created.Tools {
+				if tool.Name == "avenor_spawn" {
+					found = true
+				}
+			}
+			if !found {
 				t.Fatal("interactive did not offer a tool from the Avenor CLI registry manifest")
 			}
-			t.Log("explicit interactive session created with the Avenor CLI registry")
-		} else {
-			t.Log("default code session created")
 		}
 	}
 }
 
 func TestLoopbackSharesPooSessions(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	model := conformance.NewFakeEndpoint(
-		conformance.ScriptedAnswer{Text: "Derby answer"},
-		conformance.ScriptedAnswer{Text: "poo continuation"},
+	model := newScriptedModel(
+		scriptedAnswer{Text: "Derby answer"},
+		scriptedAnswer{Text: "poo continuation"},
 	)
-	defer model.Close()
-	fixture := t.TempDir()
-	settingsPath := filepath.Join(fixture, "settings.json")
-	sessions := filepath.Join(fixture, "poo-sessions")
-	mustReadFixture(t, model.WriteSettings(settingsPath, "fixture", 32768, map[string]any{
-		"profile": "base",
-		"session": map[string]string{"dir": sessions},
-	}))
+	t.Cleanup(model.Close)
+	fixture := startPooServerFixtureWith(t, func(settings string) string {
+		return strings.Replace(settings, "http://127.0.0.1:9/v1", model.URL()+"/v1", 1)
+	})
+	fixture.initialize(t)
+
 	root := privateTestRoot(t)
 	cfg := readFixtureConfig(t, root)
 	cfg.Roots.StateRoot = root
+	cfg.Service = &config.ServiceConfig{LocalSocket: localPath(t), PooSocket: fixture.socket}
 	project := filepath.Join(filepath.Dir(root), "project")
 	mustReadFixture(t, os.Mkdir(project, 0o700))
 	lock, err := openV2(cfg, func() error {
@@ -184,120 +333,116 @@ func TestLoopbackSharesPooSessions(t *testing.T) {
 
 	start := func() (string, func()) {
 		t.Helper()
-		return startSessionTestHost(t, ctx, root, settingsPath, pooconfig.Overrides{})
+		return startSessionTestHost(t, ctx, cfg, sessionTestOwner)
 	}
 	addr, stop := start()
 	client := dialSessionTest(t, ctx, addr)
-	var created protocol.SessionInfo
-	client.call(protocol.MethodSessionCreate, protocol.CreateParams{WorkingDir: "demo"}, &created)
-	var prompt protocol.PromptResult
-	client.call(protocol.MethodRunPrompt, protocol.PromptParams{SessionID: created.SessionID, Text: "start in Derby"}, &prompt)
+	var created e2eSessionInfo
+	client.call(methodCreate, map[string]any{"working_dir": "demo"}, &created)
+	var prompt e2ePromptResult
+	client.call(methodPrompt, map[string]any{"session_id": created.SessionID, "text": "start in Derby"}, &prompt)
 	client.awaitRun(prompt.RunID)
-	var forked protocol.SessionInfo
-	client.call(protocol.MethodSessionFork, protocol.ForkParams{SessionID: created.SessionID}, &forked)
+	var forked e2eSessionInfo
+	client.call(methodFork, map[string]any{"session_id": created.SessionID}, &forked)
 	if forked.SessionID == "" || forked.SessionID == created.SessionID || forked.Lineage == nil {
 		t.Fatal("Derby fork did not create a new session with lineage")
 	}
-	settings, err := pooconfig.Load(settingsPath)
-	mustReadFixture(t, err)
-	poo, err := server.New(standard.Options(settings, pooconfig.Overrides{}, project, core.BuildInfo{Name: "poo", Version: "test"}))
-	mustReadFixture(t, err)
-	_, _, err = poo.Load(ctx, protocol.LoadParams{SessionID: created.SessionID}, wire.FactoryEnv{})
-	if !errors.Is(err, session.ErrSessionLocked) {
+
+	historyTexts := func() string {
+		raw, err := fixture.call(methodHistory, map[string]any{"session_id": created.SessionID})
+		mustReadFixture(t, err)
+		var history e2eHistoryResult
+		mustReadFixture(t, json.Unmarshal(raw, &history))
+		var all strings.Builder
+		for _, item := range history.Items {
+			all.WriteString(item.Text)
+			all.WriteString("\n")
+		}
+		return all.String()
+	}
+	if _, err := fixture.call(methodLoad, map[string]any{"session_id": created.SessionID}); err != nil {
 		t.Fatalf("poo load while Derby holds the session: %v", err)
+	}
+	if history := historyTexts(); !strings.Contains(history, "Derby answer") {
+		t.Fatal("poo did not read the Derby transcript")
+	}
+	raw, err := fixture.call(methodPrompt, map[string]any{"session_id": created.SessionID, "text": "continue in poo"})
+	mustReadFixture(t, err)
+	var continued e2ePromptResult
+	mustReadFixture(t, json.Unmarshal(raw, &continued))
+	if reason := fixture.awaitSettled(t, continued.RunID); reason != "end_turn" {
+		t.Fatalf("poo continuation settled as %s", reason)
+	}
+	if history := historyTexts(); !strings.Contains(history, "poo continuation") {
+		t.Fatal("poo did not continue the same session")
 	}
 	stop()
 
-	continued, opening, err := poo.Load(ctx, protocol.LoadParams{SessionID: created.SessionID}, wire.FactoryEnv{})
+	raw, err = fixture.call(methodCreate, map[string]any{"working_dir": project})
 	mustReadFixture(t, err)
-	t.Cleanup(func() { _ = errors.Join(continued.Close(), opening.Release()) })
-	if opening.SessionDir != sessions || continued.ID() != created.SessionID {
-		t.Fatal("poo did not reopen Derby's session in the configured directory")
+	var fromPoo e2eSessionInfo
+	mustReadFixture(t, json.Unmarshal(raw, &fromPoo))
+	if fromPoo.SessionID == "" {
+		t.Fatal("poo session create returned no ID")
 	}
-	if history, err := json.Marshal(opening.Records()); err != nil || !bytes.Contains(history, []byte("Derby answer")) {
-		t.Fatal("poo did not read the Derby transcript")
-	}
-	run, err := continued.Prompt(ctx, "continue in poo")
-	mustReadFixture(t, err)
-	result, err := continued.WaitRun(ctx, run)
-	mustReadFixture(t, err)
-	if result.Reason != "end_turn" {
-		t.Fatalf("poo continuation settled as %s", result.Reason)
-	}
-	if data, err := json.Marshal(opening.Records()); err != nil || !bytes.Contains(data, []byte("poo continuation")) {
-		t.Fatal("poo did not continue the same session")
-	}
-	mustReadFixture(t, errors.Join(continued.Close(), opening.Release()))
-
-	fromPoo, pooOpening, err := poo.Create(ctx, protocol.CreateParams{}, wire.FactoryEnv{})
-	mustReadFixture(t, err)
-	t.Cleanup(func() { _ = errors.Join(fromPoo.Close(), pooOpening.Release()) })
 	addr, stop = start()
 	defer stop()
 	client = dialSessionTest(t, ctx, addr)
-	var list protocol.ListResult
-	client.call(protocol.MethodSessionList, protocol.ListParams{Limit: 10}, &list)
+	var list e2eListResult
+	client.call(methodList, map[string]any{"limit": 10}, &list)
 	seen := false
 	for _, row := range list.Sessions {
-		seen = seen || row.SessionID == fromPoo.ID()
+		seen = seen || row.SessionID == fromPoo.SessionID
 	}
 	if !seen {
 		t.Fatal("Derby did not list the session created in poo")
 	}
 	var bindings struct{ Bindings []bindingView }
-	client.call(bindingsMethod, map[string][]string{"session_ids": {fromPoo.ID(), created.SessionID, forked.SessionID}}, &bindings)
+	client.call(bindingsMethod, map[string]any{"session_ids": []string{fromPoo.SessionID, created.SessionID, forked.SessionID}}, &bindings)
 	if len(bindings.Bindings) != 2 || bindings.Bindings[0].ProjectID != "demo" || bindings.Bindings[1].ProjectID != "demo" {
 		t.Fatal("poo session must be unbound, and the Derby fork must inherit the project")
 	}
-	request := protocol.LoadParams{SessionID: fromPoo.ID()}
-	if refusal := client.request(protocol.MethodSessionLoad, request, nil); refusal == nil || refusal.Data.Code != session.CodeSessionLocked {
-		t.Fatalf("Derby load while poo holds the session: %v", refusal)
-	}
-	mustReadFixture(t, errors.Join(fromPoo.Close(), pooOpening.Release()))
-	var loaded protocol.SessionInfo
-	client.call(protocol.MethodSessionLoad, request, &loaded)
-	if loaded.SessionID != fromPoo.ID() {
+	var loaded e2eSessionInfo
+	client.call(methodLoad, map[string]any{"session_id": fromPoo.SessionID}, &loaded)
+	if loaded.SessionID != fromPoo.SessionID {
 		t.Fatal("Derby did not load the unbound poo session")
 	}
-	var attached protocol.AttachResult
-	client.call(protocol.MethodSessionAttach, protocol.AttachParams{SessionID: fromPoo.ID()}, &attached)
+	var attached e2eAttachResult
+	client.call(methodAttach, map[string]any{"session_id": fromPoo.SessionID}, &attached)
+	if attached.SessionID != fromPoo.SessionID {
+		t.Fatal("Derby did not attach the unbound poo session")
+	}
 }
 
-func startSessionTestHost(t *testing.T, ctx context.Context, root, settings string, overrides pooconfig.Overrides) (string, func()) {
+func startSessionTestHost(t *testing.T, ctx context.Context, cfg config.Config, owner string) (string, func()) {
 	t.Helper()
-	cfg := readFixtureConfig(t, root)
-	cfg.Roots.StateRoot = root
 	life, cancel := context.WithCancel(ctx)
 	ready, done := make(chan string, 1), make(chan error, 1)
 	go func() {
-		done <- serveV2(life, cfg, "test", serveOptions{settingsPath: settings, overrides: overrides, listen: func(context.Context) (ingress, error) {
-			entry, err := loopbackIngress("127.0.0.1:0", loopbackTestOwnerCheck{value: sessionTestOwner})
+		done <- serveV2(life, cfg, "test", serveOptions{listen: func(context.Context) (ingress, error) {
+			entry, err := loopbackIngress("127.0.0.1:0", loopbackTestOwnerCheck{value: owner})
 			if err == nil {
 				ready <- entry.url
 			}
 			return entry, err
 		}}, io.Discard)
 	}()
+	var once sync.Once
 	stop := func() {
-		cancel()
-		select {
-		case err := <-done:
-			mustReadFixture(t, err)
-		case <-ctx.Done():
-			t.Error("derbyd did not stop")
-		}
+		once.Do(func() {
+			cancel()
+			select {
+			case err := <-done:
+				mustReadFixture(t, err)
+			case <-ctx.Done():
+				t.Error("derbyd did not stop")
+			}
+		})
 	}
 	select {
 	case addr := <-ready:
-		stopped := false
-		once := func() {
-			if !stopped {
-				stopped = true
-				stop()
-			}
-		}
-		t.Cleanup(once)
-		return addr, once
+		t.Cleanup(stop)
+		return addr, stop
 	case err := <-done:
 		cancel()
 		if os.Getenv("DERBY_LIVE_POO_CONFIG") == "1" {
@@ -316,7 +461,7 @@ type sessionTestClient struct {
 	ctx     context.Context
 	conn    *ws.Conn
 	id      int
-	settled map[string]protocol.Settled
+	settled map[string]e2eSettled
 }
 
 func dialSessionTest(t *testing.T, ctx context.Context, addr string) *sessionTestClient {
@@ -324,56 +469,81 @@ func dialSessionTest(t *testing.T, ctx context.Context, addr string) *sessionTes
 	conn, _, err := ws.Dial(ctx, "ws://"+addr+"/ws", &ws.DialOptions{HTTPHeader: http.Header{"X-Test-Owner": []string{sessionTestOwner}}})
 	mustReadFixture(t, err)
 	t.Cleanup(func() { _ = conn.CloseNow() })
-	c := &sessionTestClient{t: t, ctx: ctx, conn: conn, settled: make(map[string]protocol.Settled)}
-	c.call(protocol.MethodInitialize, protocol.InitializeParams{ProtocolVersions: []int{1}, Client: protocol.Client{Name: "session-test", Version: "test"}}, nil)
+	c := &sessionTestClient{t: t, ctx: ctx, conn: conn, settled: make(map[string]e2eSettled)}
+	c.call(methodInitialize, map[string]any{"protocol_versions": []int{1}, "client": map[string]any{"name": "session-test", "version": "test"}}, nil)
 	return c
 }
 
 func (c *sessionTestClient) call(method string, params, out any) {
 	c.t.Helper()
 	if err := c.request(method, params, out); err != nil {
-		c.t.Fatalf("%s refused: %s", method, err.Data.Code)
+		c.t.Fatalf("%s refused: %v (%s)", method, err, err.Data)
 	}
 }
 
-func (c *sessionTestClient) request(method string, params, out any) *protocol.Error {
+func (c *sessionTestClient) request(method string, params, out any) *rpcError {
 	c.t.Helper()
 	c.id++
-	id, err := json.Marshal(c.id)
-	mustReadFixture(c.t, err)
-	raw, err := json.Marshal(params)
-	mustReadFixture(c.t, err)
-	mustReadFixture(c.t, wsjson.Write(c.ctx, c.conn, protocol.Request{JSONRPC: "2.0", ID: id, Method: method, Params: raw}))
+	message := map[string]any{"jsonrpc": "2.0", "id": c.id, "method": method}
+	if params != nil {
+		message["params"] = params
+	}
+	mustReadFixture(c.t, wsjson.Write(c.ctx, c.conn, message))
 	for {
 		response := c.read()
-		if bytes.Equal(response.ID, id) {
-			if response.Error == nil && out != nil {
-				mustReadFixture(c.t, json.Unmarshal(response.Result, out))
-			}
-			return response.Error
+		if string(response.ID) != strconv.Itoa(c.id) {
+			continue
 		}
+		if response.Error == nil && out != nil {
+			mustReadFixture(c.t, json.Unmarshal(response.Result, out))
+		}
+		return response.Error
 	}
 }
 
-func (c *sessionTestClient) read() protocol.Response {
+type e2eResponse struct {
+	ID     json.RawMessage `json:"id"`
+	Result json.RawMessage `json:"result"`
+	Error  *rpcError       `json:"error"`
+}
+
+func (c *sessionTestClient) readRaw() (e2eResponse, *e2eSettled) {
 	c.t.Helper()
-	var message struct {
-		protocol.Response
-		Method string
-		Params json.RawMessage
-	}
-	mustReadFixture(c.t, wsjson.Read(c.ctx, c.conn, &message))
-	if message.Method == protocol.MethodEvent {
-		var event struct {
-			Type string
-			protocol.Settled
+	for {
+		var message struct {
+			e2eResponse
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
 		}
-		mustReadFixture(c.t, json.Unmarshal(message.Params, &event))
-		if event.Type == "run.settled" {
-			c.settled[event.RunID] = event.Settled
+		mustReadFixture(c.t, wsjson.Read(c.ctx, c.conn, &message))
+		if message.Method == "event" {
+			var event struct {
+				Type string `json:"type"`
+				e2eSettled
+			}
+			if json.Unmarshal(message.Params, &event) == nil && event.Type == "run.settled" {
+				settled := event.e2eSettled
+				return e2eResponse{}, &settled
+			}
+			continue
 		}
+		if message.Method != "" {
+			continue
+		}
+		return message.e2eResponse, nil
 	}
-	return message.Response
+}
+
+func (c *sessionTestClient) read() e2eResponse {
+	c.t.Helper()
+	for {
+		response, settled := c.readRaw()
+		if settled != nil {
+			c.settled[settled.RunID] = *settled
+			continue
+		}
+		return response
+	}
 }
 
 func (c *sessionTestClient) awaitRun(run string) {
@@ -385,6 +555,9 @@ func (c *sessionTestClient) awaitRun(run string) {
 			}
 			return
 		}
-		c.read()
+		_, settled := c.readRaw()
+		if settled != nil {
+			c.settled[settled.RunID] = *settled
+		}
 	}
 }

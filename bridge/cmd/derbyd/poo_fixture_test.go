@@ -27,10 +27,15 @@ const (
 // pooServerFixture runs an external poo server over a private Unix socket and
 // speaks raw NDJSON JSON-RPC 2.0 to it, without importing poo packages.
 type pooServerFixture struct {
-	t      *testing.T
-	cmd    *exec.Cmd
-	socket string
-	conn   net.Conn
+	t            *testing.T
+	cmd          *exec.Cmd
+	binary       string
+	socket       string
+	settingsPath string
+	sessionDir   string
+	workDir      string
+	env          []string
+	conn         net.Conn
 
 	processDone chan struct{}
 	processMu   sync.Mutex
@@ -39,10 +44,11 @@ type pooServerFixture struct {
 	writeMu sync.Mutex
 	nextID  atomic.Int64
 
-	rpcMu    sync.Mutex
-	pending  map[int64]chan pooRPCResponse
-	readErr  error
-	readDone chan struct{}
+	rpcMu         sync.Mutex
+	pending       map[int64]chan pooRPCResponse
+	readErr       error
+	readDone      chan struct{}
+	notifications chan pooNotification
 
 	closeOnce sync.Once
 }
@@ -50,6 +56,11 @@ type pooServerFixture struct {
 type pooRPCResponse struct {
 	Result json.RawMessage `json:"result"`
 	Error  *pooRPCError    `json:"error"`
+}
+
+type pooNotification struct {
+	Method string
+	Params json.RawMessage
 }
 
 type pooRPCError struct {
@@ -109,6 +120,7 @@ func startPooServerFixtureWith(t *testing.T, customize func(string) string) *poo
 		}
 	}
 	socket := filepath.Join(socketDir, "s.sock")
+	sessionDir := filepath.Join(stateHome, "sessions")
 
 	pooConfigDir := filepath.Join(configHome, "poo")
 	if err := os.MkdirAll(pooConfigDir, 0o700); err != nil {
@@ -122,17 +134,18 @@ endpoints:
 models:
   fixture: {endpoint: fixture, model_id: fixture, api: chat_completions, tools_mode: native, ops: [chat], inputs: [text], context_limit: 32768}
 roles: {chat: fixture}
-`, filepath.Join(stateHome, "sessions"))
+`, sessionDir)
 	if customize != nil {
 		settings = customize(settings)
 	}
-	if err := os.WriteFile(filepath.Join(pooConfigDir, "settings.yaml"), []byte(settings), 0o600); err != nil {
+	settingsPath := filepath.Join(pooConfigDir, "settings.yaml")
+	if err := os.WriteFile(settingsPath, []byte(settings), 0o600); err != nil {
 		t.Fatalf("write isolated poo settings: %v", err)
 	}
 
 	cmd := exec.Command(binary, "server", "--listen", socket)
 	cmd.Dir = workDir
-	cmd.Env = append(envWithout(os.Environ(),
+	env := append(envWithout(os.Environ(),
 		"HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR",
 		"XDG_CACHE_HOME", "XDG_DATA_HOME",
 		"POO_SERVER", "POO_SETTINGS", "POO_BUILTIN_MODELS",
@@ -143,17 +156,25 @@ roles: {chat: fixture}
 		"XDG_RUNTIME_DIR="+runtimeDir,
 		"XDG_CACHE_HOME="+cacheHome,
 	)
+	cmd.Env = env
 	stderr := &lockedBuffer{}
 	cmd.Stdout = io.Discard
 	cmd.Stderr = stderr
 
 	f := &pooServerFixture{
-		t:           t,
-		cmd:         cmd,
-		socket:      socket,
-		processDone: make(chan struct{}),
-		pending:     make(map[int64]chan pooRPCResponse),
-		readDone:    make(chan struct{}),
+		t:             t,
+		cmd:           cmd,
+		binary:        binary,
+		socket:        socket,
+		settingsPath:  settingsPath,
+		sessionDir:    sessionDir,
+		workDir:       workDir,
+		env:           env,
+		conn:          nil,
+		processDone:   make(chan struct{}),
+		pending:       make(map[int64]chan pooRPCResponse),
+		readDone:      make(chan struct{}),
+		notifications: make(chan pooNotification, 256),
 	}
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start poo server: %v", err)
@@ -273,13 +294,23 @@ func (f *pooServerFixture) dispatch(line []byte) {
 	var message struct {
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`
+		Params json.RawMessage `json:"params"`
 		Result json.RawMessage `json:"result"`
 		Error  *pooRPCError    `json:"error"`
 	}
 	if err := json.Unmarshal(line, &message); err != nil {
 		return
 	}
-	if message.Method != "" || len(message.ID) == 0 || string(message.ID) == "null" {
+	if message.Method != "" {
+		if len(message.ID) == 0 || string(message.ID) == "null" {
+			select {
+			case f.notifications <- pooNotification{Method: message.Method, Params: message.Params}:
+			default:
+			}
+		}
+		return
+	}
+	if len(message.ID) == 0 || string(message.ID) == "null" {
 		return
 	}
 	var id int64
@@ -315,6 +346,53 @@ func (f *pooServerFixture) connectionErr() error {
 		return err
 	}
 	return io.EOF
+}
+
+func (f *pooServerFixture) initialize(t *testing.T) {
+	t.Helper()
+	raw, err := f.call("poo/initialize", map[string]any{
+		"protocol_versions": []int{1},
+		"client": map[string]any{
+			"name":    "derby-poo-fixture",
+			"version": "test",
+		},
+	})
+	if err != nil {
+		t.Fatalf("initialize: %v", err)
+	}
+	var initialized struct {
+		ProtocolVersion int `json:"protocol_version"`
+	}
+	if err := json.Unmarshal(raw, &initialized); err != nil || initialized.ProtocolVersion != 1 {
+		t.Fatalf("initialize result %s: %v", raw, err)
+	}
+}
+
+func (f *pooServerFixture) awaitSettled(t *testing.T, runID string) string {
+	t.Helper()
+	timer := time.NewTimer(pooFixtureCallTimeout)
+	defer timer.Stop()
+	for {
+		select {
+		case notification := <-f.notifications:
+			if notification.Method != "event" {
+				continue
+			}
+			var event struct {
+				Type   string `json:"type"`
+				RunID  string `json:"run_id"`
+				Reason string `json:"reason"`
+			}
+			if json.Unmarshal(notification.Params, &event) != nil || event.Type != "run.settled" || event.RunID != runID {
+				continue
+			}
+			return event.Reason
+		case <-f.readDone:
+			t.Fatalf("poo server connection closed while waiting for run %s", runID)
+		case <-timer.C:
+			t.Fatalf("run %s did not settle", runID)
+		}
+	}
 }
 
 func (f *pooServerFixture) exitErr() error {

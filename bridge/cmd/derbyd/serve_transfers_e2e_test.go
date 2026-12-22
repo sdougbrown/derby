@@ -12,7 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -20,32 +20,26 @@ import (
 	ws "github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"github.com/sdougbrown/derby/bridge/internal/config"
-	"github.com/sdougbrown/poo/wire/conformance"
-	"github.com/sdougbrown/poo/wire/protocol"
 )
 
 func TestLoopbackUploadRetention(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	model := conformance.NewFakeEndpoint(conformance.ScriptedAnswer{Text: "received image"})
-	defer model.Close()
-	settings := filepath.Join(t.TempDir(), "poo.json")
-	mustReadFixture(t, model.WriteSettings(settings, "fixture", 32768, map[string]any{
-		"profile": "base",
-		"session": map[string]string{"dir": filepath.Join(filepath.Dir(settings), "poo")},
-		"models": map[string]any{"fixture": map[string]any{
-			"endpoint": "fake", "model_id": "fixture", "api": "chat_completions", "tools_mode": "native",
-			"ops": []string{"chat"}, "context_limit": 32768, "inputs": []string{"text", "image"},
-		}},
-	}))
-	cfg := readFixtureConfig(t, privateTestRoot(t))
+	model := newScriptedModel(scriptedAnswer{Text: "received image"})
+	t.Cleanup(model.Close)
+	fixture := startPooServerFixtureWith(t, func(settings string) string {
+		settings = strings.Replace(settings, "http://127.0.0.1:9/v1", model.URL()+"/v1", 1)
+		return strings.Replace(settings, "inputs: [text]", "inputs: [text, image]", 1)
+	})
+	cfg := testServeConfig(t)
+	cfg.Service = &config.ServiceConfig{LocalSocket: localPath(t), PooSocket: fixture.socket}
 	const owner = "transfer-test"
 	start := func(cfg config.Config) (string, func()) {
 		ready := make(chan string, 1)
 		done := make(chan error, 1)
 		life, end := context.WithCancel(ctx)
 		go func() {
-			done <- serveV2(life, cfg, "test", serveOptions{settingsPath: settings, listen: func(context.Context) (ingress, error) {
+			done <- serveV2(life, cfg, "test", serveOptions{listen: func(context.Context) (ingress, error) {
 				entry, err := loopbackIngress("127.0.0.1:0", loopbackTestOwnerCheck{value: owner})
 				if err == nil {
 					ready <- entry.url
@@ -134,41 +128,52 @@ func TestLoopbackUploadRetention(t *testing.T) {
 		mustReadFixture(t, err)
 		id, err := json.Marshal(requestID)
 		mustReadFixture(t, err)
-		mustReadFixture(t, wsjson.Write(ctx, conn, protocol.Request{JSONRPC: "2.0", ID: id, Method: method, Params: encoded}))
+		message := map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(id), "method": method, "params": json.RawMessage(encoded)}
+		mustReadFixture(t, wsjson.Write(ctx, conn, message))
 		for {
-			var resp protocol.Response
+			var resp struct {
+				e2eResponse
+				Method string          `json:"method"`
+				Params json.RawMessage `json:"params"`
+			}
 			mustReadFixture(t, wsjson.Read(ctx, conn, &resp))
-			if !bytes.Equal(resp.ID, id) {
+			if resp.Method != "" || !bytes.Equal(resp.ID, id) {
 				continue
 			}
 			if resp.Error != nil {
-				t.Fatalf("%s refused: %s", method, resp.Error.Data.Code)
+				t.Fatalf("%s refused: %v (%s)", method, resp.Error, resp.Error.Data)
 			}
-			mustReadFixture(t, json.Unmarshal(resp.Result, result))
+			if result != nil {
+				mustReadFixture(t, json.Unmarshal(resp.Result, result))
+			}
 			return
 		}
 	}
-	var hello protocol.InitializeResult
-	call(protocol.MethodInitialize, protocol.InitializeParams{ProtocolVersions: []int{1}, Client: protocol.Client{Name: "transfer-test", Version: "test"}}, &hello)
+	var hello struct {
+		Capabilities struct {
+			AttachmentRefs bool `json:"attachment_refs"`
+		} `json:"capabilities"`
+	}
+	call(methodInitialize, map[string]any{"protocol_versions": []int{1}, "client": map[string]any{"name": "transfer-test", "version": "test"}}, &hello)
 	if !hello.Capabilities.AttachmentRefs {
 		t.Fatal("attachment_refs missing")
 	}
-	var session protocol.SessionInfo
-	call(protocol.MethodSessionCreate, protocol.CreateParams{WorkingDir: "-"}, &session)
-	params := protocol.PromptParams{SessionID: session.SessionID, SubmissionID: "image-submission", Text: "describe this", Attachments: []protocol.Attachment{{BlobID: id}}}
-	var first, replay, next protocol.PromptResult
-	call(protocol.MethodRunPrompt, params, &first)
+	var session e2eSessionInfo
+	call(methodCreate, map[string]any{"working_dir": "-"}, &session)
+	params := map[string]any{"session_id": session.SessionID, "submission_id": "image-submission", "text": "describe this", "attachments": []map[string]any{{"blob_id": id}}}
+	var first, replay, next e2ePromptResult
+	call(methodPrompt, params, &first)
 	if first.RunID == "" {
 		t.Fatal("no run ID")
 	}
-	call(protocol.MethodRunPrompt, params, &replay)
+	call(methodPrompt, params, &replay)
 	if replay.RunID != first.RunID {
 		t.Fatal("native replay started a second run")
 	}
-	var other protocol.SessionInfo
-	call(protocol.MethodSessionCreate, protocol.CreateParams{WorkingDir: "-"}, &other)
-	params.SessionID, params.SubmissionID = other.SessionID, "reuse-image"
-	call(protocol.MethodRunPrompt, params, &next)
+	var other e2eSessionInfo
+	call(methodCreate, map[string]any{"working_dir": "-"}, &other)
+	params["session_id"], params["submission_id"] = other.SessionID, "reuse-image"
+	call(methodPrompt, params, &next)
 	if next.RunID == "" || next.RunID == first.RunID {
 		t.Fatal("could not reuse retained bytes in another session")
 	}

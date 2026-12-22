@@ -3,12 +3,13 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/base64"
-	"errors"
+	"encoding/json"
 	"fmt"
 	"image/png"
 	"io"
@@ -19,82 +20,92 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/derby/bridge/internal/store"
-	pooconfig "github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/server"
-	"github.com/sdougbrown/poo/wire"
-	"github.com/sdougbrown/poo/wire/conformance"
-	"github.com/sdougbrown/poo/wire/protocol"
+	"github.com/sdougbrown/derby/bridge/internal/config"
 	"tailscale.com/client/tailscale/apitype"
 )
 
-func browserSettings(t *testing.T, seed bool) string {
-	t.Helper()
-	write := func(name string) conformance.ScriptedAnswer {
-		return conformance.ScriptedAnswer{ToolCalls: []conformance.ToolCall{{
-			Name: "write", Arguments: map[string]any{"path": name, "content": "fixture"},
+func browserAnswers(seed bool) []scriptedAnswer {
+	write := func(name string) scriptedAnswer {
+		return scriptedAnswer{ToolCalls: []scriptedToolCall{{
+			Name:      "write",
+			Arguments: map[string]any{"path": name, "content": "fixture"},
 		}}}
 	}
-	answers := []conformance.ScriptedAnswer{
+	answers := []scriptedAnswer{
 		{Text: "fixture answer"},
-		write("first.txt"), conformance.ScriptedAnswer{Text: "first turn complete"},
-		write("second.txt"), conformance.ScriptedAnswer{Text: "second turn complete"},
+		write("first.txt"), {Text: "first turn complete"},
+		write("second.txt"), {Text: "second turn complete"},
 		{Text: "received image"},
 		{Text: "received files"},
 		{Text: "received share"},
 	}
 	if seed {
-		answers = append([]conformance.ScriptedAnswer{{Text: "seed answer"}}, answers...)
+		answers = append([]scriptedAnswer{{Text: "seed answer"}}, answers...)
 	}
-	model := conformance.NewFakeEndpoint(answers...)
+	return answers
+}
+
+func browserSettings(t *testing.T, seed bool) string {
+	t.Helper()
+	model := newScriptedModel(browserAnswers(seed)...)
 	t.Cleanup(model.Close)
 	path := filepath.Join(t.TempDir(), "poo.json")
-	mustReadFixture(t, model.WriteSettings(path, "fixture", 32768, map[string]any{
-		"profile": "fixture",
-		"profiles": map[string]any{"fixture": map[string]any{
-			"base": "code", "permission": map[string]string{"unmatched": "ask"},
-		}},
-		"session": map[string]string{"dir": filepath.Join(filepath.Dir(path), "poo")},
-		"models": map[string]any{"fixture": map[string]any{
-			"endpoint": "fake", "model_id": "fixture", "api": "chat_completions", "tools_mode": "native",
-			"ops": []string{"chat"}, "context_limit": 32768, "inputs": []string{"text", "image"},
-		}},
-	}))
+	mustReadFixture(t, scriptedModelSettings(path, model.URL(), filepath.Join(filepath.Dir(path), "poo"), true, "fixture"))
 	return path
+}
+
+func startBrowserPooFixture(t *testing.T, seed bool) *pooServerFixture {
+	t.Helper()
+	model := newScriptedModel(browserAnswers(seed)...)
+	t.Cleanup(model.Close)
+	return startPooServerFixtureWith(t, func(settings string) string {
+		settings = strings.Replace(settings, "http://127.0.0.1:9/v1", model.URL()+"/v1", 1)
+		return strings.Replace(settings, "inputs: [text]", "inputs: [text, image]", 1)
+	})
 }
 
 func TestWebBrowser(t *testing.T) {
 	if os.Getenv("DERBY_BROWSER") != "1" {
 		t.Skip("SKIP: set DERBY_BROWSER=1 with Playwright Chromium installed")
 	}
-	ctx, stop := context.WithTimeout(t.Context(), 3*time.Minute)
-	defer stop()
-	settings, err := pooconfig.Load(browserSettings(t, true))
-	mustReadFixture(t, err)
+	ctx, cancelRun := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancelRun()
+	fixture := startBrowserPooFixture(t, true)
 	project := t.TempDir()
 	cfg := readFixtureConfig(t, project)
-	root := cfg.Roots.StateRoot
-	mustReadFixture(t, store.PrepareV2Root(root))
-	catalog, err := openV2Catalog(cfg, true)
+	cfg.Service = &config.ServiceConfig{LocalSocket: localPath(t), PooSocket: fixture.socket}
+	lock, err := openV2(cfg, func() error {
+		catalog, err := openV2Catalog(cfg, true)
+		if err != nil {
+			return err
+		}
+		_, err = catalog.RegisterProject("demo", project, "Demo")
+		return err
+	})
 	mustReadFixture(t, err)
-	_, err = catalog.RegisterProject("demo", project, "Demo")
+	mustReadFixture(t, lock.Close())
+
+	fixture.initialize(t)
+	raw, err := fixture.call("session/create", map[string]any{"working_dir": project})
 	mustReadFixture(t, err)
-	srv, err := server.New(pooServerOptions(settings, pooconfig.Overrides{}, root, "test"))
+	var seeded struct {
+		SessionID string `json:"session_id"`
+	}
+	mustReadFixture(t, json.Unmarshal(raw, &seeded))
+	raw, err = fixture.call("run/prompt", map[string]any{"session_id": seeded.SessionID, "text": "seed question"})
 	mustReadFixture(t, err)
-	factory, err := newSessionFactory(srv, srv, catalog.RegisteredProjects, root, "")
-	mustReadFixture(t, err)
-	factory.requests = new(admissions)
-	session, info, err := factory.Create(ctx, protocol.CreateParams{WorkingDir: "demo"}, wire.FactoryEnv{})
-	mustReadFixture(t, err)
-	run, err := session.Prompt(ctx, "seed question")
-	mustReadFixture(t, err)
-	_, err = session.WaitRun(ctx, run)
-	mustReadFixture(t, err)
-	mustReadFixture(t, errors.Join(session.Close(), info.Release()))
+	var seedPrompt struct {
+		RunID string `json:"run_id"`
+	}
+	mustReadFixture(t, json.Unmarshal(raw, &seedPrompt))
+	if reason := fixture.awaitSettled(t, seedPrompt.RunID); reason != "end_turn" {
+		t.Fatalf("seed run settled as %s", reason)
+	}
 
 	// Reuse httptest's throwaway certificate. Only this test binary uses TCP.
 	cert := httptest.NewTLSServer(http.NotFoundHandler())
@@ -123,12 +134,32 @@ func TestWebBrowser(t *testing.T) {
 		}
 		return owner.peers.WhoIs(ctx, addr)
 	})
+	serveCtx, stop := context.WithCancel(ctx)
+	stdoutR, stdoutW := io.Pipe()
 	done := make(chan error, 1)
 	go func() {
-		opts := serveOptions{checkOwner: func(OwnerCheck) OwnerCheck { return wsOwner }}
-		done <- serveHTTP(ctx, opts, io.Discard, entry, factory, catalog, "test", func() error { return nil }, func() error { return nil })
+		done <- serveV2(serveCtx, cfg, "test", serveOptions{
+			checkOwner: func(OwnerCheck) OwnerCheck { return wsOwner },
+			listen: func(context.Context) (ingress, error) {
+				return entry, nil
+			},
+		}, stdoutW)
+		_ = stdoutW.Close()
 	}()
-	defer func() { stop(); mustReadFixture(t, <-done) }()
+	line, err := bufio.NewReader(stdoutR).ReadString('\n')
+	if err != nil || line != "listening on "+origin+"\n" {
+		t.Fatalf("serve startup: %q %v", line, err)
+	}
+	defer func() {
+		_ = stdoutR.Close()
+		stop()
+		select {
+		case err := <-done:
+			mustReadFixture(t, err)
+		case <-time.After(10 * time.Second):
+			t.Error("serve did not stop")
+		}
+	}()
 
 	client := cert.Client()
 	checkBrowserRefusals(t, ctx, client, origin, origin)

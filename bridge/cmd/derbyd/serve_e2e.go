@@ -3,14 +3,21 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
 	"net/netip"
+	"net/url"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"time"
@@ -159,20 +166,33 @@ func init() {
 			ctx, cancel := context.WithTimeout(ctx, 8*time.Minute)
 			if *live {
 				// The web harness supplies its own scripted model and session store.
-				if os.Getenv("DERBY_LIVE_TAILNET_WEB") == "1" && opts.settingsPath != "" {
-					return ctx, cancel, nil
+				settings := opts.settingsPath
+				closeModel := func() {}
+				if os.Getenv("DERBY_LIVE_TAILNET_WEB") != "1" || settings == "" {
+					path, close, err := liveFixtureModel(*dir)
+					if err != nil {
+						cancel()
+						return nil, nil, err
+					}
+					settings, closeModel = path, close
 				}
-				path, closeModel, err := liveFixtureModel(*dir)
+				stopServer, err := startExternalPooServer(ctx, *dir, settings, filepath.Join(*dir, "p.sock"))
 				if err != nil {
+					closeModel()
 					cancel()
 					return nil, nil, err
 				}
-				opts.settingsPath = path
-				return ctx, func() { cancel(); closeModel() }, nil
+				return ctx, func() { cancel(); stopServer(); closeModel() }, nil
 			}
 			c := &control{alive: make(map[int]*socketTap), report: report{Attaches: make(map[int][]int64), Prompts: make(map[int]int), Clients: make(map[int]json.RawMessage)}}
 			path, closeModel, err := fixtureModel(ctx, *dir, c)
 			if err != nil {
+				cancel()
+				return nil, nil, err
+			}
+			stopServer, err := startExternalPooServer(ctx, *dir, path, filepath.Join(*dir, "p.sock"))
+			if err != nil {
+				closeModel()
 				cancel()
 				return nil, nil, err
 			}
@@ -182,7 +202,7 @@ func init() {
 			opts.idleTimeout = 2 * time.Second
 			opts.checkOwner = func(owner OwnerCheck) OwnerCheck { return observedOwner{OwnerCheck: owner, control: c} }
 			opts.mount = func(mux *http.ServeMux, endpoint http.Handler, owner OwnerCheck) { c.mount(ctx, mux, endpoint, owner) }
-			return ctx, func() { cancel(); closeModel() }, nil
+			return ctx, func() { cancel(); stopServer(); closeModel() }, nil
 		}
 	}
 }
@@ -240,4 +260,149 @@ func (c *control) mount(ctx context.Context, mux *http.ServeMux, endpoint http.H
 		}()
 		endpoint.ServeHTTP(u, r)
 	})
+}
+
+func liveFixtureModel(dir string) (string, func(), error) {
+	path := filepath.Join(dir, "live-poo.json")
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		return "", nil, os.ErrExist
+	}
+	model := newScriptedModel(scriptedAnswer{Text: "tailnet turn complete"})
+	if err := scriptedModelSettings(path, model.URL(), filepath.Join(dir, "poo"), false, ""); err != nil {
+		model.Close()
+		return "", nil, err
+	}
+	return path, model.Close, nil
+}
+
+func fixtureModel(ctx context.Context, dir string, c *control) (string, func(), error) {
+	model := newScriptedModel(
+		scriptedAnswer{ToolCalls: []scriptedToolCall{{Name: "write", Arguments: map[string]any{"path": "mark.txt", "content": "marked"}}}},
+		scriptedAnswer{Text: "permission turn complete"},
+		scriptedAnswer{Text: "held turn complete"},
+	)
+	target, err := url.Parse(model.URL())
+	if err != nil {
+		model.Close()
+		return "", nil, err
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	gate := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c.mu.Lock()
+		var release chan struct{}
+		if c.armed {
+			c.Held, c.armed = true, false
+			release = c.release
+			close(c.heldSignal)
+		}
+		c.mu.Unlock()
+		if release != nil {
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return
+			case <-r.Context().Done():
+				return
+			}
+		}
+		// The proxy can flush SSE while its transport is still reading the POST
+		// body. Keep the HTTP/1 server from draining and closing it on that flush.
+		if err := http.NewResponseController(w).EnableFullDuplex(); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	closeModel := func() { gate.Close(); model.Close() }
+	path := filepath.Join(dir, "e2e-poo.json")
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		closeModel()
+		return "", nil, os.ErrExist
+	}
+	imageInput := os.Getenv("DERBY_E2E_IMAGE_INPUT") == "1"
+	if err := scriptedModelSettings(path, gate.URL, filepath.Join(dir, "poo"), imageInput, "fixture"); err != nil {
+		closeModel()
+		return "", nil, err
+	}
+	return path, closeModel, nil
+}
+
+func startExternalPooServer(ctx context.Context, dir, settings, socket string) (func(), error) {
+	binary, err := e2ePooBinary()
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(binary, "server", "--listen", socket, "--settings", settings)
+	cmd.Dir = dir
+	cmd.Env = os.Environ()
+	stderr := &syncBuffer{}
+	cmd.Stdout = io.Discard
+	cmd.Stderr = stderr
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	var once sync.Once
+	stop := func() {
+		once.Do(func() {
+			_ = cmd.Process.Signal(os.Interrupt)
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				_ = cmd.Process.Kill()
+				<-done
+			}
+		})
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		if _, err := pooServerInfo(ctx, socket, "e2e-fixture"); err == nil {
+			previous, had := os.LookupEnv("POO_SERVER")
+			if err := os.Setenv("POO_SERVER", socket); err != nil {
+				stop()
+				return nil, err
+			}
+			return func() {
+				stop()
+				if had {
+					_ = os.Setenv("POO_SERVER", previous)
+				} else {
+					_ = os.Unsetenv("POO_SERVER")
+				}
+			}, nil
+		}
+		select {
+		case err := <-done:
+			return nil, fmt.Errorf("e2e poo server exited before listening: %v: %s", err, stderr.String())
+		default:
+		}
+		if time.Now().After(deadline) {
+			stop()
+			return nil, fmt.Errorf("e2e poo server did not listen on %s: %s", socket, stderr.String())
+		}
+		select {
+		case <-ctx.Done():
+			stop()
+			return nil, ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
