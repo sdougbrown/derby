@@ -324,3 +324,22 @@ func TestEngineExpiredAnswerChecksBlocked(t *testing.T) {
 		}
 	}
 }
+
+type notifyOnly struct{ Target }
+
+func TestEngineImmediateReplyTarget(t *testing.T) {
+	e := newEngineEnv(t, nil)
+	id := e.create()
+	client := notifyOnly{newTestClient(false)}
+	for _, method := range []string{"session/attach", "run/prompt"} {
+		p := map[string]string{"session_id": id}
+		if method == "run/prompt" {
+			p["text"] = "hello"
+		}
+		raw, _ := json.Marshal(p)
+		if _, err := e.mgr.Dispatch(method, raw, client); err != nil {
+			t.Fatal(err)
+		}
+	}
+	client.Target.(*testClient).waitEvent(t, "run.started")
+}

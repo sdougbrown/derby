@@ -203,10 +203,10 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 		}
 		return err
 	}
-	if engine != nil {
-		defer func() { err = errors.Join(err, engine.Close()) }()
-	}
 	defer func() {
+		if engine != nil {
+			err = errors.Join(err, engine.Close())
+		}
 		if errors.Is(err, errHubTeardownPending) {
 			retainedRootLocks.Lock()
 			retainedRootLocks.locks = append(retainedRootLocks.locks, lock)

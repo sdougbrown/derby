@@ -568,3 +568,87 @@ func TestHarnessCapabilityAdvertisement(t *testing.T) {
 		t.Fatalf("derby.harness capability = %s", data)
 	}
 }
+
+func TestProxyFailedInitializePreservesAsks(t *testing.T) {
+	up := newFakeUpstream()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	u, err := up.Dial(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer u.Close()
+	c := newProxyConn(newProxy(up, derbyExtension{}, "test"), 1, ctx, cancel, nil, u, newByteQueue(16, 1<<20))
+	c.markInitialized()
+	if err := c.forwardInitialize(json.RawMessage("1"), []byte(`{"id":1,"method":"poo/initialize","params":{"client":{"capabilities":{"permission_answers":true}}}}`)); err != nil {
+		t.Fatal(err)
+	}
+	req := decodeRawMap(t, awaitUpstreamWrite(t, awaitFakeConn(t, up)))
+	if err := c.routeUpstreamLine([]byte(fmt.Sprintf(`{"id":%s,"error":{"code":-1,"message":"duplicate"}}`, req["id"]))); err != nil {
+		t.Fatal(err)
+	}
+	if c.PermissionAnswers() {
+		t.Fatal("failed initialize enabled asks")
+	}
+}
+func TestProxyReservedNativeCollision(t *testing.T) {
+	e, conn, _ := newAVProxyEnv(t, "")
+	created := wsRequest(t, e.ws, "create", "derby/harness.create", map[string]any{"harness": "agy", "working_dir": "-"})
+	var info harness.SessionInfo
+	if err := json.Unmarshal(created.Result, &info); err != nil {
+		t.Fatal(err)
+	}
+	writeWSFrame(t, e.ws, `{"jsonrpc":"2.0","method":"session/create","id":"native","params":{"working_dir":"-"}}`)
+	for _, res := range []string{fmt.Sprintf(`{"session_id":%q}`, info.SessionID), "{}"} {
+		req := decodeRawMap(t, awaitUpstreamWrite(t, conn))
+		conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":%s}`, req["id"], res))
+	}
+	if readWSReply(t, e.ws, "native").Error == nil {
+		t.Fatal("accepted reserved id")
+	}
+	if b, ok := e.bindings.Lookup(info.SessionID); !ok || b.Deleted {
+		t.Error("legitimate binding lost")
+	}
+	serveNativeList(t, conn, []nativeListRow{{id: "av-imposter", raw: `{"session_id":"av-imposter"}`}})
+	list := wsRequest(t, e.ws, "list", "session/list", map[string]any{})
+	if list.Error != nil || strings.Contains(string(list.Result), "av-imposter") || !strings.Contains(string(list.Result), info.SessionID) {
+		t.Fatalf("list: %s, %v", list.Result, list.Error)
+	}
+}
+
+func TestProxyReplyScopeAndDisconnect(t *testing.T) {
+	e, _, _ := newAVProxyEnv(t, "")
+	p := newProxy(e.up, derbyExtension{}, "test")
+	p.avenor = &avenorRouter{engine: e.engine, gate: e.gate}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c := newProxyConn(p, 9, ctx, cancel, nil, nil, newByteQueue(16, 1<<20))
+	info, err := e.engine.Create(ctx, harness.CreateRequest{Harness: "agy", WorkingDir: e.root, ProjectID: "test"}, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	params, _ := json.Marshal(map[string]string{"session_id": info.SessionID, "text": "hello"})
+	prompt, other := &proxyRequest{proxyConn: c}, &proxyRequest{proxyConn: c}
+	if _, err := e.engine.Dispatch("run/prompt", params, prompt); err != nil {
+		t.Fatal(err)
+	}
+	other.runAfterReply()
+	if len(e.fs.SubscribeRequests()) != 0 {
+		t.Fatal("unrelated reply started ingestion")
+	}
+	prompt.runAfterReply()
+	if len(e.fs.SubscribeRequests()) != 1 {
+		t.Fatal("prompt did not release ingestion")
+	}
+	if err := c.Request("permission/ask", nil, func(harness.EngineResponse) {}); err != nil {
+		t.Fatal(err)
+	}
+	c.closeClient()
+	if len(c.localServerReqs) != 0 {
+		t.Error("pending callbacks retained")
+	}
+	detach, _ := json.Marshal(map[string]string{"session_id": info.SessionID})
+	if _, err := e.engine.Dispatch("session/detach", detach, c); err == nil || err.DataCode != harness.DataNotAttached {
+		t.Fatalf("attachment survived close: %v", err)
+	}
+}

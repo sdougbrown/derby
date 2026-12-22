@@ -605,7 +605,7 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest, target Target) 
 	}
 	m.sessions[id] = actor
 	if target != nil {
-		actor.clients = append(actor.clients, &clientAttachment{target: target, live: true, cursor: 0})
+		actor.clients = append(actor.clients, &clientAttachment{target: clientTarget(target), live: true, cursor: 0})
 	}
 	info := SessionInfo{
 		SessionID:        id,

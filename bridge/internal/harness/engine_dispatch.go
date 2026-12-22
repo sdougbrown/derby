@@ -325,6 +325,8 @@ func (a *sessionActor) attach(ctx context.Context, target Target, afterSeq int64
 }
 
 func (a *sessionActor) attachLocked(target Target, afterSeq int64) (int, int64, *EngineError) {
+	reply := target
+	target = clientTarget(target)
 	// Replace any earlier attachment held by this connection.
 	out := a.clients[:0]
 	for _, att := range a.clients {
@@ -332,6 +334,7 @@ func (a *sessionActor) attachLocked(target Target, afterSeq int64) (int, int64, 
 			out = append(out, att)
 		}
 	}
+	clear(a.clients[len(out):])
 	a.clients = out
 	watermark := a.journal.EventWatermark()
 	events := a.journal.Events(watermark)
@@ -348,7 +351,8 @@ func (a *sessionActor) attachLocked(target Target, afterSeq int64) (int, int64, 
 	historyBefore := a.journal.HistoryWatermark() + 1
 	att := &clientAttachment{target: target, live: false, cursor: watermark}
 	a.clients = append(a.clients, att)
-	afterReply(target, func() {
+	a.mu.Unlock()
+	afterReply(reply, func() {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		found := false
@@ -375,10 +379,18 @@ func (a *sessionActor) attachLocked(target Target, afterSeq int64) (int, int64, 
 		}
 		a.deliverPendingAsksToLocked(att)
 	})
+	a.mu.Lock()
 	return replayed, historyBefore, nil
 }
 
+func clientTarget(target Target) Target {
+	if req, ok := target.(interface{ ClientTarget() Target }); ok {
+		return req.ClientTarget()
+	}
+	return target
+}
 func (a *sessionActor) detach(target Target) (any, *EngineError) {
+	target = clientTarget(target)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	out := a.clients[:0]
@@ -390,6 +402,7 @@ func (a *sessionActor) detach(target Target) (any, *EngineError) {
 		}
 		out = append(out, att)
 	}
+	clear(a.clients[len(out):])
 	a.clients = out
 	if !removed {
 		return nil, engineErr(EngineCodeServerError, DataNotAttached, "the connection holds no attachment to the session %q", a.id)

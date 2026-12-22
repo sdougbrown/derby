@@ -447,11 +447,6 @@ func (g *sessionGate) finishPublication(c *proxyConn, id json.RawMessage, respon
 		closeCtx, cancel := context.WithTimeout(c.ctx, gateCompensateWait)
 		_, _ = c.internalCall(closeCtx, "session/close", closeParams)
 		cancel()
-		if hideErr := g.bindings.Hide(sessionID); hideErr != nil {
-			g.markHidden(sessionID)
-		} else {
-			g.clearHidden(sessionID)
-		}
 		c.gateError(id, rpcErrorf(codeServerError, "service_unavailable", "native session returned reserved av- id"))
 		return
 	}
@@ -566,7 +561,7 @@ func (g *sessionGate) handleList(c *proxyConn, id json.RawMessage, raw json.RawM
 		}
 		for _, row := range page.rows {
 			rowID := rowSessionID(row)
-			if slices.Contains(hidden, rowID) {
+			if strings.HasPrefix(rowID, "av-") || slices.Contains(hidden, rowID) {
 				continue
 			}
 			if b, ok := lookup(rowID); ok && b.Deleted {
