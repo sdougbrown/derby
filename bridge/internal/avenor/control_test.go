@@ -6,6 +6,7 @@ import (
 	"github.com/sdougbrown/derby/bridge/internal/avenor/avenortest"
 	"net"
 	"os"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -91,5 +92,52 @@ func TestDialNoSupervisor(t *testing.T) {
 	_, err = Dial(context.Background(), stale)
 	if !errors.Is(err, ErrNoSupervisor) || !errors.Is(err, syscall.ECONNREFUSED) {
 		t.Fatalf("refused socket error = %v, want ErrNoSupervisor wrapping ECONNREFUSED", err)
+	}
+}
+
+func TestCallDeadlineCoversBlockedWrite(t *testing.T) {
+	dir := shortSocketsDir(t)
+	socketPath := dir + "/blocked.sock"
+	listener, err := net.Listen("unix", socketPath)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+
+	clientConn, err := net.Dial("unix", socketPath)
+	if err != nil {
+		_ = listener.Close()
+		t.Fatalf("dial: %v", err)
+	}
+	serverConn, err := listener.Accept()
+	if err != nil {
+		_ = clientConn.Close()
+		_ = listener.Close()
+		t.Fatalf("accept: %v", err)
+	}
+	t.Cleanup(func() { _ = serverConn.Close() })
+
+	control := newControl(clientConn)
+	go control.readLoop()
+	t.Cleanup(func() { _ = control.Close() })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	payload := strings.Repeat("x", 4<<20)
+	err = control.call(ctx, "spawn", map[string]any{"prompt": payload}, nil)
+	if err == nil {
+		t.Fatal("call succeeded despite a blocked write")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("call error = %v, want a deadline error", err)
+	}
+
+	select {
+	case <-control.readerDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("control connection did not close after write timeout")
+	}
+	if err := control.call(context.Background(), "list", map[string]any{}, nil); err == nil {
+		t.Fatal("call succeeded after the connection was closed")
 	}
 }

@@ -162,13 +162,13 @@ type rpcResponse struct {
 type Control struct {
 	conn net.Conn
 
-	writeMu  sync.Mutex
-	mu       sync.Mutex
-	nextID   int64
-	pending  map[int64]chan rpcResponse
-	subs     map[*Subscription]struct{}
-	closed   bool
-	closeErr error
+	writeLock chan struct{}
+	mu        sync.Mutex
+	nextID    int64
+	pending   map[int64]chan rpcResponse
+	subs      map[*Subscription]struct{}
+	closed    bool
+	closeErr  error
 
 	capabilityID string
 
@@ -346,6 +346,7 @@ func DialOwner(ctx context.Context, socketPath string) (*Control, error) {
 func newControl(conn net.Conn) *Control {
 	return &Control{
 		conn:       conn,
+		writeLock:  make(chan struct{}, 1),
 		pending:    make(map[int64]chan rpcResponse),
 		subs:       make(map[*Subscription]struct{}),
 		readerDone: make(chan struct{}),
@@ -697,12 +698,7 @@ func (c *Control) call(ctx context.Context, method string, params any, out any) 
 	}
 	data = append(data, '\n')
 
-	c.writeMu.Lock()
-	_, err = c.conn.Write(data)
-	c.writeMu.Unlock()
-	if err != nil {
-		c.removePending(id)
-		c.shutdown(fmt.Errorf("avenor control write failed: %w", err))
+	if err := c.writeFrame(ctx, id, data); err != nil {
 		return err
 	}
 
@@ -721,6 +717,44 @@ func (c *Control) call(ctx context.Context, method string, params any, out any) 
 		c.removePending(id)
 		return ctx.Err()
 	}
+}
+
+func (c *Control) writeFrame(ctx context.Context, id int64, data []byte) error {
+	select {
+	case c.writeLock <- struct{}{}:
+	case <-ctx.Done():
+		c.removePending(id)
+		return ctx.Err()
+	}
+	defer func() { <-c.writeLock }()
+
+	if err := ctx.Err(); err != nil {
+		c.removePending(id)
+		return err
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		if err := c.conn.SetWriteDeadline(deadline); err != nil {
+			c.removePending(id)
+			c.shutdown(fmt.Errorf("avenor control write deadline failed: %w", err))
+			return err
+		}
+	}
+	cancelDone := make(chan struct{})
+	stopCancel := context.AfterFunc(ctx, func() {
+		_ = c.conn.SetWriteDeadline(time.Now())
+		close(cancelDone)
+	})
+	_, err := c.conn.Write(data)
+	if !stopCancel() {
+		<-cancelDone
+	}
+	if err != nil {
+		c.removePending(id)
+		c.shutdown(fmt.Errorf("avenor control write failed: %w", err))
+		return err
+	}
+	_ = c.conn.SetWriteDeadline(time.Time{})
+	return nil
 }
 
 // List returns the supervisor's runtime rows.
