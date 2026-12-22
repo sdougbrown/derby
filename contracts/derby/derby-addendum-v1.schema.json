@@ -1644,6 +1644,9 @@
         },
         "project_id": {
           "$ref": "#/$defs/ProjectId"
+        },
+        "harness": {
+          "$ref": "#/$defs/HarnessName"
         }
       }
     },
@@ -1879,6 +1882,12 @@
         },
         {
           "$ref": "#/$defs/NodeInfoRequest"
+        },
+        {
+          "$ref": "#/$defs/HarnessCreateRequest"
+        },
+        {
+          "$ref": "#/$defs/SessionCapsRequest"
         }
       ]
     },
@@ -2046,6 +2055,7 @@
                       "path_not_allowed",
                       "request_too_large",
                       "service_unavailable",
+                      "session_not_found",
                       "stale_content",
                       "unavailable",
                       "version_conflict"
@@ -2085,6 +2095,7 @@
         "path_not_allowed",
         "request_too_large",
         "service_unavailable",
+        "session_not_found",
         "stale_content",
         "unavailable",
         "unknown_field",
@@ -3730,6 +3741,12 @@
             },
             {
               "$ref": "#/$defs/NodeInfo"
+            },
+            {
+              "$ref": "#/$defs/HarnessCreateResult"
+            },
+            {
+              "$ref": "#/$defs/SessionCapsResult"
             }
           ]
         }
@@ -4372,6 +4389,30 @@
         "params": {
           "$ref": "#/$defs/AvenorChangedParams"
         }
+      },
+      "derby/harness.create": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/HarnessCreateParams"
+        },
+        "result": {
+          "$ref": "#/$defs/HarnessCreateResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/HarnessCreateErrorCode"
+        }
+      },
+      "derby/session.caps": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/SessionCapsParams"
+        },
+        "result": {
+          "$ref": "#/$defs/SessionCapsResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/SessionCapsErrorCode"
+        }
       }
     },
     "ProjectsRegisterErrorCode": {
@@ -4430,6 +4471,215 @@
         }
       },
       "description": "Register a local folder as a Derby project after validating its canonical root."
+    },
+    "HarnessName": {
+      "type": "string",
+      "enum": [
+        "poo",
+        "agy"
+      ],
+      "description": "Harness selector: native poo or the Avenor agy backend."
+    },
+    "ModelRoles": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "chat": {
+          "type": "string",
+          "minLength": 1
+        },
+        "decider": {
+          "type": "string",
+          "minLength": 1
+        },
+        "compaction": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "HarnessCreateParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "harness",
+        "working_dir"
+      ],
+      "properties": {
+        "harness": {
+          "type": "string",
+          "enum": [
+            "agy"
+          ]
+        },
+        "working_dir": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Registered project slug or - for an isolated workspace, the same selector session/create uses."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "thinking": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      }
+    },
+    "HarnessCreateRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/harness.create"
+        },
+        "params": {
+          "$ref": "#/$defs/HarnessCreateParams"
+        }
+      }
+    },
+    "HarnessCreateResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session_id",
+        "mode",
+        "models"
+      ],
+      "properties": {
+        "session_id": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "mode": {
+          "type": "string",
+          "minLength": 1
+        },
+        "session_dir": {
+          "type": "string"
+        },
+        "models": {
+          "$ref": "#/$defs/ModelRoles"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 16
+        },
+        "opening": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "history_before_seq": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "HarnessCreateErrorCode": {
+      "type": "string",
+      "enum": [
+        "not_found",
+        "path_not_allowed",
+        "service_unavailable",
+        "unavailable"
+      ]
+    },
+    "SessionCapsParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session_id"
+      ],
+      "properties": {
+        "session_id": {
+          "$ref": "#/$defs/SessionId"
+        }
+      }
+    },
+    "SessionCapsRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/session.caps"
+        },
+        "params": {
+          "$ref": "#/$defs/SessionCapsParams"
+        }
+      }
+    },
+    "SessionCapsResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "steer",
+        "interrupt",
+        "fork",
+        "attachments",
+        "configure_model",
+        "subthreads"
+      ],
+      "properties": {
+        "steer": {
+          "type": "boolean"
+        },
+        "interrupt": {
+          "type": "boolean"
+        },
+        "fork": {
+          "type": "boolean"
+        },
+        "attachments": {
+          "type": "boolean"
+        },
+        "configure_model": {
+          "type": "boolean"
+        },
+        "subthreads": {
+          "type": "boolean"
+        }
+      }
+    },
+    "SessionCapsErrorCode": {
+      "type": "string",
+      "enum": [
+        "session_not_found",
+        "unavailable"
+      ]
     }
   }
 }

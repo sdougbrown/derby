@@ -9,7 +9,8 @@ mod event;
 pub mod poo;
 
 pub use calls::{
-    AvenorCapability, CallResult, InitializeResult, Method, NodeCapability, PROTOCOL_VERSION,
+    AvenorCapability, CallResult, HarnessCapability, InitializeResult, Method, NodeCapability,
+    PROTOCOL_VERSION,
     PendingCalls, Reply, ReplyError, RequestId, UnknownResponseId,
 };
 pub use event::Event;

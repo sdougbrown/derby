@@ -86,14 +86,23 @@ pub struct NodeCapability {
     pub version: i64,
 }
 
+/// The extension's optional `derby.harness` capability.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct HarnessCapability {
+    pub version: i64,
+    #[serde(default)]
+    pub harnesses: Vec<String>,
+}
+
 /// The initialize reply with the extension capabilities read from the raw frame.
-/// A malformed or absent extension object leaves `avenor` or `node` empty; it
+/// A malformed or absent extension object leaves `avenor`, `node` or `harness` empty; it
 /// never fails the handshake.
 #[derive(Clone, Debug)]
 pub struct InitializeResult {
     pub poo: crate::poo::InitializeResult,
     pub avenor: Option<AvenorCapability>,
     pub node: Option<NodeCapability>,
+    pub harness: Option<HarnessCapability>,
 }
 
 impl std::ops::Deref for InitializeResult {
@@ -113,8 +122,16 @@ impl<'de> Deserialize<'de> for InitializeResult {
         let node = value
             .pointer("/capabilities/derby.node")
             .and_then(|raw| serde_json::from_value(raw.clone()).ok());
+        let harness = value
+            .pointer("/capabilities/derby.harness")
+            .and_then(|raw| serde_json::from_value(raw.clone()).ok());
         let poo = serde_json::from_value(value).map_err(serde::de::Error::custom)?;
-        Ok(Self { poo, avenor, node })
+        Ok(Self {
+            poo,
+            avenor,
+            node,
+            harness,
+        })
     }
 }
 
@@ -184,6 +201,8 @@ methods! {
     "derby/avenor.workflow_inspect" => AvenorWorkflowInspect(derby::AvenorWorkflowDetail),
     "derby/avenor.workflow_events" => AvenorWorkflowEvents(derby::AvenorWorkflowEventsResult),
     "derby/node.info" => NodeInfo(Box<derby::NodeInfo>),
+    "derby/harness.create" => HarnessCreate(derby::HarnessCreateResult),
+    "derby/session.caps" => SessionCaps(derby::SessionCapsResult),
 }
 
 impl Method {

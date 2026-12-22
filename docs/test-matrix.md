@@ -63,6 +63,7 @@ The validator checks valid and malformed exchanges for each method, including al
 - `derby/git.diff`
 - `derby/git.log`
 - `derby/git.status`
+- `derby/harness.create`
 - `derby/node.info`
 - `derby/projects.get`
 - `derby/projects.get_ledger`
@@ -72,6 +73,7 @@ The validator checks valid and malformed exchanges for each method, including al
 - `derby/projects.list_tasks`
 - `derby/projects.register`
 - `derby/projects.status`
+- `derby/session.caps`
 - `derby/source.list`
 - `derby/source.patch`
 - `derby/source.read`

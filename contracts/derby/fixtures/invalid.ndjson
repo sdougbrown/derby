@@ -111,3 +111,11 @@
 {"jsonrpc":"2.0","id":"node.info/invalid-refresh/invalid_params","error":{"code":-32602,"message":"Invalid params","data":{"code":"invalid_params"}}}
 {"jsonrpc":"2.0","id":"node.info/extra-result-field/invalid_reply","method":"derby/node.info","params":{}}
 {"jsonrpc":"2.0","id":"node.info/extra-result-field/invalid_reply","result":{"node":{"hostname":"rocky","os":"linux","arch":"amd64","derbyd_version":"1.2.3"},"harnesses":[{"id":"poo","via":"poo-server","detected":true,"supported":true,"version":"v0.34.1"},{"id":"agy","via":"avenor","detected":true,"supported":true,"version":"1.6.1"},{"id":"claude","via":"avenor","detected":true,"supported":false,"reason":"not yet supported"}],"avenor":{"detected":true,"version":"v0.59.0"},"paddock":{"detected":false},"placements":[{"id":"sandbox","description":"Paddock sandbox","paddock":true},{"id":"plain","description":"Plain wrapper","paddock":false}],"probed_at":"2026-12-22T12:00:00Z","unknown_field":true}}
+{"jsonrpc":"2.0","id":"harness.create/unknown_field","method":"derby/harness.create","params":{"harness":"agy","working_dir":"derby","unknown_field":true}}
+{"jsonrpc":"2.0","id":"harness.create/unknown_field","error":{"code":-32602,"message":"Unknown field","data":{"code":"unknown_field"}}}
+{"jsonrpc":"2.0","id":"harness.create/extra-result-field/invalid_reply","method":"derby/harness.create","params":{"harness":"agy","working_dir":"derby"}}
+{"jsonrpc":"2.0","id":"harness.create/extra-result-field/invalid_reply","result":{"session_id":"av-01ARZ3NDEKTSV4RRFFQ69G5FA0","mode":"logged","models":{},"unknown_field":true}}
+{"jsonrpc":"2.0","id":"session.caps/unknown_field","method":"derby/session.caps","params":{"session_id":"av-01ARZ3NDEKTSV4RRFFQ69G5FA0","unknown_field":true}}
+{"jsonrpc":"2.0","id":"session.caps/unknown_field","error":{"code":-32602,"message":"Unknown field","data":{"code":"unknown_field"}}}
+{"jsonrpc":"2.0","id":"session.caps/null-session/invalid_params","method":"derby/session.caps","params":{"session_id":null}}
+{"jsonrpc":"2.0","id":"session.caps/null-session/invalid_params","error":{"code":-32602,"message":"Invalid params","data":{"code":"invalid_params"}}}

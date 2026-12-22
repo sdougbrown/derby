@@ -203,3 +203,14 @@ Node info is diagnostics only: nothing in it starts a process or changes configu
 | `derby/node.info` | node identity, harnesses, Avenor/Paddock versions, launch-wrapper placements; `refresh` bypasses the 60 s probe cache | — | `service_unavailable` |
 
 `poo/initialize` advertises `derby.node: {version: 1}` beside `derby`. Placements come from the Avenor launch-wrapper policy (`avenor.launch_wrapper_policy`, else `$XDG_CONFIG_HOME/avenor/launch-wrapper-policy.json`, else `~/.config/avenor/launch-wrapper-policy.json`); a missing explicit path or an invalid policy reports `placements_error`. A placement is `paddock` when `argv[0]` is named `paddock`.
+
+## Harness (2026-12)
+
+Avenor-backed harness sessions join the addendum under a `harness` area. Native poo creation stays `session/create`; `derby/harness.create` accepts only `harness: "agy"` and reuses Stage 8's project resolution (`-` or registered slug). The result has poo `SessionInfo`'s create shape (`session_id`, `mode: "logged"`, `models`, plus `opening` and `history_before_seq`).
+
+| Method | Reads | Writes | Refusals |
+|---|---|---|---|
+| `derby/harness.create` | — | creates the session journal and a `harness`-tagged binding | `invalid_params`, `not_found`, `path_not_allowed`, `service_unavailable`, `unavailable` |
+| `derby/session.caps` | per-session capability flags for an `av-` session (native sessions derive theirs from the handshake) | — | `session_not_found`, `unavailable` |
+
+`poo/initialize` advertises `derby.harness: {version: 1, harnesses: ["agy"]}` beside the unchanged `derby` key, only when both `agy` and `avenor` are on the node's PATH. `derby/session.caps` returns `{steer, interrupt, fork, attachments, configure_model, subthreads}`; agy sessions advertise `interrupt` only, native poo sessions report handshake-derived capabilities. `derby/conversations.bindings` rows carry an optional `harness` selector (`agy` on Avenor-created sessions); `placement` is reserved for Stage 13. Everything else on an `av-` session id is answered `unsupported` naming the method.
