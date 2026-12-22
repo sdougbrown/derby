@@ -292,8 +292,12 @@ func ensurePooServer(ctx context.Context, cfg config.Config, socket, version str
 	if _, err := locatePooBinary(cfg); err != nil {
 		return false, err
 	}
-	if _, err := spawnPooServer(ctx, cfg, socket, version, settings, pooCommands); err != nil {
+	child, err := spawnPooServer(ctx, cfg, socket, version, settings, pooCommands)
+	if err != nil {
 		return false, err
+	}
+	if child.exited() {
+		return false, nil
 	}
 	return true, nil
 }

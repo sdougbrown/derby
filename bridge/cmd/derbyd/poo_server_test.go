@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"os"
 	"os/exec"
@@ -731,5 +732,76 @@ func TestAutoSpawnPrefersServiceSettings(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAutoSpawnLoserTreatsServerAsExternal(t *testing.T) {
+	socket := localPath(t)
+	binary := writeExecutable(t, filepath.Join(t.TempDir(), "poo"))
+	settings := filepath.Join(t.TempDir(), "service-settings.json")
+	cfg := testServeConfig(t)
+	cfg.Service = &config.ServiceConfig{LocalSocket: localPath(t), PooSocket: socket, PooBinary: binary, PooSettings: settings}
+	runner := &fakePooCommandRunner{}
+	runner.outputFn = func(name string, args []string) (string, error) {
+		switch {
+		case name == "systemctl" && slices.Equal(args, []string{"--user", "is-system-running"}):
+			return "running\n", nil
+		case name == "systemctl" && len(args) >= 2 && args[1] == "is-active":
+			return "inactive\n", nil
+		default:
+			t.Fatalf("unexpected output command: %s %q", name, args)
+			return "", nil
+		}
+	}
+	runner.runFn = func(name string, args []string) error {
+		if name != "systemd-run" {
+			t.Fatalf("unexpected run command: %s %q", name, args)
+		}
+		stubPooServerAt(t, socket)
+		return nil
+	}
+	oldCommands := pooCommands
+	pooCommands = runner
+	t.Cleanup(func() { pooCommands = oldCommands })
+
+	var logs lockedBuffer
+	oldLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(oldLogger) })
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	ready, done := make(chan string, 1), make(chan error, 1)
+	go func() {
+		done <- serveV2(ctx, cfg, "test", serveOptions{
+			localMode: true,
+			listen: func(context.Context) (ingress, error) {
+				entry, err := loopbackTestIngress()(context.Background())
+				if err == nil {
+					ready <- entry.url
+				}
+				return entry, err
+			},
+		}, io.Discard)
+	}()
+	select {
+	case <-ready:
+	case err := <-done:
+		t.Fatalf("serve stopped before listening: %v", err)
+	case <-ctx.Done():
+		t.Fatal("serve never listened")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve shutdown: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("serve did not stop")
+	}
+	warning := logs.String()
+	if !strings.Contains(warning, "service.poo_settings is ignored") || !strings.Contains(warning, settings) {
+		t.Fatalf("missing ignored-settings warning for %s: %s", settings, warning)
 	}
 }
