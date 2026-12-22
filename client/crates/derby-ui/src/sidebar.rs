@@ -389,15 +389,36 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
             } else if let Some(label) = activity_label(session.active_jobs, session.active_feeds) {
                 marker = Some(text(&label).font(k.ty.small_medium).color(c.text_muted));
             }
+            let harness_label = session
+                .harness
+                .as_ref()
+                .filter(|harness| **harness != derby_wire::derby::HarnessName::Poo)
+                .map(|harness| {
+                    let label = harness.to_string();
+                    text(&label)
+                        .key(format!("harness-label-{id}"))
+                        .font(k.ty.small_medium)
+                        .color(c.text_muted)
+                        .px(4.0)
+                        .radius(k.radius.md)
+                        .fill(c.layer_01)
+                });
+            let has_label = harness_label.is_some();
+            let has_trailing = has_label || marker.is_some();
+            let mut trailing = row().center_y();
+            if has_label {
+                trailing = trailing.gap(4.0);
+            }
+            if let Some(label) = harness_label {
+                trailing = trailing.child(label);
+            }
+            if let Some(marker) = marker {
+                trailing = trailing.child(marker);
+            }
             if frame.layout != Layout::Wide && !editing {
-                r = r.trailing(
-                    row()
-                        .center_y()
-                        .children(marker)
-                        .child(crate::menu::row_trigger(s, frame, group.id(), id)),
-                );
-            } else if let Some(marker) = marker {
-                r = r.trailing(marker);
+                r = r.trailing(trailing.child(crate::menu::row_trigger(s, frame, group.id(), id)));
+            } else if has_trailing {
+                r = r.trailing(trailing);
             }
             if editing {
                 r = r.renaming(
@@ -678,6 +699,80 @@ fn location_control(s: &State, frame: Frame) -> El {
         })
 }
 
+fn harness_control(s: &State, frame: Frame) -> Option<El> {
+    let choices = s.model.harness_choices()?;
+    let k = frame.k;
+    let c = &k.c;
+    let height = frame.layout.target(28.0);
+    let mut choices_row = row()
+        .key("harness-choice")
+        .role("group")
+        .label("Harness")
+        .w_full()
+        .gap(4.0);
+    for choice in choices {
+        let active = s.model.new_harness() == choice;
+        let target = choice.clone();
+        let label = format!("Harness: {choice}");
+        let item = row()
+            .key(format!("harness-{choice}"))
+            .role("button")
+            .label(&label)
+            .focusable(true)
+            .press_on_return()
+            .h(height)
+            .px(8.0)
+            .center_y()
+            .radius(k.radius.md)
+            .border(1.0, if active { c.bg_accent } else { c.border_base })
+            .hover_fill(c.hover)
+            .a11y_selected(active)
+            .fill(if active {
+                c.layer_01
+            } else {
+                rune::Color::TRANSPARENT
+            })
+            .child(
+                text(&choice)
+                    .font(if active { k.ty.ui_medium } else { k.ty.ui })
+                    .color(if active { c.text_base } else { c.text_muted }),
+            )
+            .on_press(move |s: &mut State, _tx: &mut Tx| {
+                s.model.dispatch(Action::SetHarness(target.clone()));
+            });
+        choices_row = choices_row.child(item);
+    }
+    let mut section = col()
+        .w_full()
+        .gap(4.0)
+        .child(
+            text("HARNESS")
+                .font(k.ty.small_medium)
+                .color(c.text_muted)
+                .px(8.0),
+        )
+        .child(choices_row);
+    if s.model.new_harness() == "agy" {
+        let input = TextInput::new(s.model.new_model_edit())
+            .label("Model")
+            .placeholder("Model (agy default)")
+            .width(None)
+            .height(frame.layout.target(32.0))
+            .on_edit(|s: &mut State| s.model.new_model_edit_mut())
+            .build(k)
+            .key("harness-model");
+        section = section
+            .child(
+                text("MODEL")
+                    .font(k.ty.small_medium)
+                    .color(c.text_muted)
+                    .px(8.0),
+            )
+            .child(input);
+    }
+    Some(section)
+}
+
 fn new_session_control(s: &State, frame: Frame) -> El {
     let k = frame.k;
     let c = &k.c;
@@ -721,7 +816,7 @@ fn new_session_control(s: &State, frame: Frame) -> El {
             }
             s.perform(frame, Action::New, tx);
         });
-    col()
+    let mut section = col()
         .w_full()
         .gap(4.0)
         .child(
@@ -737,7 +832,11 @@ fn new_session_control(s: &State, frame: Frame) -> El {
                 .center_y()
                 .child(new)
                 .child(location_control(s, frame)),
-        )
+        );
+    if let Some(harness) = harness_control(s, frame) {
+        section = section.child(harness);
+    }
+    section
 }
 
 fn footer_controls(s: &State, frame: Frame) -> El {

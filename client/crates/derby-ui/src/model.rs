@@ -5,6 +5,7 @@ use crate::{
     settings::Settings,
     transcript::{Answer, Transcript},
 };
+use derby_wire::derby::HarnessName;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug)]
@@ -20,6 +21,7 @@ pub struct Session {
     pub id: String,
     pub title: String,
     pub project_id: Option<String>,
+    pub harness: Option<HarnessName>,
     pub can_fork: bool,
     pub working_dir: String,
     pub untitled: bool,
@@ -64,6 +66,13 @@ pub enum Action {
     OpenOverview,
     BackToSessions,
     NewIn(String),
+    /// Live-only create request carrying the chosen new-session harness and model.
+    CreateIn {
+        working_dir: String,
+        harness: String,
+        model: String,
+    },
+    SetHarness(String),
     Select(String),
     Begin(String, Mode),
     Cancel,
@@ -152,6 +161,10 @@ pub struct Model {
     work_id: Option<String>,
     pub(crate) avenor: Option<derby_wire::AvenorCapability>,
     pub(crate) node: Option<derby_wire::NodeCapability>,
+    pub(crate) harness: Option<derby_wire::HarnessCapability>,
+    pub(crate) new_harness: String,
+    pub(crate) new_model: rune::TextEdit,
+    pub(crate) caps: Option<derby_wire::derby::SessionCapsResult>,
     pub(crate) node_info: Option<derby_state::NodeInfoState>,
     pub(crate) overview: Option<crate::overview::Overview>,
     mode: Mode,
@@ -324,6 +337,8 @@ impl Model {
         }
         let avenor = next.avenor;
         let node = next.node;
+        let harness = next.harness.clone();
+        let caps = next.caps;
         let node_info = next.node_info.clone();
         live.current = next;
         if self.avenor != avenor {
@@ -334,6 +349,11 @@ impl Model {
             self.group();
         }
         self.node = node;
+        if self.harness != harness {
+            self.harness = harness;
+            self.reset_harness();
+        }
+        self.caps = caps;
         self.node_info = node_info;
         if (selection_changed || changed) && self.selected != selected {
             self.selected = None;
@@ -372,6 +392,10 @@ impl Model {
             work_id: None,
             avenor: None,
             node: None,
+            harness: None,
+            new_harness: "poo".into(),
+            new_model: rune::TextEdit::default(),
+            caps: None,
             node_info: None,
             overview: None,
             mode: Mode::Browse,
@@ -429,6 +453,66 @@ impl Model {
     pub(crate) fn refresh_node(&mut self) {
         if let Some(live) = &self.live {
             live.host().refresh_node();
+        }
+    }
+
+    /// The advertised harness choices, or `None` when the host does not
+    /// advertise `derby.harness` with at least one harness.
+    pub fn harness_choices(&self) -> Option<Vec<String>> {
+        let capability = self.harness.as_ref()?;
+        if capability.harnesses.is_empty() {
+            return None;
+        }
+        let mut choices = vec!["poo".to_string()];
+        for harness in &capability.harnesses {
+            if harness != "poo" && !choices.contains(harness) {
+                choices.push(harness.clone());
+            }
+        }
+        Some(choices)
+    }
+
+    pub fn new_harness(&self) -> &str {
+        &self.new_harness
+    }
+
+    pub(crate) fn new_model_edit(&self) -> &rune::TextEdit {
+        &self.new_model
+    }
+
+    pub(crate) fn new_model_edit_mut(&mut self) -> &mut rune::TextEdit {
+        &mut self.new_model
+    }
+
+    /// The selected session's capabilities, with native defaults while they
+    /// are unknown or when the host does not support `derby/session.caps`.
+    pub fn caps(&self) -> derby_wire::derby::SessionCapsResult {
+        self.caps.unwrap_or_else(derby_state::native_caps)
+    }
+
+    fn reset_harness(&mut self) {
+        let allowed = self
+            .harness_choices()
+            .is_some_and(|choices| choices.contains(&self.new_harness));
+        if !allowed {
+            self.new_harness = "poo".into();
+        }
+    }
+
+    fn create_action(&self, working_dir: String) -> Action {
+        let harness = self
+            .harness_choices()
+            .filter(|choices| choices.contains(&self.new_harness))
+            .map_or_else(|| "poo".into(), |_| self.new_harness.clone());
+        let model = if harness == "poo" {
+            String::new()
+        } else {
+            self.new_model.text.trim().to_owned()
+        };
+        Action::CreateIn {
+            working_dir,
+            harness,
+            model,
         }
     }
     pub fn work_mut(&mut self) -> Option<&mut crate::work::Work> {
@@ -537,6 +621,9 @@ impl Model {
         }
     }
     pub(crate) fn attach(&self, id: String, files: Vec<crate::live::PickedFile>) {
+        if !self.caps().attachments {
+            return;
+        }
         if let Some(live) = &self.live
             && self.active(&id, Mode::Browse)
             && !files.is_empty()
@@ -611,6 +698,12 @@ impl Model {
     pub fn session(&self, id: &str) -> Option<&Session> {
         self.sessions.get(id)
     }
+
+    pub(crate) fn set_session_harness(&mut self, id: &str, harness: Option<HarnessName>) {
+        if let Some(session) = self.sessions.get_mut(id) {
+            session.harness = harness;
+        }
+    }
     pub fn mode(&self) -> Mode {
         self.mode
     }
@@ -676,6 +769,7 @@ impl Model {
                 id: id.clone(),
                 title,
                 project_id,
+                harness: None,
                 can_fork: true,
                 working_dir: "-".into(),
                 untitled: false,
@@ -695,15 +789,16 @@ impl Model {
             match &action {
                 Select(id) if self.sessions.contains_key(id) => live.host().action(action.clone()),
                 NewIn(id) => {
-                    live.host().action(NewIn(id.clone()));
+                    let action = self.create_action(id.clone());
+                    live.host().action(action);
                     self.filter.clear();
                     self.group();
                     return;
                 }
                 New => {
-                    live.host().action(NewIn(
-                        self.new_project.clone().unwrap_or_else(|| "-".into()),
-                    ));
+                    let action =
+                        self.create_action(self.new_project.clone().unwrap_or_else(|| "-".into()));
+                    live.host().action(action);
                     self.filter.clear();
                     self.group();
                     return;
@@ -893,6 +988,14 @@ impl Model {
             }
             CloseRun => {
                 self.runs.close();
+                return;
+            }
+            SetHarness(harness)
+                if self
+                    .harness_choices()
+                    .is_some_and(|choices| choices.contains(&harness)) =>
+            {
+                self.new_harness = harness;
                 return;
             }
             Filter(query) => self.filter = query.trim().to_lowercase(),
@@ -1112,6 +1215,7 @@ mod tests {
             id: id.into(),
             title: id.into(),
             project_id: None,
+            harness: None,
             can_fork: false,
             working_dir: "-".into(),
             untitled: false,

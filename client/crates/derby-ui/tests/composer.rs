@@ -400,6 +400,7 @@ fn pasted_local_file_becomes_a_pill_and_lands_in_attachments() {
                 id: "b".into(),
                 title: "Test".into(),
                 project_id: None,
+                harness: None,
                 can_fork: false,
                 working_dir: work_str.clone(),
                 untitled: false,

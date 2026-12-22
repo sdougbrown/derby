@@ -163,41 +163,43 @@ fn pick_attachment(s: &mut State, tx: &mut Tx, id: String) {
 }
 
 fn paste(s: &mut State, id: &str, content: &rune::ClipboardContent) -> bool {
-    #[cfg(target_arch = "wasm32")]
-    if s.model.status.is_some() && !content.web_files().is_empty() {
-        return web::paste(s, id, content);
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    if s.model.local_files()
-        && let Some(source) = crate::paste_file::candidate(content.text())
-            .and_then(|c| crate::paste_file::confirm(&c).map(|path| (c, path)))
-        && let Some(working_dir) = s
-            .model
-            .selected()
-            .map(|session| std::path::PathBuf::from(&session.working_dir))
-        && s.model.draft().is_some_and(|draft| draft.editable())
-    {
-        match crate::paste_file::land(&working_dir, &source.1) {
-            Ok(path) => {
-                let label = crate::paste_file::label(&source.1);
-                let handled = s
-                    .model
-                    .draft_mut(id)
-                    .filter(|draft| draft.editable())
-                    .is_some_and(|draft| {
-                        draft.attach_file(&label, &path);
-                        true
-                    });
-                if handled {
-                    s.model.edit();
+    if s.model.caps().attachments {
+        #[cfg(target_arch = "wasm32")]
+        if s.model.status.is_some() && !content.web_files().is_empty() {
+            return web::paste(s, id, content);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if s.model.local_files()
+            && let Some(source) = crate::paste_file::candidate(content.text())
+                .and_then(|c| crate::paste_file::confirm(&c).map(|path| (c, path)))
+            && let Some(working_dir) = s
+                .model
+                .selected()
+                .map(|session| std::path::PathBuf::from(&session.working_dir))
+            && s.model.draft().is_some_and(|draft| draft.editable())
+        {
+            match crate::paste_file::land(&working_dir, &source.1) {
+                Ok(path) => {
+                    let label = crate::paste_file::label(&source.1);
+                    let handled = s
+                        .model
+                        .draft_mut(id)
+                        .filter(|draft| draft.editable())
+                        .is_some_and(|draft| {
+                            draft.attach_file(&label, &path);
+                            true
+                        });
+                    if handled {
+                        s.model.edit();
+                    }
+                    return handled;
                 }
-                return handled;
-            }
-            Err(error) => {
-                s.model.notice = Some(format!(
-                    "Pasted file was not attached, so the draft keeps its path as text: {error}"
-                ));
-                return false;
+                Err(error) => {
+                    s.model.notice = Some(format!(
+                        "Pasted file was not attached, so the draft keeps its path as text: {error}"
+                    ));
+                    return false;
+                }
             }
         }
     }
@@ -430,6 +432,7 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
     let style = ComposerStyle::new(k, frame.touch);
     let empty = Default::default();
     let draft = s.model.draft().unwrap_or(&empty);
+    let caps = s.model.caps();
     let id = s.model.selected().map_or("", |session| &session.id);
     let send = Action::Send(id.to_owned());
     let submit = send.clone();
@@ -496,8 +499,8 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
         });
     let field = field.build(&field_kit).min_h(style.target).key("message");
     let working = s.model.working();
-    let stop = working && !draft.sendable() && !id.is_empty();
-    let mode = working.then_some(draft.mode);
+    let stop = working && !draft.sendable() && !id.is_empty() && caps.interrupt;
+    let mode = (working && caps.steer).then_some(draft.mode);
     let primary = s.model.primary() == Some(Primary::Send);
     let label = mode.map_or("Send", MessageMode::label);
     let enabled = draft.sendable();
@@ -677,7 +680,7 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
                 .label("Sending")
                 .busy(true),
         );
-    } else if !id.is_empty() {
+    } else if !id.is_empty() && caps.attachments {
         let attach_id = id.to_owned();
         actions = actions.child(icon_control(
             k,
@@ -695,7 +698,7 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
             move |s, tx| pick_attachment(s, tx, attach_id.clone()),
         ));
     }
-    if !id.is_empty() && !frame.chips_in_header() {
+    if !id.is_empty() && !frame.chips_in_header() && caps.configure_model {
         actions = actions.child(
             row()
                 .shrink()
@@ -722,7 +725,7 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
     }
     let composer = composer.child(panel.child(tail.child(button)));
     #[cfg(target_arch = "wasm32")]
-    if s.model.status.is_some() && draft.editable() && !id.is_empty() {
+    if s.model.status.is_some() && draft.editable() && !id.is_empty() && caps.attachments {
         let id = id.to_owned();
         return composer
             .on_drop_file_handles(move |s: &mut State, files, _| web::attach(s, &id, files));

@@ -282,56 +282,56 @@ pub fn view(s: &State, frame: Frame) -> Option<El> {
         let session = s.model.selected()?;
         let id = &session.id;
         let anchor = if frame.compact() { TRIGGER } else { anchor };
-        let card = card(
-            frame,
-            anchor,
-            LABEL,
-            [
+        let mut items = vec![
+            item(
+                frame,
+                "start-rename",
+                "Rename",
+                Action::Begin(id.clone(), Mode::Rename),
+            ),
+            if s.model.status.is_some() {
                 item(
                     frame,
-                    "start-rename",
-                    "Rename",
-                    Action::Begin(id.clone(), Mode::Rename),
-                ),
-                if s.model.status.is_some() {
-                    item(
-                        frame,
-                        "bind",
-                        "Bind at creation only",
-                        Action::Begin(id.clone(), Mode::Bind),
-                    )
-                    .description("Projects are chosen when a session is created.")
-                    .disabled(true)
-                } else {
-                    item(frame, "bind", "Bind", Action::Begin(id.clone(), Mode::Bind))
-                },
+                    "bind",
+                    "Bind at creation only",
+                    Action::Begin(id.clone(), Mode::Bind),
+                )
+                .description("Projects are chosen when a session is created.")
+                .disabled(true)
+            } else {
+                item(frame, "bind", "Bind", Action::Begin(id.clone(), Mode::Bind))
+            },
+        ];
+        if s.model.caps().fork {
+            items.push(
                 item(frame, "fork", "Fork", Action::Fork(id.clone())).disabled(!session.can_fork),
-                #[cfg(target_os = "ios")]
-                item(
-                    frame,
-                    "share-transcript",
-                    "Share transcript",
-                    Action::Share(id.clone()),
-                ),
-                item(
-                    frame,
-                    "toggle-reasoning",
-                    if s.show_reasoning {
-                        "Hide reasoning"
-                    } else {
-                        "Show reasoning"
-                    },
-                    Action::ToggleReasoning,
-                ),
-                item(frame, "kill", "Kill", Action::Kill(id.clone())),
-                item(
-                    frame,
-                    "delete",
-                    "Delete",
-                    Action::Begin(id.clone(), Mode::Delete),
-                ),
-            ],
-        );
+            );
+        }
+        #[cfg(target_os = "ios")]
+        items.push(item(
+            frame,
+            "share-transcript",
+            "Share transcript",
+            Action::Share(id.clone()),
+        ));
+        items.push(item(
+            frame,
+            "toggle-reasoning",
+            if s.show_reasoning {
+                "Hide reasoning"
+            } else {
+                "Show reasoning"
+            },
+            Action::ToggleReasoning,
+        ));
+        items.push(item(frame, "kill", "Kill", Action::Kill(id.clone())));
+        items.push(item(
+            frame,
+            "delete",
+            "Delete",
+            Action::Begin(id.clone(), Mode::Delete),
+        ));
+        let card = card(frame, anchor, LABEL, items);
         (anchor, card)
     };
     Some(if frame.compact() {

@@ -313,6 +313,12 @@ impl Composer {
                 Request::Discard(sub) => s.discard_submission(id, &sub)?,
                 Request::Attachment(Add) => {
                     if !s
+                        .session(id)
+                        .is_some_and(|session| session.caps().attachments)
+                    {
+                        return Err(sub::Unavailable::InvalidInput);
+                    }
+                    if !s
                         .capabilities()
                         .is_some_and(|c| c.attachment_refs == Some(true))
                     {

@@ -59,7 +59,7 @@ fn choose(s: &mut State, field: Field, value: &str) {
 }
 
 pub(crate) fn cycle(s: &mut State) {
-    if s.model.working() {
+    if s.model.working() || !s.model.caps().configure_model {
         return;
     }
     let Some(form) = s.model.settings() else {
@@ -265,13 +265,19 @@ fn reasoning_color(k: &rune_kit_core::Kit, value: Option<&str>) -> Color {
 
 pub(crate) fn notice(s: &State, frame: Frame) -> Option<El> {
     let form = s.model.settings()?;
-    if s.model.blocked == Some("Session closed") || form.picker.is_some() {
+    if !s.model.caps().configure_model
+        || s.model.blocked == Some("Session closed")
+        || form.picker.is_some()
+    {
         return None;
     }
     notice_form(frame, form, s.model.working())
 }
 
 pub(crate) fn chips(s: &State, frame: Frame) -> El {
+    if !s.model.caps().configure_model {
+        return row();
+    }
     let form = s.model.settings();
     let working = s.model.working();
     let k = frame.k;
@@ -400,6 +406,9 @@ fn search(frame: Frame, picker: &Picker, form: &Settings, active: Option<String>
 }
 
 pub(crate) fn popover(s: &State, frame: Frame) -> Option<El> {
+    if !s.model.caps().configure_model {
+        return None;
+    }
     let form = s.model.settings()?;
     let picker = form.picker.as_ref()?;
     let field = picker.field;

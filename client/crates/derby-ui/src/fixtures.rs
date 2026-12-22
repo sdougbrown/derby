@@ -15,6 +15,7 @@ fn session(id: &str, title: &str, project: Option<&str>) -> Session {
         id: id.into(),
         title: title.into(),
         project_id: project.map(String::from),
+        harness: None,
         can_fork: true,
         working_dir: project.map_or_else(|| "-".into(), |name| format!("~/Code/{name}")),
         untitled: false,
@@ -48,6 +49,39 @@ pub fn projects() -> Model {
 
 fn selected(s: &mut State) {
     s.model.dispatch(Action::Select("b".into()));
+}
+
+fn agy_caps() -> derby_wire::derby::SessionCapsResult {
+    derby_wire::derby::SessionCapsResult {
+        attachments: false,
+        configure_model: false,
+        fork: false,
+        interrupt: true,
+        steer: false,
+        subthreads: false,
+    }
+}
+
+fn new_session_harness(s: &mut State) {
+    s.model.harness = Some(derby_wire::HarnessCapability {
+        version: 1,
+        harnesses: vec!["agy".into()],
+    });
+    s.model.new_harness = "agy".into();
+}
+
+fn agy_composer(s: &mut State) {
+    selected(s);
+    s.model
+        .set_session_harness("b", Some(derby_wire::derby::HarnessName::Agy));
+    s.model.caps = Some(agy_caps());
+    let d = s.model.draft_mut("b").unwrap();
+    d.edit = rune::TextEdit::new("Keep unchanged routes warm.");
+}
+
+fn sidebar_harness(s: &mut State) {
+    s.model
+        .set_session_harness("a", Some(derby_wire::derby::HarnessName::Agy));
 }
 
 pub fn settings() -> crate::settings::Settings {
@@ -426,6 +460,9 @@ pub const SCENES: &[Scene] = &[
     }),
     #[cfg(not(target_arch = "wasm32"))]
     ("hosts-new-choice", |s| crate::launch::hosts_scene(s, true)),
+    ("new-session-harness", new_session_harness),
+    ("agy-composer", agy_composer),
+    ("sidebar-harness", sidebar_harness),
     ("model-picker", model_picker),
     ("model-picker-filtered", |s| {
         selected(s);

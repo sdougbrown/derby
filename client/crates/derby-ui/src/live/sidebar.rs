@@ -75,6 +75,21 @@ impl Sidebar {
         }
         self.pending = Some(match a {
             NewIn(slug) => (Method::SessionCreate, json!({"working_dir":slug})),
+            CreateIn {
+                working_dir,
+                harness,
+                model,
+            } => {
+                if harness == "poo" {
+                    (Method::SessionCreate, json!({"working_dir": working_dir}))
+                } else {
+                    let mut params = json!({"harness": harness, "working_dir": working_dir});
+                    if !model.is_empty() {
+                        params["model"] = json!(model);
+                    }
+                    (Method::HarnessCreate, params)
+                }
+            }
             RegisterProject {
                 project_id,
                 root_path,
@@ -109,7 +124,7 @@ impl Sidebar {
                 _ => {
                     self.notice = Some(
                         match method {
-                            Method::SessionCreate => {
+                            Method::SessionCreate | Method::HarnessCreate => {
                                 "Could not confirm creation. Check the session list."
                             }
                             Method::SessionFork => {
@@ -126,6 +141,7 @@ impl Sidebar {
                     if matches!(
                         method,
                         Method::SessionCreate
+                            | Method::HarnessCreate
                             | Method::SessionFork
                             | Method::SessionRename
                             | Method::SessionClose
@@ -211,7 +227,7 @@ impl Sidebar {
                     .map(|b| {
                         (
                             b.session_id.to_string(),
-                            b.project_id.map(|p| p.to_string()),
+                            (b.project_id.map(|p| p.to_string()), b.harness),
                         )
                     })
                     .collect();
@@ -220,11 +236,11 @@ impl Sidebar {
                     if j.saved().hidden.contains(&id) {
                         continue;
                     }
-                    let (project_id, terminal) = match visible.get(&id) {
-                        Some(project_id) => (project_id.clone(), false),
+                    let (project_id, harness, terminal) = match visible.get(&id) {
+                        Some((project_id, harness)) => (project_id.clone(), *harness, false),
                         None => match matching_project(&self.building.projects, &row.working_dir) {
-                            Some(project_id) => (Some(project_id), false),
-                            None => (None, true),
+                            Some(project_id) => (Some(project_id), None, false),
+                            None => (None, None, true),
                         },
                     };
                     let can_fork = row.mode == "logged"
@@ -236,6 +252,7 @@ impl Sidebar {
                             title: name.clone().unwrap_or_else(|| "Untitled".into()),
                             id,
                             project_id,
+                            harness,
                             can_fork,
                             working_dir: row.working_dir,
                             untitled: name.is_none(),
@@ -254,6 +271,10 @@ impl Sidebar {
             }
             CallResult::SessionCreate(info) | CallResult::SessionFork(info) => {
                 self.created = Some(info.session_id);
+                return self.refresh();
+            }
+            CallResult::HarnessCreate(info) => {
+                self.created = Some(info.session_id.to_string());
                 return self.refresh();
             }
             CallResult::ConversationsDelete(_) => {

@@ -141,6 +141,10 @@ pub(crate) struct Snapshot {
     pub avenor: Option<derby_wire::AvenorCapability>,
     /// The `derby.node` capability this connection advertised.
     pub node: Option<derby_wire::NodeCapability>,
+    /// The `derby.harness` capability this connection advertised.
+    pub harness: Option<derby_wire::HarnessCapability>,
+    /// The selected session's capabilities.
+    pub caps: Option<derby_wire::derby::SessionCapsResult>,
     /// The node-info state for this host.
     pub node_info: Option<derby_state::NodeInfoState>,
 }
@@ -501,6 +505,9 @@ fn pump<L: Link, T: Transfer>(
             }
         });
         let transcript = session.map(transcript::project).unwrap_or_default();
+        let caps = selected
+            .as_ref()
+            .and_then(|id| driver.store().session_caps(id));
         let editor = selected
             .as_ref()
             .map(|id| composer.project(driver.store(), id, &journal, transcript.active))
@@ -511,6 +518,8 @@ fn pump<L: Link, T: Transfer>(
             through,
             avenor: driver.store().avenor(),
             node: driver.store().node_capability(),
+            harness: driver.store().harness(),
+            caps,
             node_info: driver.store().node_info_state().cloned(),
             form: selected
                 .as_ref()

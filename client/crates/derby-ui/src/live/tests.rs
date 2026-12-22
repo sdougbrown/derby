@@ -1506,3 +1506,204 @@ fn kill_on_terminal_row_sends_session_close() {
     drop(ui);
     p.thread.join().unwrap();
 }
+
+#[test]
+fn caps_hide_unsupported_controls() {
+    let mut ui = app()
+        .with_state(crate::State::default())
+        .headless_runtime((1280., 800.), Env::new(true, 1.));
+    ui.frame(0.);
+    click(&mut ui, "session-b");
+    assert!(ui.find("attach").is_some());
+    assert!(ui.find("model-chip").is_some());
+    assert!(ui.find("effort-chip").is_some());
+    click(&mut ui, "session-actions");
+    assert!(ui.find("fork").is_some());
+    ui.key(KeyEvent::from(Key::Escape));
+    ui.frame(0.3);
+
+    ui.update(|s, _| {
+        s.model.caps = Some(derby_wire::derby::SessionCapsResult {
+            attachments: false,
+            configure_model: false,
+            fork: false,
+            interrupt: false,
+            steer: false,
+            subthreads: false,
+        });
+        s.model.transcript_mut("b").unwrap().append("working");
+    });
+    ui.frame(0.3);
+    assert!(ui.state.model.working());
+    assert!(ui.find("attach").is_none());
+    assert!(ui.find("model-chip").is_none());
+    assert!(ui.find("effort-chip").is_none());
+    assert!(ui.find("stop").is_none());
+    assert!(ui.find("message-mode").is_none());
+    click(&mut ui, "session-actions");
+    assert!(ui.find("fork").is_none());
+    drop(ui);
+}
+
+#[test]
+fn agy_create_calls_harness_create_then_establishes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.reply(
+        "poo/initialize",
+        json!({
+            "protocol_version": 1,
+            "build": {"name": "fake", "version": "1", "poo_version": "v0.34.1"},
+            "capabilities": {
+                "compaction": false,
+                "decider": false,
+                "feeds": false,
+                "history_origin": false,
+                "jobs": false,
+                "attach": true,
+                "input_submissions": true,
+                "attachment_refs": true,
+                "live_state": true,
+                "view": {"version": 1},
+                "derby": {"version": 1},
+                "derby.harness": {"version": 1, "harnesses": ["agy"]}
+            },
+            "models": {}
+        }),
+    );
+    p.reply(
+        "derby/projects.list",
+        json!({"items": [], "page": {"page_size": 50}}),
+    );
+    p.reply("session/list", json!({"sessions": [], "has_more": false}));
+    p.until(&mut ui, |m| m.harness_choices().is_some());
+    assert!(ui.find("harness-choice").is_some());
+    click(&mut ui, "harness-agy");
+    assert_eq!(ui.state.model.new_harness(), "agy");
+    assert!(ui.find("harness-model").is_some());
+    ui.update(|s, _| {
+        s.model.new_model = rune::TextEdit::new("gemini-2.5-pro");
+    });
+    ui.frame(0.3);
+    click(&mut ui, "new");
+    let create = p.take();
+    assert_eq!(create["method"], "derby/harness.create");
+    assert_eq!(
+        create["params"],
+        json!({"harness": "agy", "working_dir": "-", "model": "gemini-2.5-pro"})
+    );
+    p.put(json!({
+        "jsonrpc": "2.0",
+        "id": create["id"],
+        "result": {
+            "session_id": "av-01arz3ndektsv4rrffq69g5fav",
+            "mode": "logged",
+            "models": {},
+            "opening": 1
+        }
+    }));
+    // Same establishment as session/create: live-state pull, caps fetch, and selection.
+    let caps = p.wait_pump(&mut ui, "derby/session.caps");
+    assert_eq!(
+        caps["params"],
+        json!({"session_id": "av-01arz3ndektsv4rrffq69g5fav"})
+    );
+    let live_state = p.wait_pump(&mut ui, "session/live_state");
+    assert_eq!(
+        live_state["params"],
+        json!({"session_id": "av-01arz3ndektsv4rrffq69g5fav"})
+    );
+    let projects = p.wait_pump(&mut ui, "derby/projects.list");
+    p.answer(&projects, json!({"items": [], "page": {"page_size": 50}}));
+    let list = p.wait_pump(&mut ui, "session/list");
+    p.answer(
+        &list,
+        json!({
+            "sessions": [{
+                "session_id": "av-01arz3ndektsv4rrffq69g5fav",
+                "mode": "logged",
+                "name": "New session",
+                "created_at": "today",
+                "open": true,
+                "working_dir": "-"
+            }],
+            "has_more": false
+        }),
+    );
+    let bindings = p.wait_pump(&mut ui, "derby/conversations.bindings");
+    p.answer(
+        &bindings,
+        json!({"bindings": [{"session_id": "av-01arz3ndektsv4rrffq69g5fav", "harness": "agy"}]}),
+    );
+    p.answer(
+        &live_state,
+        json!({
+            "opening": 1,
+            "state": {
+                "rev": 1,
+                "truncated": true,
+                "admission": "open",
+                "session": {"id": "av-01arz3ndektsv4rrffq69g5fav"}
+            }
+        }),
+    );
+    p.answer(
+        &caps,
+        json!({
+            "steer": false,
+            "interrupt": true,
+            "fork": false,
+            "attachments": false,
+            "configure_model": false,
+            "subthreads": false
+        }),
+    );
+    p.until(&mut ui, |m| {
+        m.selected()
+            .is_some_and(|s| s.id == "av-01arz3ndektsv4rrffq69g5fav")
+    });
+    assert!(ui.state.model.selected().is_some());
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
+fn poo_create_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.reply(
+        "poo/initialize",
+        json!({
+            "protocol_version": 1,
+            "build": {"name": "fake", "version": "1", "poo_version": "v0.34.1"},
+            "capabilities": {
+                "compaction": false,
+                "decider": false,
+                "feeds": false,
+                "history_origin": false,
+                "jobs": false,
+                "attach": true,
+                "input_submissions": true,
+                "attachment_refs": true,
+                "live_state": true,
+                "view": {"version": 1},
+                "derby": {"version": 1},
+                "derby.harness": {"version": 1, "harnesses": ["agy"]}
+            },
+            "models": {}
+        }),
+    );
+    p.reply(
+        "derby/projects.list",
+        json!({"items": [], "page": {"page_size": 50}}),
+    );
+    p.reply("session/list", json!({"sessions": [], "has_more": false}));
+    p.until(&mut ui, |m| m.harness_choices().is_some());
+    assert_eq!(ui.state.model.new_harness(), "poo");
+    click(&mut ui, "new");
+    let create = p.take();
+    assert_eq!(create["method"], "session/create");
+    assert_eq!(create["params"], json!({"working_dir": "-"}));
+    drop(ui);
+    p.thread.join().unwrap();
+}

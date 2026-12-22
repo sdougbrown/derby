@@ -318,3 +318,26 @@ fn filter_pane_opens_above_the_footer_controls() {
     assert!(rt.find("input").is_none());
     assert_eq!(rt.presented("appearance").unwrap().0[1], closed);
 }
+
+#[test]
+fn harness_choice_hidden_without_capability() {
+    let rt = runtime();
+    assert!(rt.find("harness-choice").is_none());
+    assert!(rt.find("harness-poo").is_none());
+    assert!(rt.find("harness-agy").is_none());
+    assert!(rt.find("harness-model").is_none());
+}
+
+#[test]
+fn sidebar_labels_non_poo_harness() {
+    let mut rt = runtime();
+    let (_, load) = derby_ui::SCENES
+        .iter()
+        .find(|(name, _)| *name == "sidebar-harness")
+        .unwrap();
+    rt.update(|s, _| load(s));
+    rt.frame(0.3);
+    assert!(rt.find("harness-label-a").is_some());
+    assert!(rt.find("harness-label-b").is_none());
+    assert!(contains(&rt, "agy"));
+}
