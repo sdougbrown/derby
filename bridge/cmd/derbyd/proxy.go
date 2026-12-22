@@ -318,6 +318,9 @@ func newProxyConn(p *proxy, id uint64, ctx context.Context, cancel context.Cance
 func (c *proxyConn) stop() {
 	c.stopOnce.Do(func() {
 		c.cancel()
+		if closer, ok := c.ext.(interface{ closeConn(notifier) }); ok {
+			closer.closeConn(c)
+		}
 		_ = c.upstream.Close()
 		if c.ws != nil {
 			_ = c.ws.CloseNow()

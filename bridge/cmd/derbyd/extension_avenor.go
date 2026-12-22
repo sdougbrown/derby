@@ -659,6 +659,38 @@ func (w *avenorWatch) drop() {
 	}
 }
 
+// unwatchAll retires every watch a connection registered. The proxy calls it
+// when the connection stops so the watcher subscriptions do not outlive it.
+func (s *avenorSurface) unwatchAll(notify notifier) {
+	if notify == nil {
+		return
+	}
+	var cancels []func()
+	s.mu.Lock()
+	for key, entry := range s.watches {
+		if key.notify != notify {
+			continue
+		}
+		delete(s.watches, key)
+		if entry == nil {
+			continue
+		}
+		if entry.live.CompareAndSwap(true, false) && entry.cancel != nil {
+			cancels = append(cancels, entry.cancel)
+		}
+	}
+	s.mu.Unlock()
+	for _, cancel := range cancels {
+		cancel()
+	}
+}
+
+func (d derbyExtension) closeConn(notify notifier) {
+	if d.avenor != nil {
+		d.avenor.unwatchAll(notify)
+	}
+}
+
 type avenorChangedParams struct {
 	SessionID string `json:"session_id"`
 }

@@ -363,3 +363,35 @@ func TestAvenorConversationsFallsBackToLocalSupervisors(t *testing.T) {
 		t.Fatalf("dead hub fallback = %+v", view)
 	}
 }
+func TestProxyAvenorWatchRemovedOnClose(t *testing.T) {
+	dir := avenorSocketsDir(t)
+	supervisor := avenortest.NewAt(t, avenor.SupervisorSocket(dir, "poo", "close-watch"))
+	supervisor.SetRows(map[string]any{"runtime_id": "rt_1", "status": "running", "started_at": float64(1)})
+
+	ext := avenorExtension(config.AvenorConfig{SocketsDir: dir})
+	up := newFakeUpstream()
+	p := newProxy(up, ext, "test-version")
+	ws, _ := startTestProxy(t, p)
+	conn := awaitFakeConn(t, up)
+
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"init","method":"poo/initialize","params":{"client":{"name":"test","version":"1"},"protocol_versions":[1]}}`)
+	_ = awaitUpstreamWrite(t, conn)
+	conn.send(t, `{"jsonrpc":"2.0","id":"init","result":`+fakeInitializeResult+`}`)
+	initReply := decodeTestFrame(t, readWSFrame(t, ws))
+	if initReply.Error != nil || string(initReply.ID) != `"init"` {
+		t.Fatalf("initialize reply = %+v", initReply)
+	}
+
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"w1","method":"derby/avenor.runs","params":{"session_id":"close-watch","watch":true}}`)
+	reply := decodeTestFrame(t, readWSFrame(t, ws))
+	if reply.Error != nil || string(reply.ID) != `"w1"` {
+		t.Fatalf("runs watch reply = %+v", reply)
+	}
+	waitForAvenor(t, "watch registered", func() bool { return avenorWatchCount(ext.avenor) == 1 })
+	waitForAvenor(t, "watcher subscription", func() bool { return supervisor.SubscriptionCount() == 1 })
+
+	_ = ws.CloseNow()
+	awaitClosed(t, conn)
+	waitForAvenor(t, "watch removed", func() bool { return avenorWatchCount(ext.avenor) == 0 })
+	waitForAvenor(t, "watcher subscription closed", func() bool { return supervisor.SubscriptionCount() == 0 })
+}
