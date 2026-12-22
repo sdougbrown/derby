@@ -1,13 +1,17 @@
 package node
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -504,5 +508,152 @@ func TestProberRefreshBeatsOlderInFlight(t *testing.T) {
 	}
 	if cached.ProbedAt != newer.ProbedAt {
 		t.Fatalf("cached probed_at = %q, want newer %q", cached.ProbedAt, newer.ProbedAt)
+	}
+}
+
+func TestProbeLookPathBounded(t *testing.T) {
+	blocked := make(chan struct{})
+	t.Cleanup(func() { close(blocked) })
+	opts := baseOptions(t)
+	opts.LookPath = func(string) (string, error) {
+		<-blocked
+		return "", errors.New("released")
+	}
+
+	result := make(chan Info, 1)
+	start := time.Now()
+	go func() { result <- Probe(context.Background(), opts) }()
+	timer := time.NewTimer(probeTimeout + time.Second)
+	defer timer.Stop()
+	var info Info
+	select {
+	case info = <-result:
+	case <-timer.C:
+		t.Fatal("probe did not return while LookPath was blocked")
+	}
+	elapsed := time.Since(start)
+	if elapsed > probeTimeout+500*time.Millisecond {
+		t.Fatalf("blocked LookPath probe returned after %s, want within %s", elapsed, probeTimeout)
+	}
+	if info.Avenor.Detected || info.Paddock.Detected {
+		t.Fatalf("blocked lookups were treated as detected: avenor=%+v paddock=%+v", info.Avenor, info.Paddock)
+	}
+	if got := pooVersion(info); got != "v0.34.1" {
+		t.Fatalf("poo version = %q, want v0.34.1", got)
+	}
+}
+
+func processAlive(pid int) bool {
+	err := syscall.Kill(pid, 0)
+	if errors.Is(err, syscall.ESRCH) {
+		return false
+	}
+	if err != nil {
+		return errors.Is(err, syscall.EPERM)
+	}
+	data, readErr := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if errors.Is(readErr, os.ErrNotExist) || errors.Is(readErr, syscall.ESRCH) {
+		return false
+	}
+	if readErr != nil {
+		return true
+	}
+	index := bytes.LastIndexByte(data, ')')
+	if index < 0 || index+2 >= len(data) {
+		return true
+	}
+	state := data[index+2]
+	return state != 'Z' && state != 'X'
+}
+
+func TestVersionProbeKillsProcessGroup(t *testing.T) {
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "child.pid")
+	script := filepath.Join(dir, "version.sh")
+	quoted := strings.ReplaceAll(pidFile, "'", "'\\''")
+	content := fmt.Sprintf("#!/bin/sh\nsleep 60 &\nchild=$!\nprintf '%%s' \"$child\" > '%s'\nwait\n", quoted)
+	if err := os.WriteFile(script, []byte(content), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		data, err := os.ReadFile(pidFile)
+		if err != nil {
+			return
+		}
+		if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil && processAlive(pid) {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
+
+	cleanupDone := make(chan error, 1)
+	start := time.Now()
+	out := versionProbe(context.Background(), func(ctx context.Context, _ string, _ ...string) (string, error) {
+		value, err := RunVersion(ctx, script)
+		cleanupDone <- err
+		return value, err
+	}, "avenor", "--version")
+	elapsed := time.Since(start)
+	if out != "" {
+		t.Fatalf("version output = %q, want empty", out)
+	}
+	if elapsed > probeTimeout+500*time.Millisecond {
+		t.Fatalf("version probe returned after %s, want within %s", elapsed, probeTimeout)
+	}
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-cleanupDone:
+	case <-timer.C:
+		t.Fatal("version command did not finish cleanup")
+	}
+	data, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatalf("script did not record its child pid: %v", err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		t.Fatalf("parse child pid %q: %v", data, err)
+	}
+	if processAlive(pid) {
+		t.Fatalf("child process %d survived version probe", pid)
+	}
+}
+
+func TestPolicyRejectsNonRegularFile(t *testing.T) {
+	fifo := filepath.Join(t.TempDir(), "policy.fifo")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatalf("create fifo: %v", err)
+	}
+	opts := baseOptions(t)
+	opts.PolicyPath = fifo
+	opts.PolicyExplicit = true
+
+	info := Probe(context.Background(), opts)
+
+	if !strings.Contains(info.PlacementsError, "not a regular file") {
+		t.Fatalf("placements_error = %q, want non-regular file refusal", info.PlacementsError)
+	}
+	if len(info.Placements) != 0 {
+		t.Fatalf("placements = %+v, want empty", info.Placements)
+	}
+}
+
+func TestPolicyRejectsOversizedFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "policy.json")
+	oversized := append([]byte(`{"launch_wrappers":[]}`), bytes.Repeat([]byte(" "), maxPolicyBytes)...)
+	if err := os.WriteFile(path, oversized, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opts := baseOptions(t)
+	opts.PolicyPath = path
+	opts.PolicyExplicit = true
+
+	info := Probe(context.Background(), opts)
+
+	if !strings.Contains(info.PlacementsError, "exceeds") {
+		t.Fatalf("placements_error = %q, want size refusal", info.PlacementsError)
+	}
+	if len(info.Placements) != 0 {
+		t.Fatalf("placements = %+v, want empty", info.Placements)
 	}
 }

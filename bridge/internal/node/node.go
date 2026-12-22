@@ -9,18 +9,22 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
 const (
-	probeTimeout = 2 * time.Second
-	cacheTTL     = 60 * time.Second
+	probeTimeout     = 2 * time.Second
+	versionWaitDelay = 500 * time.Millisecond
+	maxPolicyBytes   = 1 << 20
+	cacheTTL         = 60 * time.Second
 )
 
 const (
@@ -186,9 +190,23 @@ func Probe(ctx context.Context, opts Options) Info {
 	return NewProber().Probe(ctx, opts)
 }
 
-// RunVersion runs a version command under ctx and returns its output.
+// RunVersion runs a version command under ctx in its own process group and
+// returns its output. Cancellation kills the whole group, and WaitDelay bounds
+// any pipe wait left by an orphaned child.
 func RunVersion(ctx context.Context, bin string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.WaitDelay = versionWaitDelay
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return os.ErrProcessDone
+		}
+		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		if errors.Is(err, syscall.ESRCH) {
+			return os.ErrProcessDone
+		}
+		return err
+	}
 	out, err := cmd.Output()
 	if err != nil {
 		return "", err
@@ -197,6 +215,8 @@ func RunVersion(ctx context.Context, bin string, args ...string) (string, error)
 }
 
 func probeAll(ctx context.Context, opts Options, lookPath func(string) (string, error), runVersion func(context.Context, string, ...string) (string, error), version string, now time.Time) Info {
+	probeCtx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
 	info := Info{
 		Node: NodeInfo{
 			Hostname:      opts.Hostname,
@@ -225,7 +245,7 @@ func probeAll(ctx context.Context, opts Options, lookPath func(string) (string, 
 	go func() {
 		defer wg.Done()
 		poo := HarnessInfo{ID: "poo", Via: "poo-server"}
-		pooVersion, handshakeErr := boundedValue(ctx, func(probeCtx context.Context) (string, error) {
+		pooVersion, handshakeErr := boundedValue(probeCtx, func(probeCtx context.Context) (string, error) {
 			if opts.PooHandshake == nil {
 				return "", errors.New("poo handshake is not configured")
 			}
@@ -251,9 +271,9 @@ func probeAll(ctx context.Context, opts Options, lookPath func(string) (string, 
 		defer wg.Done()
 		var detected bool
 		var version string
-		if _, err := lookPath("avenor"); err == nil {
+		if _, err := lookPathBounded(probeCtx, lookPath, "avenor"); err == nil {
 			detected = true
-			version = versionProbe(ctx, runVersion, "avenor", "--version")
+			version = versionProbe(probeCtx, runVersion, "avenor", "--version")
 		}
 		mu.Lock()
 		avenor = ToolInfo{Detected: detected, Version: version}
@@ -266,9 +286,9 @@ func probeAll(ctx context.Context, opts Options, lookPath func(string) (string, 
 		defer wg.Done()
 		var detected bool
 		var version string
-		if _, err := lookPath("paddock"); err == nil {
+		if _, err := lookPathBounded(probeCtx, lookPath, "paddock"); err == nil {
 			detected = true
-			version = versionProbe(ctx, runVersion, "paddock", "version")
+			version = versionProbe(probeCtx, runVersion, "paddock", "version")
 		}
 		mu.Lock()
 		paddock = ToolInfo{Detected: detected, Version: version}
@@ -285,10 +305,10 @@ func probeAll(ctx context.Context, opts Options, lookPath func(string) (string, 
 				Via:       "avenor",
 				Supported: harness.supported,
 			}
-			if _, err := lookPath("avenor"); err == nil {
-				if _, err := lookPath(harness.binary); err == nil {
+			if _, err := lookPathBounded(probeCtx, lookPath, "avenor"); err == nil {
+				if _, err := lookPathBounded(probeCtx, lookPath, harness.binary); err == nil {
 					entry.Detected = true
-					entry.Version = versionProbe(ctx, runVersion, harness.binary, "--version")
+					entry.Version = versionProbe(probeCtx, runVersion, harness.binary, "--version")
 				}
 			}
 			if entry.Detected && !harness.supported {
@@ -300,7 +320,7 @@ func probeAll(ctx context.Context, opts Options, lookPath func(string) (string, 
 		}()
 	}
 
-	placements, placementsErr := boundedValue(ctx, func(context.Context) ([]Placement, error) {
+	placements, placementsErr := boundedValue(probeCtx, func(context.Context) ([]Placement, error) {
 		return loadPlacements(opts)
 	})
 	wg.Wait()
@@ -348,12 +368,22 @@ func versionProbe(ctx context.Context, runVersion func(context.Context, string, 
 	return firstLine(out)
 }
 
+func lookPathBounded(ctx context.Context, lookPath func(string) (string, error), bin string) (string, error) {
+	return boundedValue(ctx, func(context.Context) (string, error) {
+		return lookPath(bin)
+	})
+}
+
 func boundedValue[T any](ctx context.Context, fn func(context.Context) (T, error)) (T, error) {
 	probeCtx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	type result struct {
 		value T
 		err   error
+	}
+	var zero T
+	if err := probeCtx.Err(); err != nil {
+		return zero, err
 	}
 	done := make(chan result, 1)
 	go func() {
@@ -364,8 +394,12 @@ func boundedValue[T any](ctx context.Context, fn func(context.Context) (T, error
 	case res := <-done:
 		return res.value, res.err
 	case <-probeCtx.Done():
-		var zero T
-		return zero, probeCtx.Err()
+		select {
+		case res := <-done:
+			return res.value, res.err
+		default:
+			return zero, probeCtx.Err()
+		}
 	}
 }
 
@@ -396,15 +430,36 @@ func loadPlacements(opts Options) ([]Placement, error) {
 		}
 		return []Placement{}, nil
 	}
-	data, err := os.ReadFile(path)
+	info, err := os.Stat(path)
 	if err != nil {
-		if !opts.PolicyExplicit && errors.Is(err, os.ErrNotExist) {
-			return []Placement{}, nil
-		}
-		if opts.PolicyExplicit && errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, os.ErrNotExist) {
+			if !opts.PolicyExplicit {
+				return []Placement{}, nil
+			}
 			return nil, fmt.Errorf("launch wrapper policy not found: %s", path)
 		}
 		return nil, fmt.Errorf("read launch wrapper policy: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("launch wrapper policy is not a regular file: %s", path)
+	}
+	if info.Size() > maxPolicyBytes {
+		return nil, fmt.Errorf("launch wrapper policy exceeds %d bytes: %s", maxPolicyBytes, path)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("read launch wrapper policy: %w", err)
+	}
+	data, readErr := io.ReadAll(io.LimitReader(file, maxPolicyBytes+1))
+	closeErr := file.Close()
+	if readErr != nil {
+		return nil, fmt.Errorf("read launch wrapper policy: %w", readErr)
+	}
+	if closeErr != nil {
+		return nil, fmt.Errorf("read launch wrapper policy: %w", closeErr)
+	}
+	if len(data) > maxPolicyBytes {
+		return nil, fmt.Errorf("launch wrapper policy exceeds %d bytes: %s", maxPolicyBytes, path)
 	}
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
