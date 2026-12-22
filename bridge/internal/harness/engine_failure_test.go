@@ -187,6 +187,32 @@ func TestGapCancelsPermissionAndWaitsForTerminalStatus(t *testing.T) {
 	}
 }
 
+func TestPromptRetriesFailedGapCancel(t *testing.T) {
+	e := newEngineEnv(t, nil)
+	id, _, rt := e.start()
+	e.fs.FailCancels(1)
+	e.fs.SetStatus(rt, map[string]any{"status": "running", "pending_permission": true})
+	a := e.mgr.sessions[id]
+	a.mu.Lock()
+	link := a.link
+	a.processEventLocked(link, AvenorEvent{Event: "session.start", SessionID: "source", Seq: 1})
+	a.processEventLocked(link, AvenorEvent{Event: "permission.request", RequestID: "blocked", Seq: 2})
+	a.gapLocked(link, 4)
+	a.mu.Unlock()
+	if got := e.fs.CancelRequests(); len(got) != 0 {
+		t.Fatalf("failed cancel recorded: %v", got)
+	}
+	if _, err := e.prompt(e.client, id, "next", "again"); err != nil {
+		t.Fatalf("prompt did not retry teardown cancel: %v", err)
+	}
+	if got := e.fs.CancelRequests(); len(got) != 1 || got[0] != rt {
+		t.Fatalf("cancel requests: %v", got)
+	}
+	if got := e.spawnRequests(); len(got) != 2 || got[1].Params["session_id"] != "source" {
+		t.Fatal("did not resume original backend")
+	}
+}
+
 func TestUnansweredAskKeepsRetiredJournalRecoveryActive(t *testing.T) {
 	e := newEngineEnv(t, nil)
 	id := e.create()

@@ -436,7 +436,7 @@ func (a *sessionActor) prompt(ctx context.Context, p promptParams, target Target
 	}
 	// Never overlap a resumed backend session with a still-running degraded runtime.
 	if a.degraded != nil {
-		a.checkDegradedLocked(ctx, control, gen, false)
+		a.checkDegradedLocked(ctx, control, gen, true)
 		if err := a.brokenErrorLocked(); err != nil {
 			return nil, err
 		}

@@ -55,6 +55,7 @@ func (c *fakeConn) writeJSON(v any) error {
 // Unix socket.
 type Supervisor struct {
 	deferCancel  bool
+	failCancels  int
 	beforeStatus func()
 	t            testing.TB
 	path         string
@@ -297,6 +298,9 @@ func (fs *Supervisor) SetRows(rows ...map[string]any) {
 // SetStatus sets or replaces one runtime's status payload.
 // DeferCancel leaves runtime status unchanged until the test supplies terminal evidence.
 func (fs *Supervisor) DeferCancel() { fs.mu.Lock(); defer fs.mu.Unlock(); fs.deferCancel = true }
+
+// FailCancels makes the next n cancel requests fail transiently without effect.
+func (fs *Supervisor) FailCancels(n int) { fs.mu.Lock(); defer fs.mu.Unlock(); fs.failCancels = n }
 
 func (fs *Supervisor) BeforeStatus(fn func()) {
 	fs.mu.Lock()
@@ -579,6 +583,12 @@ func (fs *Supervisor) handle(fc *fakeConn, id json.RawMessage, method string, pa
 		}
 		runtimeID, _ := params["runtime_id"].(string)
 		fs.mu.Lock()
+		if fs.failCancels > 0 {
+			fs.failCancels--
+			fs.mu.Unlock()
+			failure(-32000, "cancel temporarily unavailable")
+			return
+		}
 		status, found := fs.runtimes[runtimeID]
 		if found {
 			if !fs.deferCancel {
