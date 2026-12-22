@@ -337,6 +337,7 @@ func newEngineEnv(t *testing.T, hold func(string) <-chan struct{}) *engineEnv {
 		t.Fatalf("NewManager: %v", err)
 	}
 	t.Cleanup(func() { _ = mgr.Close() })
+	<-mgr.recoveryDone
 	env.mgr = mgr
 	env.client = newTestClient(false)
 	return env
@@ -649,6 +650,7 @@ func TestEngineRestartReplaysIdenticalTranscript(t *testing.T) {
 		t.Fatalf("reopen manager: %v", err)
 	}
 	t.Cleanup(func() { _ = mgr2.Close() })
+	<-mgr2.recoveryDone
 	env.mgr = mgr2
 	env.client = newTestClient(false)
 
@@ -763,6 +765,7 @@ func TestEngineUnknownOutcomeAfterCrash(t *testing.T) {
 		t.Fatalf("NewManager: %v", err)
 	}
 	t.Cleanup(func() { _ = mgr.Close() })
+	<-mgr.recoveryDone
 	client := newTestClient(false)
 	result, rerr := mgr.Dispatch("session/submission", json.RawMessage(`{"session_id":"`+id+`","submission_id":"sub-1"}`), client)
 	if rerr != nil {
@@ -824,6 +827,7 @@ func TestEngineRecoversAdmitByLabel(t *testing.T) {
 		t.Fatalf("NewManager: %v", err)
 	}
 	t.Cleanup(func() { _ = mgr.Close() })
+	<-mgr.recoveryDone
 	client := newTestClient(false)
 	result, rerr := mgr.Dispatch("session/submission", json.RawMessage(`{"session_id":"`+id+`","submission_id":"sub-1"}`), client)
 	if rerr != nil {
@@ -1039,6 +1043,7 @@ func TestEngineRestartPendingAskRedelivered(t *testing.T) {
 		t.Fatalf("reopen manager: %v", err)
 	}
 	t.Cleanup(func() { _ = mgr2.Close() })
+	<-mgr2.recoveryDone
 	env.mgr = mgr2
 	client2 := newTestClient(true)
 	env.client = client2

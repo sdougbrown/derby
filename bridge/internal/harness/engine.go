@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sdougbrown/derby/bridge/internal/avenor"
@@ -135,9 +136,11 @@ type Manager struct {
 	newID       func() string
 	holdIngest  func(string) <-chan struct{}
 
-	mu       sync.RWMutex
-	sessions map[string]*sessionActor
-	closed   bool
+	cancel       context.CancelFunc
+	recoveryDone chan struct{}
+	mu           sync.RWMutex
+	sessions     map[string]*sessionActor
+	closed       bool
 }
 
 // ModelRoles mirrors poo's chat/decider/compaction role names.
@@ -265,6 +268,7 @@ type sessionActor struct {
 	rev              int64
 	closed           bool
 	closedSession    bool
+	recovering       atomic.Bool
 	reserving        bool
 	closing          bool
 	degraded         *LinkRecord
@@ -272,8 +276,7 @@ type sessionActor struct {
 	nextAdmit        int
 }
 
-// NewManager opens every journal beneath stateRoot/avenor-sessions and runs
-// startup reconciliation. Supervisor Ensure is never called here.
+// NewManager indexes sessions and starts reconciliation without waiting for Avenor.
 func NewManager(ctx context.Context, opts Options) (*Manager, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -332,10 +335,27 @@ func NewManager(ctx context.Context, opts Options) (*Manager, error) {
 			m.sessions[actor.id] = actor
 		}
 	}
-	// Startup reconciliation is serialized per session before operations begin.
-	for _, actor := range m.sessions {
-		actor.startupRecovery(ctx)
+	var pending []*sessionActor
+	for _, a := range m.sessions {
+		if a.link != nil || a.state.Run != nil || a.hasUnreconciledAdmitLocked() {
+			a.recovering.Store(true)
+			pending = append(pending, a)
+		}
 	}
+	ctx, m.cancel = context.WithCancel(ctx)
+	m.recoveryDone = make(chan struct{})
+	go func() {
+		defer close(m.recoveryDone)
+		pass, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		for _, a := range pending {
+			if pass.Err() != nil {
+				return
+			}
+			a.startupRecovery(pass)
+			a.recovering.Store(false)
+		}
+	}()
 	return m, nil
 }
 
@@ -503,11 +523,13 @@ func (m *Manager) Close() error {
 		return nil
 	}
 	m.closed = true
+	m.cancel()
 	actors := make([]*sessionActor, 0, len(m.sessions))
 	for _, actor := range m.sessions {
 		actors = append(actors, actor)
 	}
 	m.mu.Unlock()
+	<-m.recoveryDone
 	var first error
 	for _, actor := range actors {
 		if err := actor.close(); err != nil && first == nil {
@@ -786,7 +808,7 @@ func (a *sessionActor) admissionLocked() string {
 	if a.closing {
 		return "closing"
 	}
-	if a.reserving || a.state.Run != nil || a.hasUnreconciledAdmitLocked() || a.linkPaused() {
+	if a.recovering.Load() || a.reserving || a.state.Run != nil || a.hasUnreconciledAdmitLocked() || a.linkPaused() {
 		return "busy"
 	}
 	return "open"

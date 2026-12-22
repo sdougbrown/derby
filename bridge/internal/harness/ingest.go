@@ -130,12 +130,22 @@ func (a *sessionActor) startSubscriptionLocked(ctx context.Context, link *linkSt
 	if a.link != link || a.broken != nil || link.sub != nil {
 		return
 	}
-	if err := a.subscribeLocked(ctx, link); err == nil {
+	budget := engineCallTimeout
+	if a.recovering.Load() {
+		budget = recoveryCallTimeout
+	}
+	call, stop := context.WithTimeout(ctx, budget)
+	err := a.subscribeLocked(call, link)
+	stop()
+	if err == nil {
 		return
 	}
-	retry, cancel := context.WithTimeout(context.Background(), engineCallTimeout)
+	retry, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	if err := a.subscribeLocked(retry, link); err != nil {
+		if ctx.Err() == context.Canceled {
+			return
+		}
 		a.handleGenerationLossLocked(link, err)
 		return
 	}

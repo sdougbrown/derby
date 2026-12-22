@@ -7,15 +7,19 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/sdougbrown/derby/bridge/internal/avenor"
 )
 
+const recoveryCallTimeout = 5 * time.Second
+
 func (a *sessionActor) startupRecovery(ctx context.Context) {
+	a.mu.Lock()
 	if a.broken != nil || a.journal == nil {
+		a.mu.Unlock()
 		return
 	}
-	a.mu.Lock()
 	var pending []string
 	for _, opID := range a.admitOrder {
 		entry := a.admits[opID]
@@ -28,7 +32,12 @@ func (a *sessionActor) startupRecovery(ctx context.Context) {
 	a.mu.Unlock()
 
 	for _, opID := range pending {
-		a.reconcileAdmit(ctx, opID)
+		call, cancel := context.WithTimeout(ctx, recoveryCallTimeout)
+		a.reconcileAdmit(call, opID)
+		cancel()
+	}
+	if ctx.Err() == context.Canceled {
+		return
 	}
 	if runWithoutLink {
 		a.mu.Lock()
@@ -41,12 +50,13 @@ func (a *sessionActor) startupRecovery(ctx context.Context) {
 	}
 	a.mu.Lock()
 	link = a.link
+	active := link != nil && a.broken == nil
 	a.mu.Unlock()
-	if link != nil && a.broken == nil {
+	if active {
 		a.recoverLink(ctx, link)
 	}
 	a.mu.Lock()
-	if a.link == nil && a.broken == nil {
+	if ctx.Err() != context.Canceled && a.link == nil && a.broken == nil {
 		a.expireAsksLocked("", "")
 	}
 	a.mu.Unlock()
@@ -65,6 +75,9 @@ func (a *sessionActor) reconcileAdmit(ctx context.Context, opID string) {
 	finish := func(status, code string) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
+		if ctx.Err() == context.Canceled {
+			return
+		}
 		a.recordOutcomeLocked(entry, &OutcomeRecord{OpID: opID, Status: status, ErrorCode: code}, nil)
 	}
 	finishUnknown := func() { finish("unknown", "") }
@@ -108,6 +121,9 @@ func (a *sessionActor) reconcileAdmit(ctx context.Context, opID string) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if ctx.Err() == context.Canceled {
+		return
+	}
 	if onEvent == "" {
 		onEvent = filepath.Join(a.dir, "events", opID+".ndjson")
 	}
@@ -141,46 +157,44 @@ func (a *sessionActor) recordOutcomeLocked(entry *admitState, out *OutcomeRecord
 }
 
 func (a *sessionActor) recoverLink(ctx context.Context, link *linkState) {
-	a.mu.Lock()
-	if a.link != link {
-		a.mu.Unlock()
-		return
+	fail := func(err error) {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if ctx.Err() != context.Canceled {
+			a.handleGenerationLossLocked(link, err)
+		}
 	}
-	a.mu.Unlock()
 	if a.manager.supervisor == nil {
-		a.mu.Lock()
-		a.handleGenerationLossLocked(link, errors.New("no supervisor"))
-		a.mu.Unlock()
+		fail(errors.New("no supervisor"))
 		return
 	}
-	control, gen, err := a.manager.supervisor.Attach(ctx)
+	call, cancel := context.WithTimeout(ctx, recoveryCallTimeout)
+	control, gen, err := a.manager.supervisor.Attach(call)
+	cancel()
 	if err != nil {
-		a.mu.Lock()
-		a.handleGenerationLossLocked(link, err)
-		a.mu.Unlock()
+		fail(err)
 		return
 	}
+	defer control.Close()
 	if gen != link.rec.Gen {
-		_ = control.Close()
-		a.mu.Lock()
-		a.handleGenerationLossLocked(link, errGenerationChanged)
-		a.mu.Unlock()
+		fail(errGenerationChanged)
 		return
 	}
 	a.mu.Lock()
-	_ = a.resyncFromFileLocked(link)
+	if ctx.Err() != context.Canceled && a.link == link {
+		_ = a.resyncFromFileLocked(link)
+	}
 	active := a.link == link
 	a.mu.Unlock()
 	if !active {
-		control.Close()
 		return
 	}
-	status, statusErr := control.Status(ctx, link.rec.RT)
-	_ = control.Close()
-
+	call, cancel = context.WithTimeout(ctx, recoveryCallTimeout)
+	status, statusErr := control.Status(call, link.rec.RT)
+	cancel()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.link != link {
+	if ctx.Err() == context.Canceled || a.link != link {
 		return
 	}
 	if statusErr != nil {
@@ -293,6 +307,9 @@ func (a *sessionActor) prompt(ctx context.Context, p promptParams, target Target
 	}
 	if len(p.Attachments) > 0 {
 		return nil, engineErr(EngineCodeInvalidParams, DataUnsupportedAttachment, "avenor sessions do not accept attachments")
+	}
+	if a.recovering.Load() {
+		return nil, engineErr(EngineCodeServerError, DataBusy, "session recovery in progress")
 	}
 	if p.SubmissionID != "" && !validSubmissionID(p.SubmissionID) {
 		return nil, engineErr(EngineCodeInvalidParams, DataInvalidParams, "submission_id must be nonblank and at most 128 bytes")
@@ -654,7 +671,7 @@ func (a *sessionActor) closeSession(ctx context.Context) (any, *EngineError) {
 	if a.state.Closed {
 		return struct{}{}, nil
 	}
-	if a.reserving || a.linkPaused() {
+	if a.recovering.Load() || a.reserving || a.linkPaused() {
 		return nil, engineErr(EngineCodeServerError, DataBusy, "admission pending")
 	}
 	if a.link != nil || a.state.Run != nil {

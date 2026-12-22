@@ -53,6 +53,7 @@ func (e *engineEnv) reopen() {
 	if err != nil {
 		e.t.Fatal(err)
 	}
+	<-m.recoveryDone
 	e.mgr = m
 	e.t.Cleanup(func() { _ = m.Close() })
 }
