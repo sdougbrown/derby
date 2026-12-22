@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -239,6 +240,156 @@ func TestEnsureConcurrentLaunchesOnce(t *testing.T) {
 	}
 	if got := starts.Load(); got != 1 {
 		t.Fatalf("supervisor launches = %d, want 1", got)
+	}
+}
+
+func TestEnsureDoesNotLaunchOnAuthFailure(t *testing.T) {
+	stateRoot := t.TempDir()
+	logRoot := t.TempDir()
+	socketPath := filepath.Join(stateRoot, "avenor", "derby.sock")
+	fs := avenortest.NewAt(t, socketPath)
+	rewriteOwnerRecord(t, socketPath, func(record map[string]any) {
+		record["secret"] = "wrong-secret"
+	})
+
+	var starts atomic.Int32
+	runner := &fakeRunner{
+		startFn: func(command) (process, error) {
+			starts.Add(1)
+			t.Error("Ensure launched a supervisor despite an owner authentication failure")
+			return &fakeProcess{}, nil
+		},
+	}
+	sup := &Supervisor{
+		StateRoot:    stateRoot,
+		LogRoot:      logRoot,
+		AvenorBinary: filepath.Join(t.TempDir(), "avenor"),
+		Env: map[string]string{
+			"PATH":            os.Getenv("PATH"),
+			"HOME":            t.TempDir(),
+			"XDG_RUNTIME_DIR": t.TempDir(),
+		},
+		runner:           runner,
+		forceChild:       true,
+		readinessTimeout: 100 * time.Millisecond,
+	}
+
+	control, _, err := sup.Ensure(context.Background())
+	if control != nil {
+		_ = control.Close()
+		t.Fatal("Ensure returned a control despite authentication failure")
+	}
+	if !errors.Is(err, ErrOwnerUnauthenticated) {
+		t.Fatalf("Ensure error = %v, want ErrOwnerUnauthenticated", err)
+	}
+	var authErr *OwnerAuthError
+	if !errors.As(err, &authErr) || authErr.Code != CodeOwnerUnauthenticated {
+		t.Fatalf("Ensure error = %#v, want OwnerAuthError code %d", err, CodeOwnerUnauthenticated)
+	}
+	if got := starts.Load(); got != 0 {
+		t.Fatalf("supervisor launches = %d, want 0", got)
+	}
+	if calls := fs.AuthCalls(); calls != 1 {
+		t.Fatalf("authenticate_owner calls = %d, want 1", calls)
+	}
+}
+
+func TestEnsureDoesNotLaunchOnForeignOwnerRecord(t *testing.T) {
+	type attachFailure struct {
+		name  string
+		setup func(t *testing.T, socketPath string, fs *avenortest.Supervisor)
+		ctx   func() context.Context
+		check func(t *testing.T, err error)
+	}
+	cases := []attachFailure{
+		{
+			name: "invalid record",
+			setup: func(t *testing.T, socketPath string, _ *avenortest.Supervisor) {
+				rewriteOwnerRecord(t, socketPath, func(record map[string]any) {
+					record["socket"] = socketPath + ".foreign"
+				})
+			},
+			ctx: context.Background,
+			check: func(t *testing.T, err error) {
+				if !errors.Is(err, ErrStaleOwnerRecord) {
+					t.Fatalf("Ensure error = %v, want ErrStaleOwnerRecord", err)
+				}
+			},
+		},
+		{
+			name: "foreign peer",
+			setup: func(t *testing.T, _ string, _ *avenortest.Supervisor) {
+				previous := peerUIDFunc
+				peerUIDFunc = func(*net.UnixConn) (uint32, error) {
+					return uint32(os.Geteuid()) + 1, nil
+				}
+				t.Cleanup(func() { peerUIDFunc = previous })
+			},
+			ctx: context.Background,
+			check: func(t *testing.T, err error) {
+				var foreign *ForeignPeerError
+				if !errors.As(err, &foreign) {
+					t.Fatalf("Ensure error = %v, want *ForeignPeerError", err)
+				}
+			},
+		},
+		{
+			name:  "cancelled context",
+			setup: func(*testing.T, string, *avenortest.Supervisor) {},
+			ctx: func() context.Context {
+				ctx, cancel := context.WithCancel(context.Background())
+				cancel()
+				return ctx
+			},
+			check: func(t *testing.T, err error) {
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("Ensure error = %v, want context.Canceled", err)
+				}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			stateRoot := t.TempDir()
+			socketPath := filepath.Join(stateRoot, "avenor", "derby.sock")
+			fs := avenortest.NewAt(t, socketPath)
+			tc.setup(t, socketPath, fs)
+
+			var starts atomic.Int32
+			runner := &fakeRunner{
+				startFn: func(command) (process, error) {
+					starts.Add(1)
+					return &fakeProcess{}, nil
+				},
+			}
+			sup := &Supervisor{
+				StateRoot:    stateRoot,
+				LogRoot:      t.TempDir(),
+				AvenorBinary: filepath.Join(t.TempDir(), "avenor"),
+				Env: map[string]string{
+					"PATH":            os.Getenv("PATH"),
+					"HOME":            t.TempDir(),
+					"XDG_RUNTIME_DIR": t.TempDir(),
+				},
+				runner:           runner,
+				forceChild:       true,
+				readinessTimeout: 100 * time.Millisecond,
+			}
+
+			control, _, err := sup.Ensure(tc.ctx())
+			if control != nil {
+				_ = control.Close()
+				t.Fatalf("Ensure returned a control despite %s", tc.name)
+			}
+			if err == nil {
+				t.Fatalf("Ensure succeeded despite %s", tc.name)
+			}
+			tc.check(t, err)
+			if got := starts.Load(); got != 0 {
+				t.Fatalf("supervisor launches = %d, want 0", got)
+			}
+		})
 	}
 }
 

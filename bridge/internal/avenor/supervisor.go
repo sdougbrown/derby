@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -99,8 +100,12 @@ func (s *Supervisor) Ensure(ctx context.Context) (*Control, string, error) {
 	}
 	defer unlock()
 
-	if control, err := DialOwner(ctx, socketPath); err == nil {
+	control, attachErr := DialOwner(ctx, socketPath)
+	if attachErr == nil {
 		return control, control.CapabilityID(), nil
+	}
+	if !supervisorAbsent(ctx, socketPath, attachErr) {
+		return nil, "", attachErr
 	}
 
 	argv, err := s.launchArgv(stateRoot, socketPath)
@@ -188,6 +193,50 @@ failed:
 		lastErr = errors.New("readiness deadline reached")
 	}
 	return nil, "", readinessError(unit, logPath, lastErr)
+}
+
+// supervisorAbsent reports whether an owner attach failure proves no live
+// supervisor owns socketPath, so Ensure may launch one.
+func supervisorAbsent(ctx context.Context, socketPath string, attachErr error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	if errors.Is(attachErr, context.Canceled) || errors.Is(attachErr, context.DeadlineExceeded) {
+		return false
+	}
+	if errors.Is(attachErr, ErrStaleOwnerRecord) {
+		if _, err := LoadOwnerRecord(socketPath); err != nil {
+			return false
+		}
+		_, err := os.Lstat(socketPath)
+		return errors.Is(err, os.ErrNotExist)
+	}
+	if errors.Is(attachErr, ErrOwnerRecordMissing) {
+		return socketAbsentOrDead(ctx, socketPath)
+	}
+	if errors.Is(attachErr, ErrNoSupervisor) {
+		return errors.Is(attachErr, syscall.ECONNREFUSED) ||
+			errors.Is(attachErr, syscall.ENOENT) ||
+			errors.Is(attachErr, os.ErrNotExist)
+	}
+	return false
+}
+
+func socketAbsentOrDead(ctx context.Context, socketPath string) bool {
+	info, err := os.Lstat(socketPath)
+	if err != nil {
+		return errors.Is(err, os.ErrNotExist)
+	}
+	if info.Mode()&os.ModeSocket == 0 {
+		return false
+	}
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "unix", socketPath)
+	if err == nil {
+		_ = conn.Close()
+		return false
+	}
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENOENT)
 }
 
 func acquireEnsureLock(path string, waitHook func()) (func(), error) {
