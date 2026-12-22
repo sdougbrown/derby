@@ -173,7 +173,7 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 		}
 		engine, err = harness.NewManager(ctx, harness.Options{
 			StateRoot:  cfg.Roots.StateRoot,
-			Supervisor: &avenor.Supervisor{StateRoot: cfg.Roots.StateRoot, LogRoot: cfg.Roots.LogRoot},
+			Supervisor: &avenor.Supervisor{StateRoot: cfg.Roots.StateRoot, LogRoot: cfg.Roots.LogRoot, ExtraEnv: cfg.Avenor.SupervisorEnv},
 		})
 		if err != nil {
 			slog.Warn("avenor session engine did not start", "error", err)

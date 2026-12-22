@@ -1,13 +1,19 @@
 package config
 
 import (
+	"fmt"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 
 	"github.com/sdougbrown/derby/bridge/internal/domain"
 	"github.com/sdougbrown/derby/bridge/internal/platform"
 )
+
+const maxSupervisorEnvEntries = 32
+
+var supervisorEnvNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // Validate checks the Avenor settings without reading a token file's contents:
 // the paths stay absolute and canonical, the broker URL is an HTTP endpoint,
@@ -36,6 +42,24 @@ func (a AvenorConfig) Validate() error {
 	} {
 		if err := validateOwnerOnlyFile(token.field, token.value); err != nil {
 			return err
+		}
+	}
+	return a.validateSupervisorEnv()
+}
+
+func (a AvenorConfig) validateSupervisorEnv() error {
+	if len(a.SupervisorEnv) > maxSupervisorEnvEntries {
+		return domain.ValidationError{Field: "avenor.supervisor_env", Code: "invalid_value", Message: fmt.Sprintf("at most %d entries", maxSupervisorEnvEntries)}
+	}
+	for name, value := range a.SupervisorEnv {
+		if !supervisorEnvNamePattern.MatchString(name) {
+			return domain.ValidationError{Field: "avenor.supervisor_env", Code: "invalid_value", Message: fmt.Sprintf("invalid variable name %q", name)}
+		}
+		if name == "PATH" || name == "HOME" || name == "XDG_RUNTIME_DIR" || strings.HasPrefix(name, "AVENOR_") {
+			return domain.ValidationError{Field: "avenor.supervisor_env", Code: "invalid_value", Message: fmt.Sprintf("%s is owned by derbyd", name)}
+		}
+		if strings.ContainsRune(value, '\x00') {
+			return domain.ValidationError{Field: "avenor.supervisor_env", Code: "invalid_value", Message: fmt.Sprintf("%s value must not contain NUL", name)}
 		}
 	}
 	return nil

@@ -1,11 +1,13 @@
 package avenor
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -796,4 +798,390 @@ func TestReconnectAfterRestartIsNewGeneration(t *testing.T) {
 	if generationTwo != fs.CapabilityID() {
 		t.Fatalf("second generation = %q, want %q", generationTwo, fs.CapabilityID())
 	}
+}
+
+type stopSignalProcess struct {
+	mu      sync.Mutex
+	signals []syscall.Signal
+	done    chan struct{}
+	once    sync.Once
+}
+
+func newStopSignalProcess() *stopSignalProcess {
+	return &stopSignalProcess{done: make(chan struct{})}
+}
+
+func (p *stopSignalProcess) Signal(sig syscall.Signal) error {
+	p.mu.Lock()
+	p.signals = append(p.signals, sig)
+	p.mu.Unlock()
+	if sig == syscall.SIGTERM {
+		p.once.Do(func() { close(p.done) })
+	}
+	return nil
+}
+
+func (p *stopSignalProcess) Kill() error {
+	p.once.Do(func() { close(p.done) })
+	return nil
+}
+
+func (p *stopSignalProcess) Wait() error {
+	<-p.done
+	return nil
+}
+
+func (p *stopSignalProcess) signalled(sig syscall.Signal) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Contains(p.signals, sig)
+}
+
+func TestSupervisorExtraEnvAppendedSorted(t *testing.T) {
+	extra := map[string]string{
+		"ZETA":  "last",
+		"ALPHA": "first",
+		"BETA":  "second",
+	}
+	for _, useSystemd := range []bool{false, true} {
+		name := "child"
+		if useSystemd {
+			name = "systemd-run"
+		}
+		t.Run(name, func(t *testing.T) {
+			stateRoot := t.TempDir()
+			logRoot := t.TempDir()
+			home := t.TempDir()
+			runtimeDir := t.TempDir()
+			bin := filepath.Join(t.TempDir(), "avenor")
+			socketPath := filepath.Join(stateRoot, "avenor", "derby.sock")
+			pathEnv := "/opt/derby/bin:/usr/bin"
+
+			runner := &fakeRunner{
+				outputFn: func(string, []string) (string, error) {
+					if useSystemd {
+						return "running\n", nil
+					}
+					return "", errors.New("systemd offline")
+				},
+				runFn: func(cmd command) error {
+					if cmd.Name != "systemd-run" {
+						t.Fatalf("unexpected run command: %s %q", cmd.Name, cmd.Args)
+					}
+					avenortest.NewAt(t, socketPath)
+					return nil
+				},
+				startFn: func(command) (process, error) {
+					avenortest.NewAt(t, socketPath)
+					return &fakeProcess{}, nil
+				},
+			}
+			sup := &Supervisor{
+				StateRoot:    stateRoot,
+				LogRoot:      logRoot,
+				AvenorBinary: bin,
+				ExtraEnv:     extra,
+				Env: map[string]string{
+					"PATH":            pathEnv,
+					"HOME":            home,
+					"XDG_RUNTIME_DIR": runtimeDir,
+				},
+				runner:     runner,
+				forceChild: !useSystemd,
+				Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+			}
+
+			control, _, err := sup.Ensure(context.Background())
+			if err != nil {
+				t.Fatalf("Ensure: %v", err)
+			}
+			t.Cleanup(func() { _ = control.Close() })
+
+			want := expectedSupervisorArgv(stateRoot, socketPath, bin, "", pathEnv, home, runtimeDir)
+			want = append(append([]string(nil), want[:6]...),
+				"ALPHA=first", "BETA=second", "ZETA=last")
+			want = append(want, expectedSupervisorArgv(stateRoot, socketPath, bin, "", pathEnv, home, runtimeDir)[6:]...)
+
+			var got []string
+			if useSystemd {
+				runs := runner.Runs()
+				if len(runs) != 1 {
+					t.Fatalf("systemd runs = %d, want 1", len(runs))
+				}
+				got = runs[0].Args[6:]
+			} else {
+				starts := runner.Starts()
+				if len(starts) != 1 {
+					t.Fatalf("child starts = %d, want 1", len(starts))
+				}
+				got = append([]string{starts[0].Name}, starts[0].Args...)
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("argv =\n  %q\nwant\n  %q", got, want)
+			}
+		})
+	}
+}
+
+func TestEnsureRelaunchesWhenExtraEnvChanges(t *testing.T) {
+	t.Run("idle relaunches", func(t *testing.T) {
+		stateRoot := t.TempDir()
+		logRoot := t.TempDir()
+		home := t.TempDir()
+		runtimeDir := t.TempDir()
+		bin := filepath.Join(t.TempDir(), "avenor")
+		socketPath := filepath.Join(stateRoot, "avenor", "derby.sock")
+		avenorDir := filepath.Join(stateRoot, "avenor")
+
+		var mu sync.Mutex
+		var supervisors []*avenortest.Supervisor
+		var procs []*stopSignalProcess
+		runner := &fakeRunner{
+			outputFn: func(string, []string) (string, error) { return "", errors.New("systemd offline") },
+			startFn: func(command) (process, error) {
+				fs := avenortest.NewAt(t, socketPath)
+				proc := newStopSignalProcess()
+				mu.Lock()
+				supervisors = append(supervisors, fs)
+				procs = append(procs, proc)
+				mu.Unlock()
+				return proc, nil
+			},
+		}
+		sup := &Supervisor{
+			StateRoot:    stateRoot,
+			LogRoot:      logRoot,
+			AvenorBinary: bin,
+			ExtraEnv:     map[string]string{"FIRST_VAR": "old"},
+			Env: map[string]string{
+				"PATH":            os.Getenv("PATH"),
+				"HOME":            home,
+				"XDG_RUNTIME_DIR": runtimeDir,
+			},
+			runner:     runner,
+			forceChild: true,
+			Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+		}
+
+		first, firstGen, err := sup.Ensure(context.Background())
+		if err != nil {
+			t.Fatalf("first Ensure: %v", err)
+		}
+		t.Cleanup(func() { _ = first.Close() })
+		record, exists, err := readSupervisorLaunch(avenorDir)
+		if err != nil || !exists {
+			t.Fatalf("read launch record: exists=%t err=%v", exists, err)
+		}
+		if record.EnvHash != extraEnvHash(sup.ExtraEnv) {
+			t.Fatalf("launch env_hash = %q, want %q", record.EnvHash, extraEnvHash(sup.ExtraEnv))
+		}
+		info, err := os.Stat(filepath.Join(avenorDir, "launch.json"))
+		if err != nil {
+			t.Fatalf("stat launch.json: %v", err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Fatalf("launch.json mode = %04o, want 0600", info.Mode().Perm())
+		}
+
+		sup.ExtraEnv = map[string]string{"FIRST_VAR": "old", "SECOND_VAR": "new"}
+		second, secondGen, err := sup.Ensure(context.Background())
+		if err != nil {
+			t.Fatalf("second Ensure: %v", err)
+		}
+		t.Cleanup(func() { _ = second.Close() })
+
+		mu.Lock()
+		if len(supervisors) != 2 {
+			mu.Unlock()
+			t.Fatalf("supervisor launches = %d, want 2", len(supervisors))
+		}
+		firstSupervisor := supervisors[0]
+		secondSupervisor := supervisors[1]
+		firstProc := procs[0]
+		mu.Unlock()
+
+		if firstGen == secondGen {
+			t.Fatalf("generation = %q after relaunch, want a new generation", secondGen)
+		}
+		if secondGen != secondSupervisor.CapabilityID() {
+			t.Fatalf("second generation = %q, want %q", secondGen, secondSupervisor.CapabilityID())
+		}
+		if firstGen != firstSupervisor.CapabilityID() {
+			t.Fatalf("first generation = %q, want %q", firstGen, firstSupervisor.CapabilityID())
+		}
+		if !firstProc.signalled(syscall.SIGTERM) {
+			t.Fatal("old supervisor did not receive SIGTERM before relaunch")
+		}
+		starts := runner.Starts()
+		if len(starts) != 2 {
+			t.Fatalf("child starts = %d, want 2", len(starts))
+		}
+		if !slices.Contains(starts[1].Args, "FIRST_VAR=old") || !slices.Contains(starts[1].Args, "SECOND_VAR=new") {
+			t.Fatalf("relaunched argv = %q, want old and new extras", starts[1].Args)
+		}
+		record, exists, err = readSupervisorLaunch(avenorDir)
+		if err != nil || !exists {
+			t.Fatalf("read relaunched launch record: exists=%t err=%v", exists, err)
+		}
+		if record.EnvHash != extraEnvHash(sup.ExtraEnv) {
+			t.Fatalf("relaunched env_hash = %q, want %q", record.EnvHash, extraEnvHash(sup.ExtraEnv))
+		}
+	})
+
+	t.Run("live run keeps supervisor and warns", func(t *testing.T) {
+		stateRoot := t.TempDir()
+		logRoot := t.TempDir()
+		home := t.TempDir()
+		runtimeDir := t.TempDir()
+		bin := filepath.Join(t.TempDir(), "avenor")
+		socketPath := filepath.Join(stateRoot, "avenor", "derby.sock")
+		avenorDir := filepath.Join(stateRoot, "avenor")
+		if err := os.MkdirAll(avenorDir, 0o700); err != nil {
+			t.Fatalf("mkdir avenor dir: %v", err)
+		}
+
+		fs := avenortest.NewAt(t, socketPath)
+		fs.SetRows(runRow("rt_live", "status", "running"))
+		oldEnv := map[string]string{"FIRST_VAR": "old"}
+		if err := writeSupervisorLaunch(avenorDir, extraEnvHash(oldEnv)); err != nil {
+			t.Fatalf("write launch record: %v", err)
+		}
+
+		var logs bytes.Buffer
+		runner := &fakeRunner{
+			outputFn: func(string, []string) (string, error) { return "", errors.New("systemd offline") },
+			startFn: func(command) (process, error) {
+				t.Error("Ensure launched a supervisor while a run was live")
+				return &fakeProcess{}, nil
+			},
+		}
+		sup := &Supervisor{
+			StateRoot:    stateRoot,
+			LogRoot:      logRoot,
+			AvenorBinary: bin,
+			ExtraEnv:     map[string]string{"SECOND_VAR": "new"},
+			Env: map[string]string{
+				"PATH":            os.Getenv("PATH"),
+				"HOME":            home,
+				"XDG_RUNTIME_DIR": runtimeDir,
+			},
+			runner:     runner,
+			forceChild: true,
+			Logger:     slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		}
+
+		control, generation, err := sup.Ensure(context.Background())
+		if err != nil {
+			t.Fatalf("Ensure: %v", err)
+		}
+		t.Cleanup(func() { _ = control.Close() })
+		if generation != fs.CapabilityID() {
+			t.Fatalf("generation = %q, want %q", generation, fs.CapabilityID())
+		}
+		if starts := runner.Starts(); len(starts) != 0 {
+			t.Fatalf("child starts = %d, want 0", len(starts))
+		}
+		if text := logs.String(); !strings.Contains(text, "level=WARN") || !strings.Contains(text, "avenor.supervisor_env") {
+			t.Fatalf("warning log = %q, want WARN naming avenor.supervisor_env", text)
+		}
+		record, exists, err := readSupervisorLaunch(avenorDir)
+		if err != nil || !exists || record.EnvHash != extraEnvHash(oldEnv) {
+			t.Fatalf("launch record = %+v exists=%t err=%v, want old hash", record, exists, err)
+		}
+	})
+}
+
+func TestSupervisorEnvValuesNotLogged(t *testing.T) {
+	t.Run("launch", func(t *testing.T) {
+		stateRoot := t.TempDir()
+		socketPath := filepath.Join(stateRoot, "avenor", "derby.sock")
+		var logs bytes.Buffer
+		runner := &fakeRunner{
+			outputFn: func(string, []string) (string, error) { return "", errors.New("systemd offline") },
+			startFn: func(command) (process, error) {
+				avenortest.NewAt(t, socketPath)
+				return &fakeProcess{}, nil
+			},
+		}
+		sup := &Supervisor{
+			StateRoot:    stateRoot,
+			LogRoot:      t.TempDir(),
+			AvenorBinary: filepath.Join(t.TempDir(), "avenor"),
+			ExtraEnv: map[string]string{
+				"API_TOKEN":      "super-secret-token",
+				"SSH_CONNECTION": "derby 0 derby 0",
+			},
+			Env: map[string]string{
+				"PATH":            os.Getenv("PATH"),
+				"HOME":            t.TempDir(),
+				"XDG_RUNTIME_DIR": t.TempDir(),
+			},
+			runner:     runner,
+			forceChild: true,
+			Logger:     slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		}
+		control, _, err := sup.Ensure(context.Background())
+		if err != nil {
+			t.Fatalf("Ensure: %v", err)
+		}
+		t.Cleanup(func() { _ = control.Close() })
+		text := logs.String()
+		for _, name := range []string{"API_TOKEN", "SSH_CONNECTION"} {
+			if !strings.Contains(text, name) {
+				t.Fatalf("log = %q, want it to name %s", text, name)
+			}
+		}
+		for _, value := range []string{"super-secret-token", "derby 0 derby 0"} {
+			if strings.Contains(text, value) {
+				t.Fatalf("log leaked environment value %q: %q", value, text)
+			}
+		}
+	})
+
+	t.Run("live warning", func(t *testing.T) {
+		stateRoot := t.TempDir()
+		socketPath := filepath.Join(stateRoot, "avenor", "derby.sock")
+		avenorDir := filepath.Join(stateRoot, "avenor")
+		if err := os.MkdirAll(avenorDir, 0o700); err != nil {
+			t.Fatalf("mkdir avenor dir: %v", err)
+		}
+		fs := avenortest.NewAt(t, socketPath)
+		fs.SetRows(runRow("rt_live", "status", "running"))
+		if err := writeSupervisorLaunch(avenorDir, extraEnvHash(map[string]string{"OLD_TOKEN": "old-secret-token"})); err != nil {
+			t.Fatalf("write launch record: %v", err)
+		}
+		var logs bytes.Buffer
+		sup := &Supervisor{
+			StateRoot:    stateRoot,
+			LogRoot:      t.TempDir(),
+			AvenorBinary: filepath.Join(t.TempDir(), "avenor"),
+			ExtraEnv: map[string]string{
+				"API_TOKEN":      "new-secret-token",
+				"SSH_CONNECTION": "derby 0 derby 0",
+			},
+			Env: map[string]string{
+				"PATH":            os.Getenv("PATH"),
+				"HOME":            t.TempDir(),
+				"XDG_RUNTIME_DIR": t.TempDir(),
+			},
+			forceChild: true,
+			Logger:     slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		}
+		control, _, err := sup.Ensure(context.Background())
+		if err != nil {
+			t.Fatalf("Ensure: %v", err)
+		}
+		t.Cleanup(func() { _ = control.Close() })
+		text := logs.String()
+		for _, name := range []string{"API_TOKEN", "SSH_CONNECTION"} {
+			if !strings.Contains(text, name) {
+				t.Fatalf("log = %q, want it to name %s", text, name)
+			}
+		}
+		for _, value := range []string{"new-secret-token", "derby 0 derby 0", "old-secret-token"} {
+			if strings.Contains(text, value) {
+				t.Fatalf("log leaked environment value %q: %q", value, text)
+			}
+		}
+	})
 }

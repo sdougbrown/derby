@@ -68,12 +68,13 @@ type ServiceConfig struct {
 // workflow state. Defaults keep local sockets on, leave the hub off and read
 // workflows from the default root, so an absent object changes nothing.
 type AvenorConfig struct {
-	SocketsDir          string `json:"sockets_dir,omitempty"`
-	BrokerURL           string `json:"broker_url,omitempty"`
-	ObserverTokenFile   string `json:"observer_token_file,omitempty"`
-	OperatorTokenFile   string `json:"operator_token_file,omitempty"`
-	WorkflowRoot        string `json:"workflow_root,omitempty"`
-	LaunchWrapperPolicy string `json:"launch_wrapper_policy,omitempty"`
+	SocketsDir          string            `json:"sockets_dir,omitempty"`
+	BrokerURL           string            `json:"broker_url,omitempty"`
+	ObserverTokenFile   string            `json:"observer_token_file,omitempty"`
+	OperatorTokenFile   string            `json:"operator_token_file,omitempty"`
+	WorkflowRoot        string            `json:"workflow_root,omitempty"`
+	LaunchWrapperPolicy string            `json:"launch_wrapper_policy,omitempty"`
+	SupervisorEnv       map[string]string `json:"supervisor_env,omitempty"`
 }
 
 type LimitsConfig struct {
@@ -173,12 +174,13 @@ type fileConfig struct {
 }
 
 type fileAvenorConfig struct {
-	SocketsDir          *string `json:"sockets_dir,omitempty"`
-	BrokerURL           *string `json:"broker_url,omitempty"`
-	ObserverTokenFile   *string `json:"observer_token_file,omitempty"`
-	OperatorTokenFile   *string `json:"operator_token_file,omitempty"`
-	WorkflowRoot        *string `json:"workflow_root,omitempty"`
-	LaunchWrapperPolicy *string `json:"launch_wrapper_policy,omitempty"`
+	SocketsDir          *string           `json:"sockets_dir,omitempty"`
+	BrokerURL           *string           `json:"broker_url,omitempty"`
+	ObserverTokenFile   *string           `json:"observer_token_file,omitempty"`
+	OperatorTokenFile   *string           `json:"operator_token_file,omitempty"`
+	WorkflowRoot        *string           `json:"workflow_root,omitempty"`
+	LaunchWrapperPolicy *string           `json:"launch_wrapper_policy,omitempty"`
+	SupervisorEnv       map[string]string `json:"supervisor_env,omitempty"`
 }
 
 type fileNetworkConfig struct {
@@ -566,6 +568,12 @@ func mergeFileConfig(base Config, overlay fileConfig) Config {
 		}
 		if overlay.Avenor.LaunchWrapperPolicy != nil {
 			base.Avenor.LaunchWrapperPolicy = *overlay.Avenor.LaunchWrapperPolicy
+		}
+		if overlay.Avenor.SupervisorEnv != nil {
+			base.Avenor.SupervisorEnv = make(map[string]string, len(overlay.Avenor.SupervisorEnv))
+			for name, value := range overlay.Avenor.SupervisorEnv {
+				base.Avenor.SupervisorEnv[name] = value
+			}
 		}
 	}
 	base.Limits = *overlay.Limits

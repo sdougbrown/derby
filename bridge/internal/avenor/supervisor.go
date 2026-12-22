@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"os"
 	"os/exec"
@@ -61,6 +62,10 @@ type Supervisor struct {
 	// Env supplies PATH, HOME and XDG_RUNTIME_DIR for the supervisor's
 	// sanitized environment. Missing keys fall back to the current process.
 	Env map[string]string
+	// ExtraEnv appends explicit variables to the supervisor's sanitized
+	// environment, sorted by name. Values are never logged.
+	ExtraEnv map[string]string
+	Logger   *slog.Logger
 
 	runner           commandRunner
 	readinessTimeout time.Duration
@@ -148,11 +153,47 @@ func (s *Supervisor) Ensure(ctx context.Context) (*Control, string, error) {
 	}
 	defer unlock()
 
+	runner := s.runner
+	if runner == nil {
+		runner = execRunner{}
+	}
+	expectedHash := extraEnvHash(s.ExtraEnv)
+
 	control, attachErr := DialOwner(ctx, socketPath)
 	if attachErr == nil {
-		return control, control.CapabilityID(), nil
-	}
-	if !supervisorAbsent(ctx, socketPath, attachErr) {
+		record, exists, recordErr := readSupervisorLaunch(avenorDir)
+		matches := recordErr == nil && exists && record.EnvHash == expectedHash
+		if recordErr == nil && !exists && expectedHash == extraEnvHash(nil) {
+			matches = true
+		}
+		if matches {
+			if !exists {
+				if err := writeSupervisorLaunch(avenorDir, expectedHash); err != nil {
+					_ = control.Close()
+					return nil, "", fmt.Errorf("record avenor supervisor launch: %w", err)
+				}
+			}
+			return control, control.CapabilityID(), nil
+		}
+		rows, listErr := control.List(ctx)
+		if listErr != nil || hasLiveAvenorRun(rows) {
+			names := strings.Join(extraEnvNames(s.ExtraEnv), ",")
+			message := "avenor.supervisor_env differs from the running supervisor; keeping it because Avenor run liveness could not be checked"
+			if listErr == nil {
+				message = "avenor.supervisor_env differs from the running supervisor; keeping it because an Avenor run is live"
+			}
+			attrs := []any{"setting", "avenor.supervisor_env", "env_names", names, "state_root", stateRoot}
+			if listErr != nil {
+				attrs = append(attrs, "error", listErr)
+			}
+			s.logger().Warn(message, attrs...)
+			return control, control.CapabilityID(), nil
+		}
+		_ = control.Close()
+		if err := s.stopForRelaunch(ctx, stateRoot, socketPath, runner); err != nil {
+			return nil, "", err
+		}
+	} else if !supervisorAbsent(ctx, socketPath, attachErr) {
 		return nil, "", attachErr
 	}
 
@@ -160,9 +201,9 @@ func (s *Supervisor) Ensure(ctx context.Context) (*Control, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	runner := s.runner
-	if runner == nil {
-		runner = execRunner{}
+	if names := extraEnvNames(s.ExtraEnv); len(names) > 0 {
+		s.logger().Debug("starting avenor supervisor with extra environment",
+			"setting", "avenor.supervisor_env", "env_names", strings.Join(names, ","), "state_root", stateRoot)
 	}
 
 	var (
@@ -222,6 +263,10 @@ func (s *Supervisor) Ensure(ctx context.Context) (*Control, string, error) {
 		control, err := DialOwner(attemptCtx, socketPath)
 		cancel()
 		if err == nil {
+			if err := writeSupervisorLaunch(avenorDir, expectedHash); err != nil {
+				_ = control.Close()
+				return nil, "", fmt.Errorf("record avenor supervisor launch: %w", err)
+			}
 			return control, control.CapabilityID(), nil
 		}
 		lastErr = err
@@ -340,6 +385,53 @@ func (s *Supervisor) logRoot(stateRoot string) string {
 	return abs
 }
 
+func (s *Supervisor) logger() *slog.Logger {
+	if s.Logger != nil {
+		return s.Logger
+	}
+	return slog.Default()
+}
+
+func (s *Supervisor) stopForRelaunch(ctx context.Context, stateRoot, socketPath string, runner commandRunner) error {
+	s.mu.Lock()
+	owned := s.unit != "" || s.proc != nil
+	s.mu.Unlock()
+	if owned {
+		if err := s.Stop(ctx); err != nil {
+			return fmt.Errorf("stop avenor supervisor for environment change: %w", err)
+		}
+		return nil
+	}
+	if runtime.GOOS == "linux" && s.systemdReachable(ctx, runner) {
+		unit := supervisorUnit(stateRoot)
+		if err := runner.Run(ctx, command{Name: "systemctl", Args: []string{"--user", "stop", unit}}); err != nil {
+			return fmt.Errorf("stop avenor supervisor unit %s: %w", unit, err)
+		}
+		return nil
+	}
+	record, err := LoadOwnerRecord(socketPath)
+	if err != nil || record.OwnerPID <= 0 || record.OwnerPID == os.Getpid() {
+		return nil
+	}
+	if err := syscall.Kill(record.OwnerPID, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+		return fmt.Errorf("stop avenor supervisor process %d: %w", record.OwnerPID, err)
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(supervisorPollInterval)
+	defer ticker.Stop()
+	for {
+		if _, err := os.Lstat(socketPath); errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		select {
+		case <-waitCtx.Done():
+			return fmt.Errorf("waiting for avenor supervisor to stop: %w", waitCtx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
 func (s *Supervisor) envValue(key string) string {
 	if s.Env != nil {
 		if value, ok := s.Env[key]; ok {
@@ -380,6 +472,11 @@ func (s *Supervisor) launchArgv(stateRoot, socketPath string) ([]string, error) 
 		"HOME=" + s.envValue("HOME"),
 		"XDG_RUNTIME_DIR=" + s.envValue("XDG_RUNTIME_DIR"),
 		"AVENOR_CLIENT_CONFIG=" + filepath.Join(stateRoot, "avenor", "client.absent"),
+	}
+	for _, name := range extraEnvNames(s.ExtraEnv) {
+		argv = append(argv, name+"="+s.ExtraEnv[name])
+	}
+	argv = append(argv,
 		avenorBinary,
 		"stable",
 		"--control-socket", socketPath,
@@ -388,7 +485,7 @@ func (s *Supervisor) launchArgv(stateRoot, socketPath string) ([]string, error) 
 		"--workflow-root", filepath.Join(stateRoot, "avenor", "workflows"),
 		"--workflow-controller-dir", filepath.Join(stateRoot, "avenor", "controllers"),
 		"--workflow-adapter-dir", filepath.Join(stateRoot, "avenor", "adapters"),
-	}
+	)
 	if policy := strings.TrimSpace(s.PolicyPath); policy != "" {
 		argv = append(argv, "--mcp-launch-wrapper-policy", policy)
 	}

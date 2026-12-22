@@ -112,6 +112,22 @@
         },
         "launch_wrapper_policy": {
           "$ref": "#/$defs/absolutePath"
+        },
+        "supervisor_env": {
+          "description": "Extra environment variables for the derbyd-owned Avenor supervisor. Names are rejected for the fixed PATH, HOME, XDG_RUNTIME_DIR and AVENOR_* variables; values must not contain NUL.",
+          "type": "object",
+          "maxProperties": 32,
+          "propertyNames": {
+            "allOf": [
+              {"pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+              {"not": {"enum": ["PATH", "HOME", "XDG_RUNTIME_DIR"]}},
+              {"not": {"pattern": "^AVENOR_"}}
+            ]
+          },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[^\\u0000]*$"
+          }
         }
       }
     },

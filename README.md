@@ -117,6 +117,10 @@ Derby uses no bearer tokens. Passkeys are not enabled. Agent tools follow poo’
 - **Models and appearance:** Use fuzzy search in the model picker. Press **Shift+Tab** while idle to cycle reasoning levels. Open **Silks** to change the appearance.
 - **Work:** Check a project’s overview, ledger, tasks and automations. Browse or search source and inspect Git status, diffs, branches and history. The editor checks the original content hash on save. If the file changed, you can review the latest text without losing your draft or choose **Reload latest** to discard it.
 
+### Avenor and agy
+
+Derby starts its Avenor supervisor with a minimal environment. Set `avenor.supervisor_env` in the Derby config to add variables to it. agy picks its credential store from its environment. On a headless Linux host or in a user service where the login keyring is locked, set `"avenor": {"supervisor_env": {"SSH_CONNECTION": "derby 0 derby 0"}}`. This makes agy use its saved token file. It mirrors what an SSH login provides. Derby keeps `PATH`, `HOME`, `XDG_RUNTIME_DIR` and `AVENOR_*` for itself.
+
 ## Source layout
 
 - [`bridge/cmd/derbyd`](bridge/cmd/derbyd/) proxies a poo v0.34 server and serves Derby project methods, upload routes and attachment resolution. It also manages user services.

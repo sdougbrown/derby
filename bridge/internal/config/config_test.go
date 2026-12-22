@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -416,5 +417,68 @@ func TestAvenorLaunchWrapperPolicy(t *testing.T) {
 	var refusal domain.ValidationError
 	if !errors.As(err, &refusal) || refusal.Field != "avenor.launch_wrapper_policy" {
 		t.Fatalf("relative launch_wrapper_policy: %v", err)
+	}
+}
+
+func TestSupervisorEnvRejectsReservedNames(t *testing.T) {
+	t.Parallel()
+
+	home := filepath.Join(t.TempDir(), "home")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatalf("mkdir home: %v", err)
+	}
+	defaults := DefaultMust(t, home)
+	tooMany := make(map[string]any, 33)
+	for i := 0; i < 33; i++ {
+		tooMany[fmt.Sprintf("EXTRA_%d", i)] = "value"
+	}
+	cases := []struct {
+		name string
+		env  map[string]any
+	}{
+		{name: "PATH", env: map[string]any{"PATH": "/tmp/bin"}},
+		{name: "HOME", env: map[string]any{"HOME": "/tmp/home"}},
+		{name: "XDG_RUNTIME_DIR", env: map[string]any{"XDG_RUNTIME_DIR": "/tmp/run"}},
+		{name: "AVENOR prefix", env: map[string]any{"AVENOR_CUSTOM": "value"}},
+		{name: "invalid name", env: map[string]any{"1BAD": "value"}},
+		{name: "NUL value", env: map[string]any{"GOOD": "a\x00b"}},
+		{name: "too many entries", env: tooMany},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.json")
+			writeJSON(t, path, map[string]any{
+				"schema_version": SchemaVersion,
+				"limits":         defaults.Limits,
+				"pagination":     defaults.Pagination,
+				"validation":     defaults.Validation,
+				"avenor":         map[string]any{"supervisor_env": tc.env},
+			})
+			_, err := Load(path, home, lookupFromMap(nil))
+			var refusal domain.ValidationError
+			if !errors.As(err, &refusal) || refusal.Field != "avenor.supervisor_env" {
+				t.Fatalf("Load error = %v, want avenor.supervisor_env validation error", err)
+			}
+		})
+	}
+
+	path := filepath.Join(t.TempDir(), "config.json")
+	writeJSON(t, path, map[string]any{
+		"schema_version": SchemaVersion,
+		"limits":         defaults.Limits,
+		"pagination":     defaults.Pagination,
+		"validation":     defaults.Validation,
+		"avenor": map[string]any{"supervisor_env": map[string]any{
+			"SSH_CONNECTION": "derby 0 derby 0",
+			"API_TOKEN":      "secret",
+		}},
+	})
+	cfg, err := Load(path, home, lookupFromMap(nil))
+	if err != nil {
+		t.Fatalf("load valid supervisor_env: %v", err)
+	}
+	if len(cfg.Avenor.SupervisorEnv) != 2 || cfg.Avenor.SupervisorEnv["SSH_CONNECTION"] != "derby 0 derby 0" ||
+		cfg.Avenor.SupervisorEnv["API_TOKEN"] != "secret" {
+		t.Fatalf("supervisor_env = %#v", cfg.Avenor.SupervisorEnv)
 	}
 }
