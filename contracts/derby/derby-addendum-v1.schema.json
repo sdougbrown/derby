@@ -1647,6 +1647,11 @@
         },
         "harness": {
           "$ref": "#/$defs/HarnessName"
+        },
+        "placement": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
         }
       }
     },
@@ -2053,6 +2058,7 @@
                       "invalid_search_pattern",
                       "not_found",
                       "path_not_allowed",
+                      "placement_stale",
                       "request_too_large",
                       "service_unavailable",
                       "session_not_found",
@@ -2093,6 +2099,7 @@
         "not_found",
         "not_initialized",
         "path_not_allowed",
+        "placement_stale",
         "request_too_large",
         "service_unavailable",
         "session_not_found",
@@ -3914,6 +3921,9 @@
           "type": "string",
           "maxLength": 1024
         },
+        "placements_stale": {
+          "type": "boolean"
+        },
         "probed_at": {
           "type": "string",
           "format": "date-time"
@@ -4526,6 +4536,11 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 64
+        },
+        "placement": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
         }
       }
     },
@@ -4602,6 +4617,7 @@
       "enum": [
         "not_found",
         "path_not_allowed",
+        "placement_stale",
         "service_unavailable",
         "unavailable"
       ]

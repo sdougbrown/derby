@@ -202,7 +202,7 @@ Node info is diagnostics only: nothing in it starts a process or changes configu
 |---|---|---|---|
 | `derby/node.info` | node identity, harnesses, Avenor/Paddock versions, launch-wrapper placements; `refresh` bypasses the 60 s probe cache | — | `service_unavailable` |
 
-`poo/initialize` advertises `derby.node: {version: 1}` beside `derby`. Placements come from the Avenor launch-wrapper policy (`avenor.launch_wrapper_policy`, else `$XDG_CONFIG_HOME/avenor/launch-wrapper-policy.json`, else `~/.config/avenor/launch-wrapper-policy.json`); a missing explicit path or an invalid policy reports `placements_error`. A placement is `paddock` when `argv[0]` is named `paddock`.
+`poo/initialize` advertises `derby.node: {version: 1}` beside `derby`. Placements come from the Avenor launch-wrapper policy (`avenor.launch_wrapper_policy`, else `$XDG_CONFIG_HOME/avenor/launch-wrapper-policy.json`, else `~/.config/avenor/launch-wrapper-policy.json`); a missing explicit path or an invalid policy reports `placements_error`. A placement is `paddock` when `argv[0]` is named `paddock`. `placements_stale` is true when the file differs from the policy binding recorded with the current Avenor supervisor generation.
 
 ## Harness (2026-12)
 
@@ -210,7 +210,7 @@ Avenor-backed harness sessions join the addendum under a `harness` area. Native 
 
 | Method | Reads | Writes | Refusals |
 |---|---|---|---|
-| `derby/harness.create` | — | creates the session journal and a `harness`-tagged binding | `invalid_params`, `not_found`, `path_not_allowed`, `service_unavailable`, `unavailable` |
+| `derby/harness.create` | — | creates the session journal and a `harness`-tagged binding with its `placement` | `invalid_params`, `not_found`, `path_not_allowed`, `placement_stale`, `service_unavailable`, `unavailable` |
 | `derby/session.caps` | per-session capability flags for an `av-` session (native sessions derive theirs from the handshake) | — | `session_not_found`, `unavailable` |
 
-`poo/initialize` advertises `derby.harness: {version: 1, harnesses: ["agy"]}` beside the unchanged `derby` key, only when both `agy` and `avenor` are on the node's PATH. `derby/session.caps` returns `{steer, interrupt, fork, attachments, configure_model, subthreads}`; agy sessions advertise `interrupt` only, native poo sessions report handshake-derived capabilities. `derby/conversations.bindings` rows carry an optional `harness` selector (`agy` on Avenor-created sessions); `placement` is reserved for Stage 13. Everything else on an `av-` session id is answered `unsupported` naming the method.
+`poo/initialize` advertises `derby.harness: {version: 1, harnesses: ["agy"]}` beside the unchanged `derby` key, only when both `agy` and `avenor` are on the node's PATH. `derby/session.caps` returns `{steer, interrupt, fork, attachments, configure_model, subthreads}`; agy sessions advertise `interrupt` only, native poo sessions report handshake-derived capabilities. `derby/harness.create` takes an optional `placement` validated against the node's current placements; `placement_stale` refuses a placed create while the policy differs from the supervisor generation, and a `poo` harness with a placement is `invalid_params`. `derby/conversations.bindings` rows carry optional `harness` and `placement` selectors (`agy` and the chosen placement id on Avenor-created sessions). Everything else on an `av-` session id is answered `unsupported` naming the method.

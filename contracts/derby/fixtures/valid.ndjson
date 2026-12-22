@@ -274,10 +274,10 @@
 {"jsonrpc":"2.0","id":"node.info","method":"derby/node.info","params":{}}
 {"jsonrpc":"2.0","id":"node.info","result":{"node":{"hostname":"rocky","os":"linux","arch":"amd64","derbyd_version":"1.2.3"},"harnesses":[{"id":"poo","via":"poo-server","detected":true,"supported":true,"version":"v0.34.1"},{"id":"agy","via":"avenor","detected":true,"supported":true,"version":"1.6.1"},{"id":"claude","via":"avenor","detected":true,"supported":false,"reason":"not yet supported"}],"avenor":{"detected":true,"version":"v0.59.0"},"paddock":{"detected":false},"placements":[{"id":"sandbox","description":"Paddock sandbox","paddock":true},{"id":"plain","description":"Plain wrapper","paddock":false}],"probed_at":"2026-12-22T12:00:00Z"}}
 {"jsonrpc":"2.0","id":"node.info/refresh","method":"derby/node.info","params":{"refresh":true}}
-{"jsonrpc":"2.0","id":"node.info/refresh","result":{"node":{"hostname":"rocky","os":"linux","arch":"amd64","derbyd_version":"1.2.3"},"harnesses":[{"id":"poo","via":"poo-server","detected":false,"supported":false,"reason":"poo server unreachable"},{"id":"agy","via":"avenor","detected":false,"supported":true}],"avenor":{"detected":false},"paddock":{"detected":false},"placements":[],"placements_error":"launch wrapper policy not found: /etc/derby/policy.json","probed_at":"2026-12-22T12:01:00Z"}}
+{"jsonrpc":"2.0","id":"node.info/refresh","result":{"node":{"hostname":"rocky","os":"linux","arch":"amd64","derbyd_version":"1.2.3"},"harnesses":[{"id":"poo","via":"poo-server","detected":false,"supported":false,"reason":"poo server unreachable"},{"id":"agy","via":"avenor","detected":false,"supported":true}],"avenor":{"detected":false},"paddock":{"detected":false},"placements":[],"placements_error":"launch wrapper policy not found: /etc/derby/policy.json","placements_stale":true,"probed_at":"2026-12-22T12:01:00Z"}}
 {"jsonrpc":"2.0","id":"node.info/service_unavailable","method":"derby/node.info","params":{}}
 {"jsonrpc":"2.0","id":"node.info/service_unavailable","error":{"code":-32000,"message":"Service unavailable","data":{"code":"service_unavailable"}}}
-{"jsonrpc":"2.0","id":"harness.create","method":"derby/harness.create","params":{"harness":"agy","working_dir":"derby","model":"agy-default","thinking":"high"}}
+{"jsonrpc":"2.0","id":"harness.create","method":"derby/harness.create","params":{"harness":"agy","working_dir":"derby","model":"agy-default","thinking":"high","placement":"sandbox"}}
 {"jsonrpc":"2.0","id":"harness.create","result":{"session_id":"av-01ARZ3NDEKTSV4RRFFQ69G5FA0","mode":"logged","models":{"chat":"agy-default"},"opening":1,"history_before_seq":1}}
 {"jsonrpc":"2.0","id":"harness.create/not_found","method":"derby/harness.create","params":{"harness":"agy","working_dir":"missing"}}
 {"jsonrpc":"2.0","id":"harness.create/not_found","error":{"code":-32000,"message":"project not found","data":{"code":"not_found"}}}
@@ -287,8 +287,10 @@
 {"jsonrpc":"2.0","id":"harness.create/service_unavailable","error":{"code":-32000,"message":"service unavailable","data":{"code":"service_unavailable"}}}
 {"jsonrpc":"2.0","id":"harness.create/unavailable","method":"derby/harness.create","params":{"harness":"agy","working_dir":"-"}}
 {"jsonrpc":"2.0","id":"harness.create/unavailable","error":{"code":-32000,"message":"avenor supervisor unavailable","data":{"code":"unavailable"}}}
+{"jsonrpc":"2.0","id":"harness.create/placement_stale","method":"derby/harness.create","params":{"harness":"agy","working_dir":"-","placement":"sandbox"}}
+{"jsonrpc":"2.0","id":"harness.create/placement_stale","error":{"code":-32000,"message":"placement stale","data":{"code":"placement_stale"}}}
 {"jsonrpc":"2.0","id":"conversations.bindings/harness","method":"derby/conversations.bindings","params":{"session_ids":["av-01ARZ3NDEKTSV4RRFFQ69G5FA0"]}}
-{"jsonrpc":"2.0","id":"conversations.bindings/harness","result":{"bindings":[{"session_id":"av-01ARZ3NDEKTSV4RRFFQ69G5FA0","project_id":"derby","harness":"agy"}]}}
+{"jsonrpc":"2.0","id":"conversations.bindings/harness","result":{"bindings":[{"session_id":"av-01ARZ3NDEKTSV4RRFFQ69G5FA0","project_id":"derby","harness":"agy","placement":"sandbox"}]}}
 {"jsonrpc":"2.0","id":"session.caps","method":"derby/session.caps","params":{"session_id":"av-01ARZ3NDEKTSV4RRFFQ69G5FA0"}}
 {"jsonrpc":"2.0","id":"session.caps","result":{"steer":false,"interrupt":true,"fork":false,"attachments":false,"configure_model":false,"subthreads":false}}
 {"jsonrpc":"2.0","id":"session.caps/native","method":"derby/session.caps","params":{"session_id":"01M9NEXGEXKA2SC84PDD627SKZ"}}
