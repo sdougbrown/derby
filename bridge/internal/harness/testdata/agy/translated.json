@@ -1,0 +1,294 @@
+{
+  "fixtures": [
+    {
+      "name": "turn1-tools",
+      "events": [
+        {
+          "type": "run.started",
+          "session_id": "av-01ARZ3NDEKTSV4RRFFQ69G5FA0",
+          "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FA1",
+          "seq": 1,
+          "at": "2026-12-22T08:08:00Z",
+          "trigger": "prompt",
+          "prompt_hash": "13acf0417bc892149f5a138eaeee37b201cb208578fc371e46b3f424b85b57da",
+          "submission_id": "sub-turn-1"
+        },
+        {
+          "type": "turn.started",
+          "session_id": "av-01ARZ3NDEKTSV4RRFFQ69G5FA0",
+          "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FA1",
+          "seq": 2,
+          "at": "2026-12-22T08:08:00Z",
+          "turn": 1
+        },
+        {
+          "type": "tool.call",
+          "session_id": "av-01ARZ3NDEKTSV4RRFFQ69G5FA0",
+          "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FA1",
+          "seq": 3,
+          "at": "2026-12-22T08:08:54.851Z",
+          "handle": "call_13913835816144207994",
+          "tool": "read_file",
+          "summary": "File note.txt",
+          "arguments": "{\"Path\":\"/work/note.txt\"}"
+        },
+        {
+          "type": "tool.result",
+          "session_id": "av-01ARZ3NDEKTSV4RRFFQ69G5FA0",
+          "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FA1",
+          "seq": 4,
+          "at": "2026-12-22T08:08:54.852Z",
+          "text": "Showing lines 1-1 of 1\nhello",
+          "handle": "call_13913835816144207994",
+          "tool": "read_file",
+          "outcome": "ok"
+        },
+        {
+          "type": "tool.call",
+          "session_id": "av-01ARZ3NDEKTSV4RRFFQ69G5FA0",
+          "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FA1",
+          "seq": 5,
+          "at": "2026-12-22T08:08:59.005Z",
+          "handle": "call_16545971343479895842",
+          "tool": "write_file",
+          "summary": "File out.txt",
+          "arguments": "{\"Content\":\"done\\n\",\"Overwrite\":true,\"Path\":\"/work/out.txt\"}"
+        },
+        {
+          "type": "tool.result",
+          "session_id": "av-01ARZ3NDEKTSV4RRFFQ69G5FA0",
+          "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FA1",
+          "seq": 6,
+          "at": "2026-12-22T08:08:59.007Z",
+          "text": "edited /work/out.txt",
+          "handle": "call_16545971343479895842",
+          "tool": "write_file",
+          "outcome": "ok"
+        },
+        {
+          "type": "message.delta",
+          "session_id": "av-01ARZ3NDEKTSV4RRFFQ69G5FA0",
+          "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FA1",
+          "seq": 7,
+          "at": "2026-12-22T08:09:02.14Z",
+          "attempt": 1,
+          "kind": "text",
+          "message_id": "step-5",
+          "text": "Read [note.txt](file"
+        },
+        {
+          "type": "message.delta",
+          "session_id": "av-01ARZ3NDEKTSV4RRFFQ69G5FA0",
+          "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FA1",
+          "seq": 8,
+          "at": "2026-12-22T08:09:02.286Z",
+          "attempt": 1,
+          "kind": "text",
+          "message_id": "step-5",
+          "text": ":///work/note.txt) (\"hello\") and wrote `done` to [out.txt](file:///"
+        },
+        {
+          "type": "message.delta",
+          "session_id": "av-01ARZ3NDEKTSV4RRFFQ69G5FA0",
+          "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FA1",
+          "seq": 9,
+          "at": "2026-12-22T08:09:02.364Z",
+          "attempt": 1,
+          "kind": "text",
+          "message_id": "step-5",
+          "text": "work/out.txt)."
+        },
+        {
+          "type": "turn.ended",
+          "session_id": "av-01ARZ3NDEKTSV4RRFFQ69G5FA0",
+          "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FA1",
+          "seq": 10,
+          "at": "2026-12-22T08:09:02.471Z",
+          "turn": 1
+        },
+        {
+          "type": "usage",
+          "session_id": "av-01ARZ3NDEKTSV4RRFFQ69G5FA0",
+          "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FA1",
+          "seq": 11,
+          "at": "2026-12-22T08:09:02.471Z",
+          "turn": 1,
+          "request": 1,
+          "input_tokens": 25186,
+          "output_tokens": 393,
+          "cache_read_tokens": 37035
+        },
+        {
+          "type": "run.settled",
+          "session_id": "av-01ARZ3NDEKTSV4RRFFQ69G5FA0",
+          "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FA1",
+          "seq": 12,
+          "at": "2026-12-22T08:09:02.471Z",
+          "reason": "end_turn",
+          "detail": {
+            "source": "avenor",
+            "text": "Read [note.txt](file:///work/note.txt) (\"hello\") and wrote `done` to [out.txt](file:///work/out.txt)."
+          }
+        }
+      ],
+      "history": [
+        {
+          "type": "message",
+          "seq": 1,
+          "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FA1",
+          "role": "user",
+          "text": "read note.txt and write done to out.txt",
+          "at": "2026-12-22T08:08:00Z"
+        },
+        {
+          "type": "tool_call",
+          "seq": 2,
+          "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FA1",
+          "text": "{\"Path\":\"/work/note.txt\"}",
+          "handle": "call_13913835816144207994",
+          "tool": "read_file",
+          "summary": "File note.txt",
+          "at": "2026-12-22T08:08:54.851Z"
+        },
+        {
+          "type": "tool_result",
+          "seq": 3,
+          "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FA1",
+          "text": "Showing lines 1-1 of 1\nhello",
+          "handle": "call_13913835816144207994",
+          "tool": "read_file",
+          "summary": "Showing lines 1-1 of 1\nhello",
+          "outcome": "ok",
+          "at": "2026-12-22T08:08:54.852Z"
+        },
+        {
+          "type": "tool_call",
+          "seq": 4,
+          "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FA1",
+          "text": "{\"Content\":\"done\\n\",\"Overwrite\":true,\"Path\":\"/work/out.txt\"}",
+          "handle": "call_16545971343479895842",
+          "tool": "write_file",
+          "summary": "File out.txt",
+          "at": "2026-12-22T08:08:59.005Z"
+        },
+        {
+          "type": "tool_result",
+          "seq": 5,
+          "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FA1",
+          "text": "edited /work/out.txt",
+          "handle": "call_16545971343479895842",
+          "tool": "write_file",
+          "summary": "edited /work/out.txt",
+          "outcome": "ok",
+          "at": "2026-12-22T08:08:59.007Z"
+        },
+        {
+          "type": "message",
+          "seq": 6,
+          "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FA1",
+          "role": "assistant",
+          "text": "Read [note.txt](file:///work/note.txt) (\"hello\") and wrote `done` to [out.txt](file:///work/out.txt).",
+          "at": "2026-12-22T08:09:02.471Z"
+        },
+        {
+          "type": "run_settled",
+          "seq": 7,
+          "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FA1",
+          "reason": "end_turn",
+          "at": "2026-12-22T08:09:02.471Z"
+        }
+      ]
+    },
+    {
+      "name": "turn2-respawn",
+      "events": [
+        {
+          "type": "run.started",
+          "session_id": "av-01ARZ3NDEKTSV4RRFFQ69G5FA0",
+          "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FA2",
+          "seq": 13,
+          "at": "2026-12-22T08:09:20Z",
+          "trigger": "prompt",
+          "prompt_hash": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+          "submission_id": "sub-turn-2"
+        },
+        {
+          "type": "turn.started",
+          "session_id": "av-01ARZ3NDEKTSV4RRFFQ69G5FA0",
+          "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FA2",
+          "seq": 14,
+          "at": "2026-12-22T08:09:20Z",
+          "turn": 1
+        },
+        {
+          "type": "message.delta",
+          "session_id": "av-01ARZ3NDEKTSV4RRFFQ69G5FA0",
+          "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FA2",
+          "seq": 15,
+          "at": "2026-12-22T08:09:29.036Z",
+          "attempt": 1,
+          "kind": "text",
+          "message_id": "step-8",
+          "text": "hello"
+        },
+        {
+          "type": "turn.ended",
+          "session_id": "av-01ARZ3NDEKTSV4RRFFQ69G5FA0",
+          "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FA2",
+          "seq": 16,
+          "at": "2026-12-22T08:09:29.147Z",
+          "turn": 1
+        },
+        {
+          "type": "usage",
+          "session_id": "av-01ARZ3NDEKTSV4RRFFQ69G5FA0",
+          "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FA2",
+          "seq": 17,
+          "at": "2026-12-22T08:09:29.147Z",
+          "turn": 1,
+          "request": 1,
+          "input_tokens": 2347,
+          "output_tokens": 45,
+          "cache_read_tokens": 18871
+        },
+        {
+          "type": "run.settled",
+          "session_id": "av-01ARZ3NDEKTSV4RRFFQ69G5FA0",
+          "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FA2",
+          "seq": 18,
+          "at": "2026-12-22T08:09:29.147Z",
+          "reason": "end_turn",
+          "detail": {
+            "source": "avenor",
+            "text": "hello"
+          }
+        }
+      ],
+      "history": [
+        {
+          "type": "message",
+          "seq": 8,
+          "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FA2",
+          "role": "user",
+          "text": "hello",
+          "at": "2026-12-22T08:09:20Z"
+        },
+        {
+          "type": "message",
+          "seq": 9,
+          "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FA2",
+          "role": "assistant",
+          "text": "hello",
+          "at": "2026-12-22T08:09:29.147Z"
+        },
+        {
+          "type": "run_settled",
+          "seq": 10,
+          "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FA2",
+          "reason": "end_turn",
+          "at": "2026-12-22T08:09:29.147Z"
+        }
+      ]
+    }
+  ]
+}
