@@ -423,6 +423,25 @@ func envWithout(env []string, keys ...string) []string {
 	return kept
 }
 
+func writePooFixtureSettings(t *testing.T, path, sessionDir string) {
+	t.Helper()
+	document := map[string]any{
+		"version":    1,
+		"session":    map[string]any{"mode": "logged", "dir": sessionDir},
+		"permission": map[string]any{"unmatched": "ask"},
+		"endpoints":  map[string]any{"fixture": map[string]any{"endpoint": "http://127.0.0.1:9/v1", "skip_probe": true}},
+		"models":     map[string]any{"fixture": map[string]any{"endpoint": "fixture", "model_id": "fixture", "api": "chat_completions", "tools_mode": "native", "ops": []string{"chat"}, "inputs": []string{"text"}, "context_limit": 32768}},
+		"roles":      map[string]any{"chat": "fixture"},
+	}
+	encoded, err := json.MarshalIndent(document, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, encoded, 0o600); err != nil {
+		t.Fatalf("write poo fixture settings: %v", err)
+	}
+}
+
 func TestPooServerFixtureSmoke(t *testing.T) {
 	f := startPooServerFixture(t)
 

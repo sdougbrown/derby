@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/sdougbrown/derby/bridge/internal/config"
-	"github.com/sdougbrown/poo/wire/conformance"
 	"tailscale.com/client/local"
 )
 
@@ -51,11 +50,7 @@ func TestLiveService(t *testing.T) {
 	}
 	cfg.Roots.StateRoot = filepath.Join(root, "state-v2")
 	cfg.Service = &config.ServiceConfig{TailnetHostname: name, OwnerLogin: owner, AuthKeyFile: authKeyFile, TSNetStateDir: filepath.Join(root, "node"), PooSettings: filepath.Join(root, "poo.json")}
-	model := conformance.NewFakeEndpoint(conformance.ScriptedAnswer{Text: "fixture"})
-	defer model.Close()
-	if err := model.WriteSettings(cfg.Service.PooSettings, "fixture", 32768, map[string]any{"profile": "base", "session": map[string]string{"dir": filepath.Join(root, "sessions")}}); err != nil {
-		t.Fatal(err)
-	}
+	writePooFixtureSettings(t, cfg.Service.PooSettings, filepath.Join(root, "sessions"))
 	spec, err := resolveServiceBaseSpec(cfg, root)
 	if err != nil {
 		t.Fatal(err)

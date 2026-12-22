@@ -21,7 +21,6 @@ import (
 	"github.com/sdougbrown/derby/bridge/internal/projectlock"
 	"github.com/sdougbrown/derby/bridge/internal/projects"
 	"github.com/sdougbrown/derby/bridge/internal/store"
-	"github.com/sdougbrown/poo/wire"
 )
 
 const fixtureTime = "2026-12-13T17:00:00Z"
@@ -74,15 +73,19 @@ func TestCatalogReadFixtures(t *testing.T) {
 			t.Run(label+"/"+name, func(t *testing.T) {
 				prepareReadExchange(t, cfg, catalog, root, name)
 				if name == "protocol/not_initialized" {
-					_, factory, _, _ := testFactory(t)
-					var out bytes.Buffer
-					mustReadFixture(t, wire.Serve(wire.Options{In: bytes.NewReader(append(raw, '\n')), Out: &out, Factory: factory, Extension: newPooExtensionAdapter(ext)}))
-					var got readFixtureFrame
-					mustReadFixture(t, json.Unmarshal(out.Bytes(), &got))
+					up := newFakeUpstream()
+					proxy := newProxy(up, derbyExtension{catalog: catalog}, "test-version")
+					ws, _ := startTestProxy(t, proxy)
+					conn := awaitFakeConn(t, up)
+					writeWSFrame(t, ws, string(raw))
+					got := decodeTestFrame(t, readWSFrame(t, ws))
 					if !bytes.Equal(got.ID, request.ID) {
 						t.Fatalf("reply id = %s, want %s", got.ID, request.ID)
 					}
 					assertReadError(t, got.Error, want.Error)
+					if writes := conn.written(); len(writes) != 0 {
+						t.Fatalf("uninitialized local method reached upstream: %q", writes)
+					}
 					return
 				}
 				got, rpcErr := ext.Dispatch(request.Method, request.Params, nil)

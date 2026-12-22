@@ -99,6 +99,30 @@ func writeReservationCatalog(t *testing.T, catalog *CatalogService, state upload
 	}
 }
 
+func TestUploadMaintenanceTickRunsHook(t *testing.T) {
+	_, catalog := newUploadHandler(t, seedCatalogState(t), nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ticked := make(chan struct{})
+	var once sync.Once
+	hook := func(context.Context) error {
+		once.Do(func() { close(ticked) })
+		return nil
+	}
+	done := catalog.runUploadSweeper(ctx, time.Millisecond, hook)
+	select {
+	case <-ticked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("upload maintenance tick never ran the hook")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("upload maintenance did not stop")
+	}
+}
+
 func TestReconcileSubmissionsAcceptedRefusedUnknown(t *testing.T) {
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 	handler, catalog := newUploadHandler(t, seedCatalogState(t), func() time.Time { return now })
@@ -279,7 +303,7 @@ func TestSweepSkipsReservedBlobs(t *testing.T) {
 	if rec := getMediaForTest(t, handler, mediaID, ""); rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), reservationTestPNG) {
 		t.Fatalf("reserved media: %d", rec.Code)
 	}
-	if _, err := catalog.ResolveAttachments(t.Context(), "session", []string{reservedBlob}); err != nil {
+	if _, err := catalog.ResolveUploadAttachments(t.Context(), "session", []string{reservedBlob}); err != nil {
 		t.Fatalf("reserved upload unresolvable after expiry: %v", err)
 	}
 	if rec := putUploadContentForTest(t, handler, reservedBlob, reservationTestPNG); rec.Code != http.StatusConflict || !bytes.Contains(rec.Body.Bytes(), []byte(`"state_conflict"`)) {

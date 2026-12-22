@@ -18,7 +18,6 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
-	"github.com/sdougbrown/poo/wire/protocol"
 )
 
 func localPath(t *testing.T) string {
@@ -304,10 +303,12 @@ func TestLocalDiscoveryRefusal(t *testing.T) {
 }
 
 func TestServeLocal(t *testing.T) {
+	fixture := startPooServerFixture(t)
 	path, home := localPath(t), t.TempDir()
 	discovery := filepath.Join(filepath.Dir(path), "local.json")
 	state := filepath.Join(home, "state")
 	t.Setenv("HOME", home)
+	t.Setenv("POO_SERVER", fixture.socket)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	r, w := io.Pipe()
@@ -402,9 +403,170 @@ func TestServeLocal(t *testing.T) {
 		if err := ws.Write(ctx, websocket.MessageText, []byte(frame)); err != nil {
 			t.Fatal(err)
 		}
-		var reply protocol.Response
-		if err := wsjson.Read(ctx, ws, &reply); err != nil || reply.Error != nil || reply.Result == nil {
+		var reply struct {
+			JSONRPC string          `json:"jsonrpc"`
+			ID      json.RawMessage `json:"id"`
+			Result  json.RawMessage `json:"result"`
+			Error   *rpcError       `json:"error"`
+		}
+		if err := wsjson.Read(ctx, ws, &reply); err != nil || reply.Error != nil || len(reply.Result) == 0 {
 			t.Fatalf("%s: %+v, %v", frame, reply, err)
 		}
+	}
+}
+
+func TestServeThroughProxyEndToEnd(t *testing.T) {
+	fixture := startPooServerFixture(t)
+	path, home := localPath(t), t.TempDir()
+	discovery := filepath.Join(filepath.Dir(path), "local.json")
+	state := filepath.Join(home, "state")
+	t.Setenv("HOME", home)
+	t.Setenv("POO_SERVER", fixture.socket)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	r, w := io.Pipe()
+	defer r.Close()
+	stop := context.AfterFunc(ctx, func() { _ = r.CloseWithError(ctx.Err()) })
+	defer stop()
+	var logs bytes.Buffer
+	done := make(chan int, 1)
+	go func() {
+		done <- run(ctx, []string{"--home", home, "--version", "example", "serve", "--local-socket", path}, w, &logs, func(k string) (string, bool) { return state, k == "DERBY_STATE_ROOT" })
+		_ = w.Close()
+	}()
+	defer func() {
+		cancel()
+		select {
+		case code := <-done:
+			if code != 0 {
+				t.Errorf("exit %d: %s", code, &logs)
+			}
+		case <-time.After(10 * time.Second):
+			t.Error("shutdown hung")
+		}
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Errorf("socket left behind: %v", err)
+		}
+		if _, err := os.Lstat(discovery); !os.IsNotExist(err) {
+			t.Errorf("discovery left behind: %v", err)
+		}
+	}()
+	if line, err := bufio.NewReader(r).ReadString('\n'); err != nil || line != "listening on unix:"+path+"\n" {
+		t.Fatalf("startup: %q %v", line, err)
+	}
+	client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, "unix", path)
+	}}}
+	defer client.CloseIdleConnections()
+	dial := func() *websocket.Conn {
+		t.Helper()
+		ws, _, err := websocket.Dial(ctx, "ws://localhost/ws", &websocket.DialOptions{HTTPClient: client})
+		if err != nil {
+			t.Fatalf("dial websocket: %v", err)
+		}
+		return ws
+	}
+	readReply := func(ws *websocket.Conn, want string) testFrame {
+		t.Helper()
+		for {
+			readCtx, readCancel := context.WithTimeout(ctx, 15*time.Second)
+			kind, data, err := ws.Read(readCtx)
+			readCancel()
+			if err != nil {
+				t.Fatalf("read websocket frame for %s: %v", want, err)
+			}
+			if kind != websocket.MessageText {
+				t.Fatalf("frame kind = %v, want text", kind)
+			}
+			frame := decodeTestFrame(t, data)
+			if string(frame.ID) == quoteJSON(t, want) {
+				return frame
+			}
+		}
+	}
+	initialize := func(ws *websocket.Conn) testFrame {
+		t.Helper()
+		writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"init","method":"poo/initialize","params":{"client":{"name":"derby-e2e","version":"1"},"protocol_versions":[1]}}`)
+		reply := readReply(ws, "init")
+		if reply.Error != nil {
+			t.Fatalf("initialize error: %+v", reply.Error)
+		}
+		return reply
+	}
+
+	first := dial()
+	initReply := initialize(first)
+	result := decodeRawMap(t, initReply.Result)
+	capabilities := decodeRawMap(t, result["capabilities"])
+	if string(capabilities["attachment_refs"]) != "true" {
+		t.Fatalf("attachment_refs = %s, want true", capabilities["attachment_refs"])
+	}
+	var derbyCapability struct {
+		Version int `json:"version"`
+	}
+	if err := json.Unmarshal(capabilities["derby"], &derbyCapability); err != nil || derbyCapability.Version != 1 {
+		t.Fatalf("capabilities.derby = %s, %v", capabilities["derby"], err)
+	}
+	writeWSFrame(t, first, `{"jsonrpc":"2.0","id":"create","method":"session/create","params":{"working_dir":"-"}}`)
+	create := readReply(first, "create")
+	if create.Error != nil {
+		t.Fatalf("create error: %+v", create.Error)
+	}
+	var created struct {
+		SessionID string `json:"session_id"`
+	}
+	if err := json.Unmarshal(create.Result, &created); err != nil || created.SessionID == "" {
+		t.Fatalf("create result %s: %v", create.Result, err)
+	}
+	listedSession := func(ws *websocket.Conn) bool {
+		t.Helper()
+		writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"list","method":"session/list","params":{}}`)
+		reply := readReply(ws, "list")
+		if reply.Error != nil {
+			t.Fatalf("list error: %+v", reply.Error)
+		}
+		var listed struct {
+			Sessions []struct {
+				SessionID string `json:"session_id"`
+			} `json:"sessions"`
+		}
+		if err := json.Unmarshal(reply.Result, &listed); err != nil {
+			t.Fatalf("decode list result %s: %v", reply.Result, err)
+		}
+		for _, session := range listed.Sessions {
+			if session.SessionID == created.SessionID {
+				return true
+			}
+		}
+		return false
+	}
+	if !listedSession(first) {
+		t.Fatalf("session/list did not show created session %s", created.SessionID)
+	}
+	writeWSFrame(t, first, `{"jsonrpc":"2.0","id":"bindings","method":"derby/conversations.bindings","params":{"session_ids":[`+quoteJSON(t, created.SessionID)+`]}}`)
+	bindingsReply := readReply(first, "bindings")
+	if bindingsReply.Error != nil {
+		t.Fatalf("bindings error: %+v", bindingsReply.Error)
+	}
+	var bindings struct {
+		Bindings []struct {
+			SessionID string `json:"session_id"`
+		} `json:"bindings"`
+	}
+	if err := json.Unmarshal(bindingsReply.Result, &bindings); err != nil || len(bindings.Bindings) != 1 || bindings.Bindings[0].SessionID != created.SessionID {
+		t.Fatalf("bindings = %s, %v", bindingsReply.Result, err)
+	}
+	if err := first.Close(websocket.StatusNormalClosure, "done"); err != nil {
+		t.Fatalf("close first client: %v", err)
+	}
+
+	second := dial()
+	defer second.CloseNow()
+	initReply = initialize(second)
+	if initReply.Error != nil {
+		t.Fatalf("second initialize error: %+v", initReply.Error)
+	}
+	if !listedSession(second) {
+		t.Fatalf("second client session/list did not show session %s", created.SessionID)
 	}
 }

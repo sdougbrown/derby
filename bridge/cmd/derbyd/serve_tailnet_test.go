@@ -19,6 +19,7 @@ import (
 
 	"github.com/sdougbrown/derby/bridge/internal/api"
 	"github.com/sdougbrown/derby/bridge/internal/config"
+	"github.com/sdougbrown/derby/bridge/internal/store"
 	"tailscale.com/client/local"
 	"tailscale.com/client/tailscale/apitype"
 	"tailscale.com/ipn/ipnstate"
@@ -254,12 +255,21 @@ func TestTailnetOwnerGuardsHTTPAndWebSocket(t *testing.T) {
 		return peer("other@example.net"), nil
 	})}
 	entry := ingress{Listener: ln, owner: owner, url: "https://" + certHost, web: testWeb(t), closeNode: func() error { return nil }}
-	factory := sessionFactory{requests: new(admissions)}
-	catalog, err := api.NewCatalogService(api.CatalogOptions{Config: readFixtureConfig(t, privateTestRoot(t))})
+	cfg := readFixtureConfig(t, privateTestRoot(t))
+	catalog, err := api.NewCatalogService(api.CatalogOptions{Config: cfg})
 	mustReadFixture(t, err)
+	bindings, err := store.OpenBindings(filepath.Join(cfg.Roots.StateRoot, "bindings.json"))
+	mustReadFixture(t, err)
+	requests := new(admissions)
+	gate, err := newSessionGate(bindings, catalog.RegisteredProjects, cfg.Roots.StateRoot, "", requests)
+	mustReadFixture(t, err)
+	p := newProxy(newFakeUpstream(), derbyExtension{bindings: bindings, requests: requests, catalog: catalog}, "test")
+	p.gate = gate
+	p.uploads = catalog
+	runtime := serveRuntime{proxy: p, catalog: catalog, requests: requests, bindings: bindings}
 	done := make(chan error, 1)
 	go func() {
-		done <- serveHTTP(ctx, serveOptions{}, io.Discard, entry, &factory, catalog, "test", func() error { return nil }, func() error { return nil })
+		done <- serveHTTP(ctx, serveOptions{}, io.Discard, entry, runtime, func() error { return nil }, func() error { return nil })
 	}()
 	defer func() {
 		stop()

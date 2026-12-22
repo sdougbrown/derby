@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -10,22 +9,15 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"runtime/debug"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/sdougbrown/derby/bridge/internal/api"
 	"github.com/sdougbrown/derby/bridge/internal/config"
-	"github.com/sdougbrown/derby/bridge/internal/domain"
 	"github.com/sdougbrown/derby/bridge/internal/store"
-	"github.com/sdougbrown/derby/bridge/internal/uploads"
-	pooconfig "github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/server"
-	"github.com/sdougbrown/poo/ui/viewhost"
-	"github.com/sdougbrown/poo/wire"
-	"github.com/sdougbrown/poo/wire/protocol"
-	"github.com/sdougbrown/poo/wire/websocket"
 )
 
 type OwnerCheck interface {
@@ -108,7 +100,6 @@ type serveOptions struct {
 	settingsPath string
 	idleTimeout  time.Duration
 	listen       func(context.Context) (ingress, error)
-	overrides    pooconfig.Overrides
 	avenor       config.AvenorConfig
 	mount        func(*http.ServeMux, http.Handler, OwnerCheck)
 	checkOwner   func(OwnerCheck) OwnerCheck
@@ -129,50 +120,54 @@ var serveFixtureFlags = func(*flag.FlagSet, config.Config) func(context.Context,
 	}
 }
 
-func linkedPooVersion() string {
-	if info, ok := debug.ReadBuildInfo(); ok {
-		for _, dep := range info.Deps {
-			if dep.Path == "github.com/sdougbrown/poo" {
-				if dep.Replace != nil {
-					return dep.Replace.Version
-				}
-				return dep.Version
-			}
-		}
-	}
-	return ""
+type serveRuntime struct {
+	proxy    *proxy
+	catalog  *api.CatalogService
+	requests *admissions
+	bindings *store.Bindings
 }
 
 func serveV2(ctx context.Context, cfg config.Config, version string, options serveOptions, stdout io.Writer) (err error) {
-	settings, err := loadPooSettings(options.settingsPath)
+	options.avenor = cfg.Avenor
+	configuredSocket := ""
+	if cfg.Service != nil {
+		configuredSocket = cfg.Service.PooSocket
+	}
+	socket, err := config.DefaultPooSocket(os.LookupEnv, configuredSocket)
 	if err != nil {
 		return err
 	}
-	opts := pooServerOptions(settings, options.overrides, cfg.Roots.StateRoot, version)
-	if name := cfg.Sessions.Profile; name != "" {
-		// Check the name without building the profile's runtime at startup.
-		build := opts.BuildOptions()
-		build.Overrides.Profile = name
-		if _, err := pooconfig.ResolveProfileName(build); err != nil {
-			return domain.ValidationError{Field: "sessions.profile", Code: "invalid_value", Message: fmt.Sprintf("unknown poo profile %q", name)}
-		}
-	}
-	var factory *sessionFactory
 	var catalog *api.CatalogService
+	var runtime serveRuntime
 	lock, err := openV2(cfg, func() error {
-		native, err := server.New(opts)
+		opened, err := openV2Catalog(cfg, true)
 		if err != nil {
 			return err
 		}
-		catalog, err = openV2Catalog(cfg, true)
-		if err != nil {
-			return err
-		}
-		if err := catalog.ReconcileInterruptedUploads(); err != nil {
+		if err := opened.ReconcileInterruptedUploads(); err != nil {
 			return fmt.Errorf("recover uploads: %w", err)
 		}
-		factory, err = newSessionFactory(native, native, catalog.RegisteredProjects, cfg.Roots.StateRoot, cfg.Sessions.Profile)
-		return err
+		bindings, err := store.OpenBindings(filepath.Join(cfg.Roots.StateRoot, "bindings.json"))
+		if err != nil {
+			return err
+		}
+		requests := new(admissions)
+		gate, err := newSessionGate(bindings, opened.RegisteredProjects, cfg.Roots.StateRoot, cfg.Sessions.Profile, requests)
+		if err != nil {
+			return err
+		}
+		p := newProxy(unixUpstream{path: socket}, derbyExtension{
+			bindings: bindings,
+			requests: requests,
+			catalog:  opened,
+			avenor:   newAvenorSurface(options.avenor),
+		}, version)
+		p.gate = gate
+		p.uploads = opened
+		p.IdleTimeout = options.idleTimeout
+		catalog = opened
+		runtime = serveRuntime{proxy: p, catalog: opened, requests: requests, bindings: bindings}
+		return nil
 	})
 	if err != nil {
 		return err
@@ -186,16 +181,29 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 			err = errors.Join(err, lock.Close())
 		}
 	}()
-	factory.requests = new(admissions)
-	catalog.StartUploadMaintenance()
+	lookup := pooSubmissionLookup(socket, version)
+	reconcile := func(ctx context.Context) error {
+		if err := catalog.ReconcileSubmissions(ctx, lookup); err != nil {
+			slog.Error("could not reconcile upload reservations", "error", err)
+			return err
+		}
+		return nil
+	}
+	catalog.StartUploadMaintenance(reconcile)
 	defer catalog.StopUploadMaintenance(context.Background())
 	flush := func() error {
 		return catalog.StopUploadMaintenance(context.Background())
 	}
+	if err := pooReachable(ctx, socket, version); err != nil {
+		if ctx.Err() == nil {
+			slog.Warn("poo server is unreachable", "socket", socket, "error", err)
+		}
+	} else {
+		_ = reconcile(ctx)
+	}
 	if ctx.Err() != nil {
 		return flush()
 	}
-	options.avenor = cfg.Avenor
 	entry, err := options.listen(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -203,59 +211,24 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 		}
 		return errors.Join(err, flush())
 	}
-	return serveHTTP(ctx, options, stdout, entry, factory, catalog, version, flush, func() error {
+	return serveHTTP(ctx, options, stdout, entry, runtime, flush, func() error {
 		err := lock.Close()
 		lock = nil
 		return err
 	})
 }
 
-func loadPooSettings(explicit string) (*pooconfig.Settings, error) {
-	path, err := pooconfig.FindSettings(explicit, "")
-	if err != nil {
-		return nil, err
-	}
-	if path == "" {
-		return pooconfig.LoadDefaults()
-	}
-	return pooconfig.Load(path)
-}
-
-func serveHTTP(ctx context.Context, opts serveOptions, stdout io.Writer, entry ingress, factory *sessionFactory, catalog *api.CatalogService, version string, flush, unlock func() error) error {
+func serveHTTP(ctx context.Context, opts serveOptions, stdout io.Writer, entry ingress, runtime serveRuntime, flush, unlock func() error) error {
 	owner := entry.owner
-	hub := wire.NewHub()
-	sockets, cancelSockets := context.WithCancel(context.WithoutCancel(ctx))
-	defer cancelSockets()
 	wsOwner := owner
 	if opts.checkOwner != nil {
 		wsOwner = opts.checkOwner(owner)
 	}
-	wireOptions := wire.Options{
-		Factory:   factory,
-		Hub:       hub,
-		View:      viewhost.New(viewhost.Options{}),
-		Extension: newPooExtensionAdapter(derbyExtension{bindings: factory.bindings, requests: factory.requests, catalog: catalog, avenor: newAvenorSurface(opts.avenor)}),
-		Build:     protocol.Build{Name: "derbyd", Version: version, PooVersion: linkedPooVersion()},
+	if opts.idleTimeout > 0 {
+		runtime.proxy.IdleTimeout = opts.idleTimeout
 	}
-	if catalog != nil {
-		wireOptions.ResolveAttachments = catalog.ResolveAttachments
-		wireOptions.OnSubmissionAccepted = func(receipt wire.SubmissionAcceptance) {
-			if err := catalog.RetainUploads(receipt.BlobIDs, uploads.Retention{
-				SessionID: receipt.SessionID, SubmissionID: receipt.SubmissionID,
-				RunID: receipt.RunID, InputID: receipt.InputID,
-			}); err != nil {
-				slog.Error("could not retain uploads after native acceptance")
-			}
-		}
-	}
-	endpoint, err := websocket.New(sockets, websocket.Options{
-		Wire:                 wireOptions,
-		RequestAuthenticator: wsOwner.IsOwner,
-		IdleTimeout:          opts.idleTimeout,
-	})
-	if err != nil {
-		return errors.Join(err, entry.Close(), entry.closeNode(), flush())
-	}
+	proxyConns := newProxyConnections()
+	endpoint := newWebSocketEndpoint(runtime.proxy, wsOwner, proxyConns)
 	mux := http.NewServeMux()
 	if entry.web != nil {
 		mux.Handle("/", entry.web)
@@ -268,12 +241,12 @@ func serveHTTP(ctx context.Context, opts serveOptions, stdout io.Writer, entry i
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
-	if catalog != nil {
+	if runtime.catalog != nil {
 		transfers := http.NewServeMux()
-		catalog.BindUploadRoutes(transfers)
-		catalog.BindPastedFiles(transfers, factory.sessionDirectory)
-		catalog.BindArtifactRoute(transfers)
-		mux.Handle("/api/v1/", catalog.BoundTransfers(transfers))
+		runtime.catalog.BindUploadRoutes(transfers)
+		runtime.catalog.BindPastedFiles(transfers, bindingSessionDirectory(runtime.bindings))
+		runtime.catalog.BindArtifactRoute(transfers)
+		mux.Handle("/api/v1/", runtime.catalog.BoundTransfers(transfers))
 	}
 	forbidTransfer := api.WithRequestID(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, r, &api.APIError{Status: http.StatusForbidden, Code: "unauthenticated", Message: "forbidden"})
@@ -333,17 +306,16 @@ func serveHTTP(ctx context.Context, opts serveOptions, stdout io.Writer, entry i
 			return err
 		},
 		drain: func() {
-			factory.requests.seal()
-			factory.requests.wait()
+			if runtime.requests == nil {
+				return
+			}
+			runtime.requests.seal()
+			runtime.requests.wait()
 		},
-		hub: hub,
+		hub: proxyConns,
 		stopSockets: func() error {
-			cancelSockets()
 			err := httpServer.Close()
 			connections.wait()
-			// A create/load may have returned from the factory just before
-			// the hub closed; wire rejects its registration and releases it.
-			factory.openings.Wait()
 			return errors.Join(err, entry.closeNode())
 		},
 		maintain: flush,
@@ -358,50 +330,4 @@ func serveHTTP(ctx context.Context, opts serveOptions, stdout io.Writer, entry i
 
 func wsUpgrade(r *http.Request) bool {
 	return r.Method == http.MethodGet && r.URL.EscapedPath() == "/ws"
-}
-
-// pooNotifier adapts a poo connection's notifier to Derby's narrower notifier.
-// Equal poo notifiers name the same connection, so the wrapper keeps that
-// connection's identity without the adapter tracking per-connection state.
-type pooNotifier struct {
-	notify wire.Notifier
-}
-
-func (n pooNotifier) Notify(method string, params any) error {
-	return n.notify.Notify(method, params)
-}
-
-type pooExtensionAdapter struct {
-	extension derbyExtension
-}
-
-func newPooExtensionAdapter(extension derbyExtension) *pooExtensionAdapter {
-	return &pooExtensionAdapter{extension: extension}
-}
-
-func (a *pooExtensionAdapter) Methods() []string { return a.extension.Methods() }
-
-func (a *pooExtensionAdapter) Capabilities() map[string]any { return a.extension.Capabilities() }
-
-func (a *pooExtensionAdapter) Dispatch(method string, params json.RawMessage, notify wire.Notifier) (any, *protocol.Error) {
-	var local notifier
-	if notify != nil {
-		local = pooNotifier{notify: notify}
-	}
-	result, err := a.extension.Dispatch(method, params, local)
-	if err == nil {
-		return result, nil
-	}
-	return result, toPooError(err)
-}
-
-func toPooError(err *rpcError) *protocol.Error {
-	out := &protocol.Error{Code: err.Code, Message: err.Message}
-	if len(err.Data) > 0 {
-		var data protocol.ErrorData
-		if json.Unmarshal(err.Data, &data) == nil {
-			out.Data = &data
-		}
-	}
-	return out
 }

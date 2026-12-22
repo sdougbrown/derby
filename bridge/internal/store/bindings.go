@@ -5,11 +5,23 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"strings"
 	"sync"
 
 	"github.com/sdougbrown/derby/bridge/internal/domain"
-	"github.com/sdougbrown/poo/session"
 )
+
+var errInvalidSessionID = errors.New("the session id is not a plain name")
+
+func validateSessionID(id string) error {
+	if id == "" || id == "." || id == ".." {
+		return errInvalidSessionID
+	}
+	if strings.ContainsAny(id, `/\`) || strings.Contains(id, "..") {
+		return errInvalidSessionID
+	}
+	return nil
+}
 
 // Binding records a Derby session's project and visibility. Sessions created
 // outside Derby have no binding.
@@ -39,7 +51,7 @@ func OpenBindings(path string) (*Bindings, error) {
 		return nil, err
 	}
 	for id, row := range rows {
-		if err := session.ValidateID(id); err != nil {
+		if err := validateSessionID(id); err != nil {
 			return nil, err
 		}
 		if row.ProjectID != "" {

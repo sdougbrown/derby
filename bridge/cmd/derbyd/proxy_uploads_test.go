@@ -21,7 +21,6 @@ import (
 	"github.com/sdougbrown/derby/bridge/internal/api"
 	"github.com/sdougbrown/derby/bridge/internal/projects"
 	"github.com/sdougbrown/derby/bridge/internal/store"
-	"github.com/sdougbrown/poo/core"
 )
 
 var (
@@ -859,7 +858,7 @@ func TestUploadFrameOrderPreserved(t *testing.T) {
 func TestCombinedAttachmentBytesRefused(t *testing.T) {
 	clock := newMutableClock(time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC))
 	fixture := newProxyUploadFixture(t, clock.now)
-	blobData := make([]byte, core.MaxImageBytes-1024)
+	blobData := make([]byte, maxImageBytes-1024)
 	copy(blobData, testPNG)
 	blob := fixture.putImage(t, "combined-blob", "image/png", blobData)
 	inlineData := make([]byte, 2048)
@@ -876,7 +875,7 @@ func TestCombinedAttachmentBytesRefused(t *testing.T) {
 		base64.StdEncoding.EncodeToString(inlineData), blob)
 	writeWSFrame(t, ws, request)
 	reply := decodeTestFrame(t, readWSFrame(t, ws))
-	wantMessage := fmt.Sprintf("poo: the attachments are %d bytes in total, larger than the %d a model takes", total, core.MaxImageBytes)
+	wantMessage := fmt.Sprintf("poo: the attachments are %d bytes in total, larger than the %d a model takes", total, maxImageBytes)
 	if reply.Error == nil || reply.Error.Code != codeInvalidParams || rpcDataCode(reply.Error.Data) != dataInvalidParams || reply.Error.Message != wantMessage {
 		t.Fatalf("reply error = %+v, want invalid_params %q", reply.Error, wantMessage)
 	}

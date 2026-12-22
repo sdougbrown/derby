@@ -91,12 +91,17 @@ func TestAttachmentResolverReadsOrderedBatch(t *testing.T) {
 		return id
 	}
 	a, b := put("ordered-a", left), put("ordered-b", right)
-	got, err := catalog.ResolveAttachments(t.Context(), "session", []string{b, a, b})
+	got, err := catalog.ResolveUploadAttachments(t.Context(), "session", []string{b, a, b})
 	mustReadFixture(t, err)
-	if !reflect.DeepEqual(got, [][]byte{right, left, right}) {
+	want := []api.ResolvedAttachment{
+		{Data: right, MediaType: "image/png"},
+		{Data: left, MediaType: "image/png"},
+		{Data: right, MediaType: "image/png"},
+	}
+	if !reflect.DeepEqual(got, want) {
 		t.Fatal("resolver changed the attachment order")
 	}
-	if got, err := catalog.ResolveAttachments(t.Context(), "session", []string{a, "upl_0000000000000000"}); err == nil || got != nil {
+	if got, err := catalog.ResolveUploadAttachments(t.Context(), "session", []string{a, "upl_0000000000000000"}); err == nil || got != nil {
 		t.Fatal("resolver returned part of a batch")
 	}
 	// The same records remain published after either resolution result.
@@ -146,7 +151,7 @@ func TestUploadStatusExpiresBeforeSweep(t *testing.T) {
 	if status != 404 {
 		t.Fatalf("expired media status: %d", status)
 	}
-	if _, err := catalog.ResolveAttachments(t.Context(), "session", []string{id}); err == nil {
+	if _, err := catalog.ResolveUploadAttachments(t.Context(), "session", []string{id}); err == nil {
 		t.Fatal("resolved expired bytes")
 	}
 	now = now.Add(2 * time.Minute)

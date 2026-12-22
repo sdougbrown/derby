@@ -7,10 +7,6 @@ import (
 	"github.com/sdougbrown/derby/bridge/internal/config"
 	"github.com/sdougbrown/derby/bridge/internal/ledger"
 	"github.com/sdougbrown/derby/bridge/internal/store"
-	pooconfig "github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/core"
-	"github.com/sdougbrown/poo/server"
-	"github.com/sdougbrown/poo/server/standard"
 )
 
 func openV2(cfg config.Config, open func() error) (*store.StateRootLock, error) {
@@ -48,8 +44,4 @@ func openV2Catalog(cfg config.Config, validateProjects bool) (*api.CatalogServic
 		}
 	}
 	return catalog, nil
-}
-
-func pooServerOptions(settings *pooconfig.Settings, overrides pooconfig.Overrides, workingDir, version string) server.Options {
-	return standard.Options(settings, overrides, workingDir, core.BuildInfo{Name: "derbyd", Version: version})
 }

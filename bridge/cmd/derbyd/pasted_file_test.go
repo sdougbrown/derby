@@ -11,17 +11,23 @@ import (
 	"testing"
 
 	"github.com/sdougbrown/derby/bridge/internal/api"
+	"github.com/sdougbrown/derby/bridge/internal/ledger"
+	"github.com/sdougbrown/derby/bridge/internal/store"
 )
 
 func TestPastedFiles(t *testing.T) {
-	f, _, _, project := testFactory(t)
-	id := createSession(t, f, "demo")
+	project, err := ledger.CanonicalRoot(t.TempDir())
+	mustReadFixture(t, err)
+	bindings, err := store.OpenBindings(filepath.Join(t.TempDir(), "bindings.json"))
+	mustReadFixture(t, err)
+	id := "session-1"
+	mustReadFixture(t, bindings.Publish(id, "demo", project))
 	cfg := readFixtureConfig(t, privateTestRoot(t))
 	cfg.Limits.Uploads.MaxSingleUploadBytes = 1024
 	catalog, err := api.NewCatalogService(api.CatalogOptions{Config: cfg})
 	mustReadFixture(t, err)
 	mux := http.NewServeMux()
-	catalog.BindPastedFiles(mux, f.sessionDirectory)
+	catalog.BindPastedFiles(mux, bindingSessionDirectory(bindings))
 	put := func(session, name, content string, want int) string {
 		t.Helper()
 		req := httptest.NewRequest("POST", "/api/v1/pasted-files?session_id="+url.QueryEscape(session)+"&filename="+url.QueryEscape(name), bytes.NewBufferString(content))
@@ -65,7 +71,7 @@ func TestPastedFiles(t *testing.T) {
 			t.Fatalf("%s: %q %v", path, got, err)
 		}
 	}
-	_, err = f.bindings.Delete(id)
+	_, err = bindings.Delete(id)
 	mustReadFixture(t, err)
 	put(id, "deleted.txt", "three", 404)
 }

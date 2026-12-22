@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/sdougbrown/derby/bridge/internal/api"
-	"github.com/sdougbrown/poo/core"
 )
 
 const (
@@ -340,18 +339,18 @@ func prepareSubmission(ctx context.Context, uploads uploadBackend, env rpcEnvelo
 	if len(params.Attachments) == 0 {
 		return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "could not resolve the attachments")
 	}
-	if len(params.Attachments) > core.MaxInputImages {
+	if len(params.Attachments) > maxInputImages {
 		return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "too many images in one input")
 	}
 	if params.SessionID == "" {
 		return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "could not resolve the attachments")
 	}
-	remaining := int64(core.MaxImageBytes)
+	remaining := int64(maxImageBytes)
 	inlineMedia := make([]string, len(params.Attachments))
 	blobIDs := make([]string, 0)
 	for i, attachment := range params.Attachments {
 		if attachment.HasData {
-			normalized, err := core.CheckAttachment(core.Attachment{Modality: core.ModalityImage, MediaType: attachment.MediaType, Data: attachment.Data})
+			normalized, err := checkImageAttachment(attachment.MediaType, attachment.Data)
 			if err != nil {
 				return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "%s", err)
 			}
@@ -359,10 +358,10 @@ func prepareSubmission(ctx context.Context, uploads uploadBackend, env rpcEnvelo
 			if remaining <= 0 {
 				return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "no room for the referenced images")
 			}
-			inlineMedia[i] = normalized.MediaType
+			inlineMedia[i] = normalized
 			continue
 		}
-		if attachment.MediaType != "" && !core.IsMediaType(core.ModalityImage, attachment.MediaType) {
+		if attachment.MediaType != "" && !imageMediaTypes[attachment.MediaType] {
 			return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "the attachment does not declare an accepted image type")
 		}
 		blobIDs = append(blobIDs, attachment.BlobID)
@@ -436,11 +435,11 @@ func prepareSubmission(ctx context.Context, uploads uploadBackend, env rpcEnvelo
 	for _, attachment := range resolved {
 		total += int64(len(attachment.Data))
 	}
-	if total > int64(core.MaxImageBytes) {
+	if total > int64(maxImageBytes) {
 		if releaseErr := uploads.ReleaseAttempt(attemptID); releaseErr != nil {
 			slog.Error("proxy: release upload reservation over byte budget", "error", releaseErr)
 		}
-		return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "poo: the attachments are %d bytes in total, larger than the %d a model takes", total, core.MaxImageBytes)
+		return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "poo: the attachments are %d bytes in total, larger than the %d a model takes", total, maxImageBytes)
 	}
 	return &preparedSubmission{
 		attemptID: attemptID,

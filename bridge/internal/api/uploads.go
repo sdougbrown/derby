@@ -982,7 +982,7 @@ func (s *CatalogService) ReconcileInterruptedUploads() error {
 	return platform.SyncDir(s.uploadsDir())
 }
 
-func (s *CatalogService) StartUploadMaintenance() {
+func (s *CatalogService) StartUploadMaintenance(tick func(context.Context) error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.uploadSweepCancel != nil {
@@ -990,7 +990,7 @@ func (s *CatalogService) StartUploadMaintenance() {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.uploadSweepCancel = cancel
-	s.uploadSweepDone = s.runUploadSweeper(ctx, uploadSweepInterval)
+	s.uploadSweepDone = s.runUploadSweeper(ctx, uploadSweepInterval, tick)
 }
 
 func (s *CatalogService) StopUploadMaintenance(ctx context.Context) error {
@@ -1014,7 +1014,7 @@ func (s *CatalogService) StopUploadMaintenance(ctx context.Context) error {
 
 // runUploadSweeper runs a bounded periodic sweep until shutdown. Startup owns
 // the context so no test or server instance leaks a maintenance goroutine.
-func (s *CatalogService) runUploadSweeper(ctx context.Context, interval time.Duration) <-chan struct{} {
+func (s *CatalogService) runUploadSweeper(ctx context.Context, interval time.Duration, tick func(context.Context) error) <-chan struct{} {
 	if interval <= 0 {
 		interval = time.Minute
 	}
@@ -1029,6 +1029,9 @@ func (s *CatalogService) runUploadSweeper(ctx context.Context, interval time.Dur
 				return
 			case <-ticker.C:
 				err := s.SweepExpiredUploads()
+				if tick != nil {
+					err = errors.Join(err, tick(ctx))
+				}
 				s.mu.Lock()
 				s.uploadSweepErr = err
 				s.mu.Unlock()
