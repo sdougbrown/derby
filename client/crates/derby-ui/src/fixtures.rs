@@ -16,6 +16,7 @@ fn session(id: &str, title: &str, project: Option<&str>) -> Session {
         title: title.into(),
         project_id: project.map(String::from),
         harness: None,
+        placement: None,
         can_fork: true,
         working_dir: project.map_or_else(|| "-".into(), |name| format!("~/Code/{name}")),
         untitled: false,
@@ -70,6 +71,59 @@ fn new_session_harness(s: &mut State) {
     s.model.new_harness = "agy".into();
 }
 
+fn placement_node_info(stale: bool) -> derby_state::NodeInfoState {
+    node_info_with_placements(
+        serde_json::json!([
+            {"id": "sandbox", "description": "Paddock sandbox", "paddock": true},
+            {"id": "plain", "description": "Plain wrapper", "paddock": false}
+        ]),
+        stale,
+    )
+}
+
+fn node_info_with_placements(
+    placements: serde_json::Value,
+    stale: bool,
+) -> derby_state::NodeInfoState {
+    let mut info = serde_json::json!({
+        "node": {
+            "hostname": "rocky",
+            "os": "linux",
+            "arch": "amd64",
+            "derbyd_version": "1.2.3"
+        },
+        "harnesses": [
+            {"id": "poo", "via": "poo-server", "detected": true, "supported": true, "version": "v0.34.1"},
+            {"id": "agy", "via": "avenor", "detected": true, "supported": true, "version": "1.6.1"}
+        ],
+        "avenor": {"detected": true, "version": "v0.59.0"},
+        "paddock": {"detected": true, "version": "0.4.0"},
+        "placements": placements,
+        "probed_at": "2026-12-22T12:00:00Z"
+    });
+    if stale {
+        info["placements_stale"] = true.into();
+    }
+    derby_state::NodeInfoState::Ready(Box::new(
+        serde_json::from_value(info).expect("node fixture"),
+    ))
+}
+
+fn new_session_placement(s: &mut State) {
+    new_session_harness(s);
+    s.model.node_info = Some(placement_node_info(false));
+}
+
+fn new_session_placement_stale(s: &mut State) {
+    new_session_harness(s);
+    s.model.node_info = Some(placement_node_info(true));
+}
+
+fn new_session_empty_placements(s: &mut State) {
+    new_session_harness(s);
+    s.model.node_info = Some(node_info_with_placements(serde_json::json!([]), false));
+}
+
 fn agy_composer(s: &mut State) {
     selected(s);
     s.model
@@ -82,6 +136,11 @@ fn agy_composer(s: &mut State) {
 fn sidebar_harness(s: &mut State) {
     s.model
         .set_session_harness("a", Some(derby_wire::derby::HarnessName::Agy));
+}
+
+fn sidebar_harness_placement(s: &mut State) {
+    sidebar_harness(s);
+    s.model.set_session_placement("a", Some("sandbox".into()));
 }
 
 pub fn settings() -> crate::settings::Settings {
@@ -461,8 +520,12 @@ pub const SCENES: &[Scene] = &[
     #[cfg(not(target_arch = "wasm32"))]
     ("hosts-new-choice", |s| crate::launch::hosts_scene(s, true)),
     ("new-session-harness", new_session_harness),
+    ("new-session-placement", new_session_placement),
+    ("new-session-placement-stale", new_session_placement_stale),
+    ("new-session-empty-placements", new_session_empty_placements),
     ("agy-composer", agy_composer),
     ("sidebar-harness", sidebar_harness),
+    ("sidebar-harness-placement", sidebar_harness_placement),
     ("model-picker", model_picker),
     ("model-picker-filtered", |s| {
         selected(s);

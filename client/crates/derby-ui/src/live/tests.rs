@@ -1546,6 +1546,83 @@ fn caps_hide_unsupported_controls() {
 }
 
 #[test]
+fn placement_choice_sends_placement() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.reply(
+        "poo/initialize",
+        json!({
+            "protocol_version": 1,
+            "build": {"name": "fake", "version": "1", "poo_version": "v0.34.1"},
+            "capabilities": {
+                "compaction": false,
+                "decider": false,
+                "feeds": false,
+                "history_origin": false,
+                "jobs": false,
+                "attach": true,
+                "input_submissions": true,
+                "attachment_refs": true,
+                "live_state": true,
+                "view": {"version": 1},
+                "derby": {"version": 1},
+                "derby.harness": {"version": 1, "harnesses": ["agy"]},
+                "derby.node": {"version": 1}
+            },
+            "models": {}
+        }),
+    );
+    let info = p.wait_for("derby/node.info");
+    assert_eq!(info["params"], json!({}));
+    p.answer(
+        &info,
+        json!({
+            "node": {
+                "hostname": "rocky",
+                "os": "linux",
+                "arch": "amd64",
+                "derbyd_version": "1.2.3"
+            },
+            "harnesses": [
+                {"id": "poo", "via": "poo-server", "detected": true, "supported": true, "version": "v0.34.1"},
+                {"id": "agy", "via": "avenor", "detected": true, "supported": true, "version": "1.6.1"}
+            ],
+            "avenor": {"detected": true, "version": "v0.59.0"},
+            "paddock": {"detected": true, "version": "0.4.0"},
+            "placements": [
+                {"id": "sandbox", "description": "Paddock sandbox", "paddock": true},
+                {"id": "plain", "description": "Plain wrapper", "paddock": false}
+            ],
+            "probed_at": "2026-12-22T12:00:00Z"
+        }),
+    );
+    p.wait_reply(
+        "derby/projects.list",
+        json!({"items": [], "page": {"page_size": 50}}),
+    );
+    p.wait_reply("session/list", json!({"sessions": [], "has_more": false}));
+    p.until(&mut ui, |m| {
+        m.node_info().is_some() && m.harness_choices().is_some()
+    });
+    click(&mut ui, "harness-agy");
+    assert_eq!(ui.state.model.new_harness(), "agy");
+    assert!(ui.find("placement-choice").is_some());
+    assert!(ui.find("placement-local").is_some());
+    assert!(ui.find("placement-sandbox").is_some());
+    click(&mut ui, "placement-sandbox");
+    assert_eq!(ui.state.model.new_placement(), "sandbox");
+    click(&mut ui, "new");
+    let create = p.take();
+    assert_eq!(create["method"], "derby/harness.create");
+    assert_eq!(
+        create["params"],
+        json!({"harness": "agy", "working_dir": "-", "placement": "sandbox"})
+    );
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
 fn agy_create_calls_harness_create_then_establishes() {
     let dir = tempfile::tempdir().unwrap();
     let (mut ui, p) = Peer::start(&dir);

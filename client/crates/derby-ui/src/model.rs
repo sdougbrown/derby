@@ -22,6 +22,7 @@ pub struct Session {
     pub title: String,
     pub project_id: Option<String>,
     pub harness: Option<HarnessName>,
+    pub placement: Option<String>,
     pub can_fork: bool,
     pub working_dir: String,
     pub untitled: bool,
@@ -71,8 +72,10 @@ pub enum Action {
         working_dir: String,
         harness: String,
         model: String,
+        placement: String,
     },
     SetHarness(String),
+    SetPlacement(String),
     Select(String),
     Begin(String, Mode),
     Cancel,
@@ -163,6 +166,7 @@ pub struct Model {
     pub(crate) node: Option<derby_wire::NodeCapability>,
     pub(crate) harness: Option<derby_wire::HarnessCapability>,
     pub(crate) new_harness: String,
+    pub(crate) new_placement: String,
     pub(crate) new_model: rune::TextEdit,
     pub(crate) caps: Option<derby_wire::derby::SessionCapsResult>,
     pub(crate) node_info: Option<derby_state::NodeInfoState>,
@@ -355,6 +359,7 @@ impl Model {
         }
         self.caps = caps;
         self.node_info = node_info;
+        self.reset_placement();
         if (selection_changed || changed) && self.selected != selected {
             self.selected = None;
             self.mode = Mode::Browse;
@@ -394,6 +399,7 @@ impl Model {
             node: None,
             harness: None,
             new_harness: "poo".into(),
+            new_placement: String::new(),
             new_model: rune::TextEdit::default(),
             caps: None,
             node_info: None,
@@ -476,6 +482,26 @@ impl Model {
         &self.new_harness
     }
 
+    /// The placement choices for the selected harness, with whether the
+    /// recorded supervisor policy is stale. Hidden when agy is not selected or
+    /// the node reports no placements.
+    pub(crate) fn placement_options(&self) -> Option<(&[derby_wire::derby::NodePlacement], bool)> {
+        if self.new_harness != "agy" {
+            return None;
+        }
+        let derby_state::NodeInfoState::Ready(info) = self.node_info.as_ref()? else {
+            return None;
+        };
+        if info.placements.is_empty() {
+            return None;
+        }
+        Some((&info.placements, info.placements_stale.unwrap_or(false)))
+    }
+
+    pub fn new_placement(&self) -> &str {
+        &self.new_placement
+    }
+
     pub(crate) fn new_model_edit(&self) -> &rune::TextEdit {
         &self.new_model
     }
@@ -499,6 +525,34 @@ impl Model {
         }
     }
 
+    fn reset_placement(&mut self) {
+        let keep = self.placement_options().is_some_and(|(placements, stale)| {
+            !stale
+                && !self.new_placement.is_empty()
+                && placements
+                    .iter()
+                    .any(|placement| placement.id.as_str() == self.new_placement)
+        });
+        if !keep {
+            self.new_placement.clear();
+        }
+    }
+
+    fn selected_placement(&self) -> String {
+        let keep = self.placement_options().is_some_and(|(placements, stale)| {
+            !stale
+                && !self.new_placement.is_empty()
+                && placements
+                    .iter()
+                    .any(|placement| placement.id.as_str() == self.new_placement)
+        });
+        if keep {
+            self.new_placement.clone()
+        } else {
+            String::new()
+        }
+    }
+
     fn create_action(&self, working_dir: String) -> Action {
         let harness = self
             .harness_choices()
@@ -509,10 +563,16 @@ impl Model {
         } else {
             self.new_model.text.trim().to_owned()
         };
+        let placement = if harness == "poo" {
+            String::new()
+        } else {
+            self.selected_placement()
+        };
         Action::CreateIn {
             working_dir,
             harness,
             model,
+            placement,
         }
     }
     pub fn work_mut(&mut self) -> Option<&mut crate::work::Work> {
@@ -704,6 +764,12 @@ impl Model {
             session.harness = harness;
         }
     }
+
+    pub(crate) fn set_session_placement(&mut self, id: &str, placement: Option<String>) {
+        if let Some(session) = self.sessions.get_mut(id) {
+            session.placement = placement;
+        }
+    }
     pub fn mode(&self) -> Mode {
         self.mode
     }
@@ -770,6 +836,7 @@ impl Model {
                 title,
                 project_id,
                 harness: None,
+                placement: None,
                 can_fork: true,
                 working_dir: "-".into(),
                 untitled: false,
@@ -996,6 +1063,19 @@ impl Model {
                     .is_some_and(|choices| choices.contains(&harness)) =>
             {
                 self.new_harness = harness;
+                self.reset_placement();
+                return;
+            }
+            SetPlacement(placement)
+                if placement.is_empty()
+                    || self.placement_options().is_some_and(|(placements, stale)| {
+                        !stale
+                            && placements
+                                .iter()
+                                .any(|entry| entry.id.as_str() == placement)
+                    }) =>
+            {
+                self.new_placement = placement;
                 return;
             }
             Filter(query) => self.filter = query.trim().to_lowercase(),
@@ -1216,6 +1296,7 @@ mod tests {
             title: id.into(),
             project_id: None,
             harness: None,
+            placement: None,
             can_fork: false,
             working_dir: "-".into(),
             untitled: false,

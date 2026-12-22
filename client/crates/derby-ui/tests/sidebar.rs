@@ -340,4 +340,62 @@ fn sidebar_labels_non_poo_harness() {
     assert!(rt.find("harness-label-a").is_some());
     assert!(rt.find("harness-label-b").is_none());
     assert!(contains(&rt, "agy"));
+    let (_, load) = derby_ui::SCENES
+        .iter()
+        .find(|(name, _)| *name == "sidebar-harness-placement")
+        .unwrap();
+    rt.update(|s, _| load(s));
+    rt.frame(0.3);
+    assert!(contains(&rt, "agy · sandbox"));
+}
+
+fn element_disabled(rt: &Runtime<State>, key: &str) -> bool {
+    rt.elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("missing {key}"))
+        .disabled
+}
+
+#[test]
+fn placement_choice_hidden_without_placements() {
+    let mut rt = runtime();
+    let (_, load) = derby_ui::SCENES
+        .iter()
+        .find(|(name, _)| *name == "new-session-harness")
+        .unwrap();
+    rt.update(|s, _| load(s));
+    rt.frame(0.3);
+    assert!(rt.find("placement-choice").is_none());
+    assert!(rt.find("placement-local").is_none());
+    let (_, load) = derby_ui::SCENES
+        .iter()
+        .find(|(name, _)| *name == "new-session-empty-placements")
+        .unwrap();
+    rt.update(|s, _| load(s));
+    rt.frame(0.3);
+    assert!(rt.find("placement-choice").is_none());
+}
+
+#[test]
+fn stale_placements_disable_choice() {
+    let mut rt = runtime();
+    let (_, load) = derby_ui::SCENES
+        .iter()
+        .find(|(name, _)| *name == "new-session-placement-stale")
+        .unwrap();
+    rt.update(|s, _| load(s));
+    rt.frame(0.3);
+    assert!(rt.find("placement-choice").is_some());
+    for key in ["placement-local", "placement-sandbox", "placement-plain"] {
+        assert!(element_disabled(&rt, key), "{key} is enabled while stale");
+    }
+    assert!(rt.find("placement-stale").is_some());
+    assert!(contains(&rt, "Policy changed"));
+    assert!(contains(&rt, "Paddock"));
+    let (x, y) = rt.find("placement-sandbox").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.3);
+    assert_eq!(rt.state.model.new_placement(), "");
 }

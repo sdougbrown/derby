@@ -79,6 +79,7 @@ impl Sidebar {
                 working_dir,
                 harness,
                 model,
+                placement,
             } => {
                 if harness == "poo" {
                     (Method::SessionCreate, json!({"working_dir": working_dir}))
@@ -86,6 +87,9 @@ impl Sidebar {
                     let mut params = json!({"harness": harness, "working_dir": working_dir});
                     if !model.is_empty() {
                         params["model"] = json!(model);
+                    }
+                    if !placement.is_empty() {
+                        params["placement"] = json!(placement);
                     }
                     (Method::HarnessCreate, params)
                 }
@@ -227,7 +231,11 @@ impl Sidebar {
                     .map(|b| {
                         (
                             b.session_id.to_string(),
-                            (b.project_id.map(|p| p.to_string()), b.harness),
+                            (
+                                b.project_id.map(|p| p.to_string()),
+                                b.harness,
+                                b.placement.map(|p| p.to_string()),
+                            ),
                         )
                     })
                     .collect();
@@ -236,11 +244,13 @@ impl Sidebar {
                     if j.saved().hidden.contains(&id) {
                         continue;
                     }
-                    let (project_id, harness, terminal) = match visible.get(&id) {
-                        Some((project_id, harness)) => (project_id.clone(), *harness, false),
+                    let (project_id, harness, placement, terminal) = match visible.get(&id) {
+                        Some((project_id, harness, placement)) => {
+                            (project_id.clone(), *harness, placement.clone(), false)
+                        }
                         None => match matching_project(&self.building.projects, &row.working_dir) {
-                            Some(project_id) => (Some(project_id), None, false),
-                            None => (None, None, true),
+                            Some(project_id) => (Some(project_id), None, None, false),
+                            None => (None, None, None, true),
                         },
                     };
                     let can_fork = row.mode == "logged"
@@ -253,6 +263,7 @@ impl Sidebar {
                             id,
                             project_id,
                             harness,
+                            placement,
                             can_fork,
                             working_dir: row.working_dir,
                             untitled: name.is_none(),

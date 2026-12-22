@@ -394,7 +394,14 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                 .as_ref()
                 .filter(|harness| **harness != derby_wire::derby::HarnessName::Poo)
                 .map(|harness| {
-                    let label = harness.to_string();
+                    let label = match session
+                        .placement
+                        .as_deref()
+                        .filter(|placement| !placement.is_empty())
+                    {
+                        Some(placement) => format!("{harness} · {placement}"),
+                        None => harness.to_string(),
+                    };
                     text(&label)
                         .key(format!("harness-label-{id}"))
                         .font(k.ty.small_medium)
@@ -769,6 +776,113 @@ fn harness_control(s: &State, frame: Frame) -> Option<El> {
                     .px(8.0),
             )
             .child(input);
+        if let Some((placements, stale)) = s.model.placement_options() {
+            let selected = s.model.new_placement().to_owned();
+            let mut options: Vec<(String, String, String, bool)> = vec![(
+                "placement-local".into(),
+                "On this machine".into(),
+                String::new(),
+                false,
+            )];
+            for placement in placements {
+                options.push((
+                    format!("placement-{}", placement.id.as_str()),
+                    placement.description.clone(),
+                    placement.id.as_str().to_owned(),
+                    placement.paddock,
+                ));
+            }
+            let height = frame.layout.target(28.0);
+            let mut choices = row()
+                .key("placement-choice")
+                .role("group")
+                .label("Placement")
+                .w_full()
+                .gap(4.0);
+            for (key, label, value, paddock) in options {
+                let active = selected == value;
+                let target = value.clone();
+                let accessibility = if paddock {
+                    format!("Placement: {label} (Paddock)")
+                } else {
+                    format!("Placement: {label}")
+                };
+                let mut item = row()
+                    .key(key)
+                    .role("button")
+                    .label(&accessibility)
+                    .focusable(!stale)
+                    .press_on_return()
+                    .disabled(stale)
+                    .h(height)
+                    .px(8.0)
+                    .center_y()
+                    .gap(4.0)
+                    .radius(k.radius.md)
+                    .border(
+                        1.0,
+                        if active && !stale {
+                            c.bg_accent
+                        } else {
+                            c.border_base
+                        },
+                    )
+                    .hover_fill(c.hover)
+                    .a11y_selected(active)
+                    .fill(if active && !stale {
+                        c.layer_01
+                    } else {
+                        rune::Color::TRANSPARENT
+                    })
+                    .child(
+                        text(&label)
+                            .font(if active && !stale {
+                                k.ty.ui_medium
+                            } else {
+                                k.ty.ui
+                            })
+                            .color(if active && !stale {
+                                c.text_base
+                            } else {
+                                c.text_muted
+                            }),
+                    );
+                if paddock {
+                    item = item.child(
+                        text("Paddock")
+                            .font(k.ty.small_medium)
+                            .color(c.text_muted)
+                            .px(6.0)
+                            .py(3.0)
+                            .radius(k.radius.md)
+                            .border(1.0, c.border_base),
+                    );
+                }
+                choices = choices.child(item.on_press(move |s: &mut State, _tx: &mut Tx| {
+                    s.model.dispatch(Action::SetPlacement(target.clone()));
+                }));
+            }
+            section = section
+                .child(
+                    text("PLACEMENT")
+                        .font(k.ty.small_medium)
+                        .color(c.text_muted)
+                        .px(8.0),
+                )
+                .child(choices);
+            if stale {
+                section = section.child(
+                    text(
+                        "Policy changed; placements are unavailable until the supervisor restarts.",
+                    )
+                    .key("placement-stale")
+                    .font(k.ty.ui)
+                    .color(c.text_muted)
+                    .px(8.0)
+                    .wrap(),
+                );
+            }
+        }
     }
     Some(section)
 }
