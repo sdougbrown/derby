@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/sdougbrown/derby/bridge/internal/api"
 	"github.com/sdougbrown/derby/bridge/internal/projects"
 	"github.com/sdougbrown/derby/bridge/internal/store"
 )
@@ -306,5 +308,121 @@ func TestShutdownDrainsWritesDespiteSocketDrop(t *testing.T) {
 	}
 	if err := <-result; !errors.Is(err, flushedErr) || !errors.Is(err, closeErr) {
 		t.Fatalf("shutdown error: %v", err)
+	}
+}
+
+func TestStartupDoesNotWaitForReconciliation(t *testing.T) {
+	fixture := newProxyUploadFixture(t, nil)
+	blob := fixture.putImage(t, "startup-reconcile", "image/png", testPNG)
+	if _, err := fixture.catalog.ReserveAttempt(api.SubmissionReservationInput{
+		SessionID:    "session",
+		SubmissionID: "pending",
+		Method:       "run/prompt",
+		Fingerprint:  strings.Repeat("a", 64),
+		BlobIDs:      []string{blob},
+	}); err != nil {
+		t.Fatalf("reserve: %v", err)
+	}
+
+	socket := filepath.Join(t.TempDir(), "poo.sock")
+	pooLn, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	t.Cleanup(func() {
+		_ = pooLn.Close()
+		close(release)
+	})
+	lookupStarted := make(chan struct{}, 1)
+	go func() {
+		for {
+			conn, err := pooLn.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				reader := bufio.NewReader(conn)
+				for {
+					line, err := reader.ReadBytes('\n')
+					if err != nil {
+						return
+					}
+					var req struct {
+						ID     json.RawMessage `json:"id"`
+						Method string          `json:"method"`
+					}
+					if json.Unmarshal(line, &req) != nil {
+						return
+					}
+					switch req.Method {
+					case "poo/initialize":
+						reply, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"protocol_version": 1}})
+						if _, err := conn.Write(append(reply, '\n')); err != nil {
+							return
+						}
+					case "session/submission":
+						select {
+						case lookupStarted <- struct{}{}:
+						default:
+						}
+						<-release
+						return
+					default:
+						return
+					}
+				}
+			}(conn)
+		}
+	}()
+	t.Setenv("POO_SERVER", socket)
+
+	cfg := readFixtureConfig(t, t.TempDir())
+	cfg.Roots.StateRoot = fixture.stateRoot
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := ingress{Listener: ln, owner: acceptOwner{}, url: "http://" + ln.Addr().String(), closeNode: func() error { return nil }}
+	listening := make(chan struct{})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- serveV2(ctx, cfg, "test", serveOptions{listen: func(context.Context) (ingress, error) {
+			close(listening)
+			return entry, nil
+		}}, io.Discard)
+	}()
+	select {
+	case <-lookupStarted:
+	case err := <-done:
+		t.Fatalf("serve exited before reconciliation: %v", err)
+	case <-time.After(testProxyWait):
+		t.Fatal("reconciliation never started")
+	}
+	select {
+	case <-listening:
+	case <-time.After(testProxyWait):
+		t.Fatal("listener waited for startup reconciliation")
+	}
+	client := &http.Client{Timeout: time.Second}
+	resp, err := client.Get(entry.url + "/health")
+	if err != nil {
+		t.Fatalf("health while reconciling: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("health status = %d", resp.StatusCode)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve: %v", err)
+		}
+	case <-time.After(testProxyWait):
+		t.Fatal("serve did not shut down")
 	}
 }

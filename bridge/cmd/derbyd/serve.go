@@ -199,8 +199,6 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 		if ctx.Err() == nil {
 			slog.Warn("poo server is unreachable", "socket", socket, "error", err)
 		}
-	} else {
-		_ = reconcile(ctx)
 	}
 	if ctx.Err() != nil {
 		return flush()

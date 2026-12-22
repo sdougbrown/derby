@@ -60,6 +60,7 @@ func newProxyUploadFixture(t *testing.T, now func() time.Time) *proxyUploadFixtu
 	t.Helper()
 	cfg := readFixtureConfig(t, privateTestRoot(t))
 	root := cfg.Roots.StateRoot
+	mustReadFixture(t, store.PrepareV2Root(root))
 	catalog, err := api.NewCatalogService(api.CatalogOptions{Config: cfg, Now: now})
 	mustReadFixture(t, err)
 	mustReadFixture(t, catalog.ReconcileInterruptedUploads())

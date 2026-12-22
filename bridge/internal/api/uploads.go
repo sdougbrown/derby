@@ -24,8 +24,9 @@ import (
 )
 
 const (
-	uploadSniffBytes    = 512
-	uploadSweepInterval = time.Minute
+	uploadSniffBytes             = 512
+	uploadSweepInterval          = time.Minute
+	uploadMaintenancePassTimeout = 30 * time.Second
 )
 
 type createUploadRequest struct {
@@ -1027,8 +1028,8 @@ func (s *CatalogService) StopUploadMaintenance(ctx context.Context) error {
 	}
 }
 
-// runUploadSweeper runs a bounded periodic sweep until shutdown. Startup owns
-// the context so no test or server instance leaks a maintenance goroutine.
+// runUploadSweeper runs a bounded periodic sweep until shutdown. The first
+// pass runs immediately in the background so startup never waits on it.
 func (s *CatalogService) runUploadSweeper(ctx context.Context, interval time.Duration, tick func(context.Context) error) <-chan struct{} {
 	if interval <= 0 {
 		interval = time.Minute
@@ -1036,6 +1037,20 @@ func (s *CatalogService) runUploadSweeper(ctx context.Context, interval time.Dur
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		runPass := func() {
+			passCtx, cancel := context.WithTimeout(ctx, uploadMaintenancePassTimeout)
+			err := s.SweepExpiredUploads()
+			if tick != nil {
+				err = errors.Join(err, tick(passCtx))
+			}
+			cancel()
+			s.mu.Lock()
+			s.uploadSweepErr = err
+			s.mu.Unlock()
+		}
+		if ctx.Err() == nil {
+			runPass()
+		}
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
@@ -1043,13 +1058,7 @@ func (s *CatalogService) runUploadSweeper(ctx context.Context, interval time.Dur
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				err := s.SweepExpiredUploads()
-				if tick != nil {
-					err = errors.Join(err, tick(ctx))
-				}
-				s.mu.Lock()
-				s.uploadSweepErr = err
-				s.mu.Unlock()
+				runPass()
 			}
 		}
 	}()
