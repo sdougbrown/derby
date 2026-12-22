@@ -320,7 +320,7 @@ func pooServiceCheck(ctx context.Context, spec serviceSpec) *pooCheckResult {
 		result.Detail = "poo server reachable"
 		return result
 	}
-	if spec.localSocket() != "" {
+	if spec.localSocket() != "" && pooServerUnavailable(err) {
 		binary, binaryErr := locatePooBinary(spec.Config)
 		if binaryErr == nil {
 			result.Healthy = true
@@ -332,6 +332,10 @@ func pooServiceCheck(ctx context.Context, spec serviceSpec) *pooCheckResult {
 	}
 	result.Detail = pooCheckFailure(socket, err)
 	return result
+}
+
+func pooServerUnavailable(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED)
 }
 
 func pooCheckFailure(socket string, err error) string {

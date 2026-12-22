@@ -546,3 +546,58 @@ func TestAutoSpawnStopsSystemdUnitOnReadinessFailure(t *testing.T) {
 		t.Fatalf("readiness failure stop = %s %q, want systemctl --user stop %s", runs[1].name, runs[1].args, unit)
 	}
 }
+
+func brokenPooSocket(t *testing.T, handle func(net.Conn)) string {
+	t.Helper()
+	socket := localPath(t)
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				handle(conn)
+			}(conn)
+		}
+	}()
+	return socket
+}
+
+func TestServiceCheckReachableButBrokenIsUnhealthy(t *testing.T) {
+	t.Run("handshake_failure", func(t *testing.T) {
+		socket := brokenPooSocket(t, func(net.Conn) {})
+		spec := localServiceSpec(t)
+		spec.Config.Service.PooSocket = socket
+		spec.Config.Service.PooBinary = writeExecutable(t, filepath.Join(t.TempDir(), "poo"))
+		check := pooServiceCheck(t.Context(), spec)
+		if check.Healthy || check.Reachable || check.HandshakeOK {
+			t.Fatalf("broken poo check = %+v, want unhealthy", check)
+		}
+		if check.Socket != socket || !strings.Contains(check.Detail, socket) {
+			t.Fatalf("broken poo detail = %+v, want socket %s", check, socket)
+		}
+	})
+
+	t.Run("handshake_timeout", func(t *testing.T) {
+		socket := brokenPooSocket(t, func(conn net.Conn) { _, _ = io.Copy(io.Discard, conn) })
+		spec := localServiceSpec(t)
+		spec.Config.Service.PooSocket = socket
+		spec.Config.Service.PooBinary = writeExecutable(t, filepath.Join(t.TempDir(), "poo"))
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+		check := pooServiceCheck(ctx, spec)
+		if check.Healthy || check.Reachable || check.HandshakeOK {
+			t.Fatalf("timed out poo check = %+v, want unhealthy", check)
+		}
+		if check.Socket != socket || !strings.Contains(check.Detail, socket) {
+			t.Fatalf("timed out poo detail = %+v, want socket %s", check, socket)
+		}
+	})
+}
