@@ -839,3 +839,35 @@ fn node_section_lists_supported_and_detected() {
             .contains("launch wrapper policy not found: /etc/derby/policy.json")
     );
 }
+
+#[test]
+fn node_section_shows_unreachable_poo_reason() {
+    let mut s = State::default();
+    node_scene(&mut s);
+    s.model.node_info = Some(
+        serde_json::from_value(serde_json::json!({
+            "node": {
+                "hostname": "rocky",
+                "os": "linux",
+                "arch": "amd64",
+                "derbyd_version": "1.2.3"
+            },
+            "harnesses": [
+                {"id": "poo", "via": "poo-server", "detected": false, "supported": false, "reason": "poo server unreachable"},
+                {"id": "agy", "via": "avenor", "detected": false, "supported": true}
+            ],
+            "avenor": {"detected": false},
+            "paddock": {"detected": false},
+            "placements": [],
+            "probed_at": "2026-12-22T12:00:00Z"
+        }))
+        .unwrap(),
+    );
+    let rt = ui(s);
+    assert!(rt.find("node-harness-poo").is_some());
+    let tree = rt.accessibility_json().to_string();
+    assert!(
+        tree.contains("poo · poo server unreachable"),
+        "missing unreachable poo row in {tree}"
+    );
+}

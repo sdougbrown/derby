@@ -345,49 +345,42 @@ fn node_section(s: &State, f: Frame) -> Option<El> {
                 .color(k.c.text_muted)
                 .truncate(),
         );
-    for harness in info.harnesses.iter().filter(|harness| harness.supported) {
+    for harness in &info.harnesses {
+        let is_poo = harness.id.as_str() == "poo";
+        if !harness.supported && !harness.detected && !is_poo {
+            continue;
+        }
         let mut label = harness.id.as_str().to_owned();
         if let Some(version) = &harness.version {
             label.push_str(" · ");
             label.push_str(version);
         }
-        if !harness.detected {
-            label.push_str(" · not detected");
+        if !harness.detected || !harness.supported {
+            let reason = harness
+                .reason
+                .as_ref()
+                .map(|reason| reason.as_str())
+                .unwrap_or(if harness.detected {
+                    "not yet supported"
+                } else {
+                    "not detected"
+                });
+            label.push_str(" · ");
+            label.push_str(reason);
         }
         list = list.child(
             text(label)
                 .key(format!("node-harness-{}", harness.id.as_str()))
-                .font(k.ty.ui_medium)
-                .color(if harness.detected {
+                .font(if harness.supported {
+                    k.ty.ui_medium
+                } else {
+                    k.ty.ui
+                })
+                .color(if harness.supported && harness.detected {
                     k.c.text_base
                 } else {
                     k.c.text_muted
                 })
-                .truncate(),
-        );
-    }
-    for harness in info
-        .harnesses
-        .iter()
-        .filter(|harness| !harness.supported && harness.detected)
-    {
-        let mut label = harness.id.as_str().to_owned();
-        if let Some(version) = &harness.version {
-            label.push_str(" · ");
-            label.push_str(version);
-        }
-        let reason = harness
-            .reason
-            .as_ref()
-            .map(|reason| reason.as_str())
-            .unwrap_or("not yet supported");
-        label.push_str(" · ");
-        label.push_str(reason);
-        list = list.child(
-            text(label)
-                .key(format!("node-harness-{}", harness.id.as_str()))
-                .font(k.ty.ui)
-                .color(k.c.text_muted)
                 .truncate(),
         );
     }
