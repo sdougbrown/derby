@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -681,5 +682,58 @@ func TestProxyLocalBeforeInitializeGetsNotInitialized(t *testing.T) {
 	case <-dispatched:
 		t.Fatal("extra local call was dispatched")
 	default:
+	}
+}
+func TestProxyRefusesLocalDispatchesBeyondLimit(t *testing.T) {
+	const limit = proxyLocalConcurrency
+	started := make(chan struct{}, limit+1)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseAll := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseAll()
+	ext := fakeProxyExtension{dispatch: func(string, json.RawMessage, notifier) (any, *rpcError) {
+		started <- struct{}{}
+		<-release
+		return map[string]any{"ok": true}, nil
+	}}
+	up := newFakeUpstream()
+	p := newProxy(up, ext, "test-version")
+	ws, _ := startTestProxy(t, p)
+	conn := awaitFakeConn(t, up)
+
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"init","method":"poo/initialize","params":{"client":{"name":"test","version":"1"},"protocol_versions":[1]}}`)
+	_ = awaitUpstreamWrite(t, conn)
+	conn.send(t, `{"jsonrpc":"2.0","id":"init","result":`+fakeInitializeResult+`}`)
+	initReply := decodeTestFrame(t, readWSFrame(t, ws))
+	if initReply.Error != nil || string(initReply.ID) != `"init"` {
+		t.Fatalf("initialize reply = %+v", initReply)
+	}
+
+	for i := 0; i < limit; i++ {
+		writeWSFrame(t, ws, fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"derby/block","params":{}}`, i))
+	}
+	timer := time.NewTimer(testProxyWait)
+	defer timer.Stop()
+	for i := 0; i < limit; i++ {
+		select {
+		case <-started:
+		case <-timer.C:
+			t.Fatalf("only %d of %d local dispatches started", i, limit)
+		}
+	}
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"over","method":"derby/block","params":{}}`)
+	busy := decodeTestFrame(t, readWSFrame(t, ws))
+	if busy.Error == nil || busy.Error.Code != codeServerError || rpcDataCode(busy.Error.Data) != dataBusy || string(busy.ID) != `"over"` {
+		t.Fatalf("over-limit local reply = %+v", busy)
+	}
+	releaseAll()
+	for i := 0; i < limit; i++ {
+		reply := decodeTestFrame(t, readWSFrame(t, ws))
+		if reply.Error != nil || string(reply.Result) != `{"ok":true}` {
+			t.Fatalf("blocked local reply %d = %+v", i, reply)
+		}
+	}
+	if err := conn.written(); len(err) != 1 {
+		t.Fatalf("local dispatches reached upstream %d times", len(err))
 	}
 }

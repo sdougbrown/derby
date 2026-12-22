@@ -24,6 +24,8 @@ const (
 	proxyWriteStall         = 10 * time.Second
 	proxyQueueMessages      = 10000
 	proxyQueueBytes         = 16 << 20
+	proxyLocalConcurrency   = 64
+	dataBusy                = "busy"
 )
 
 type upstream interface {
@@ -245,6 +247,8 @@ type proxyConn struct {
 	outbound *byteQueue
 	stopOnce sync.Once
 
+	localSlots chan struct{}
+
 	initMu       sync.Mutex
 	initialized  bool
 	initPending  int
@@ -301,6 +305,7 @@ func newProxyConn(p *proxy, id uint64, ctx context.Context, cancel context.Cance
 		upstream:         uconn,
 		ext:              p.extension,
 		outbound:         outbound,
+		localSlots:       make(chan struct{}, proxyLocalConcurrency),
 		initRequests:     map[string]struct{}{},
 		serverRequests:   map[string]json.RawMessage{},
 		internalRequests: map[string]chan []byte{},
@@ -534,9 +539,14 @@ func (c *proxyConn) dispatchLocal(env rpcEnvelope) error {
 		}
 		return nil
 	}
+	release, ok := c.acquireLocalSlot(id)
+	if !ok {
+		return nil
+	}
 	c.localWG.Add(1)
 	go func() {
 		defer c.localWG.Done()
+		defer release()
 		if !initialized && !c.waitInitialized() {
 			if len(id) > 0 {
 				if err := c.sendError(id, rpcErrorf(codeNotInitialized, dataNotInitialized, "the client must call poo/initialize first")); err != nil {
@@ -562,14 +572,33 @@ func (c *proxyConn) dispatchLocal(env rpcEnvelope) error {
 	return nil
 }
 
+func (c *proxyConn) acquireLocalSlot(id json.RawMessage) (func(), bool) {
+	select {
+	case c.localSlots <- struct{}{}:
+		return func() { <-c.localSlots }, true
+	default:
+		if len(id) > 0 {
+			if err := c.sendError(id, rpcErrorf(codeServerError, dataBusy, "too many concurrent local dispatches")); err != nil {
+				c.stop()
+			}
+		}
+		return nil, false
+	}
+}
+
 func (c *proxyConn) dispatchGated(env rpcEnvelope, line []byte) error {
 	id := append(json.RawMessage(nil), env.ID...)
 	method := env.Method
 	params := append(json.RawMessage(nil), env.Params...)
 	original := append([]byte(nil), line...)
+	release, ok := c.acquireLocalSlot(id)
+	if !ok {
+		return nil
+	}
 	c.localWG.Add(1)
 	go func() {
 		defer c.localWG.Done()
+		defer release()
 		c.p.gate.dispatch(c, id, method, params, original)
 	}()
 	return nil
