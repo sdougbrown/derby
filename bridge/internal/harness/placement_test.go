@@ -46,6 +46,23 @@ func (e *engineEnv) createPlaced(placementID string) (string, *EngineError) {
 	return info.SessionID, nil
 }
 
+func TestPlacementRefusedOnUnverifiedGeneration(t *testing.T) {
+	e := newEngineEnv(t, nil)
+	p := placedPolicy("sha", "sandbox")
+	e.setPlacedPolicy(p)
+	id, err := e.createPlaced("sandbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.policy.set(p, p.Binding(), false)
+	if _, err := e.createPlaced("sandbox"); err == nil || err.DataCode != DataPlacementUnavailable {
+		t.Errorf("unverified create: %v", err)
+	}
+	if _, err := e.prompt(e.client, id, "attempt", "hello"); err == nil || err.DataCode != DataPlacementUnavailable || len(e.spawnRequests()) != 0 {
+		t.Fatalf("unverified spawn: %v", err)
+	}
+}
+
 func TestPlacedCreateUsesSpawnMCP(t *testing.T) {
 	env := newEngineEnv(t, nil)
 	env.setPlacedPolicy(placedPolicy("sha-1", "sandbox"))

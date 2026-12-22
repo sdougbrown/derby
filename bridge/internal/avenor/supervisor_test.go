@@ -787,6 +787,7 @@ func TestReconnectAfterRestartIsNewGeneration(t *testing.T) {
 	}
 	sup := &Supervisor{StateRoot: stateRoot, runner: runner}
 
+	fs.SetRows(runRow("rt_live", "status", "running"))
 	first, generationOne, err := sup.Ensure(context.Background())
 	if err != nil {
 		t.Fatalf("first Ensure: %v", err)
@@ -798,8 +799,11 @@ func TestReconnectAfterRestartIsNewGeneration(t *testing.T) {
 		t.Fatalf("first generation = %q, want %q", generationOne, fs.CapabilityID())
 	}
 
+	if _, ok := sup.PolicyForGeneration(generationOne); ok {
+		t.Fatal("adopted existing supervisor without evidence")
+	}
 	fs.Restart()
-
+	fs.SetRows(runRow("rt_live", "status", "running"))
 	second, generationTwo, err := sup.Ensure(context.Background())
 	if err != nil {
 		t.Fatalf("second Ensure: %v", err)
@@ -900,6 +904,12 @@ func TestSupervisorReplacedWhenIdleAfterPolicyChange(t *testing.T) {
 	record, exists, err := readSupervisorLaunch(avenorDir)
 	if err != nil || !exists {
 		t.Fatalf("read launch record: exists=%t err=%v", exists, err)
+	}
+	if _, ok := sup.PolicyForGeneration(firstGen); !ok {
+		t.Fatal("missing authenticated launch evidence")
+	}
+	if _, ok := sup.PolicyForGeneration("foreign"); ok {
+		t.Fatal("accepted foreign generation")
 	}
 	if record.Policy.Path != policyPath || record.Policy.SHA256 != placement.Hash([]byte(firstContent)) {
 		t.Fatalf("policy binding = %+v, want path %q hash %q", record.Policy, policyPath, placement.Hash([]byte(firstContent)))
@@ -1155,7 +1165,7 @@ func TestEnsureRelaunchesWhenExtraEnvChanges(t *testing.T) {
 		fs := avenortest.NewAt(t, socketPath)
 		fs.SetRows(runRow("rt_live", "status", "running"))
 		oldEnv := map[string]string{"FIRST_VAR": "old"}
-		if err := writeSupervisorLaunch(avenorDir, extraEnvHash(oldEnv)); err != nil {
+		if err := writeSupervisorLaunch(avenorDir, supervisorLaunchRecord{EnvHash: extraEnvHash(oldEnv)}); err != nil {
 			t.Fatalf("write launch record: %v", err)
 		}
 
@@ -1259,7 +1269,7 @@ func TestSupervisorEnvValuesNotLogged(t *testing.T) {
 		}
 		fs := avenortest.NewAt(t, socketPath)
 		fs.SetRows(runRow("rt_live", "status", "running"))
-		if err := writeSupervisorLaunch(avenorDir, extraEnvHash(map[string]string{"OLD_TOKEN": "old-secret-token"})); err != nil {
+		if err := writeSupervisorLaunch(avenorDir, supervisorLaunchRecord{EnvHash: extraEnvHash(map[string]string{"OLD_TOKEN": "old-secret-token"})}); err != nil {
 			t.Fatalf("write launch record: %v", err)
 		}
 		var logs bytes.Buffer

@@ -60,7 +60,7 @@ func (s *engineTestSupervisor) LoadPolicy() (placement.Policy, error) {
 	return s.policy.load()
 }
 
-func (s *engineTestSupervisor) RecordedPolicy() (placement.Binding, bool) {
+func (s *engineTestSupervisor) PolicyForGeneration(string) (placement.Binding, bool) {
 	if s.policy == nil {
 		return placement.Binding{}, false
 	}

@@ -453,7 +453,7 @@ func (a *sessionActor) prompt(ctx context.Context, p promptParams, target Target
 		entry.rec = admit
 	}
 	// Respawn with the backend session id (M6).
-	if placementErr := a.manager.checkPlaced(a.meta); placementErr != nil {
+	if placementErr := a.manager.checkPlaced(a.meta, gen); placementErr != nil {
 		return refuse(placementErr.DataCode, errors.New(placementErr.Message), false)
 	}
 	onEventDir := filepath.Join(a.dir, "events")

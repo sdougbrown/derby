@@ -16,8 +16,9 @@ import (
 const supervisorLaunchRecordName = "launch.json"
 
 type supervisorLaunchRecord struct {
-	EnvHash string            `json:"env_hash"`
-	Policy  placement.Binding `json:"policy"`
+	CapabilityID string            `json:"capability_id"`
+	EnvHash      string            `json:"env_hash"`
+	Policy       placement.Binding `json:"policy"`
 }
 
 func extraEnvNames(extra map[string]string) []string {
@@ -40,29 +41,39 @@ func extraEnvHash(extra map[string]string) string {
 	return hex.EncodeToString(digest.Sum(nil))
 }
 
-func writeSupervisorLaunch(avenorDir, envHash string, policy ...placement.Binding) error {
-	var binding placement.Binding
-	if len(policy) > 0 {
-		binding = policy[0]
-	}
-	data, err := json.Marshal(supervisorLaunchRecord{EnvHash: envHash, Policy: binding})
+func writeSupervisorLaunch(avenorDir string, record supervisorLaunchRecord) error {
+	data, err := json.Marshal(record)
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(avenorDir, supervisorLaunchRecordName)
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	return writeSupervisorFile(avenorDir, supervisorLaunchRecordName, data)
+}
+
+func writeSupervisorFile(dir, name string, data []byte) error {
+	f, err := os.CreateTemp(dir, "."+name+"-*")
 	if err != nil {
 		return err
 	}
-	if err := file.Chmod(0o600); err != nil {
-		_ = file.Close()
+	defer os.Remove(f.Name())
+	if _, err = f.Write(data); err == nil {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err != nil {
 		return err
 	}
-	if _, err := file.Write(data); err != nil {
-		_ = file.Close()
+	if closeErr != nil {
+		return closeErr
+	}
+	if err = os.Rename(f.Name(), filepath.Join(dir, name)); err != nil {
 		return err
 	}
-	return file.Close()
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
 }
 
 func readSupervisorLaunch(avenorDir string) (supervisorLaunchRecord, bool, error) {

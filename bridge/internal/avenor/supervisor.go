@@ -140,7 +140,7 @@ func (s *Supervisor) LoadPolicy() (placement.Policy, error) {
 }
 
 // RecordedPolicy returns the policy binding recorded with the supervisor
-// generation this state root last started or attached to.
+// generation this state root last started.
 func (s *Supervisor) RecordedPolicy() (placement.Binding, bool) {
 	stateRoot, err := s.absoluteStateRoot()
 	if err != nil {
@@ -150,7 +150,13 @@ func (s *Supervisor) RecordedPolicy() (placement.Binding, bool) {
 	if err != nil || !exists {
 		return placement.Binding{}, false
 	}
-	return record.Policy, true
+	return record.Policy, record.CapabilityID != ""
+}
+
+// PolicyForGeneration requires evidence from this specific authenticated launch.
+func (s *Supervisor) PolicyForGeneration(gen string) (placement.Binding, bool) {
+	record, exists, err := readSupervisorLaunch(filepath.Join(s.StateRoot, "avenor"))
+	return record.Policy, err == nil && exists && gen != "" && record.CapabilityID == gen
 }
 
 // Ensure returns an owner-authenticated connection to the supervisor for this
@@ -189,22 +195,13 @@ func (s *Supervisor) Ensure(ctx context.Context) (*Control, string, error) {
 	control, attachErr := DialOwner(ctx, socketPath)
 	if attachErr == nil {
 		record, exists, recordErr := readSupervisorLaunch(avenorDir)
-		matches := recordErr == nil && exists && record.EnvHash == expectedHash && record.Policy == expectedPolicy
-		if recordErr == nil && !exists && expectedHash == extraEnvHash(nil) && expectedPolicy == (placement.Binding{}) {
-			matches = true
-		}
-		if matches {
-			if !exists {
-				if err := writeSupervisorLaunch(avenorDir, expectedHash, expectedPolicy); err != nil {
-					_ = control.Close()
-					return nil, "", fmt.Errorf("record avenor supervisor launch: %w", err)
-				}
-			}
+		verified := recordErr == nil && exists && record.CapabilityID == control.CapabilityID()
+		if verified && record.EnvHash == expectedHash && record.Policy == expectedPolicy {
 			return control, control.CapabilityID(), nil
 		}
 		rows, listErr := control.List(ctx)
 		if listErr != nil || hasLiveAvenorRun(rows) {
-			envDiffers := recordErr != nil || !exists || record.EnvHash != expectedHash
+			envDiffers := !verified || record.EnvHash != expectedHash
 			if envDiffers {
 				names := strings.Join(extraEnvNames(s.ExtraEnv), ",")
 				message := "avenor.supervisor_env differs from the running supervisor; keeping it because Avenor run liveness could not be checked"
@@ -217,7 +214,7 @@ func (s *Supervisor) Ensure(ctx context.Context) (*Control, string, error) {
 				}
 				s.logger().Warn(message, attrs...)
 			}
-			policyDiffers := recordErr != nil || !exists || record.Policy != expectedPolicy
+			policyDiffers := !verified || record.Policy != expectedPolicy
 			if policyDiffers {
 				message := "avenor launch wrapper policy differs from the running supervisor; keeping it because Avenor run liveness could not be checked"
 				if listErr == nil {
@@ -305,7 +302,7 @@ func (s *Supervisor) Ensure(ctx context.Context) (*Control, string, error) {
 		control, err := DialOwner(attemptCtx, socketPath)
 		cancel()
 		if err == nil {
-			if err := writeSupervisorLaunch(avenorDir, expectedHash, expectedPolicy); err != nil {
+			if err := writeSupervisorLaunch(avenorDir, supervisorLaunchRecord{CapabilityID: control.CapabilityID(), EnvHash: expectedHash, Policy: expectedPolicy}); err != nil {
 				_ = control.Close()
 				return nil, "", fmt.Errorf("record avenor supervisor launch: %w", err)
 			}

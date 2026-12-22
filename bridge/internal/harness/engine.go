@@ -79,7 +79,7 @@ type Supervisor interface {
 // recorded with the current supervisor generation.
 type PolicySource interface {
 	LoadPolicy() (placement.Policy, error)
-	RecordedPolicy() (placement.Binding, bool)
+	PolicyForGeneration(string) (placement.Binding, bool)
 }
 
 // Target is one client connection the engine can notify.
@@ -560,7 +560,7 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest, target Target) 
 	if m.supervisor == nil {
 		return SessionInfo{}, engineErr(EngineCodeServerError, DataUnavailable, "avenor supervisor unavailable")
 	}
-	control, _, err := m.supervisor.Ensure(ctx)
+	control, gen, err := m.supervisor.Ensure(ctx)
 	if err != nil {
 		return SessionInfo{}, engineErr(EngineCodeServerError, DataUnavailable, "avenor supervisor unavailable: %v", err)
 	}
@@ -568,9 +568,9 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest, target Target) 
 
 	placementHash := ""
 	if req.Placement != "" {
-		current, stale := m.policySnapshot()
-		if stale {
-			return SessionInfo{}, engineErr(EngineCodeServerError, DataPlacementStale, "placement %q is unavailable: the launch wrapper policy changed while the supervisor could not be replaced", req.Placement)
+		current, placementErr := m.policySnapshot(gen, req.Placement)
+		if placementErr != nil {
+			return SessionInfo{}, placementErr
 		}
 		entry, ok := current.Find(req.Placement)
 		if !ok {
@@ -653,25 +653,26 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest, target Target) 
 	return info, nil
 }
 
-func (m *Manager) policySnapshot() (placement.Policy, bool) {
-	if m.policy == nil {
-		return placement.Policy{}, false
+func (m *Manager) policySnapshot(gen, id string) (placement.Policy, *EngineError) {
+	if m.policy != nil {
+		if recorded, ok := m.policy.PolicyForGeneration(gen); ok {
+			current, _ := m.policy.LoadPolicy()
+			if recorded != current.Binding() {
+				return placement.Policy{}, engineErr(EngineCodeServerError, DataPlacementStale, "placement %q is unavailable: the launch wrapper policy changed while the supervisor could not be replaced", id)
+			}
+			return current, nil
+		}
 	}
-	current, _ := m.policy.LoadPolicy()
-	recorded, ok := m.policy.RecordedPolicy()
-	if !ok {
-		return current, false
-	}
-	return current, recorded.Path != current.Path || recorded.SHA256 != current.SHA256
+	return placement.Policy{}, engineErr(EngineCodeServerError, DataPlacementUnavailable, "placement %q has no verified supervisor launch", id)
 }
 
-func (m *Manager) checkPlaced(meta Meta) *EngineError {
+func (m *Manager) checkPlaced(meta Meta, gen string) *EngineError {
 	if meta.Placement == "" {
 		return nil
 	}
-	current, stale := m.policySnapshot()
-	if stale {
-		return engineErr(EngineCodeServerError, DataPlacementStale, "placement %q is unavailable: the launch wrapper policy changed while the supervisor could not be replaced", meta.Placement)
+	current, err := m.policySnapshot(gen, meta.Placement)
+	if err != nil {
+		return err
 	}
 	entry, ok := current.Find(meta.Placement)
 	if !ok {
