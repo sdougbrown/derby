@@ -8,7 +8,7 @@ Derby v2 lets you start a [poo](https://github.com/sdougbrown/poo) agent session
 
 On macOS or Linux, install Git, stable Rust with Cargo, Go with automatic toolchain selection ([go.mod](go.mod) specifies Go 1.27.4), and [poo](https://github.com/sdougbrown/poo). On macOS, install the Xcode Command Line Tools with `xcode-select --install`. Cargo fetches [Rune at the pinned revision](client/Cargo.toml) (`e1d68b5`).
 
-Install poo with `brew install sdougbrown/tap/poo` or `mise use -g github:sdougbrown/poo`. Derby talks to a separately installed `poo server` and shares its provider settings, session store and sessions created by `poo repl` or `poo tui`. `derbyd` connects to `service.poo_socket` when set. Otherwise it uses `$POO_SERVER`, then `$XDG_RUNTIME_DIR/poo/server.sock` on Linux, else `$HOME/.local/state/poo/server.sock`. In local desktop mode, if no server answers, `derbyd` auto-spawns `poo server --listen <socket>` with `service.poo_binary` when set, else `poo` on `PATH`. The spawned server keeps running if `derbyd` stops, and `derbyd` never stops a server started separately.
+Install poo with `brew install sdougbrown/tap/poo` or `mise use -g github:sdougbrown/poo`. Derby talks to a separately installed `poo server` and shares its provider settings and session store. `poo repl --attach` and `poo tui --attach` (or clients using `POO_SERVER` or `server.auto_attach`) attach to that same server and share live sessions with Derby. A plain `poo repl` starts a private server and only sees persisted sessions; opening the same session concurrently can still produce `session_locked`. `derbyd` connects to `service.poo_socket` when set. Otherwise it uses `$POO_SERVER`, then `$XDG_RUNTIME_DIR/poo/server.sock` on Linux, else `$HOME/.local/state/poo/server.sock`. In local desktop mode, if no server answers, `derbyd` auto-spawns `poo server --listen <socket>` with `service.poo_binary` when set, else `poo` on `PATH`. The spawned server keeps running if `derbyd` stops, and `derbyd` never stops a server started separately.
 
 ```sh
 git clone git@github.com:sdougbrown/derby.git
@@ -78,13 +78,12 @@ Edit `$cfg`. Merge these top-level fields into the [defaults](contracts/fixtures
     "tailnet_hostname": "derby",
     "owner_login": "owner@example.com",
     "auth_key_file": "/secure/path/tailnet-authkey",
-    "tsnet_state_dir": "/home/alex/.derby-v2/node",
-    "poo_settings": "/home/alex/.config/poo/settings.yaml"
+    "tsnet_state_dir": "/home/alex/.derby-v2/node"
   }
 }
 ```
 
-Tailnet mode never auto-spawns poo. Run `poo server --listen <socket>` as its own user service and point `service.poo_socket` at that socket, or rely on `$POO_SERVER` and the default socket. `service.poo_binary` applies only to local desktop auto-spawn. Omit `service.poo_settings` to use poo’s normal settings discovery in the service environment. New sessions use the default profile from `poo server` unless you override it. For example, if `interactive` is available, add `"sessions": {"profile": "interactive"}` to the top level of the [Derby config](contracts/config.schema.json), not poo’s `settings.yaml`.
+Tailnet mode never auto-spawns poo. Run `poo server --listen <socket>` as its own user service and point `service.poo_socket` at that socket, or rely on `$POO_SERVER` and the default socket. `service.poo_binary` applies only to local desktop auto-spawn. Provider settings live on `poo server` itself, in its own settings file or environment; `service.poo_settings` applies only when `derbyd` auto-spawns `poo server` in local desktop mode. New sessions use the default profile from `poo server` unless you override it. For example, if `interactive` is available, add `"sessions": {"profile": "interactive"}` to the top level of the [Derby config](contracts/config.schema.json), not poo’s `settings.yaml`.
 
 Install and check the service in the same shell:
 
