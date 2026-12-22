@@ -164,34 +164,24 @@ func pooSessionDirectoryLookup(socket, version string) func(context.Context, str
 
 func pooSubmissionLookup(socket, version string) func(context.Context, string, string) (api.SubmissionResult, error) {
 	return func(ctx context.Context, sessionID, submissionID string) (api.SubmissionResult, error) {
+		unknown := api.SubmissionResult{Status: "unknown"}
 		ctx, cancel := context.WithTimeout(ctx, pooLookupTimeout)
 		defer cancel()
-		conn, err := (unixUpstream{path: socket}).Dial(ctx)
+		conn, err := pooConnect(ctx, socket, version)
 		if err != nil {
-			return api.SubmissionResult{}, err
+			return unknown, nil
 		}
 		defer conn.Close()
-		if err := pooInitialize(ctx, conn, version); err != nil {
-			return api.SubmissionResult{}, err
-		}
 		raw, rerr, err := pooCall(ctx, conn, "session/submission", struct {
 			SessionID    string `json:"session_id"`
 			SubmissionID string `json:"submission_id"`
 		}{SessionID: sessionID, SubmissionID: submissionID})
-		if err != nil {
-			return api.SubmissionResult{}, err
-		}
-		if rerr != nil {
-			var data rpcErrorData
-			_ = json.Unmarshal(rerr.Data, &data)
-			if api.IsSubmissionRefusal(data.Code) {
-				return api.SubmissionResult{Status: "refused", ErrorCode: data.Code}, nil
-			}
-			return api.SubmissionResult{}, rerr
+		if err != nil || rerr != nil {
+			return unknown, nil
 		}
 		var result api.SubmissionResult
 		if err := json.Unmarshal(raw, &result); err != nil {
-			return api.SubmissionResult{}, err
+			return unknown, nil
 		}
 		return result, nil
 	}
