@@ -18,6 +18,13 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "avenor-exec" {
+		if err := avenorExec(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := os.Setenv("PATH", platform.AugmentPath(os.Getenv("PATH"), os.Getenv("HOME"))); err != nil {
 		fmt.Fprintf(os.Stderr, "set PATH: %v\n", err)
 	}

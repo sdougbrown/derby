@@ -60,6 +60,7 @@ type Supervisor struct {
 	StateRoot    string
 	LogRoot      string
 	AvenorBinary string
+	DerbydBinary string
 	PolicyPath   string
 	// PolicyExplicit reports that PolicyPath came from Derby config or the
 	// environment rather than the implicit well-known location.
@@ -505,17 +506,33 @@ func (s *Supervisor) launchArgv(stateRoot, socketPath string, policy placement.P
 	if err != nil {
 		return nil, err
 	}
-	argv := []string{
-		"/usr/bin/env", "-i",
+	derbyd := s.DerbydBinary
+	if derbyd == "" {
+		derbyd, err = os.Executable()
+		if err != nil {
+			return nil, err
+		}
+	}
+	env := []string{
 		"PATH=" + s.envValue("PATH"),
 		"HOME=" + s.envValue("HOME"),
 		"XDG_RUNTIME_DIR=" + s.envValue("XDG_RUNTIME_DIR"),
 		"AVENOR_CLIENT_CONFIG=" + filepath.Join(stateRoot, "avenor", "client.absent"),
 	}
 	for _, name := range extraEnvNames(s.ExtraEnv) {
-		argv = append(argv, name+"="+s.ExtraEnv[name])
+		env = append(env, name+"="+s.ExtraEnv[name])
 	}
-	argv = append(argv,
+	for _, entry := range env {
+		if strings.ContainsAny(entry, "\x00\n") {
+			return nil, errors.New("invalid supervisor environment line")
+		}
+	}
+	dir := filepath.Join(stateRoot, "avenor")
+	const file = "supervisor.env"
+	if err := writeSupervisorFile(dir, file, []byte(strings.Join(env, "\n")+"\n")); err != nil {
+		return nil, err
+	}
+	argv := []string{derbyd, "avenor-exec", "--env-file", filepath.Join(dir, file), "--",
 		avenorBinary,
 		"stable",
 		"--control-socket", socketPath,
@@ -524,7 +541,7 @@ func (s *Supervisor) launchArgv(stateRoot, socketPath string, policy placement.P
 		"--workflow-root", filepath.Join(stateRoot, "avenor", "workflows"),
 		"--workflow-controller-dir", filepath.Join(stateRoot, "avenor", "controllers"),
 		"--workflow-adapter-dir", filepath.Join(stateRoot, "avenor", "adapters"),
-	)
+	}
 	if policy.Loaded && strings.TrimSpace(policy.Path) != "" {
 		argv = append(argv, "--mcp-launch-wrapper-policy", strings.TrimSpace(policy.Path))
 	}

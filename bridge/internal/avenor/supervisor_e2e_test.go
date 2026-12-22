@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -98,7 +99,12 @@ func TestRealSupervisorSpawnFollowUp(t *testing.T) {
 		t.Fatalf("write poo settings: %v", err)
 	}
 
-	sup := &Supervisor{
+	derbyd := filepath.Join(t.TempDir(), "derbyd")
+	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", derbyd, "../../cmd/derbyd").CombinedOutput(); err != nil {
+		t.Fatalf("build derbyd: %v %s", err, out)
+	}
+	const secret = "private-env-sentinel"
+	sup := &Supervisor{DerbydBinary: derbyd, ExtraEnv: map[string]string{"TEST_SECRET": secret},
 		StateRoot:    root,
 		LogRoot:      logRoot,
 		AvenorBinary: avenorPath,
@@ -129,6 +135,19 @@ func TestRealSupervisorSpawnFollowUp(t *testing.T) {
 			}
 		}
 	})
+	if runtime.GOOS == "linux" {
+		pid := sup.proc.proc.(*execProcess).cmd.Process.Pid
+		read := func(file string) string {
+			data, err := os.ReadFile(fmt.Sprintf("/proc/%d/%s", pid, file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(data)
+		}
+		if strings.Contains(read("cmdline"), secret) || !strings.Contains(read("environ"), "TEST_SECRET="+secret+"\x00") {
+			t.Fatal("expected secret only in child environment")
+		}
+	}
 	if generation == "" {
 		t.Fatal("Ensure returned an empty generation")
 	}

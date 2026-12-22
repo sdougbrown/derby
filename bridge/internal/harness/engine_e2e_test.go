@@ -107,7 +107,11 @@ func newRealEngineEnv(t *testing.T, handler http.HandlerFunc, hold func(string) 
 		t.Fatalf("write poo settings: %v", err)
 	}
 
-	sup := &avenor.Supervisor{
+	derbyd := filepath.Join(t.TempDir(), "derbyd")
+	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", derbyd, "../../cmd/derbyd").CombinedOutput(); err != nil {
+		t.Fatalf("build derbyd: %v %s", err, out)
+	}
+	sup := &avenor.Supervisor{DerbydBinary: derbyd,
 		StateRoot:    root,
 		LogRoot:      logRoot,
 		AvenorBinary: avenorPath,

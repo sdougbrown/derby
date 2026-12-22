@@ -193,13 +193,9 @@ func writeSupervisorPolicy(t *testing.T, path, id string) string {
 	return content
 }
 
-func expectedSupervisorArgv(stateRoot, socketPath, avenorBinary, policy, pathEnv, home, runtimeDir string) []string {
-	argv := []string{
-		"/usr/bin/env", "-i",
-		"PATH=" + pathEnv,
-		"HOME=" + home,
-		"XDG_RUNTIME_DIR=" + runtimeDir,
-		"AVENOR_CLIENT_CONFIG=" + filepath.Join(stateRoot, "avenor", "client.absent"),
+func expectedSupervisorArgv(stateRoot, socketPath, avenorBinary, policy string) []string {
+	derbyd, _ := os.Executable()
+	argv := []string{derbyd, "avenor-exec", "--env-file", filepath.Join(stateRoot, "avenor", "supervisor.env"), "--",
 		avenorBinary,
 		"stable",
 		"--control-socket", socketPath,
@@ -511,10 +507,10 @@ func TestSupervisorArgvAndEnv(t *testing.T) {
 		t.Fatalf("systemd runs = %d, want 0", len(runs))
 	}
 	start := starts[0]
-	if start.Name != "/usr/bin/env" {
-		t.Fatalf("start name = %q, want /usr/bin/env", start.Name)
+	want := expectedSupervisorArgv(stateRoot, socketPath, bin, policy)
+	if start.Name != want[0] {
+		t.Fatalf("wrong executable %q", start.Name)
 	}
-	want := expectedSupervisorArgv(stateRoot, socketPath, bin, policy, pathEnv, home, runtimeDir)
 	wantArgs := want[1:]
 	if !slices.Equal(start.Args, wantArgs) {
 		t.Fatalf("argv =\n  %q\nwant\n  %q", start.Args, wantArgs)
@@ -607,7 +603,7 @@ func TestSupervisorUsesSystemdRunWhenAvailable(t *testing.T) {
 			}
 			sum := sha256.Sum256([]byte(stateRoot))
 			unit := "derby-avenor-" + hex.EncodeToString(sum[:4])
-			envArgv := expectedSupervisorArgv(stateRoot, socketPath, bin, policy, pathEnv, home, runtimeDir)
+			envArgv := expectedSupervisorArgv(stateRoot, socketPath, bin, policy)
 			wantArgs := append([]string{
 				"--user", "--collect", "--unit", unit, "--property=KillMode=mixed", "--",
 			}, envArgv...)
@@ -664,7 +660,7 @@ func TestSupervisorFallbackSetpgid(t *testing.T) {
 	if !starts[0].Setpgid {
 		t.Fatal("fallback child did not request Setpgid")
 	}
-	want := expectedSupervisorArgv(stateRoot, socketPath, bin, "", os.Getenv("PATH"), home, runtimeDir)
+	want := expectedSupervisorArgv(stateRoot, socketPath, bin, "")
 	if !slices.Equal(starts[0].Args, want[1:]) {
 		t.Fatalf("argv =\n  %q\nwant\n  %q", starts[0].Args, want[1:])
 	}
@@ -959,7 +955,7 @@ func TestSupervisorReplacedWhenIdleAfterPolicyChange(t *testing.T) {
 	}
 }
 
-func TestSupervisorExtraEnvAppendedSorted(t *testing.T) {
+func TestSupervisorEnvNeverOnArgv(t *testing.T) {
 	extra := map[string]string{
 		"ZETA":  "last",
 		"ALPHA": "first",
@@ -1019,11 +1015,23 @@ func TestSupervisorExtraEnvAppendedSorted(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = control.Close() })
 
-			want := expectedSupervisorArgv(stateRoot, socketPath, bin, "", pathEnv, home, runtimeDir)
-			want = append(append([]string(nil), want[:6]...),
-				"ALPHA=first", "BETA=second", "ZETA=last")
-			want = append(want, expectedSupervisorArgv(stateRoot, socketPath, bin, "", pathEnv, home, runtimeDir)[6:]...)
-
+			want := expectedSupervisorArgv(stateRoot, socketPath, bin, "")
+			for _, cmd := range append(runner.Runs(), runner.Starts()...) {
+				for _, v := range extra {
+					if strings.Contains(strings.Join(cmd.Args, " "), v) {
+						t.Fatal("environment value leaked into argv or unit properties")
+					}
+				}
+			}
+			envFile := filepath.Join(stateRoot, "avenor", "supervisor.env")
+			info, err := os.Stat(envFile)
+			if err != nil || info.Mode().Perm() != 0600 {
+				t.Fatal("missing private environment file")
+			}
+			data, err := os.ReadFile(envFile)
+			if err != nil || string(data) != "PATH="+pathEnv+"\nHOME="+home+"\nXDG_RUNTIME_DIR="+runtimeDir+"\nAVENOR_CLIENT_CONFIG="+filepath.Join(stateRoot, "avenor", "client.absent")+"\nALPHA=first\nBETA=second\nZETA=last\n" {
+				t.Fatal("incorrect supervisor environment")
+			}
 			var got []string
 			if useSystemd {
 				runs := runner.Runs()
@@ -1138,8 +1146,9 @@ func TestEnsureRelaunchesWhenExtraEnvChanges(t *testing.T) {
 		if len(starts) != 2 {
 			t.Fatalf("child starts = %d, want 2", len(starts))
 		}
-		if !slices.Contains(starts[1].Args, "FIRST_VAR=old") || !slices.Contains(starts[1].Args, "SECOND_VAR=new") {
-			t.Fatalf("relaunched argv = %q, want old and new extras", starts[1].Args)
+		data, err := os.ReadFile(filepath.Join(avenorDir, "supervisor.env"))
+		if err != nil || !strings.HasSuffix(string(data), "FIRST_VAR=old\nSECOND_VAR=new\n") {
+			t.Fatal("environment not refreshed")
 		}
 		record, exists, err = readSupervisorLaunch(avenorDir)
 		if err != nil || !exists {
