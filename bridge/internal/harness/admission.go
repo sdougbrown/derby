@@ -32,11 +32,12 @@ func (a *sessionActor) startupRecovery(ctx context.Context) {
 	a.mu.Unlock()
 
 	for _, opID := range pending {
-		call, cancel := context.WithTimeout(ctx, recoveryCallTimeout)
-		a.reconcileAdmit(call, opID)
-		cancel()
+		if ctx.Err() != nil {
+			return
+		}
+		a.reconcileAdmit(ctx, opID)
 	}
-	if ctx.Err() == context.Canceled {
+	if ctx.Err() != nil {
 		return
 	}
 	if runWithoutLink {
@@ -56,7 +57,7 @@ func (a *sessionActor) startupRecovery(ctx context.Context) {
 		a.recoverLink(ctx, link)
 	}
 	a.mu.Lock()
-	if ctx.Err() != context.Canceled && a.link == nil && a.broken == nil {
+	if ctx.Err() == nil && a.link == nil && a.broken == nil {
 		a.expireAsksLocked("", "")
 	}
 	a.mu.Unlock()
@@ -75,7 +76,7 @@ func (a *sessionActor) reconcileAdmit(ctx context.Context, opID string) {
 	finish := func(status, code string) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		if ctx.Err() == context.Canceled {
+		if ctx.Err() != nil {
 			return
 		}
 		a.recordOutcomeLocked(entry, &OutcomeRecord{OpID: opID, Status: status, ErrorCode: code}, nil)
@@ -86,7 +87,9 @@ func (a *sessionActor) reconcileAdmit(ctx context.Context, opID string) {
 		finishUnknown()
 		return
 	}
-	control, gen, err := a.manager.supervisor.Attach(ctx)
+	call, cancel := context.WithTimeout(ctx, recoveryCallTimeout)
+	defer cancel()
+	control, gen, err := a.manager.supervisor.Attach(call)
 	if err != nil || gen != rec.Gen {
 		if control != nil {
 			_ = control.Close()
@@ -95,7 +98,7 @@ func (a *sessionActor) reconcileAdmit(ctx context.Context, opID string) {
 		return
 	}
 	defer func() { _ = control.Close() }()
-	rows, err := control.List(ctx)
+	rows, err := control.List(call)
 	if err != nil {
 		finishUnknown()
 		return
@@ -121,13 +124,17 @@ func (a *sessionActor) reconcileAdmit(ctx context.Context, opID string) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if ctx.Err() == context.Canceled {
+	if ctx.Err() != nil {
 		return
 	}
 	if onEvent == "" {
 		onEvent = filepath.Join(a.dir, "events", opID+".ndjson")
 	}
-	a.recordOutcomeLocked(entry, &OutcomeRecord{OpID: opID, Status: "accepted"}, &linkState{rec: LinkRecord{Gen: gen, RT: rt, BackendSessionID: backend, OnEvent: onEvent}})
+	events, errOutcome := a.recordOutcomeLocked(entry, &OutcomeRecord{OpID: opID, Status: "accepted"}, &linkState{rec: LinkRecord{Gen: gen, RT: rt, BackendSessionID: backend, OnEvent: onEvent}})
+	if errOutcome == nil {
+		a.publishEventsLocked(events)
+		a.notifyLiveStateLocked()
+	}
 }
 
 func (a *sessionActor) recordOutcomeLocked(entry *admitState, out *OutcomeRecord, link *linkState) ([]Event, *EngineError) {
@@ -160,7 +167,7 @@ func (a *sessionActor) recoverLink(ctx context.Context, link *linkState) {
 	fail := func(err error) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		if ctx.Err() != context.Canceled {
+		if ctx.Err() == nil {
 			a.handleGenerationLossLocked(link, err)
 		}
 	}
@@ -181,7 +188,7 @@ func (a *sessionActor) recoverLink(ctx context.Context, link *linkState) {
 		return
 	}
 	a.mu.Lock()
-	if ctx.Err() != context.Canceled && a.link == link {
+	if ctx.Err() == nil && a.link == link {
 		_ = a.resyncFromFileLocked(link)
 	}
 	active := a.link == link
@@ -194,7 +201,7 @@ func (a *sessionActor) recoverLink(ctx context.Context, link *linkState) {
 	cancel()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if ctx.Err() == context.Canceled || a.link != link {
+	if ctx.Err() != nil || a.link != link {
 		return
 	}
 	if statusErr != nil {

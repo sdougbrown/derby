@@ -95,7 +95,7 @@ func (m *Manager) Dispatch(method string, raw json.RawMessage, target Target) (a
 		if p.SessionID == "" {
 			return nil, engineErr(EngineCodeInvalidParams, DataInvalidParams, "session_id is required")
 		}
-		actor, err := m.acquire(p.SessionID, method == "run/prompt")
+		actor, err := m.acquire(p.SessionID, false)
 		if err != nil {
 			return nil, err
 		}
@@ -112,7 +112,7 @@ func (m *Manager) Dispatch(method string, raw json.RawMessage, target Target) (a
 		if p.AfterSeq < 0 {
 			return nil, engineErr(EngineCodeInvalidParams, DataInvalidParams, "after_seq must not be negative")
 		}
-		actor, err := m.acquire(p.SessionID, method == "run/prompt")
+		actor, err := m.acquire(p.SessionID, false)
 		if err != nil {
 			return nil, err
 		}
@@ -126,7 +126,7 @@ func (m *Manager) Dispatch(method string, raw json.RawMessage, target Target) (a
 		if p.SessionID == "" {
 			return nil, engineErr(EngineCodeInvalidParams, DataInvalidParams, "session_id is required")
 		}
-		actor, err := m.acquire(p.SessionID, method == "run/prompt")
+		actor, err := m.acquire(p.SessionID, false)
 		if err != nil {
 			return nil, err
 		}
@@ -143,7 +143,7 @@ func (m *Manager) Dispatch(method string, raw json.RawMessage, target Target) (a
 		if p.BeforeSeq < 0 || p.Limit < 0 {
 			return nil, engineErr(EngineCodeInvalidParams, DataInvalidParams, "before_seq and limit must not be negative")
 		}
-		actor, err := m.acquire(p.SessionID, method == "run/prompt")
+		actor, err := m.acquire(p.SessionID, false)
 		if err != nil {
 			return nil, err
 		}
@@ -173,7 +173,7 @@ func (m *Manager) Dispatch(method string, raw json.RawMessage, target Target) (a
 		if p.SessionID == "" {
 			return nil, engineErr(EngineCodeInvalidParams, DataInvalidParams, "session_id is required")
 		}
-		actor, err := m.acquire(p.SessionID, method == "run/prompt")
+		actor, err := m.acquire(p.SessionID, false)
 		if err != nil {
 			return nil, err
 		}
@@ -201,7 +201,7 @@ func (m *Manager) Dispatch(method string, raw json.RawMessage, target Target) (a
 		if !validSubmissionID(p.SubmissionID) {
 			return nil, engineErr(EngineCodeInvalidParams, DataInvalidParams, "submission_id must be nonblank and at most 128 bytes")
 		}
-		actor, err := m.acquire(p.SessionID, method == "run/prompt")
+		actor, err := m.acquire(p.SessionID, false)
 		if err != nil {
 			return nil, err
 		}
@@ -237,7 +237,7 @@ func (m *Manager) Dispatch(method string, raw json.RawMessage, target Target) (a
 		if err := decodeEngineParams(raw, &p); err != nil {
 			return nil, err
 		}
-		actor, err := m.acquire(p.SessionID, method == "run/prompt")
+		actor, err := m.acquire(p.SessionID, true)
 		if err != nil {
 			return nil, err
 		}
@@ -248,7 +248,7 @@ func (m *Manager) Dispatch(method string, raw json.RawMessage, target Target) (a
 		if err := decodeEngineParams(raw, &p); err != nil {
 			return nil, err
 		}
-		actor, err := m.acquire(p.SessionID, method == "run/prompt")
+		actor, err := m.acquire(p.SessionID, false)
 		if err != nil {
 			return nil, err
 		}
@@ -262,7 +262,7 @@ func (m *Manager) Dispatch(method string, raw json.RawMessage, target Target) (a
 		if p.SessionID == "" {
 			return nil, engineErr(EngineCodeInvalidParams, DataInvalidParams, "session_id is required")
 		}
-		actor, err := m.acquire(p.SessionID, method == "run/prompt")
+		actor, err := m.acquire(p.SessionID, true)
 		if err != nil {
 			return nil, err
 		}

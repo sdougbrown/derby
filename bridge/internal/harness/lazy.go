@@ -93,13 +93,18 @@ func (a *sessionActor) openLocked() {
 	a.lastUse = a.manager.clock()
 }
 
-func (m *Manager) acquire(id string, prompt bool) (*sessionActor, *EngineError) {
+func (m *Manager) acquire(id string, demand bool) (*sessionActor, *EngineError) {
 	a, err := m.lookup(id)
 	if err != nil {
 		return nil, err
 	}
-	if prompt && a.recovering.Load() {
-		return nil, engineErr(EngineCodeServerError, DataBusy, "session recovery in progress")
+	if demand && a.recovering.Load() {
+		ctx, cancel := context.WithTimeout(m.recoveryCtx, recoveryCallTimeout)
+		a.reconcile(ctx)
+		cancel()
+		if a.recovering.Load() {
+			return nil, engineErr(EngineCodeServerError, DataBusy, "session recovery in progress")
+		}
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()

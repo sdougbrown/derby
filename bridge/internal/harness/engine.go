@@ -138,6 +138,7 @@ type Manager struct {
 
 	cancel       context.CancelFunc
 	recoveryDone chan struct{}
+	recoveryCtx  context.Context
 	sweepDone    chan struct{}
 	mu           sync.RWMutex
 	sessions     map[string]*sessionActor
@@ -272,6 +273,7 @@ type sessionActor struct {
 	closed           bool
 	closedSession    bool
 	recovering       atomic.Bool
+	recoveryMu       sync.Mutex
 	reserving        bool
 	closing          bool
 	degraded         *LinkRecord
@@ -348,22 +350,57 @@ func NewManager(ctx context.Context, opts Options) (*Manager, error) {
 	m.sweepDone = make(chan struct{})
 	go m.sweep(ctx)
 	m.recoveryDone = make(chan struct{})
-	go func() {
-		defer close(m.recoveryDone)
-		pass, cancel := context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
-		for _, a := range pending {
-			if pass.Err() != nil {
-				return
-			}
-			a.mu.Lock()
-			a.openLocked()
-			a.mu.Unlock()
-			a.startupRecovery(pass)
-			a.recovering.Store(false)
-		}
-	}()
+	m.recoveryCtx = ctx
+	go m.recoverSessions(ctx, pending)
 	return m, nil
+}
+
+func (m *Manager) recoverSessions(ctx context.Context, pending []*sessionActor) {
+	defer close(m.recoveryDone)
+	for backoff := time.Second; len(pending) > 0; backoff = min(2*backoff, 30*time.Second) {
+		pass, cancel := context.WithTimeout(ctx, 30*time.Second)
+		var retry []*sessionActor
+		for len(pending) > 0 && pass.Err() == nil {
+			a := pending[0]
+			pending = pending[1:]
+			a.reconcile(pass)
+			if a.recovering.Load() {
+				retry = append(retry, a)
+			}
+		}
+		cancel()
+		pending = append(pending, retry...)
+		if len(pending) == 0 {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(backoff):
+		}
+	}
+}
+
+// A demand recovery and a background pass must never replay the same admit.
+func (a *sessionActor) reconcile(ctx context.Context) {
+	if !a.recoveryMu.TryLock() {
+		return
+	}
+	defer a.recoveryMu.Unlock()
+	if !a.recovering.Load() || ctx.Err() != nil {
+		return
+	}
+	a.mu.Lock()
+	a.openLocked()
+	a.mu.Unlock()
+	a.startupRecovery(ctx)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if ctx.Err() == nil {
+		a.recovering.Store(false)
+		a.bumpRevLocked()
+		a.notifyLiveStateLocked()
+	}
 }
 
 func (a *sessionActor) loadJournalLocked() {
@@ -497,6 +534,8 @@ func (m *Manager) Close() error {
 }
 
 func (a *sessionActor) close() error {
+	a.recoveryMu.Lock()
+	defer a.recoveryMu.Unlock()
 	a.mu.Lock()
 	if a.closed {
 		a.mu.Unlock()

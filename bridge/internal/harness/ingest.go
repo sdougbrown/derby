@@ -143,7 +143,7 @@ func (a *sessionActor) startSubscriptionLocked(ctx context.Context, link *linkSt
 	retry, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	if err := a.subscribeLocked(retry, link); err != nil {
-		if ctx.Err() == context.Canceled {
+		if ctx.Err() == context.Canceled || a.recovering.Load() && ctx.Err() != nil {
 			return
 		}
 		a.handleGenerationLossLocked(link, err)
