@@ -15,8 +15,10 @@ import (
 )
 
 const (
-	nodeInfoMethod  = "derby/node.info"
-	nodeReadTimeout = 5 * time.Second
+	nodeInfoMethod              = "derby/node.info"
+	nodeReadTimeout             = 5 * time.Second
+	envMCPLaunchWrapperPolicy   = "AVENOR_MCP_LAUNCH_WRAPPER_POLICY"
+	launchWrapperPolicyFileName = "launch-wrapper-policy.json"
 )
 
 type nodeSurface struct {
@@ -59,14 +61,17 @@ func nodePolicyPath(avenor config.AvenorConfig) (string, bool) {
 	if explicit := strings.TrimSpace(avenor.LaunchWrapperPolicy); explicit != "" {
 		return explicit, true
 	}
+	if envPath := strings.TrimSpace(os.Getenv(envMCPLaunchWrapperPolicy)); envPath != "" {
+		return envPath, true
+	}
 	if dir := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); filepath.IsAbs(dir) {
-		return filepath.Join(dir, "avenor", "launch-wrapper-policy.json"), false
+		return filepath.Join(dir, "avenor", launchWrapperPolicyFileName), false
 	}
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		return "", false
 	}
-	return filepath.Join(home, ".config", "avenor", "launch-wrapper-policy.json"), false
+	return filepath.Join(home, ".config", "avenor", launchWrapperPolicyFileName), false
 }
 
 func pooHandshake(socket string, socketErr error, version string) func(context.Context) (string, error) {

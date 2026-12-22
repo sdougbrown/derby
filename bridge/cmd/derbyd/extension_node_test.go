@@ -1,12 +1,19 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/sdougbrown/derby/bridge/internal/config"
 	"github.com/sdougbrown/derby/bridge/internal/node"
 )
 
@@ -97,5 +104,147 @@ func TestNodeInfoMethodAndCapability(t *testing.T) {
 	badReply := decodeTestFrame(t, readWSFrame(t, ws))
 	if badReply.Error == nil || rpcDataCode(badReply.Error.Data) != "invalid_params" {
 		t.Fatalf("invalid refresh refusal = %+v", badReply.Error)
+	}
+}
+
+func writePolicyFile(t *testing.T, path, id string) {
+	t.Helper()
+	content := fmt.Sprintf(`{"launch_wrappers":[{"id":%q,"description":"Test wrapper","argv":["bwrap"]}]}`, id)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func probePolicy(t *testing.T, opts node.Options) node.Info {
+	t.Helper()
+	opts.LookPath = func(string) (string, error) { return "", errors.New("not found") }
+	opts.RunVersion = func(context.Context, string, ...string) (string, error) {
+		return "", errors.New("no version")
+	}
+	opts.PooHandshake = func(context.Context) (string, error) { return "", errors.New("unreachable") }
+	opts.Hostname = "rocky"
+	opts.OS = "linux"
+	opts.Arch = "amd64"
+	opts.Version = "test-version"
+	opts.Refresh = true
+	return node.Probe(context.Background(), opts)
+}
+
+func TestPolicyEnvOverride(t *testing.T) {
+	t.Run("env beats implicit config home", func(t *testing.T) {
+		xdg := t.TempDir()
+		t.Setenv("XDG_CONFIG_HOME", xdg)
+		implicit := filepath.Join(xdg, "avenor", launchWrapperPolicyFileName)
+		writePolicyFile(t, implicit, "implicit")
+		envPath := filepath.Join(t.TempDir(), "env-policy.json")
+		writePolicyFile(t, envPath, "env")
+		t.Setenv(envMCPLaunchWrapperPolicy, "  "+envPath+"  ")
+
+		opts := nodeOptions(config.Config{}, "test-version")
+		if opts.PolicyPath != envPath || !opts.PolicyExplicit {
+			t.Fatalf("policy = (%q, explicit=%t), want (%q, true)", opts.PolicyPath, opts.PolicyExplicit, envPath)
+		}
+		info := probePolicy(t, opts)
+		if info.PlacementsError != "" {
+			t.Fatalf("placements_error = %q", info.PlacementsError)
+		}
+		if len(info.Placements) != 1 || info.Placements[0].ID != "env" {
+			t.Fatalf("placements = %+v, want env wrapper", info.Placements)
+		}
+	})
+
+	t.Run("explicit config beats env", func(t *testing.T) {
+		envPath := filepath.Join(t.TempDir(), "env-policy.json")
+		writePolicyFile(t, envPath, "env")
+		t.Setenv(envMCPLaunchWrapperPolicy, envPath)
+		explicitPath := filepath.Join(t.TempDir(), "config-policy.json")
+		writePolicyFile(t, explicitPath, "config")
+		cfg := config.Config{Avenor: config.AvenorConfig{LaunchWrapperPolicy: explicitPath}}
+
+		opts := nodeOptions(cfg, "test-version")
+		if opts.PolicyPath != explicitPath || !opts.PolicyExplicit {
+			t.Fatalf("policy = (%q, explicit=%t), want (%q, true)", opts.PolicyPath, opts.PolicyExplicit, explicitPath)
+		}
+		info := probePolicy(t, opts)
+		if len(info.Placements) != 1 || info.Placements[0].ID != "config" {
+			t.Fatalf("placements = %+v, want config wrapper", info.Placements)
+		}
+	})
+
+	t.Run("missing env path is explicit error", func(t *testing.T) {
+		missing := filepath.Join(t.TempDir(), "missing.json")
+		t.Setenv(envMCPLaunchWrapperPolicy, missing)
+		opts := nodeOptions(config.Config{}, "test-version")
+		if opts.PolicyPath != missing || !opts.PolicyExplicit {
+			t.Fatalf("policy = (%q, explicit=%t), want (%q, true)", opts.PolicyPath, opts.PolicyExplicit, missing)
+		}
+		info := probePolicy(t, opts)
+		if !strings.Contains(info.PlacementsError, "not found") {
+			t.Fatalf("placements_error = %q, want missing policy refusal", info.PlacementsError)
+		}
+	})
+
+	t.Run("invalid env path is explicit error", func(t *testing.T) {
+		invalid := filepath.Join(t.TempDir(), "invalid.json")
+		if err := os.WriteFile(invalid, []byte(`{"launch_wrappers": [`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(envMCPLaunchWrapperPolicy, invalid)
+		info := probePolicy(t, nodeOptions(config.Config{}, "test-version"))
+		if info.PlacementsError == "" {
+			t.Fatal("invalid env policy must report placements_error")
+		}
+	})
+}
+
+func TestNodeOptionsHonoursPooServerEnv(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "s.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	t.Setenv("POO_SERVER", socket)
+
+	serverErr := make(chan error, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			serverErr <- err
+			return
+		}
+		defer conn.Close()
+		line, err := bufio.NewReader(conn).ReadString('\n')
+		if err != nil {
+			serverErr <- err
+			return
+		}
+		var request struct {
+			ID json.RawMessage `json:"id"`
+		}
+		if err := json.Unmarshal([]byte(line), &request); err != nil {
+			serverErr <- err
+			return
+		}
+		reply := fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"build":{"poo_version":"v9.9.9"}}}`, request.ID)
+		_, err = conn.Write([]byte(reply + "\n"))
+		serverErr <- err
+	}()
+
+	opts := nodeOptions(config.Config{}, "test-version")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	version, err := opts.PooHandshake(ctx)
+	if err != nil {
+		t.Fatalf("PooHandshake through POO_SERVER: %v", err)
+	}
+	if version != "v9.9.9" {
+		t.Fatalf("poo version = %q, want v9.9.9", version)
+	}
+	if err := <-serverErr; err != nil {
+		t.Fatalf("poo server: %v", err)
 	}
 }
