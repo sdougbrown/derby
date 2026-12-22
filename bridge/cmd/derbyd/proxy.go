@@ -183,9 +183,14 @@ func route(method string, params json.RawMessage) routeKind {
 	return routePoo
 }
 
+type proxyExtension interface {
+	Dispatch(method string, raw json.RawMessage, notify notifier) (any, *rpcError)
+	Capabilities() map[string]any
+}
+
 type proxy struct {
 	upstream    upstream
-	extension   derbyExtension
+	extension   proxyExtension
 	gate        *sessionGate
 	version     string
 	ReadLimit   int64
@@ -194,7 +199,7 @@ type proxy struct {
 	connections atomic.Uint64
 }
 
-func newProxy(up upstream, extension derbyExtension, version string) *proxy {
+func newProxy(up upstream, extension proxyExtension, version string) *proxy {
 	return &proxy{upstream: up, extension: extension, version: version}
 }
 
@@ -236,7 +241,7 @@ type proxyConn struct {
 	cancel   context.CancelFunc
 	ws       *websocket.Conn
 	upstream upstreamConn
-	ext      derbyExtension
+	ext      proxyExtension
 	outbound *byteQueue
 	stopOnce sync.Once
 
@@ -272,22 +277,7 @@ func (p *proxy) serveConn(ctx context.Context, ws *websocket.Conn) error {
 		_ = ws.CloseNow()
 		return err
 	}
-	c := &proxyConn{
-		p:                p,
-		id:               connID,
-		ctx:              connCtx,
-		cancel:           cancel,
-		ws:               ws,
-		upstream:         uconn,
-		ext:              p.extension,
-		outbound:         newByteQueue(proxyQueueMessages, proxyQueueBytes),
-		initRequests:     map[string]struct{}{},
-		serverRequests:   map[string]json.RawMessage{},
-		internalRequests: map[string]chan []byte{},
-		internalIDs:      map[string]struct{}{},
-		clientIDs:        map[string]struct{}{},
-		intercepts:       map[string]chan []byte{},
-	}
+	c := newProxyConn(p, connID, connCtx, cancel, ws, uconn, newByteQueue(proxyQueueMessages, proxyQueueBytes))
 	var pumps sync.WaitGroup
 	defer func() {
 		c.stop()
@@ -301,11 +291,32 @@ func (p *proxy) serveConn(ctx context.Context, ws *websocket.Conn) error {
 	return c.readPump()
 }
 
+func newProxyConn(p *proxy, id uint64, ctx context.Context, cancel context.CancelFunc, ws *websocket.Conn, uconn upstreamConn, outbound *byteQueue) *proxyConn {
+	return &proxyConn{
+		p:                p,
+		id:               id,
+		ctx:              ctx,
+		cancel:           cancel,
+		ws:               ws,
+		upstream:         uconn,
+		ext:              p.extension,
+		outbound:         outbound,
+		initRequests:     map[string]struct{}{},
+		serverRequests:   map[string]json.RawMessage{},
+		internalRequests: map[string]chan []byte{},
+		internalIDs:      map[string]struct{}{},
+		clientIDs:        map[string]struct{}{},
+		intercepts:       map[string]chan []byte{},
+	}
+}
+
 func (c *proxyConn) stop() {
 	c.stopOnce.Do(func() {
 		c.cancel()
 		_ = c.upstream.Close()
-		_ = c.ws.CloseNow()
+		if c.ws != nil {
+			_ = c.ws.CloseNow()
+		}
 		c.outbound.close()
 	})
 }
@@ -524,10 +535,14 @@ func (c *proxyConn) dispatchLocal(env rpcEnvelope) error {
 			return
 		}
 		if rerr != nil {
-			_ = c.sendError(id, rerr)
+			if err := c.sendError(id, rerr); err != nil {
+				c.stop()
+			}
 			return
 		}
-		_ = c.sendResult(id, result)
+		if err := c.sendResult(id, result); err != nil {
+			c.stop()
+		}
 	}()
 	return nil
 }

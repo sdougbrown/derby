@@ -224,6 +224,19 @@ func decodeRawMap(t *testing.T, data []byte) map[string]json.RawMessage {
 
 const fakeInitializeResult = `{"protocol_version":1,"build":{"name":"poo","version":"v0.34.1","poo_version":"v0.34.1"},"profiles":[],"default_profile":"base","models":{},"capabilities":{"decider":false,"compaction":true,"feeds":true,"jobs":true,"history_origin":true,"attachment_refs":false}}`
 
+type fakeProxyExtension struct {
+	dispatch func(method string, raw json.RawMessage, notify notifier) (any, *rpcError)
+}
+
+func (f fakeProxyExtension) Dispatch(method string, raw json.RawMessage, notify notifier) (any, *rpcError) {
+	if f.dispatch != nil {
+		return f.dispatch(method, raw, notify)
+	}
+	return map[string]any{"ok": true}, nil
+}
+
+func (f fakeProxyExtension) Capabilities() map[string]any { return map[string]any{} }
+
 func TestProxyCompactsMultilineFrame(t *testing.T) {
 	up := newFakeUpstream()
 	p := newProxy(up, derbyExtension{}, "test-version")
@@ -585,4 +598,40 @@ func TestProxyInitializeAgainstPooServer(t *testing.T) {
 	if generated.ProtocolVersion != 1 || generated.Build.Name != "derbyd" || generated.Build.PooVersion != pooFixtureVersion {
 		t.Fatalf("decoded initialize result = %+v", generated)
 	}
+}
+func TestProxyStopsWhenLocalReplyCannotQueue(t *testing.T) {
+	dispatched := make(chan struct{}, 1)
+	ext := fakeProxyExtension{dispatch: func(string, json.RawMessage, notifier) (any, *rpcError) {
+		dispatched <- struct{}{}
+		return map[string]any{"ok": true}, nil
+	}}
+	up := newFakeUpstream()
+	p := newProxy(up, ext, "test-version")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	uconn, err := p.dialUpstream(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outbound := newByteQueue(1, 1<<20)
+	if !outbound.push([]byte(`{"jsonrpc":"2.0","method":"filler"}`)) {
+		t.Fatal("could not fill the outbound queue")
+	}
+	c := newProxyConn(p, 1, ctx, cancel, nil, uconn, outbound)
+	c.markInitialized()
+	if err := c.dispatchLocal(rpcEnvelope{ID: json.RawMessage(`"r1"`), Method: "derby/test", Params: json.RawMessage(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-dispatched:
+	case <-time.After(testProxyWait):
+		t.Fatal("local dispatch did not run")
+	}
+	select {
+	case <-c.ctx.Done():
+	case <-time.After(testProxyWait):
+		t.Fatal("connection did not stop when the local reply could not be queued")
+	}
+	awaitClosed(t, uconn.(*fakeUpstreamConn))
+	c.localWG.Wait()
 }
