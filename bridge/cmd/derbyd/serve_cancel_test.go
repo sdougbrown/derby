@@ -30,13 +30,17 @@ func TestSIGTERMDuringPooStartupNeverBinds(t *testing.T) {
 			fmt.Println("signal observed")
 			close(observed)
 		}()
-		cfg, err := config.Load("", root, func(key string) (string, bool) {
-			return root, key == "DERBY_STATE_ROOT"
-		})
+		lookup := func(key string) (string, bool) {
+			if key == "DERBY_STATE_ROOT" {
+				return root, true
+			}
+			return os.LookupEnv(key)
+		}
+		cfg, err := config.Load("", root, lookup)
 		if err != nil {
 			t.Fatal(err)
 		}
-		opts := serveOptions{listen: func(context.Context) (ingress, error) {
+		opts := serveOptions{lookupEnv: lookup, listen: func(context.Context) (ingress, error) {
 			t.Fatal("listener opened after cancellation")
 			return ingress{}, nil
 		}}

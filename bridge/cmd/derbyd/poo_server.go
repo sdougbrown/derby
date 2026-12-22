@@ -44,7 +44,7 @@ func effectivePooSettings(cfg config.Config, cliSettings string) string {
 	return cliSettings
 }
 
-func locatePooBinary(cfg config.Config) (string, error) {
+func locatePooBinary(cfg config.Config, lookup platform.LookupEnv) (string, error) {
 	if cfg.Service != nil && cfg.Service.PooBinary != "" {
 		path := cfg.Service.PooBinary
 		info, err := os.Stat(path)
@@ -53,11 +53,25 @@ func locatePooBinary(cfg config.Config) (string, error) {
 		}
 		return path, nil
 	}
-	path, err := exec.LookPath("poo")
-	if err != nil {
+	if lookup == nil {
+		lookup = func(string) (string, bool) { return "", false }
+	}
+	pathValue, ok := lookup("PATH")
+	if !ok {
 		return "", errPooBinaryMissing
 	}
-	return path, nil
+	for _, dir := range filepath.SplitList(pathValue) {
+		if dir == "" {
+			dir = "."
+		}
+		candidate := filepath.Join(dir, "poo")
+		info, err := os.Stat(candidate)
+		if err != nil || !info.Mode().IsRegular() || info.Mode()&0o111 == 0 {
+			continue
+		}
+		return candidate, nil
+	}
+	return "", errPooBinaryMissing
 }
 
 func openPooServerLog(cfg config.Config) (*os.File, string, error) {
@@ -191,8 +205,8 @@ func (c *pooChild) stop() {
 	}
 }
 
-func spawnPooServer(ctx context.Context, cfg config.Config, socket, version, settings string, runner pooCommandRunner) (*pooChild, error) {
-	binary, err := locatePooBinary(cfg)
+func spawnPooServer(ctx context.Context, cfg config.Config, socket, version, settings string, lookup platform.LookupEnv, runner pooCommandRunner) (*pooChild, error) {
+	binary, err := locatePooBinary(cfg, lookup)
 	if err != nil {
 		return nil, err
 	}
@@ -281,7 +295,7 @@ func spawnPooServer(ctx context.Context, cfg config.Config, socket, version, set
 	}
 }
 
-func ensurePooServer(ctx context.Context, cfg config.Config, socket, version string, localMode bool, settings string) (bool, error) {
+func ensurePooServer(ctx context.Context, cfg config.Config, socket, version string, localMode bool, settings string, lookup platform.LookupEnv) (bool, error) {
 	err := pooReachable(ctx, socket, version)
 	if err == nil {
 		return false, nil
@@ -293,10 +307,10 @@ func ensurePooServer(ctx context.Context, cfg config.Config, socket, version str
 		slog.Warn("poo server is unreachable", "socket", socket, "error", err)
 		return false, nil
 	}
-	if _, err := locatePooBinary(cfg); err != nil {
+	if _, err := locatePooBinary(cfg, lookup); err != nil {
 		return false, err
 	}
-	child, err := spawnPooServer(ctx, cfg, socket, version, settings, pooCommands)
+	child, err := spawnPooServer(ctx, cfg, socket, version, settings, lookup, pooCommands)
 	if err != nil {
 		return false, err
 	}
@@ -313,8 +327,13 @@ func pooServiceCheck(ctx context.Context, spec serviceSpec) *pooCheckResult {
 	}
 	env := managedServiceEnvironment(spec)
 	lookup := func(key string) (string, bool) {
-		value, ok := env[key]
-		return value, ok
+		if value, ok := env[key]; ok {
+			return value, true
+		}
+		if key == "PATH" {
+			return platform.AugmentPath("", spec.Home), true
+		}
+		return "", false
 	}
 	socket, err := config.DefaultPooSocket(lookup, configured)
 	if err != nil {
@@ -331,7 +350,7 @@ func pooServiceCheck(ctx context.Context, spec serviceSpec) *pooCheckResult {
 		return result
 	}
 	if spec.localSocket() != "" && pooServerUnavailable(err) {
-		binary, binaryErr := locatePooBinary(spec.Config)
+		binary, binaryErr := locatePooBinary(spec.Config, lookup)
 		if binaryErr == nil {
 			result.Healthy = true
 			result.Detail = fmt.Sprintf("poo server unreachable at %s: will auto-spawn %s", socket, binary)

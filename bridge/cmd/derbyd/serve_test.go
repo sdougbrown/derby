@@ -18,6 +18,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/sdougbrown/derby/bridge/internal/api"
+	"github.com/sdougbrown/derby/bridge/internal/config"
 	"github.com/sdougbrown/derby/bridge/internal/projects"
 	"github.com/sdougbrown/derby/bridge/internal/store"
 )
@@ -386,7 +387,7 @@ func TestStartupDoesNotWaitForReconciliation(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		done <- serveV2(ctx, cfg, "test", serveOptions{listen: func(context.Context) (ingress, error) {
+		done <- serveV2(ctx, cfg, "test", serveOptions{lookupEnv: testEnvLookup(map[string]string{config.PooServerEnv: socket}), listen: func(context.Context) (ingress, error) {
 			close(listening)
 			return entry, nil
 		}}, io.Discard)

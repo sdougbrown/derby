@@ -18,5 +18,12 @@ func TestMain(m *testing.M) {
 	// transient poo units. Tests that exercise the systemd path inject their
 	// own runner.
 	pooCommands = offlinePooCommandRunner{}
+	defaultSocket, err := platformDefaultPooSocket()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "derbyd tests: resolve platform default poo socket:", err)
+		os.Exit(1)
+	}
+	testPlatformDefaultPooSocket = defaultSocket
+	pooSocketGuard = rejectDefaultPooSocket
 	os.Exit(m.Run())
 }

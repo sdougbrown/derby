@@ -139,6 +139,7 @@ func TestWebBrowser(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- serveV2(serveCtx, cfg, "test", serveOptions{
+			lookupEnv:  testPooLookupForConfig(cfg),
 			checkOwner: func(OwnerCheck) OwnerCheck { return wsOwner },
 			listen: func(context.Context) (ingress, error) {
 				return entry, nil

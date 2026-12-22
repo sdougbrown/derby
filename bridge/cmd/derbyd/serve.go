@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/sdougbrown/derby/bridge/internal/api"
 	"github.com/sdougbrown/derby/bridge/internal/config"
+	"github.com/sdougbrown/derby/bridge/internal/platform"
 	"github.com/sdougbrown/derby/bridge/internal/store"
 )
 
@@ -100,6 +100,7 @@ type serveOptions struct {
 	settingsPath string
 	idleTimeout  time.Duration
 	localMode    bool
+	lookupEnv    platform.LookupEnv
 	listen       func(context.Context) (ingress, error)
 	avenor       config.AvenorConfig
 	mount        func(*http.ServeMux, http.Handler, OwnerCheck)
@@ -129,13 +130,22 @@ type serveRuntime struct {
 	sessionDir func(context.Context, string) (string, error)
 }
 
+var pooSocketGuard func(string) error
+
 func serveV2(ctx context.Context, cfg config.Config, version string, options serveOptions, stdout io.Writer) (err error) {
 	options.avenor = cfg.Avenor
 	configuredSocket := ""
 	if cfg.Service != nil {
 		configuredSocket = cfg.Service.PooSocket
 	}
-	socket, err := config.DefaultPooSocket(os.LookupEnv, configuredSocket)
+	lookupEnv := options.lookupEnv
+	if lookupEnv == nil {
+		lookupEnv = func(string) (string, bool) { return "", false }
+	}
+	socket, err := config.DefaultPooSocket(lookupEnv, configuredSocket)
+	if err == nil && pooSocketGuard != nil {
+		err = pooSocketGuard(socket)
+	}
 	if err != nil {
 		return err
 	}
@@ -197,7 +207,7 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 		return catalog.StopUploadMaintenance(context.Background())
 	}
 	settings := effectivePooSettings(cfg, options.settingsPath)
-	spawned, err := ensurePooServer(ctx, cfg, socket, version, options.localMode, settings)
+	spawned, err := ensurePooServer(ctx, cfg, socket, version, options.localMode, settings, lookupEnv)
 	if err != nil {
 		if ctx.Err() != nil {
 			return flush()

@@ -434,7 +434,7 @@ func startSessionTestHost(t *testing.T, ctx context.Context, cfg config.Config, 
 	life, cancel := context.WithCancel(ctx)
 	ready, done := make(chan string, 1), make(chan error, 1)
 	go func() {
-		done <- serveV2(life, cfg, "test", serveOptions{listen: func(context.Context) (ingress, error) {
+		done <- serveV2(life, cfg, "test", serveOptions{lookupEnv: testPooLookupForConfig(cfg), listen: func(context.Context) (ingress, error) {
 			entry, err := loopbackIngress("127.0.0.1:0", loopbackTestOwnerCheck{value: owner})
 			if err == nil {
 				ready <- entry.url

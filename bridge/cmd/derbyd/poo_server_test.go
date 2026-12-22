@@ -222,7 +222,7 @@ func TestAutoSpawnStartsPooServer(t *testing.T) {
 	ready := make(chan string, 1)
 	done := make(chan error, 1)
 	go func() {
-		done <- serveV2(ctx, cfg, "test", serveOptions{localMode: true, listen: func(context.Context) (ingress, error) {
+		done <- serveV2(ctx, cfg, "test", serveOptions{localMode: true, lookupEnv: testEnvLookup(map[string]string{config.PooServerEnv: socket}), listen: func(context.Context) (ingress, error) {
 			entry, err := loopbackTestIngress()(context.Background())
 			if err == nil {
 				ready <- entry.url
@@ -273,11 +273,12 @@ func TestAutoSpawnStartsPooServer(t *testing.T) {
 }
 
 func TestAutoSpawnMissingBinaryRemediation(t *testing.T) {
-	t.Setenv("PATH", t.TempDir())
 	cfg := testServeConfig(t)
-	cfg.Service = &config.ServiceConfig{LocalSocket: localPath(t), PooSocket: localPath(t)}
+	socket := localPath(t)
+	cfg.Service = &config.ServiceConfig{LocalSocket: localPath(t), PooSocket: socket}
 	called := false
-	err := serveV2(t.Context(), cfg, "test", serveOptions{localMode: true, listen: func(context.Context) (ingress, error) {
+	lookupEnv := testEnvLookup(map[string]string{config.PooServerEnv: socket, "PATH": t.TempDir()})
+	err := serveV2(t.Context(), cfg, "test", serveOptions{localMode: true, lookupEnv: lookupEnv, listen: func(context.Context) (ingress, error) {
 		called = true
 		return ingress{}, errors.New("listener must not open")
 	}}, io.Discard)
@@ -309,7 +310,7 @@ func TestAutoSpawnReapsChildOnReadinessFailure(t *testing.T) {
 	socket := localPath(t)
 	cfg.Service = &config.ServiceConfig{LocalSocket: localPath(t), PooSocket: socket, PooBinary: script}
 	called := false
-	err := serveV2(t.Context(), cfg, "test", serveOptions{localMode: true, listen: func(context.Context) (ingress, error) {
+	err := serveV2(t.Context(), cfg, "test", serveOptions{localMode: true, lookupEnv: testEnvLookup(map[string]string{config.PooServerEnv: socket}), listen: func(context.Context) (ingress, error) {
 		called = true
 		return ingress{}, errors.New("listener must not open")
 	}}, io.Discard)
@@ -348,7 +349,7 @@ func TestTailnetModeNeverSpawns(t *testing.T) {
 	ready := make(chan string, 1)
 	done := make(chan error, 1)
 	go func() {
-		done <- serveV2(ctx, cfg, "test", serveOptions{listen: func(context.Context) (ingress, error) {
+		done <- serveV2(ctx, cfg, "test", serveOptions{lookupEnv: testEnvLookup(map[string]string{config.PooServerEnv: socket}), listen: func(context.Context) (ingress, error) {
 			entry, err := loopbackTestIngress()(context.Background())
 			if err == nil {
 				ready <- entry.url
@@ -504,7 +505,7 @@ func TestAutoSpawnUsesSystemdRunWhenAvailable(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
-			child, err := spawnPooServer(ctx, cfg, socket, "test", "", runner)
+			child, err := spawnPooServer(ctx, cfg, socket, "test", "", testEnvLookup(map[string]string{config.PooServerEnv: socket}), runner)
 			if err != nil {
 				t.Fatalf("spawnPooServer: %v", err)
 			}
@@ -557,7 +558,7 @@ func TestAutoSpawnStopsSystemdUnitOnReadinessFailure(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()
-	if _, err := spawnPooServer(ctx, cfg, socket, "test", "", runner); err == nil {
+	if _, err := spawnPooServer(ctx, cfg, socket, "test", "", testEnvLookup(map[string]string{config.PooServerEnv: socket}), runner); err == nil {
 		t.Fatal("spawnPooServer succeeded without a listening server")
 	}
 	runs := runner.Runs()
@@ -629,7 +630,7 @@ func TestServiceCheckIgnoresShellPooServer(t *testing.T) {
 		shellSocket := stubPooSocket(t)
 		t.Setenv(config.PooServerEnv, shellSocket)
 		spec := newManagedServiceSpec(t)
-		spec.Home = filepath.Dir(localPath(t))
+		spec.Home = shortTempDir(t)
 		spec.Config.Service.PooSocket = ""
 		want := filepath.Join(spec.Home, ".local", "state", "poo", "server.sock")
 		check := pooServiceCheck(t.Context(), spec)
@@ -653,7 +654,7 @@ func TestServiceCheckIgnoresShellPooServer(t *testing.T) {
 		shellSocket := localPath(t)
 		t.Setenv(config.PooServerEnv, shellSocket)
 		spec := newManagedServiceSpec(t)
-		spec.Home = filepath.Dir(localPath(t))
+		spec.Home = shortTempDir(t)
 		spec.Config.Service.PooSocket = ""
 		check := pooServiceCheck(t.Context(), spec)
 		want := filepath.Join(spec.Home, ".local", "state", "poo", "server.sock")
@@ -718,6 +719,7 @@ func TestAutoSpawnPrefersServiceSettings(t *testing.T) {
 			go func() {
 				done <- serveV2(ctx, cfg, "test", serveOptions{
 					localMode:    true,
+					lookupEnv:    testEnvLookup(map[string]string{config.PooServerEnv: socket}),
 					settingsPath: cliSettings,
 					listen: func(context.Context) (ingress, error) {
 						entry, err := loopbackTestIngress()(context.Background())
@@ -796,6 +798,7 @@ func TestAutoSpawnLoserTreatsServerAsExternal(t *testing.T) {
 	go func() {
 		done <- serveV2(ctx, cfg, "test", serveOptions{
 			localMode: true,
+			lookupEnv: testEnvLookup(map[string]string{config.PooServerEnv: socket}),
 			listen: func(context.Context) (ingress, error) {
 				entry, err := loopbackTestIngress()(context.Background())
 				if err == nil {

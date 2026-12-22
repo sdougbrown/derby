@@ -54,7 +54,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, lookupEnv
 	}
 	switch remaining[0] {
 	case "serve":
-		return runServe(ctx, cfg, *version, remaining[1:], stdout, stderr)
+		return runServe(ctx, cfg, *version, remaining[1:], stdout, stderr, lookupEnv)
 	case "projects":
 		return runProjects(cfg, remaining[1:], stdout, stderr)
 	case "ledger":
@@ -73,7 +73,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, lookupEnv
 	}
 }
 
-func runServe(ctx context.Context, cfg config.Config, version string, args []string, stdout, stderr io.Writer) int {
+func runServe(ctx context.Context, cfg config.Config, version string, args []string, stdout, stderr io.Writer, lookupEnv func(string) (string, bool)) int {
 	fs := flag.NewFlagSet("derbyd serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	settings := fs.String("poo-settings", "", "override poo settings discovery")
@@ -87,7 +87,7 @@ func runServe(ctx context.Context, cfg config.Config, version string, args []str
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	opts := serveOptions{settingsPath: *settings, idleTimeout: 30 * time.Second}
+	opts := serveOptions{settingsPath: *settings, idleTimeout: 30 * time.Second, lookupEnv: lookupEnv}
 	var localMode, otherIngress bool
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {

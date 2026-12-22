@@ -18,10 +18,16 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+	"github.com/sdougbrown/derby/bridge/internal/config"
 )
 
 func localPath(t *testing.T) string {
 	t.Helper()
+	if base, err := filepath.EvalSymlinks(t.TempDir()); err == nil {
+		if err := os.Chmod(base, 0o700); err == nil && len(filepath.Join(base, "s")) <= config.MaxUnixSocketPathLen {
+			return filepath.Join(base, "s")
+		}
+	}
 	// Keep the full name below Darwin's sockaddr_un limit.
 	dir, err := os.MkdirTemp("", "derby-")
 	if err != nil {
@@ -307,8 +313,11 @@ func TestServeLocal(t *testing.T) {
 	path, home := localPath(t), t.TempDir()
 	discovery := filepath.Join(filepath.Dir(path), "local.json")
 	state := filepath.Join(home, "state")
-	t.Setenv("HOME", home)
-	t.Setenv("POO_SERVER", fixture.socket)
+	lookupEnv := testEnvLookup(map[string]string{
+		"HOME":              home,
+		"DERBY_STATE_ROOT":  state,
+		config.PooServerEnv: fixture.socket,
+	})
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	r, w := io.Pipe()
@@ -318,7 +327,7 @@ func TestServeLocal(t *testing.T) {
 	var logs bytes.Buffer
 	done := make(chan int, 1)
 	go func() {
-		done <- run(ctx, []string{"--home", home, "--version", "example", "serve", "--local-socket", path, "--poo-settings", "testdata/local.json"}, w, &logs, func(k string) (string, bool) { return state, k == "DERBY_STATE_ROOT" })
+		done <- run(ctx, []string{"--home", home, "--version", "example", "serve", "--local-socket", path, "--poo-settings", "testdata/local.json"}, w, &logs, lookupEnv)
 		_ = w.Close()
 	}()
 	defer func() {
@@ -420,8 +429,11 @@ func TestServeThroughProxyEndToEnd(t *testing.T) {
 	path, home := localPath(t), t.TempDir()
 	discovery := filepath.Join(filepath.Dir(path), "local.json")
 	state := filepath.Join(home, "state")
-	t.Setenv("HOME", home)
-	t.Setenv("POO_SERVER", fixture.socket)
+	lookupEnv := testEnvLookup(map[string]string{
+		"HOME":              home,
+		"DERBY_STATE_ROOT":  state,
+		config.PooServerEnv: fixture.socket,
+	})
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	r, w := io.Pipe()
@@ -431,7 +443,7 @@ func TestServeThroughProxyEndToEnd(t *testing.T) {
 	var logs bytes.Buffer
 	done := make(chan int, 1)
 	go func() {
-		done <- run(ctx, []string{"--home", home, "--version", "example", "serve", "--local-socket", path}, w, &logs, func(k string) (string, bool) { return state, k == "DERBY_STATE_ROOT" })
+		done <- run(ctx, []string{"--home", home, "--version", "example", "serve", "--local-socket", path}, w, &logs, lookupEnv)
 		_ = w.Close()
 	}()
 	defer func() {

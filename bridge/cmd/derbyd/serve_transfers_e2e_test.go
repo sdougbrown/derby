@@ -39,7 +39,7 @@ func TestLoopbackUploadRetention(t *testing.T) {
 		done := make(chan error, 1)
 		life, end := context.WithCancel(ctx)
 		go func() {
-			done <- serveV2(life, cfg, "test", serveOptions{listen: func(context.Context) (ingress, error) {
+			done <- serveV2(life, cfg, "test", serveOptions{lookupEnv: testPooLookupForConfig(cfg), listen: func(context.Context) (ingress, error) {
 				entry, err := loopbackIngress("127.0.0.1:0", loopbackTestOwnerCheck{value: owner})
 				if err == nil {
 					ready <- entry.url
