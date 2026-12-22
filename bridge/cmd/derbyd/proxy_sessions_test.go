@@ -747,6 +747,14 @@ func TestGateListWaitsForPublication(t *testing.T) {
 
 	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"l1","method":"session/list","params":{"limit":10}}`)
 	<-listAtLock
+	select {
+	case line := <-conn.wrote:
+		t.Fatalf("list reached upstream while publication was blocked: %s", line)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if lines := conn.written(); len(lines) != 1 {
+		t.Fatalf("upstream received %d frames while publication was blocked, want only the create request", len(lines))
+	}
 	close(releasePublish)
 
 	listID, listMethod, _ := decodeGateRequest(t, awaitUpstreamWrite(t, conn))
