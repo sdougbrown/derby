@@ -633,10 +633,10 @@ func TestAvenorCreateHoldsPublicationLock(t *testing.T) {
 	<-atPublish
 	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"list","method":"session/list","params":{"limit":10}}`)
 	<-listAtLock
-	select {
-	case line := <-conn.wrote:
-		t.Fatalf("list reached upstream while publication was blocked: %s", line)
-	case <-time.After(200 * time.Millisecond):
+	if gate.publication.TryRLock() {
+		gate.publication.RUnlock()
+		close(releasePublish)
+		t.Fatal("list could acquire the read lock before publication")
 	}
 	if writes := conn.written(); len(writes) != beforeWrites {
 		t.Fatalf("upstream received %d frames while publication was blocked, want only initialize", len(writes))
@@ -645,8 +645,10 @@ func TestAvenorCreateHoldsPublicationLock(t *testing.T) {
 	close(releasePublish)
 
 	var created harness.SessionInfo
-	seen := map[string]bool{}
-	for len(seen) < 2 {
+	var list struct {
+		Sessions []harness.SessionInfo `json:"sessions"`
+	}
+	for range 2 {
 		frame := decodeTestFrame(t, readWSFrame(t, ws))
 		if frame.Error != nil {
 			t.Fatalf("frame %s error = %+v", frame.ID, frame.Error)
@@ -655,19 +657,21 @@ func TestAvenorCreateHoldsPublicationLock(t *testing.T) {
 		if err := json.Unmarshal(frame.ID, &key); err != nil {
 			t.Fatalf("frame id %s: %v", frame.ID, err)
 		}
-		seen[key] = true
 		switch key {
 		case "create":
 			if err := json.Unmarshal(frame.Result, &created); err != nil || !strings.HasPrefix(created.SessionID, "av-") {
 				t.Fatalf("create result = %s (%v)", frame.Result, err)
 			}
 		case "list":
-			if !strings.Contains(string(frame.Result), created.SessionID) {
-				t.Fatalf("list reply = %s, want created %s", frame.Result, created.SessionID)
+			if err := json.Unmarshal(frame.Result, &list); err != nil {
+				t.Fatal(err)
 			}
 		default:
 			t.Fatalf("unexpected reply id %q", key)
 		}
+	}
+	if created.SessionID == "" || len(list.Sessions) != 1 || list.Sessions[0].SessionID != created.SessionID {
+		t.Fatalf("list = %+v, want only created session %q", list.Sessions, created.SessionID)
 	}
 	row, ok := bindings.Lookup(created.SessionID)
 	if !ok || row.Deleted || row.Harness != "agy" {
