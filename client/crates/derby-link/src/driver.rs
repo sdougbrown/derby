@@ -25,7 +25,7 @@ pub enum SubmitError {
 
 #[derive(Debug)]
 pub enum CallError {
-    Server(poo::Error),
+    Server(Box<poo::Error>),
     InvalidReply(String),
     ReplyTimeout,
     Disconnected(Failure),
@@ -671,7 +671,7 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
         let ticket = s.tickets.remove(&reply.id);
         let outcome = ticket.as_ref().map(|_| match &reply.outcome {
             Ok(result) => Ok(result.clone()),
-            Err(ReplyError::Server(error)) => Err(CallError::Server(error.clone())),
+            Err(ReplyError::Server(error)) => Err(CallError::Server(Box::new(error.clone()))),
             Err(ReplyError::Decode(error)) => Err(CallError::InvalidReply(error.to_string())),
         });
         let establishes = matches!(
