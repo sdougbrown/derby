@@ -1,0 +1,371 @@
+package node
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func fixedNow(t time.Time) func() time.Time {
+	return func() time.Time { return t }
+}
+
+func lookPaths(found ...string) func(string) (string, error) {
+	set := map[string]bool{}
+	for _, bin := range found {
+		set[bin] = true
+	}
+	return func(bin string) (string, error) {
+		if set[bin] {
+			return "/usr/bin/" + bin, nil
+		}
+		return "", errors.New("not found")
+	}
+}
+
+func versions(byBinary map[string]string) func(context.Context, string, ...string) (string, error) {
+	return func(_ context.Context, bin string, _ ...string) (string, error) {
+		if value, ok := byBinary[bin]; ok {
+			return value, nil
+		}
+		return "", errors.New("no version")
+	}
+}
+
+func baseOptions(t *testing.T) Options {
+	t.Helper()
+	return Options{
+		PooHandshake:   func(context.Context) (string, error) { return "v0.34.1", nil },
+		LookPath:       lookPaths(),
+		RunVersion:     versions(map[string]string{}),
+		PolicyPath:     filepath.Join(t.TempDir(), "missing.json"),
+		PolicyExplicit: false,
+		Now:            fixedNow(time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)),
+		Refresh:        true,
+		Hostname:       "rocky",
+		OS:             "linux",
+		Arch:           "amd64",
+		Version:        "1.2.3",
+	}
+}
+
+func harnessIDs(info Info) []string {
+	ids := make([]string, len(info.Harnesses))
+	for i, harness := range info.Harnesses {
+		ids[i] = harness.ID
+	}
+	return ids
+}
+
+func TestProbeReportsPooAndAgy(t *testing.T) {
+	opts := baseOptions(t)
+	opts.LookPath = lookPaths("avenor", "agy", "claude", "paddock")
+	opts.RunVersion = versions(map[string]string{
+		"avenor":  "avenor v0.59.0\ncommit deadbeef\n",
+		"agy":     "1.6.1\nextra",
+		"claude":  "2.1.0",
+		"paddock": "paddock 0.4.0",
+	})
+	policy := filepath.Join(t.TempDir(), "policy.json")
+	if err := os.WriteFile(policy, []byte(`{
+		"allowed_argv": ["bwrap"],
+		"launch_wrappers": [
+			{"id": "plain", "description": "Plain wrapper", "argv": ["bwrap", "--", "sh"]},
+			{"id": "sandbox", "description": "Paddock sandbox", "argv": ["/usr/local/bin/paddock", "run"]}
+		]
+	}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opts.PolicyPath = policy
+	opts.PolicyExplicit = true
+
+	info := Probe(context.Background(), opts)
+
+	if info.Node != (NodeInfo{Hostname: "rocky", OS: "linux", Arch: "amd64", DerbydVersion: "1.2.3"}) {
+		t.Fatalf("node = %+v", info.Node)
+	}
+	if got, want := strings.Join(harnessIDs(info), ","), "poo,agy,claude"; got != want {
+		t.Fatalf("harness order = %s, want %s", got, want)
+	}
+	byID := map[string]HarnessInfo{}
+	for _, harness := range info.Harnesses {
+		byID[harness.ID] = harness
+	}
+	if poo := byID["poo"]; !poo.Detected || !poo.Supported || poo.Via != "poo-server" || poo.Version != "v0.34.1" || poo.Reason != "" {
+		t.Errorf("poo harness = %+v", poo)
+	}
+	if agy := byID["agy"]; !agy.Detected || !agy.Supported || agy.Via != "avenor" || agy.Version != "1.6.1" || agy.Reason != "" {
+		t.Errorf("agy harness = %+v", agy)
+	}
+	claude := byID["claude"]
+	if !claude.Detected || claude.Supported || claude.Via != "avenor" || claude.Version != "2.1.0" || claude.Reason != "not yet supported" {
+		t.Errorf("claude harness = %+v", claude)
+	}
+	if !info.Avenor.Detected || info.Avenor.Version != "avenor v0.59.0" {
+		t.Errorf("avenor = %+v", info.Avenor)
+	}
+	if !info.Paddock.Detected || info.Paddock.Version != "paddock 0.4.0" {
+		t.Errorf("paddock = %+v", info.Paddock)
+	}
+	if len(info.Placements) != 2 {
+		t.Fatalf("placements = %+v", info.Placements)
+	}
+	if info.Placements[0].ID != "plain" || info.Placements[0].Paddock || info.Placements[1].ID != "sandbox" || !info.Placements[1].Paddock {
+		t.Fatalf("placements = %+v", info.Placements)
+	}
+	if info.PlacementsError != "" {
+		t.Fatalf("placements_error = %q", info.PlacementsError)
+	}
+	if info.ProbedAt != "2026-12-22T12:00:00Z" {
+		t.Fatalf("probed_at = %q", info.ProbedAt)
+	}
+	raw, err := json.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := decoded["placements_error"]; ok {
+		t.Errorf("empty placements_error was not omitted: %s", raw)
+	}
+	for _, key := range []string{"node", "harnesses", "avenor", "paddock", "placements", "probed_at"} {
+		if _, ok := decoded[key]; !ok {
+			t.Errorf("missing %q in %s", key, raw)
+		}
+	}
+}
+
+func TestProbeUnreachablePoo(t *testing.T) {
+	opts := baseOptions(t)
+	opts.PooHandshake = func(context.Context) (string, error) { return "", errors.New("dial unix: no such file") }
+	opts.LookPath = lookPaths("agy")
+
+	info := Probe(context.Background(), opts)
+
+	byID := map[string]HarnessInfo{}
+	for _, harness := range info.Harnesses {
+		byID[harness.ID] = harness
+	}
+	poo, ok := byID["poo"]
+	if !ok {
+		t.Fatal("poo is always advertised")
+	}
+	if poo.Detected || poo.Supported || poo.Version != "" || poo.Reason != "poo server unreachable" {
+		t.Errorf("poo harness = %+v", poo)
+	}
+	if info.Avenor.Detected || info.Avenor.Version != "" {
+		t.Errorf("avenor = %+v", info.Avenor)
+	}
+}
+
+func TestProbeDetectedOnlyHarness(t *testing.T) {
+	opts := baseOptions(t)
+	opts.LookPath = lookPaths("avenor", "claude")
+	opts.RunVersion = versions(map[string]string{
+		"avenor": "v0.59.0",
+		"claude": "2.1.0",
+	})
+
+	info := Probe(context.Background(), opts)
+
+	if got, want := strings.Join(harnessIDs(info), ","), "poo,agy,claude"; got != want {
+		t.Fatalf("harness order = %s, want %s", got, want)
+	}
+	byID := map[string]HarnessInfo{}
+	for _, harness := range info.Harnesses {
+		byID[harness.ID] = harness
+	}
+	claude := byID["claude"]
+	if !claude.Detected || claude.Supported || claude.Reason != "not yet supported" || claude.Version != "2.1.0" {
+		t.Errorf("claude harness = %+v", claude)
+	}
+	agy, ok := byID["agy"]
+	if !ok {
+		t.Fatal("agy stays present when undetected")
+	}
+	if agy.Detected || !agy.Supported || agy.Reason != "" || agy.Version != "" {
+		t.Errorf("agy harness = %+v", agy)
+	}
+}
+
+func TestProbeTimeoutBounded(t *testing.T) {
+	opts := baseOptions(t)
+	opts.LookPath = lookPaths("avenor", "agy")
+	var observedDeadline atomic.Bool
+	opts.RunVersion = func(ctx context.Context, bin string, _ ...string) (string, error) {
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= probeTimeout+50*time.Millisecond {
+			observedDeadline.Store(true)
+		}
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+
+	start := time.Now()
+	info := Probe(context.Background(), opts)
+	elapsed := time.Since(start)
+
+	if elapsed < probeTimeout-50*time.Millisecond || elapsed > probeTimeout+time.Second {
+		t.Fatalf("blocked probe returned after %s, want about %s", elapsed, probeTimeout)
+	}
+	if !observedDeadline.Load() {
+		t.Fatal("RunVersion did not receive a bounded context")
+	}
+	for _, harness := range info.Harnesses {
+		if harness.Via == "avenor" && harness.Version != "" {
+			t.Errorf("blocked probe reported a version: %+v", harness)
+		}
+	}
+	if info.Avenor.Version != "" {
+		t.Errorf("blocked avenor probe reported a version: %+v", info.Avenor)
+	}
+}
+
+func TestPlacementsFromPolicy(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "policy.json")
+	if err := os.WriteFile(path, []byte(`{
+		"allowed_argv": ["paddock"],
+		"launch_wrappers": [
+			{"id": "paddock", "description": "Paddock sandbox", "argv": ["paddock", "--sandbox"]},
+			{"id": "plain", "description": "Plain", "argv": ["bwrap", "--", "sh"]}
+		]
+	}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opts := baseOptions(t)
+	opts.PolicyPath = path
+	opts.PolicyExplicit = true
+
+	info := Probe(context.Background(), opts)
+
+	if info.PlacementsError != "" {
+		t.Fatalf("placements_error = %q", info.PlacementsError)
+	}
+	if len(info.Placements) != 2 {
+		t.Fatalf("placements = %+v", info.Placements)
+	}
+	if info.Placements[0].ID != "paddock" || info.Placements[0].Description != "Paddock sandbox" || !info.Placements[0].Paddock {
+		t.Errorf("placements[0] = %+v", info.Placements[0])
+	}
+	if info.Placements[1].ID != "plain" || info.Placements[1].Paddock {
+		t.Errorf("placements[1] = %+v", info.Placements[1])
+	}
+}
+
+func TestPlacementsExplicitMissingIsError(t *testing.T) {
+	opts := baseOptions(t)
+	opts.PolicyPath = filepath.Join(t.TempDir(), "missing.json")
+	opts.PolicyExplicit = true
+
+	info := Probe(context.Background(), opts)
+
+	if info.PlacementsError == "" {
+		t.Fatal("explicit missing policy must report placements_error")
+	}
+	if info.Placements == nil || len(info.Placements) != 0 {
+		t.Fatalf("placements = %#v, want empty", info.Placements)
+	}
+	raw, err := json.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"placements":[]`) {
+		t.Fatalf("placements must encode as []: %s", raw)
+	}
+}
+
+func TestPlacementsImplicitMissingIsEmpty(t *testing.T) {
+	opts := baseOptions(t)
+	opts.PolicyPath = filepath.Join(t.TempDir(), "missing.json")
+	opts.PolicyExplicit = false
+
+	info := Probe(context.Background(), opts)
+
+	if info.PlacementsError != "" {
+		t.Fatalf("placements_error = %q, want empty", info.PlacementsError)
+	}
+	if info.Placements == nil || len(info.Placements) != 0 {
+		t.Fatalf("placements = %#v, want empty", info.Placements)
+	}
+}
+
+func TestPlacementsInvalidPolicy(t *testing.T) {
+	for name, content := range map[string]string{
+		"malformed json": `{"launch_wrappers": [`,
+		"empty id":       `{"launch_wrappers":[{"id":"","description":"x","argv":["sh"]}]}`,
+		"duplicate id":   `{"launch_wrappers":[{"id":"a","argv":["sh"]},{"id":"a","argv":["sh"]}]}`,
+		"empty argv":     `{"launch_wrappers":[{"id":"a","description":"x","argv":[]}]}`,
+		"wrong shape":    `{"launch_wrappers":"nope"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "policy.json")
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			opts := baseOptions(t)
+			opts.PolicyPath = path
+			opts.PolicyExplicit = true
+
+			info := Probe(context.Background(), opts)
+
+			if info.PlacementsError == "" {
+				t.Fatalf("policy %q: expected placements_error", content)
+			}
+			if len(info.Placements) != 0 {
+				t.Fatalf("policy %q: placements = %+v, want none", content, info.Placements)
+			}
+		})
+	}
+}
+
+func TestProbeCached(t *testing.T) {
+	var probes atomic.Int32
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	opts := baseOptions(t)
+	opts.Version = "cache-test"
+	opts.Now = clock
+	opts.Refresh = false
+	opts.PooHandshake = func(context.Context) (string, error) {
+		probes.Add(1)
+		return "v0.34.1", nil
+	}
+
+	first := Probe(context.Background(), opts)
+	if probes.Load() != 1 {
+		t.Fatalf("first probe count = %d, want 1", probes.Load())
+	}
+	now = now.Add(30 * time.Second)
+	second := Probe(context.Background(), opts)
+	if probes.Load() != 1 {
+		t.Fatalf("cached probe re-ran: count = %d, want 1", probes.Load())
+	}
+	if second.ProbedAt != first.ProbedAt {
+		t.Fatalf("cached probed_at changed: %q -> %q", first.ProbedAt, second.ProbedAt)
+	}
+	now = now.Add(31 * time.Second)
+	third := Probe(context.Background(), opts)
+	if probes.Load() != 2 {
+		t.Fatalf("expired cache did not re-probe: count = %d, want 2", probes.Load())
+	}
+	if third.ProbedAt == first.ProbedAt {
+		t.Fatalf("expired cache kept probed_at %q", third.ProbedAt)
+	}
+	now = now.Add(5 * time.Second)
+	refresh := opts
+	refresh.Refresh = true
+	fourth := Probe(context.Background(), refresh)
+	if probes.Load() != 3 {
+		t.Fatalf("refresh did not re-probe: count = %d, want 3", probes.Load())
+	}
+	if fourth.ProbedAt == third.ProbedAt {
+		t.Fatalf("refresh kept probed_at %q", fourth.ProbedAt)
+	}
+}
