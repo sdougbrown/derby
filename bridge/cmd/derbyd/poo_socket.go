@@ -148,13 +148,18 @@ func pooCall(ctx context.Context, conn upstreamConn, method string, params any) 
 	}
 }
 
-func pooSessionDirectoryLookup(socket, version string) func(context.Context, string) (string, error) {
-	return func(ctx context.Context, sessionID string) (string, error) {
+type pooListedSession struct {
+	SessionID  string `json:"session_id"`
+	WorkingDir string `json:"working_dir"`
+}
+
+func pooFindSession(socket, version string) func(context.Context, string) (pooListedSession, bool, error) {
+	return func(ctx context.Context, sessionID string) (pooListedSession, bool, error) {
 		ctx, cancel := context.WithTimeout(ctx, pooLookupTimeout)
 		defer cancel()
 		conn, err := pooConnect(ctx, socket, version)
 		if err != nil {
-			return "", err
+			return pooListedSession{}, false, err
 		}
 		defer conn.Close()
 		before := ""
@@ -165,39 +170,54 @@ func pooSessionDirectoryLookup(socket, version string) func(context.Context, str
 			}{Limit: pooSessionListLimit, Before: before}
 			raw, rerr, err := pooCall(ctx, conn, "session/list", params)
 			if err != nil {
-				return "", err
+				return pooListedSession{}, false, err
 			}
 			if rerr != nil {
-				return "", rerr
+				return pooListedSession{}, false, rerr
 			}
 			var page struct {
-				Sessions []struct {
-					SessionID  string `json:"session_id"`
-					WorkingDir string `json:"working_dir"`
-				} `json:"sessions"`
-				HasMore bool `json:"has_more"`
+				Sessions []pooListedSession `json:"sessions"`
+				HasMore  bool               `json:"has_more"`
 			}
 			if err := json.Unmarshal(raw, &page); err != nil {
-				return "", err
+				return pooListedSession{}, false, err
 			}
 			for _, row := range page.Sessions {
-				if row.SessionID != sessionID {
-					continue
+				if row.SessionID == sessionID {
+					return row, true, nil
 				}
-				if row.WorkingDir == "" {
-					return "", os.ErrNotExist
-				}
-				return row.WorkingDir, nil
 			}
 			if !page.HasMore || len(page.Sessions) == 0 {
-				return "", os.ErrNotExist
+				return pooListedSession{}, false, nil
 			}
 			last := page.Sessions[len(page.Sessions)-1].SessionID
 			if last == "" || last == before {
-				return "", os.ErrNotExist
+				return pooListedSession{}, false, nil
 			}
 			before = last
 		}
+	}
+}
+
+func pooSessionDirectoryLookup(socket, version string) func(context.Context, string) (string, error) {
+	find := pooFindSession(socket, version)
+	return func(ctx context.Context, sessionID string) (string, error) {
+		row, ok, err := find(ctx, sessionID)
+		if err != nil {
+			return "", err
+		}
+		if !ok || row.WorkingDir == "" {
+			return "", os.ErrNotExist
+		}
+		return row.WorkingDir, nil
+	}
+}
+
+func pooSessionExistsLookup(socket, version string) func(context.Context, string) (bool, error) {
+	find := pooFindSession(socket, version)
+	return func(ctx context.Context, sessionID string) (bool, error) {
+		_, ok, err := find(ctx, sessionID)
+		return ok, err
 	}
 }
 

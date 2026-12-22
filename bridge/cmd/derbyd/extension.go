@@ -178,6 +178,7 @@ type derbyExtension struct {
 	avenor           *avenorSurface
 	engine           *harness.Manager
 	node             *nodeSurface
+	sessionExists    func(context.Context, string) (bool, error)
 	harnessAvailable func() bool
 }
 
@@ -290,7 +291,19 @@ func (d derbyExtension) Dispatch(method string, raw json.RawMessage, notify noti
 			return nil, rpcErrorf(codeServerError, "service_unavailable", "persist tombstone: %v", err)
 		}
 		if !known {
-			return nil, rpcErrorf(codeServerError, "not_found", "session not found")
+			exists := false
+			if d.sessionExists != nil {
+				exists, err = d.sessionExists(context.Background(), *p.SessionID)
+				if err != nil {
+					return nil, rpcErrorf(codeServerError, "service_unavailable", "verify session: %v", err)
+				}
+			}
+			if !exists {
+				return nil, rpcErrorf(codeServerError, "not_found", "session not found")
+			}
+			if err := d.bindings.Hide(*p.SessionID); err != nil {
+				return nil, rpcErrorf(codeServerError, "service_unavailable", "persist tombstone: %v", err)
+			}
 		}
 		return struct{}{}, nil
 	default:

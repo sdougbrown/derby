@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -88,6 +90,79 @@ func TestDeleteHidesBeforeListLimitsAndAcrossRestart(t *testing.T) {
 	assertPage(gate, ids[1], ids[0], false)
 	raw, _ := json.Marshal(map[string][]string{"session_ids": {deleted, ids[1]}})
 	assertBindings(t, ext, raw, `{"bindings":[{"session_id":"`+ids[1]+`","project_id":"demo"}]}`)
+}
+
+func TestDeleteUnboundTerminalSession(t *testing.T) {
+	bindingsPath := filepath.Join(t.TempDir(), "bindings.json")
+	bindings, err := store.OpenBindings(bindingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ext := derbyExtension{
+		bindings: bindings,
+		sessionExists: func(_ context.Context, id string) (bool, error) {
+			switch id {
+			case "terminal-created":
+				return true, nil
+			case "lookup-fails":
+				return false, errors.New("lookup failed")
+			default:
+				return false, nil
+			}
+		},
+	}
+	root := t.TempDir()
+	gate := testGate(t, bindings, func() ([]projects.ProjectRecord, error) { return nil, nil }, root, "")
+	conn, ws := startGateProxy(t, gate)
+	rows := []fakeListRow{
+		{id: "visible", raw: `{"session_id":"visible","working_dir":"/w","mode":"logged","created_at":"t","open":false}`},
+		{id: "terminal-created", raw: `{"session_id":"terminal-created","working_dir":"/w","mode":"logged","created_at":"t","open":false}`},
+	}
+	serveFakeListPages(t, conn, rows, 10)
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"l1","method":"session/list","params":{"limit":10}}`)
+	reply := decodeTestFrame(t, readWSFrame(t, ws))
+	if reply.Error != nil {
+		t.Fatalf("list reply = %+v", reply.Error)
+	}
+	var listed struct {
+		Sessions []struct {
+			SessionID string `json:"session_id"`
+		} `json:"sessions"`
+	}
+	if err := json.Unmarshal(reply.Result, &listed); err != nil || len(listed.Sessions) != 2 {
+		t.Fatalf("list result = %s (%v), want two sessions", reply.Result, err)
+	}
+	if _, ok := bindings.Lookup("terminal-created"); ok {
+		t.Fatal("listing created a binding for a terminal session")
+	}
+
+	params, _ := json.Marshal(map[string]string{"session_id": "terminal-created"})
+	result, rerr := ext.Dispatch(deleteMethod, params, nil)
+	if rerr != nil || result != (struct{}{}) {
+		t.Fatalf("delete terminal-created: %+v, %v", result, rerr)
+	}
+	row, ok := bindings.Lookup("terminal-created")
+	if !ok || !row.Deleted || row.ProjectID != "" || row.Harness != "" || row.Dir != "" {
+		t.Fatalf("tombstone binding = %+v, %v; want deleted with no project", row, ok)
+	}
+	reopened, err := store.OpenBindings(bindingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, ok = reopened.Lookup("terminal-created")
+	if !ok || !row.Deleted || row.ProjectID != "" {
+		t.Fatalf("reopened tombstone binding = %+v, %v", row, ok)
+	}
+
+	if _, rerr := ext.Dispatch(deleteMethod, json.RawMessage(`{"session_id":"never-known"}`), nil); rerr == nil || rpcDataCode(rerr.Data) != "not_found" {
+		t.Fatalf("delete missing upstream session: %+v, want not_found", rerr)
+	}
+	if _, rerr := ext.Dispatch(deleteMethod, json.RawMessage(`{"session_id":"lookup-fails"}`), nil); rerr == nil || rpcDataCode(rerr.Data) != "service_unavailable" {
+		t.Fatalf("delete with lookup failure: %+v, want service_unavailable", rerr)
+	}
+	if _, ok := bindings.Lookup("lookup-fails"); ok {
+		t.Fatal("failed lookup persisted a binding")
+	}
 }
 
 func TestBindingsReturnsOnlyVisibleRowsAndValidatesBatch(t *testing.T) {
