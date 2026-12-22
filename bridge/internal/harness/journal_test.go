@@ -33,6 +33,46 @@ func testMeta() Meta {
 	}
 }
 
+func TestJournalCheckpointsBoundSize(t *testing.T) {
+	j := openTestJournal(t)
+	state := State{SessionID: testMeta().ID, Run: &RunState{RunID: "r"}}
+	const chunk = "0123456789abcdefghij"
+	for i := 1; i <= 10000; i++ {
+		state.Run.AssistantText += chunk
+		state.NextSeq++
+		if err := j.Append(Batch{Kind: BatchIngest, State: &state, Ev: []Event{{Type: "message.delta", Kind: strPtr("text"), Text: strPtr(chunk)}}}); err != nil {
+			t.Fatal(err)
+		}
+		if j.size > 600*int64(i) {
+			t.Fatalf("journal size %d after %d chunks", j.size, i)
+		}
+	}
+	t.Logf("%d bytes", j.size)
+	if err := j.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Open(j.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if !reflect.DeepEqual(r.State(), state) {
+		t.Fatal("checkpoint replay lost text or sequence")
+	}
+	for _, b := range r.Batches(0) {
+		if (b.State != nil) != (b.B%64 == 0) {
+			t.Fatalf("unexpected checkpoint at %d", b.B)
+		}
+	}
+	state.Run = nil
+	if err := r.Append(Batch{Kind: BatchIngest, State: &state, Ev: []Event{{Type: "run.settled"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if r.Batches(10000)[0].State == nil {
+		t.Fatal("missing settlement checkpoint")
+	}
+}
+
 func openTestJournal(t *testing.T) *Journal {
 	t.Helper()
 	dir := t.TempDir()

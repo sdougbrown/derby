@@ -134,6 +134,8 @@ type Batch struct {
 	Ev      []Event        `json:"ev,omitempty"`
 	Hist    []HistoryItem  `json:"hist,omitempty"`
 	State   *State         `json:"state,omitempty"`
+	Delta   *State         `json:"delta,omitempty"`
+	Prefix  *textPrefix    `json:"prefix,omitempty"`
 	Admit   *AdmitRecord   `json:"admit,omitempty"`
 	Outcome *OutcomeRecord `json:"outcome,omitempty"`
 	Link    *LinkRecord    `json:"link,omitempty"`
@@ -152,6 +154,7 @@ type Journal struct {
 	lockFile *os.File
 	size     int64
 	batches  []Batch
+	state    State
 	closed   bool
 	broken   bool
 }
@@ -337,6 +340,7 @@ func Open(dir string) (*Journal, error) {
 		lockFile: lockFile,
 		size:     info.Size(),
 		batches:  batches,
+		state:    restoreState(batches),
 	}, nil
 }
 
@@ -412,10 +416,8 @@ func (j *Journal) Append(batch Batch) error {
 	} else if batch.B != next {
 		return fmt.Errorf("%w: batch %d out of order, want %d", ErrJournalBroken, batch.B, next)
 	}
-	if batch.State != nil {
-		state := cloneState(*batch.State)
-		batch.State = &state
-	}
+	nextState := batch.State
+	batch.compact(j.state)
 	line, err := json.Marshal(batch)
 	if err != nil {
 		return err
@@ -435,6 +437,9 @@ func (j *Journal) Append(batch Batch) error {
 		return err
 	}
 	j.size = before + int64(len(line))
+	if nextState != nil {
+		j.state = cloneState(*nextState)
+	}
 	j.batches = append(j.batches, batch)
 	return nil
 }
@@ -454,6 +459,10 @@ func (j *Journal) Batches(afterB int64) []Batch {
 	for _, batch := range j.batches {
 		if batch.B > afterB {
 			cloned := batch
+			if batch.Delta != nil {
+				state := cloneState(*batch.Delta)
+				cloned.Delta = &state
+			}
 			if batch.State != nil {
 				state := cloneState(*batch.State)
 				cloned.State = &state
@@ -548,12 +557,7 @@ func (j *Journal) History(before, limit int64, includeThinking bool) ([]HistoryI
 func (j *Journal) State() State {
 	j.mu.RLock()
 	defer j.mu.RUnlock()
-	for i := len(j.batches) - 1; i >= 0; i-- {
-		if j.batches[i].State != nil {
-			return cloneState(*j.batches[i].State)
-		}
-	}
-	return State{}
+	return cloneState(j.state)
 }
 
 func readMeta(dir string) (Meta, error) {

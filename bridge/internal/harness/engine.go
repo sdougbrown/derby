@@ -414,9 +414,7 @@ func (a *sessionActor) loadJournalLocked() {
 	}
 	batches := a.journal.Batches(0)
 	for _, batch := range batches {
-		if batch.State != nil {
-			a.state = cloneState(*batch.State)
-		}
+
 		if batch.Admit != nil {
 			rec := *batch.Admit
 			entry := a.admits[rec.OpID]
