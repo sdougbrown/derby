@@ -15,9 +15,9 @@ mod transcript;
 use settings::{OwnedView, Settings, ViewOperation};
 
 use derby_wire::{
-    AvenorCapability, CallResult, Event, Incoming, Method, NodeCapability, Notification, Reply,
-    ReplyError, RequestId, ServerRequest,
-    derby::{AvenorRunsResultSupervisor, NodeInfo},
+    AvenorCapability, CallResult, Event, HarnessCapability, Incoming, Method, NodeCapability,
+    Notification, Reply, ReplyError, RequestId, ServerRequest,
+    derby::{AvenorRunsResultSupervisor, NodeInfo, SessionCapsResult},
     poo,
 };
 use live::Refresh;
@@ -158,6 +158,8 @@ pub struct Session {
     live: Live,
     fault: Option<Fault>,
     skills: Vec<poo::SkillInfo>,
+    caps: Option<SessionCapsResult>,
+    caps_requested: bool,
 }
 
 impl Session {
@@ -199,6 +201,11 @@ impl Session {
     /// The skills a session created or loaded on this connection offers.
     pub fn skills(&self) -> &[poo::SkillInfo] {
         &self.skills
+    }
+    /// The session's host-advertised capabilities, or the native defaults when
+    /// the host has not answered (or does not support `derby/session.caps`).
+    pub fn caps(&self) -> SessionCapsResult {
+        self.caps.unwrap_or_else(native_caps)
     }
     /// Phase of the run carried by the last confirmed live snapshot, if any.
     pub fn run_phase(&self) -> Option<&str> {
@@ -422,6 +429,18 @@ fn node_info_request(refresh: bool) -> Command {
     }
 }
 
+/// Native poo sessions keep every control enabled.
+pub fn native_caps() -> SessionCapsResult {
+    SessionCapsResult {
+        attachments: true,
+        configure_model: true,
+        fork: true,
+        interrupt: true,
+        steer: true,
+        subthreads: true,
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Store {
     generation: u64,
@@ -431,6 +450,8 @@ pub struct Store {
     avenor: Option<AvenorCapability>,
     /// The extension's `derby.node` capability, when this connection advertised one.
     node: Option<NodeCapability>,
+    /// The extension's `derby.harness` capability, when this connection advertised one.
+    harness: Option<HarnessCapability>,
     /// The node snapshot state for this host connection.
     node_info: Option<NodeInfoState>,
     /// The session whose run tree the view last asked about.
@@ -516,6 +537,7 @@ enum OperationKind {
     View(ViewOperation),
     Runs,
     NodeInfo,
+    Caps,
 }
 
 impl Operation {
@@ -593,6 +615,12 @@ impl Store {
         self.node
     }
 
+    /// The extension's `derby.harness` capability for this connection, when the
+    /// server advertised one.
+    pub fn harness(&self) -> Option<HarnessCapability> {
+        self.harness.clone()
+    }
+
     /// The node-info state for this host, if the host advertised `derby.node`.
     pub fn node_info_state(&self) -> Option<&NodeInfoState> {
         self.node_info.as_ref()
@@ -608,6 +636,10 @@ impl Store {
 
     pub fn session(&self, id: &str) -> Option<&Session> {
         self.sessions.get(id)
+    }
+
+    pub fn session_caps(&self, id: &str) -> Option<SessionCapsResult> {
+        self.sessions.get(id).map(Session::caps)
     }
 
     pub fn connected(&mut self) -> Connection {
@@ -792,7 +824,9 @@ impl Store {
             Method::Initialize
             | Method::SessionCreate
             | Method::SessionFork
+            | Method::HarnessCreate
             | Method::SessionClose => OperationKind::Other,
+            Method::SessionCaps => OperationKind::Caps,
             Method::SessionList => OperationKind::List(
                 self.sessions
                     .iter()
@@ -1270,6 +1304,7 @@ impl Store {
             (_, Ok(CallResult::Initialize(result))) => {
                 self.avenor = result.avenor.filter(|capability| capability.version == 1);
                 self.node = result.node.filter(|capability| capability.version == 1);
+                self.harness = result.harness.filter(|capability| capability.version == 1);
                 if self.node.is_none() {
                     self.node_info = None;
                 }
@@ -1306,10 +1341,40 @@ impl Store {
             }
             (_, Ok(CallResult::SessionCreate(info) | CallResult::SessionFork(info))) => {
                 let s = self.sessions.entry(info.session_id.clone()).or_default();
-                s.durable = info.mode != "ephemeral";
-                s.skills = info.skills.clone().unwrap_or_default();
-                s.confirm(call, info.opening, info.history_before_seq, true);
-                opened(s, &info.session_id, vec![], live, &self.operations)
+                created(
+                    s,
+                    call,
+                    Created {
+                        id: &info.session_id,
+                        mode: &info.mode,
+                        opening: info.opening,
+                        boundary: info.history_before_seq,
+                        skills: info.skills.clone().unwrap_or_default(),
+                    },
+                    live,
+                    &self.operations,
+                    self.harness.is_some(),
+                )
+            }
+            (_, Ok(CallResult::HarnessCreate(info))) => {
+                let id = info.session_id.to_string();
+                let s = self.sessions.entry(id.clone()).or_default();
+                created(
+                    s,
+                    call,
+                    Created {
+                        id: &id,
+                        mode: info.mode.as_str(),
+                        opening: info.opening.map(|opening| opening.get() as i64),
+                        boundary: info
+                            .history_before_seq
+                            .map(|boundary| boundary.get() as i64),
+                        skills: vec![],
+                    },
+                    live,
+                    &self.operations,
+                    self.harness.is_some(),
+                )
             }
             // A fork refusal belongs to the requested child, not the source session.
             (_, Err(_)) if reply.method == Method::SessionFork => vec![],
@@ -1440,7 +1505,15 @@ impl Store {
                     method: reply.method,
                     outcome,
                 };
-                let mut commands = session_reply(s, id, kind, reply, &self.operations, live);
+                let mut commands = session_reply(
+                    s,
+                    id,
+                    kind,
+                    reply,
+                    &self.operations,
+                    live,
+                    self.harness.is_some(),
+                );
                 if missing {
                     commands.extend(s.submission.missing());
                 }
@@ -1462,12 +1535,35 @@ impl Store {
 
 /// Poo v0.27.0 “Openings and the history boundary”: a load starts at event
 /// seq 1, regardless of the record cursor used to page the prior history.
+struct Created<'a> {
+    id: &'a str,
+    mode: &'a str,
+    opening: Option<i64>,
+    boundary: Option<i64>,
+    skills: Vec<poo::SkillInfo>,
+}
+
+fn created(
+    s: &mut Session,
+    call: RequestId,
+    info: Created<'_>,
+    live: bool,
+    operations: &HashMap<RequestId, Operation>,
+    harness: bool,
+) -> Commands {
+    s.durable = info.mode != "ephemeral";
+    s.skills = info.skills;
+    s.confirm(call, info.opening, info.boundary, true);
+    opened(s, info.id, vec![], live, operations, harness)
+}
+
 fn opened(
     s: &mut Session,
     id: &str,
     replay: Vec<Event>,
     live: bool,
     operations: &HashMap<RequestId, Operation>,
+    harness: bool,
 ) -> Commands {
     if !replay_contiguous(&replay, s.seq) {
         return s.recover(id, Recovery::ReplayGap);
@@ -1481,6 +1577,10 @@ fn opened(
     commands.extend(s.history(id));
     if live && s.opening.is_some() && !s.live.fresh && !pull_pending(operations, id, s.opening) {
         commands.push(s.pull(id));
+    }
+    if harness && !s.caps_requested {
+        s.caps_requested = true;
+        commands.push(request(Method::SessionCaps, json!({"session_id": id})));
     }
     commands
 }
@@ -1505,6 +1605,7 @@ fn session_reply(
     reply: Reply,
     operations: &HashMap<RequestId, Operation>,
     live: bool,
+    harness: bool,
 ) -> Commands {
     let Reply {
         id: call,
@@ -1559,7 +1660,7 @@ fn session_reply(
                     return vec![];
                 }
             }
-            opened(s, id, replay, live, operations)
+            opened(s, id, replay, live, operations, harness)
         }
         (OperationKind::Load { replay }, Ok(CallResult::SessionLoad(info)))
             if info.session_id == id =>
@@ -1567,7 +1668,19 @@ fn session_reply(
             s.durable = info.mode != "ephemeral";
             s.skills = info.skills.clone().unwrap_or_default();
             s.confirm(call, info.opening, info.history_before_seq, true);
-            opened(s, id, replay, live, operations)
+            opened(s, id, replay, live, operations, harness)
+        }
+        (OperationKind::Caps, outcome) => {
+            match outcome {
+                Ok(CallResult::SessionCaps(caps)) => s.caps = Some(caps),
+                Err(error) => {
+                    log::warn!("session caps unavailable for {id}: {error:?}");
+                }
+                Ok(_) => {
+                    log::warn!("session caps reply for {id} had an unexpected shape");
+                }
+            }
+            vec![]
         }
         (_, Ok(CallResult::SessionAttach(_) | CallResult::SessionLoad(_))) => {
             if recovery_attach {

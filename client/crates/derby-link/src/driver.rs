@@ -680,6 +680,7 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
                 | Method::SessionLoad
                 | Method::SessionCreate
                 | Method::SessionFork
+                | Method::HarnessCreate
         ) && reply.outcome.is_ok();
         let commands = self.store.reply(s.connection, reply);
         let subscribed = establishes && self.store.has_subscription(s.connection);

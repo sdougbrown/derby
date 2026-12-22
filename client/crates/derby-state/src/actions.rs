@@ -82,6 +82,13 @@ impl Actions {
                 reason: status.reason,
             });
         }
+        if matches!(intent, "model.select" | "reasoning.set" | "reasoning.cycle")
+            && !session.is_some_and(|s| s.caps().configure_model)
+        {
+            return Err(Refusal::Disabled {
+                reason: "this session cannot change its model".into(),
+            });
+        }
 
         let command = Self::route_intent(session, session_id, catalog, intent, args)?;
         match command {
@@ -303,10 +310,13 @@ fn conditions(
         Some(poo::LiveState::Minimal(s)) => s.admission.as_str(),
         None => "",
     };
+    let caps = session
+        .map(Session::caps)
+        .unwrap_or_else(crate::native_caps);
     let (mode, levels) = reasoning_of(state, catalog);
     [
         ("prompt_available", json!(admission == "open")),
-        ("steer_available", json!(run_active)),
+        ("steer_available", json!(run_active && caps.steer)),
         ("run_active", json!(run_active)),
         (
             "call_backgroundable",
