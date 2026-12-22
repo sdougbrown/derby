@@ -14,10 +14,30 @@ import (
 
 var errAttachmentUnavailable = errors.New("upload attachment unavailable")
 
+// ResolvedAttachment is one upload's verified bytes and recorded media type.
+type ResolvedAttachment struct {
+	Data      []byte
+	MediaType string
+}
+
 // ResolveAttachments runs after the owner gate and native session lookup.
 // All sessions on the instance have the same owner; the entire batch must be
 // published, live and usable as native image input before any bytes are returned.
 func (s *CatalogService) ResolveAttachments(ctx context.Context, sessionID string, blobIDs []string) ([][]byte, error) {
+	resolved, err := s.ResolveUploadAttachments(ctx, sessionID, blobIDs)
+	if err != nil {
+		return nil, err
+	}
+	data := make([][]byte, len(resolved))
+	for i, attachment := range resolved {
+		data[i] = attachment.Data
+	}
+	return data, nil
+}
+
+// ResolveUploadAttachments returns the verified bytes and recorded media type
+// for each blob ID in request order. The whole batch succeeds or fails together.
+func (s *CatalogService) ResolveUploadAttachments(ctx context.Context, sessionID string, blobIDs []string) ([]ResolvedAttachment, error) {
 	if sessionID == "" || len(blobIDs) > core.MaxInputImages {
 		return nil, errAttachmentUnavailable
 	}
@@ -28,7 +48,7 @@ func (s *CatalogService) ResolveAttachments(ctx context.Context, sessionID strin
 	if err != nil {
 		return nil, err
 	}
-	resolved := make([][]byte, len(batch))
+	resolved := make([]ResolvedAttachment, len(batch))
 	for i, upload := range batch {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -47,7 +67,7 @@ func (s *CatalogService) ResolveAttachments(ctx context.Context, sessionID strin
 		if _, err := core.CheckAttachment(core.Attachment{Modality: core.ModalityImage, MediaType: upload.MediaType, Data: data}); err != nil {
 			return nil, errAttachmentUnavailable
 		}
-		resolved[i] = data
+		resolved[i] = ResolvedAttachment{Data: data, MediaType: upload.MediaType}
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err

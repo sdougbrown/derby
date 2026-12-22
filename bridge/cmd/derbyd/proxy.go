@@ -194,6 +194,7 @@ type proxyExtension interface {
 type proxy struct {
 	upstream    upstream
 	extension   proxyExtension
+	uploads     uploadBackend
 	gate        *sessionGate
 	version     string
 	ReadLimit   int64
@@ -493,6 +494,9 @@ func (c *proxyConn) handleClientFrame(msg []byte) error {
 	case routeLocal:
 		return c.dispatchLocal(env)
 	default:
+		if isSubmissionMethod(env.Method) && attachmentsContainBlobRef(env.Params) {
+			return c.dispatchUpload(env, line)
+		}
 		if c.p.gate != nil && c.p.gate.handles(env.Method) {
 			return c.dispatchGated(env, line)
 		}
