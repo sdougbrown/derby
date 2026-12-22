@@ -80,6 +80,7 @@ type State struct {
 	NextHistorySeq int64     `json:"next_history_seq,omitempty"`
 	NextAskSeq     int64     `json:"next_ask_seq,omitempty"`
 	LastAt         string    `json:"last_at,omitempty"`
+	Closed         bool      `json:"closed,omitempty"`
 	Run            *RunState `json:"run,omitempty"`
 }
 

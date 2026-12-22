@@ -902,11 +902,18 @@ func (c *Control) Cancel(ctx context.Context, runtimeID string) error {
 
 // AnswerPermission answers a pending permission request on one runtime.
 func (c *Control) AnswerPermission(ctx context.Context, runtimeID, requestID, optionID string) error {
+	return c.AnswerPermissionWithMessage(ctx, runtimeID, requestID, optionID, "")
+}
+
+// AnswerPermissionWithMessage answers a pending permission request with an
+// optional note for the model.
+func (c *Control) AnswerPermissionWithMessage(ctx context.Context, runtimeID, requestID, optionID, message string) error {
 	params := struct {
 		RuntimeID string `json:"runtime_id"`
 		RequestID string `json:"request_id"`
 		OptionID  string `json:"option_id"`
-	}{RuntimeID: runtimeID, RequestID: requestID, OptionID: optionID}
+		Message   string `json:"message,omitempty"`
+	}{RuntimeID: runtimeID, RequestID: requestID, OptionID: optionID, Message: message}
 	var result struct {
 		Accepted bool `json:"accepted"`
 	}

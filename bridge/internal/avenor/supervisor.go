@@ -62,9 +62,13 @@ type Supervisor struct {
 	// sanitized environment. Missing keys fall back to the current process.
 	Env map[string]string
 
-	runner             commandRunner
-	readinessTimeout   time.Duration
-	forceChild         bool
+	runner           commandRunner
+	readinessTimeout time.Duration
+	forceChild       bool
+	// ForceChildProcess starts the supervisor as a direct child process even
+	// when a user systemd manager is available. Tests use it so the process is
+	// owned by the test.
+	ForceChildProcess  bool
 	ensureLockWaitHook func()
 
 	ensureMu sync.Mutex
@@ -102,6 +106,21 @@ func (c *childProcess) exited() bool {
 	default:
 		return false
 	}
+}
+
+// Attach dials the supervisor already serving this state root without
+// starting one. The returned generation is the owner capability_id.
+func (s *Supervisor) Attach(ctx context.Context) (*Control, string, error) {
+	stateRoot, err := s.absoluteStateRoot()
+	if err != nil {
+		return nil, "", err
+	}
+	socketPath := filepath.Join(stateRoot, "avenor", "derby.sock")
+	control, err := DialOwner(ctx, socketPath)
+	if err != nil {
+		return nil, "", err
+	}
+	return control, control.CapabilityID(), nil
 }
 
 // Ensure returns an owner-authenticated connection to the supervisor for this
@@ -151,7 +170,7 @@ func (s *Supervisor) Ensure(ctx context.Context) (*Control, string, error) {
 		proc    *childProcess
 		logPath string
 	)
-	if !s.forceChild && runtime.GOOS == "linux" && s.systemdReachable(ctx, runner) {
+	if !s.forceChild && !s.ForceChildProcess && runtime.GOOS == "linux" && s.systemdReachable(ctx, runner) {
 		unit = supervisorUnit(stateRoot)
 		args := make([]string, 0, 7+len(argv))
 		args = append(args, "--user", "--collect", "--unit", unit, "--property=KillMode=mixed", "--")

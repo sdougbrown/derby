@@ -129,6 +129,63 @@ func Admit(state State, info AdmitInfo) (State, []Event, []HistoryItem) {
 	return state, events, hist
 }
 
+// AnswerInfo describes one permission ask decision.
+type AnswerInfo struct {
+	AskID      string
+	RunID      string
+	Decision   string
+	Reason     string
+	AnsweredBy string
+	Provenance string
+	Message    string
+	At         time.Time
+}
+
+// ResolvePermission records a permission answer as one event and history row.
+func ResolvePermission(state State, info AnswerInfo) (State, []Event, []HistoryItem) {
+	state = cloneState(state)
+	at := eventAt(info.At, state.LastAt)
+	state.NextSeq = normalizeNext(state.NextSeq)
+	state.NextHistorySeq = normalizeNext(state.NextHistorySeq)
+	runID := info.RunID
+	if state.Run != nil && state.Run.RunID != "" {
+		runID = state.Run.RunID
+	}
+	if runID == "" {
+		return state, nil, nil
+	}
+	event := Event{
+		Type:       "permission.answered",
+		SessionID:  state.SessionID,
+		RunID:      runID,
+		Seq:        state.NextSeq,
+		At:         at,
+		AskID:      pstr(info.AskID),
+		AnsweredBy: pstr(info.AnsweredBy),
+		Provenance: pstr(info.Provenance),
+		Reason:     pstr(info.Reason),
+		Decision:   pstr(info.Decision),
+	}
+	if info.Message != "" {
+		event.Message = pstr(info.Message)
+	}
+	state.NextSeq++
+	hist := HistoryItem{
+		Type:     "permission",
+		Seq:      state.NextHistorySeq,
+		RunID:    pstr(runID),
+		AskID:    pstr(info.AskID),
+		Decision: pstr(info.Decision),
+		Reason:   pstr(info.Reason),
+		At:       pstr(at),
+	}
+	state.NextHistorySeq++
+	if at != state.LastAt {
+		state.LastAt = at
+	}
+	return state, []Event{event}, []HistoryItem{hist}
+}
+
 // Interrupt settles an open run once after generation loss.
 func Interrupt(state State) (State, []Event, []HistoryItem) {
 	if state.Run == nil {

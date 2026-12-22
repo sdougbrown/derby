@@ -547,13 +547,18 @@ func (fs *Supervisor) handle(fc *fakeConn, id json.RawMessage, method string, pa
 			return
 		}
 		fs.mu.Lock()
-		_, found := fs.runtimes[runtimeID]
-		if found {
+		status, found := fs.runtimes[runtimeID]
+		ended := found && stringField(status, "status") == "ended"
+		if found && !ended {
 			fs.promptRequests = append(fs.promptRequests, PromptRequest{RuntimeID: runtimeID, Text: text, Mode: mode, RequestID: requestID})
 		}
 		fs.mu.Unlock()
 		if !found {
 			failure(-32000, fmt.Sprintf("runtime %q not found", runtimeID))
+			return
+		}
+		if ended {
+			failure(-32000, fmt.Sprintf("runtime %q has ended", runtimeID))
 			return
 		}
 		success(map[string]any{"accepted": true})
@@ -851,4 +856,9 @@ func int64Field(m map[string]any, key string) int64 {
 	default:
 		return 0
 	}
+}
+
+func stringField(m map[string]any, key string) string {
+	value, _ := m[key].(string)
+	return value
 }

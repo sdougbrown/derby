@@ -73,6 +73,7 @@ type AdmitRecord struct {
 	OpID         string `json:"op_id"`
 	SubmissionID string `json:"submission_id"`
 	Fingerprint  string `json:"fingerprint,omitempty"`
+	Gen          string `json:"gen,omitempty"`
 	Text         string `json:"text"`
 }
 
@@ -80,6 +81,7 @@ type AdmitRecord struct {
 type OutcomeRecord struct {
 	OpID             string `json:"op_id,omitempty"`
 	Status           string `json:"status"`
+	ErrorCode        string `json:"error_code,omitempty"`
 	RunID            string `json:"run_id,omitempty"`
 	RT               string `json:"rt,omitempty"`
 	Gen              string `json:"gen,omitempty"`
@@ -93,6 +95,7 @@ type LinkRecord struct {
 	RT               string `json:"rt"`
 	BackendSessionID string `json:"backend_session_id"`
 	OnEvent          string `json:"on_event"`
+	Retired          bool   `json:"retired,omitempty"`
 }
 
 // AskRecord records a pending permission ask.
@@ -100,7 +103,12 @@ type AskRecord struct {
 	AskID     string          `json:"ask_id"`
 	Gen       string          `json:"gen,omitempty"`
 	RT        string          `json:"rt,omitempty"`
+	RunID     string          `json:"run_id,omitempty"`
 	RequestID string          `json:"request_id"`
+	Tool      string          `json:"tool,omitempty"`
+	Summary   string          `json:"summary,omitempty"`
+	Class     string          `json:"class,omitempty"`
+	Reason    string          `json:"reason,omitempty"`
 	Options   json.RawMessage `json:"options,omitempty"`
 }
 
