@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -496,37 +497,49 @@ func TestReconcileRetryAfterRetainedAcceptanceStaysReserved(t *testing.T) {
 }
 
 func TestReserveAttemptRacesSweep(t *testing.T) {
-	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
-	handler, catalog := newUploadHandler(t, seedCatalogState(t), func() time.Time { return now })
-	const attempts = 8
+	const attempts = 24
+	base := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	var phase atomic.Int32
+	var clockCalls atomic.Int64
+	var nearExpiry, expiredTime time.Time
+	captured := make(chan struct{})
+	clock := func() time.Time {
+		switch phase.Load() {
+		case 0:
+			return base
+		case 1:
+			if clockCalls.Add(1) == attempts {
+				close(captured)
+			}
+			return nearExpiry
+		default:
+			return expiredTime
+		}
+	}
+	handler, catalog := newUploadHandler(t, seedCatalogState(t), clock)
 	blobs := make([]string, attempts)
-	attemptIDs := make([]string, attempts)
 	for i := range attempts {
 		blobs[i] = putReservationUpload(t, handler, catalog, fmt.Sprintf("race-attempt-%d", i))
-		attemptIDs[i] = reserveSubmissionForTest(t, catalog, "session", fmt.Sprintf("race-attempt-%d", i), submissionFingerprint(fmt.Sprintf("race-attempt-%d", i)), blobs[i])
 	}
-	now = now.Add(48 * time.Hour)
+	uploadTTL := time.Duration(catalog.config.Limits.Uploads.UnclaimedRetentionSeconds) * time.Second
+	nearExpiry = base.Add(uploadTTL - time.Second)
+	expiredTime = base.Add(uploadTTL + 2*uploadSweepInterval)
 
 	stop := make(chan struct{})
-	firstSweep := make(chan error, 1)
 	sweepErr := make(chan error, 1)
-	var wg sync.WaitGroup
-	wg.Add(1)
+	var sweepWG sync.WaitGroup
+	sweepWG.Add(1)
 	go func() {
-		defer wg.Done()
-		first := true
+		defer sweepWG.Done()
+		<-captured
+		phase.Store(2)
 		for {
 			select {
 			case <-stop:
 				return
 			default:
 			}
-			err := catalog.SweepExpiredUploads()
-			if first {
-				first = false
-				firstSweep <- err
-			}
-			if err != nil {
+			if err := catalog.SweepExpiredUploads(); err != nil {
 				select {
 				case sweepErr <- err:
 				default:
@@ -536,47 +549,72 @@ func TestReserveAttemptRacesSweep(t *testing.T) {
 			runtime.Gosched()
 		}
 	}()
-	if err := <-firstSweep; err != nil {
-		close(stop)
-		wg.Wait()
-		t.Fatalf("sweep: %v", err)
+	phase.Store(1)
+
+	type reserveResult struct {
+		attemptID string
+		blob      string
+		err       error
 	}
-	for i, attemptID := range attemptIDs {
-		resolved, err := catalog.ReadAttemptUploads(t.Context(), attemptID)
-		if err != nil {
-			close(stop)
-			wg.Wait()
-			t.Fatalf("read attempt %d after sweep: %v", i, err)
-		}
-		if len(resolved) != 1 || !bytes.Equal(resolved[0].Data, reservationTestPNG) {
-			close(stop)
-			wg.Wait()
-			t.Fatalf("attempt %d resolved = %+v", i, resolved)
-		}
-		if err := catalog.AcceptAttempt(attemptID, SubmissionReceipt{RunID: fmt.Sprintf("run-%d", i)}); err != nil {
-			close(stop)
-			wg.Wait()
-			t.Fatalf("accept attempt %d: %v", i, err)
-		}
+	results := make([]reserveResult, attempts)
+	var reserveWG sync.WaitGroup
+	for i := range attempts {
+		reserveWG.Add(1)
+		go func() {
+			defer reserveWG.Done()
+			attemptID, err := catalog.ReserveAttempt(SubmissionReservationInput{
+				SessionID:    "session",
+				SubmissionID: fmt.Sprintf("race-attempt-%d", i),
+				Method:       "run/prompt",
+				Fingerprint:  submissionFingerprint(fmt.Sprintf("race-attempt-%d", i)),
+				BlobIDs:      []string{blobs[i]},
+			})
+			results[i] = reserveResult{attemptID: attemptID, blob: blobs[i], err: err}
+		}()
 	}
+	reserveWG.Wait()
 	close(stop)
-	wg.Wait()
+	sweepWG.Wait()
 	select {
 	case err := <-sweepErr:
 		t.Fatalf("concurrent sweep failed: %v", err)
 	default:
 	}
+
+	successes := 0
+	retained := make(map[string]string)
+	for i, result := range results {
+		if result.err != nil {
+			continue
+		}
+		successes++
+		resolved, err := catalog.ReadAttemptUploads(t.Context(), result.attemptID)
+		if err != nil {
+			t.Fatalf("read reservation %d after sweep: %v", i, err)
+		}
+		if len(resolved) != 1 || !bytes.Equal(resolved[0].Data, reservationTestPNG) {
+			t.Fatalf("reservation %d resolved = %+v", i, resolved)
+		}
+		runID := fmt.Sprintf("run-%d", i)
+		if err := catalog.AcceptAttempt(result.attemptID, SubmissionReceipt{RunID: runID}); err != nil {
+			t.Fatalf("accept reservation %d: %v", i, err)
+		}
+		retained[result.blob] = runID
+	}
+	if successes == 0 {
+		t.Fatal("no reservation succeeded during concurrent sweep")
+	}
 	state := loadReservationCatalog(t, catalog)
 	if len(state.SubmissionReservations) != 0 {
 		t.Fatalf("reservations remained: %+v", state.SubmissionReservations)
 	}
-	for i, blob := range blobs {
+	for blob, runID := range retained {
 		upload := findUploadRecord(t, state, blob)
-		if upload.Retention == nil || upload.Retention.RunID != fmt.Sprintf("run-%d", i) {
-			t.Fatalf("upload %d retention = %+v", i, upload.Retention)
+		if upload.Retention == nil || upload.Retention.RunID != runID {
+			t.Fatalf("upload %s retention = %+v, want %s", blob, upload.Retention, runID)
 		}
 		if _, err := os.Stat(catalog.uploadContentPath(blob)); err != nil {
-			t.Fatalf("upload %d content missing: %v", i, err)
+			t.Fatalf("upload %s content missing: %v", blob, err)
 		}
 	}
 }
