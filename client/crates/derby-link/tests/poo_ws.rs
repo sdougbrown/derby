@@ -27,14 +27,34 @@ use std::{
 const BUDGET: Duration = Duration::from_secs(360);
 const CAPACITY: NonZeroUsize = NonZeroUsize::new(128).unwrap();
 
+fn stop_child(child: &mut Child) {
+    if child.try_wait().ok().flatten().is_some() {
+        let _ = child.wait();
+        return;
+    }
+    #[cfg(unix)]
+    {
+        let _ = Command::new("kill")
+            .args(["-TERM", &child.id().to_string()])
+            .status();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if child.try_wait().ok().flatten().is_some() {
+                let _ = child.wait();
+                return;
+            }
+            thread::park_timeout(Duration::from_millis(25));
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 struct Process(Child);
 
 impl Drop for Process {
     fn drop(&mut self) {
-        if self.0.try_wait().ok().flatten().is_none() {
-            let _ = self.0.kill();
-        }
-        let _ = self.0.wait();
+        stop_child(&mut self.0);
     }
 }
 
@@ -926,16 +946,17 @@ fn derbyd_live_tailnet_owner_and_browser_origin() {
                     .success()
             );
         }
-        let end = Instant::now() + Duration::from_secs(15);
+        let end = Instant::now() + Duration::from_secs(5);
         loop {
             if let Some(code) = host.0.try_wait().unwrap() {
                 assert!(code.success(), "derbyd shutdown: {code}");
                 break;
             }
-            assert!(
-                Instant::now() < end,
-                "derbyd did not shut down after SIGTERM"
-            );
+            if Instant::now() >= end {
+                let _ = host.0.kill();
+                let _ = host.0.wait();
+                panic!("derbyd did not shut down after SIGTERM");
+            }
             thread::park_timeout(Duration::from_millis(50));
         }
     };

@@ -19,11 +19,30 @@ use std::{
     time::{Duration, Instant},
 };
 
+fn stop_child(child: &mut Child) {
+    if child.try_wait().ok().flatten().is_some() {
+        let _ = child.wait();
+        return;
+    }
+    let _ = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if child.try_wait().ok().flatten().is_some() {
+            let _ = child.wait();
+            return;
+        }
+        thread::park_timeout(Duration::from_millis(25));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 struct Daemon(Child);
 impl Drop for Daemon {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        stop_child(&mut self.0);
     }
 }
 
