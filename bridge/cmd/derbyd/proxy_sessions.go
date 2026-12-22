@@ -289,7 +289,7 @@ func (g *sessionGate) handleLoad(c *proxyConn, id json.RawMessage, raw json.RawM
 		c.gateError(id, rpcErrorf(codeInvalidParams, dataInvalidParams, "the session id is not a plain name"))
 		return
 	}
-	if err := c.writeUpstream(c.ctx, original); err != nil {
+	if err := c.forwardClientRequest(id, original); err != nil {
 		c.gateError(id, rpcErrorf(codeServerError, "service_unavailable", "%s", err))
 	}
 }

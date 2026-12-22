@@ -218,19 +218,29 @@ func (c *proxyConn) dispatchUpload(env rpcEnvelope, line []byte) error {
 			}
 			return
 		}
-		interceptKey := requestIDKey(id)
+		mintedKey, mintedRaw := c.mintClientID(id)
+		rewritten, err := replaceID(prepared.line, mintedRaw)
+		if err != nil {
+			c.dropClientRequest(mintedKey)
+			if owned {
+				_ = c.p.uploads.ReleaseSubmission(key)
+			}
+			c.gateError(id, rpcErrorf(codeInternalError, "internal_error", "%s", err))
+			return
+		}
 		ch := make(chan []byte, 1)
 		c.interceptMu.Lock()
-		c.intercepts[interceptKey] = ch
+		c.intercepts[mintedKey] = ch
 		c.interceptMu.Unlock()
 		cleanup := func() {
 			c.interceptMu.Lock()
-			if c.intercepts[interceptKey] == ch {
-				delete(c.intercepts, interceptKey)
+			if c.intercepts[mintedKey] == ch {
+				delete(c.intercepts, mintedKey)
 			}
 			c.interceptMu.Unlock()
+			c.dropClientRequest(mintedKey)
 		}
-		if err := c.writeUpstream(c.ctx, prepared.line); err != nil {
+		if err := c.writeUpstream(c.ctx, rewritten); err != nil {
 			cleanup()
 			if owned {
 				_ = c.p.uploads.ReleaseSubmission(key)

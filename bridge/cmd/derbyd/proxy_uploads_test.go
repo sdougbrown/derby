@@ -180,8 +180,9 @@ func TestProxyResolvesBlobAttachmentsInOrder(t *testing.T) {
 	writeWSFrame(t, ws, request)
 
 	forwarded := decodeRawMap(t, awaitUpstreamWrite(t, conn))
-	if string(forwarded["method"]) != `"run/prompt"` || string(forwarded["id"]) != `"p1"` {
-		t.Fatalf("forwarded request = %v", forwarded)
+	var forwardedKey string
+	if err := json.Unmarshal(forwarded["id"], &forwardedKey); err != nil || !strings.HasPrefix(forwardedKey, "c1-") || string(forwarded["method"]) != `"run/prompt"` {
+		t.Fatalf("forwarded request = %v, want a proxy-minted c1-* id", forwarded)
 	}
 	params := decodeRawMap(t, forwarded["params"])
 	if string(params["session_id"]) != `"session"` || string(params["submission_id"]) != `"submission"` || string(params["text"]) != `"look"` {
@@ -219,7 +220,7 @@ func TestProxyResolvesBlobAttachmentsInOrder(t *testing.T) {
 		}
 	}
 
-	conn.send(t, `{"jsonrpc":"2.0","id":"p1","result":{"run_id":"run-1"}}`)
+	conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"run_id":"run-1"}}`, forwarded["id"]))
 	reply := decodeTestFrame(t, readWSFrame(t, ws))
 	if reply.Error != nil || string(reply.ID) != `"p1"` || string(reply.Result) != `{"run_id":"run-1"}` {
 		t.Fatalf("prompt reply = %+v", reply)
@@ -292,7 +293,7 @@ func TestProxyRetainsUploadsOnAcceptance(t *testing.T) {
 
 			request := fmt.Sprintf(`{"jsonrpc":"2.0","id":"req","method":%q,"params":{"session_id":"session","submission_id":"submission","text":"look","attachments":[{"blob_id":%q}]}}`, tc.method, blob)
 			writeWSFrame(t, ws, request)
-			_ = awaitUpstreamWrite(t, conn)
+			forwarded := decodeRawMap(t, awaitUpstreamWrite(t, conn))
 
 			state := fixture.state(t)
 			if len(state.SubmissionReservations) != 1 {
@@ -302,7 +303,7 @@ func TestProxyRetainsUploadsOnAcceptance(t *testing.T) {
 				t.Fatalf("reservation blob_ids = %v, want [%s]", state.SubmissionReservations[0].BlobIDs, blob)
 			}
 
-			conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":"req","result":%s}`, tc.result))
+			conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":%s}`, forwarded["id"], tc.result))
 			reply := decodeTestFrame(t, readWSFrame(t, ws))
 			if reply.Error != nil || string(reply.ID) != `"req"` || string(reply.Result) != tc.result {
 				t.Fatalf("reply = %+v", reply)
@@ -330,16 +331,16 @@ func TestProxyRetainsUploadsOnAcceptance(t *testing.T) {
 func TestProxyReleasesReservationOnRefusal(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
-		errorLine string
+		errorBody string
 		wantKept  bool
 	}{
 		{
 			name:      "refused",
-			errorLine: `{"jsonrpc":"2.0","id":"req","error":{"code":-32000,"message":"the session is not open","data":{"code":"session_not_found","detail":"the session is not open"}}}`,
+			errorBody: `{"code":-32000,"message":"the session is not open","data":{"code":"session_not_found","detail":"the session is not open"}}`,
 		},
 		{
 			name:      "busy",
-			errorLine: `{"jsonrpc":"2.0","id":"req","error":{"code":-32000,"message":"submission admission is still in progress or at capacity","data":{"code":"busy","detail":"submission admission is still in progress or at capacity"}}}`,
+			errorBody: `{"code":-32000,"message":"submission admission is still in progress or at capacity","data":{"code":"busy","detail":"submission admission is still in progress or at capacity"}}`,
 			wantKept:  true,
 		},
 	} {
@@ -355,8 +356,8 @@ func TestProxyReleasesReservationOnRefusal(t *testing.T) {
 			conn := awaitFakeConn(t, up)
 
 			writeWSFrame(t, ws, fmt.Sprintf(`{"jsonrpc":"2.0","id":"req","method":"run/prompt","params":{"session_id":"session","submission_id":"submission","text":"look","attachments":[{"blob_id":%q}]}}`, blob))
-			_ = awaitUpstreamWrite(t, conn)
-			conn.send(t, tc.errorLine)
+			forwarded := decodeRawMap(t, awaitUpstreamWrite(t, conn))
+			conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"error":%s}`, forwarded["id"], tc.errorBody))
 			reply := decodeTestFrame(t, readWSFrame(t, ws))
 			if reply.Error == nil || reply.Error.Code != codeServerError || string(reply.ID) != `"req"` {
 				t.Fatalf("reply = %+v", reply)
@@ -445,7 +446,7 @@ func TestConflictingRetryKeepsEarlierReservation(t *testing.T) {
 	conn := awaitFakeConn(t, up)
 
 	writeWSFrame(t, ws, fmt.Sprintf(`{"jsonrpc":"2.0","id":"one","method":"run/prompt","params":{"session_id":"session","submission_id":"submission","text":"first","attachments":[{"blob_id":%q}]}}`, earlierBlob))
-	_ = awaitUpstreamWrite(t, conn)
+	oneForwarded := decodeRawMap(t, awaitUpstreamWrite(t, conn))
 	state := fixture.state(t)
 	if len(state.SubmissionReservations) != 1 {
 		t.Fatalf("initial reservations = %+v, want 1", state.SubmissionReservations)
@@ -453,12 +454,12 @@ func TestConflictingRetryKeepsEarlierReservation(t *testing.T) {
 	earlier := state.SubmissionReservations[0]
 
 	writeWSFrame(t, ws, fmt.Sprintf(`{"jsonrpc":"2.0","id":"two","method":"run/prompt","params":{"session_id":"session","submission_id":"submission","text":"second","attachments":[{"blob_id":%q}]}}`, conflictingBlob))
-	_ = awaitUpstreamWrite(t, conn)
+	twoForwarded := decodeRawMap(t, awaitUpstreamWrite(t, conn))
 	state = fixture.state(t)
 	if len(state.SubmissionReservations) != 2 {
 		t.Fatalf("conflicting reservations = %+v, want two attempts", state.SubmissionReservations)
 	}
-	conn.send(t, `{"jsonrpc":"2.0","id":"two","error":{"code":-32000,"message":"the submission ID names different input","data":{"code":"submission_conflict","detail":"the submission ID names different input"}}}`)
+	conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"the submission ID names different input","data":{"code":"submission_conflict","detail":"the submission ID names different input"}}}`, twoForwarded["id"]))
 	reply := decodeTestFrame(t, readWSFrame(t, ws))
 	if reply.Error == nil || rpcDataCode(reply.Error.Data) != "submission_conflict" || string(reply.ID) != `"two"` {
 		t.Fatalf("conflict reply = %+v", reply)
@@ -483,7 +484,7 @@ func TestConflictingRetryKeepsEarlierReservation(t *testing.T) {
 		t.Fatalf("conflicting retry blob content remains: %v", err)
 	}
 
-	conn.send(t, `{"jsonrpc":"2.0","id":"one","result":{"run_id":"run-1"}}`)
+	conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"run_id":"run-1"}}`, oneForwarded["id"]))
 	accepted := decodeTestFrame(t, readWSFrame(t, ws))
 	if accepted.Error != nil || string(accepted.Result) != `{"run_id":"run-1"}` {
 		t.Fatalf("earlier acceptance reply = %+v", accepted)

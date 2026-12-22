@@ -107,8 +107,9 @@ func TestGateCreateResolvesProjectSlug(t *testing.T) {
 
 	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"c1","method":"session/create","params":{"working_dir":"demo","profile":"","mode":"logged","name":"demo run"}}`)
 	reqID, method, params := decodeGateRequest(t, awaitUpstreamWrite(t, conn))
-	if string(reqID) != `"c1"` || method != "session/create" {
-		t.Fatalf("upstream create = id %s method %q", reqID, method)
+	var createKey string
+	if err := json.Unmarshal(reqID, &createKey); err != nil || !strings.HasPrefix(createKey, "c1-") || method != "session/create" {
+		t.Fatalf("upstream create = id %s method %q, want a proxy-minted c1-* id", reqID, method)
 	}
 	if got := gateParamString(t, params, "working_dir"); got != project.RootPath {
 		t.Fatalf("forwarded working_dir = %q, want canonical root %q", got, project.RootPath)
@@ -258,8 +259,9 @@ func TestGateCreateRefusesRawDirAndSessionDir(t *testing.T) {
 
 	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"load-ok","method":"session/load","params":{"session_id":"plain"}}`)
 	loadID, loadMethod, loadParams := decodeGateRequest(t, awaitUpstreamWrite(t, conn))
-	if loadMethod != "session/load" || string(loadID) != `"load-ok"` || gateParamString(t, loadParams, "session_id") != "plain" {
-		t.Fatalf("upstream load = id %s method %q params %v", loadID, loadMethod, loadParams)
+	var loadKey string
+	if err := json.Unmarshal(loadID, &loadKey); err != nil || !strings.HasPrefix(loadKey, "c1-") || loadMethod != "session/load" || gateParamString(t, loadParams, "session_id") != "plain" {
+		t.Fatalf("upstream load = id %s method %q params %v, want a proxy-minted c1-* id", loadID, loadMethod, loadParams)
 	}
 	conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"session_id":"plain","mode":"logged"}}`, loadID))
 	loadReply := decodeTestFrame(t, readWSFrame(t, ws))
@@ -319,8 +321,9 @@ func TestGateCreatePublishFailureCompensates(t *testing.T) {
 
 	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"l1","method":"session/list","params":{}}`)
 	listID, listMethod, _ := decodeGateRequest(t, awaitUpstreamWrite(t, conn))
-	if listMethod != "session/list" || string(listID) != `"l1"` {
-		t.Fatalf("upstream list = id %s method %q", listID, listMethod)
+	var listKey string
+	if err := json.Unmarshal(listID, &listKey); err != nil || !strings.HasPrefix(listKey, "c1-") || listMethod != "session/list" {
+		t.Fatalf("upstream list = id %s method %q, want a proxy-minted c1-* id", listID, listMethod)
 	}
 	rows := `[{"session_id":"hidden-1","working_dir":"/x","mode":"logged","created_at":"t","open":false},{"session_id":"visible-1","working_dir":"/y","mode":"logged","created_at":"t","open":false}]`
 	conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"sessions":%s,"has_more":false}}`, listID, rows))
@@ -361,8 +364,9 @@ func TestGateForkInheritsBinding(t *testing.T) {
 
 	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"f1","method":"session/fork","params":{"session_id":"parent","at_seq":3}}`)
 	reqID, method, params := decodeGateRequest(t, awaitUpstreamWrite(t, conn))
-	if method != "session/fork" || string(reqID) != `"f1"` || gateParamString(t, params, "session_id") != "parent" {
-		t.Fatalf("upstream fork = id %s method %q params %v", reqID, method, params)
+	var forkKey string
+	if err := json.Unmarshal(reqID, &forkKey); err != nil || !strings.HasPrefix(forkKey, "c1-") || method != "session/fork" || gateParamString(t, params, "session_id") != "parent" {
+		t.Fatalf("upstream fork = id %s method %q params %v, want a proxy-minted c1-* id", reqID, method, params)
 	}
 	conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"session_id":"child","mode":"logged"}}`, reqID))
 	reply := decodeTestFrame(t, readWSFrame(t, ws))
@@ -549,8 +553,8 @@ func TestGateListSkipsHiddenAndPagesExactly(t *testing.T) {
 		if len(requests) < 2 {
 			t.Fatalf("upstream list requests = %+v, want paging past the first page", requests)
 		}
-		if requests[0].id != "l1" || requests[0].limit != 50 || requests[0].before != "" {
-			t.Fatalf("first upstream list request = %+v", requests[0])
+		if !strings.HasPrefix(requests[0].id, "c1-") || requests[0].limit != 50 || requests[0].before != "" {
+			t.Fatalf("first upstream list request = %+v, want a proxy-minted c1-* id", requests[0])
 		}
 		for _, req := range requests[1:] {
 			if !strings.HasPrefix(req.id, "d1-") || req.limit != 50 {
@@ -618,8 +622,9 @@ func TestGateListWaitsForPublication(t *testing.T) {
 	close(releasePublish)
 
 	listID, listMethod, _ := decodeGateRequest(t, awaitUpstreamWrite(t, conn))
-	if listMethod != "session/list" || string(listID) != `"l1"` {
-		t.Fatalf("upstream list = id %s method %q", listID, listMethod)
+	var listKey string
+	if err := json.Unmarshal(listID, &listKey); err != nil || !strings.HasPrefix(listKey, "c1-") || listMethod != "session/list" {
+		t.Fatalf("upstream list = id %s method %q, want a proxy-minted c1-* id", listID, listMethod)
 	}
 	row, ok := bindings.Lookup("new-session")
 	if !ok || row.Deleted {
@@ -654,7 +659,7 @@ func TestGateListWaitsForPublication(t *testing.T) {
 	}
 }
 
-func TestGateForwardsClientIDWithInternalPrefix(t *testing.T) {
+func TestProxyClientIDCannotCollideWithInternal(t *testing.T) {
 	root := t.TempDir()
 	bindings, err := store.OpenBindings(filepath.Join(t.TempDir(), "bindings.json"))
 	if err != nil {
@@ -666,58 +671,80 @@ func TestGateForwardsClientIDWithInternalPrefix(t *testing.T) {
 	gate := testGate(t, bindings, func() ([]projects.ProjectRecord, error) { return nil, nil }, root, "")
 	conn, ws := startGateProxy(t, gate)
 
-	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"d1-1","method":"session/get","params":{"session_id":"plain"}}`)
-	reqID, method, _ := decodeGateRequest(t, awaitUpstreamWrite(t, conn))
-	if string(reqID) != `"d1-1"` || method != "session/get" {
-		t.Fatalf("upstream request = id %s method %q", reqID, method)
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"l1","method":"session/list","params":{"limit":1}}`)
+	firstID, firstMethod, _ := decodeGateRequest(t, awaitUpstreamWrite(t, conn))
+	var firstKey string
+	if err := json.Unmarshal(firstID, &firstKey); err != nil || !strings.HasPrefix(firstKey, "c1-") || firstMethod != "session/list" {
+		t.Fatalf("upstream list = id %s method %q, want a proxy-minted c1-* id", firstID, firstMethod)
 	}
-	conn.send(t, `{"jsonrpc":"2.0","id":"d1-1","result":{"session_id":"plain"}}`)
-	reply := decodeTestFrame(t, readWSFrame(t, ws))
-	if reply.Error != nil || string(reply.ID) != `"d1-1"` || string(reply.Result) != `{"session_id":"plain"}` {
-		t.Fatalf("client id reply = %+v", reply)
+	firstPage := `[{"session_id":"s3","working_dir":"/w","mode":"logged","created_at":"t","open":false},{"session_id":"s2","working_dir":"/w","mode":"logged","created_at":"t","open":false}]`
+	conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"sessions":%s,"has_more":true}}`, firstID, firstPage))
+
+	internalID, internalMethod, internalParams := decodeGateRequest(t, awaitUpstreamWrite(t, conn))
+	if internalMethod != "session/list" || string(internalID) != `"d1-1"` {
+		t.Fatalf("internal page request = id %s method %q", internalID, internalMethod)
+	}
+	if got := gateParamString(t, internalParams, "before"); got != "s2" {
+		t.Fatalf("internal page before = %q, want s2", got)
 	}
 
-	rows := []fakeListRow{
-		{id: "s3", raw: `{"session_id":"s3","working_dir":"/w","mode":"logged","created_at":"t","open":false}`},
-		{id: "s2", raw: `{"session_id":"s2","working_dir":"/w","mode":"logged","created_at":"t","open":false}`},
-		{id: "s1", raw: `{"session_id":"s1","working_dir":"/w","mode":"logged","created_at":"t","open":false}`},
-	}
-	serveFakeListPages(t, conn, rows, 2)
-	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"l1","method":"session/list","params":{"limit":1}}`)
-	listReply := decodeTestFrame(t, readWSFrame(t, ws))
-	if listReply.Error != nil {
-		t.Fatalf("list reply = %+v", listReply)
-	}
-	var listed struct {
-		Sessions []json.RawMessage `json:"sessions"`
-		HasMore  bool              `json:"has_more"`
-	}
-	if err := json.Unmarshal(listReply.Result, &listed); err != nil {
-		t.Fatal(err)
-	}
-	if len(listed.Sessions) != 1 || !listed.HasMore || !strings.Contains(string(listed.Sessions[0]), `"s3"`) {
-		t.Fatalf("list result = %s, want s3 with has_more", listReply.Result)
-	}
-	found := false
-	for _, line := range conn.written() {
-		var req struct {
-			ID     json.RawMessage `json:"id"`
-			Method string          `json:"method"`
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"d1-1","method":"session/get","params":{"session_id":"plain-d"}}`)
+	directDID, directDMethod, _ := decodeGateRequest(t, awaitUpstreamWrite(t, conn))
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"c1","method":"session/get","params":{"session_id":"plain-c"}}`)
+	directCID, directCMethod, _ := decodeGateRequest(t, awaitUpstreamWrite(t, conn))
+	for name, got := range map[string]json.RawMessage{"d1-1 client": directDID, "c1 client": directCID} {
+		var key string
+		if err := json.Unmarshal(got, &key); err != nil || !strings.HasPrefix(key, "c1-") {
+			t.Fatalf("%s upstream id = %s, want a proxy-minted c1-* id", name, got)
 		}
-		if json.Unmarshal(line, &req) != nil || req.Method != "session/list" {
-			continue
+	}
+	if directDMethod != "session/get" || directCMethod != "session/get" || string(directDID) == string(directCID) || string(directDID) == string(internalID) {
+		t.Fatalf("upstream requests collided: d=%s/%s c=%s/%s internal=%s", directDID, directDMethod, directCID, directCMethod, internalID)
+	}
+
+	conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"sessions":[{"session_id":"s1","working_dir":"/w","mode":"logged","created_at":"t","open":false}],"has_more":false}}`, internalID))
+	conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"session_id":"plain-c"}}`, directCID))
+	conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"session_id":"plain-d"}}`, directDID))
+
+	seen := map[string]bool{}
+	for len(seen) < 3 {
+		frame := decodeTestFrame(t, readWSFrame(t, ws))
+		if frame.Error != nil {
+			t.Fatalf("frame error = %+v", frame.Error)
 		}
-		var id string
-		_ = json.Unmarshal(req.ID, &id)
-		if strings.HasPrefix(id, "d1-") {
-			if id == "d1-1" {
-				t.Fatalf("internal request reused client id %q: %s", id, line)
+		var key string
+		if err := json.Unmarshal(frame.ID, &key); err != nil {
+			t.Fatalf("frame id %s: %v", frame.ID, err)
+		}
+		if seen[key] {
+			t.Fatalf("duplicate reply id %q", key)
+		}
+		seen[key] = true
+		switch key {
+		case "d1-1":
+			if string(frame.Result) != `{"session_id":"plain-d"}` {
+				t.Fatalf("d1-1 reply = %s, want plain-d", frame.Result)
 			}
-			found = true
+		case "c1":
+			if string(frame.Result) != `{"session_id":"plain-c"}` {
+				t.Fatalf("c1 reply = %s, want plain-c", frame.Result)
+			}
+		case "l1":
+			var listed struct {
+				Sessions []struct {
+					SessionID string `json:"session_id"`
+				} `json:"sessions"`
+				HasMore bool `json:"has_more"`
+			}
+			if err := json.Unmarshal(frame.Result, &listed); err != nil {
+				t.Fatal(err)
+			}
+			if len(listed.Sessions) != 1 || listed.Sessions[0].SessionID != "s3" || !listed.HasMore {
+				t.Fatalf("list reply = %s, want s3 with has_more", frame.Result)
+			}
+		default:
+			t.Fatalf("unexpected reply id %q", key)
 		}
-	}
-	if !found {
-		t.Fatalf("list paging used no d1-* internal id: %q", conn.written())
 	}
 }
 

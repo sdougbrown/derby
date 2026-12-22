@@ -260,12 +260,13 @@ type proxyConn struct {
 	idsMu          sync.Mutex
 	nextServerID   uint64
 	serverRequests map[string]json.RawMessage
+	nextClientID   uint64
+	clientRequests map[string]json.RawMessage
 
 	internalMu       sync.Mutex
 	nextInternalID   uint64
 	internalRequests map[string]chan []byte
 	internalIDs      map[string]time.Time
-	clientIDs        map[string]struct{}
 
 	interceptMu sync.Mutex
 	intercepts  map[string]chan []byte
@@ -310,9 +311,9 @@ func newProxyConn(p *proxy, id uint64, ctx context.Context, cancel context.Cance
 		localSlots:       make(chan struct{}, proxyLocalConcurrency),
 		initRequests:     map[string]struct{}{},
 		serverRequests:   map[string]json.RawMessage{},
+		clientRequests:   map[string]json.RawMessage{},
 		internalRequests: map[string]chan []byte{},
 		internalIDs:      map[string]time.Time{},
-		clientIDs:        map[string]struct{}{},
 		intercepts:       map[string]chan []byte{},
 	}
 }
@@ -398,8 +399,26 @@ func (c *proxyConn) routeUpstreamLine(line []byte) error {
 		if c.deliverInternalResponse(env.ID, line) {
 			return nil
 		}
-		if c.deliverInterceptResponse(env.ID, line) {
-			return nil
+		if key, original, ok := c.takeClientRequest(env.ID); ok {
+			mapped, err := replaceID(line, original)
+			if err != nil {
+				return err
+			}
+			if c.takeInitRequest(env.ID) {
+				if len(env.Error) > 0 && !isJSONNull(env.Error) {
+					c.finishInitialize(false)
+					return c.sendLine(mapped)
+				}
+				c.markInitialized()
+				if merged, ok := c.mergeInitializeResult(mapped, env); ok {
+					return c.sendLine(merged)
+				}
+				return c.sendLine(mapped)
+			}
+			if c.deliverIntercept(key, mapped) {
+				return nil
+			}
+			return c.sendLine(mapped)
 		}
 	}
 	switch {
@@ -411,19 +430,6 @@ func (c *proxyConn) routeUpstreamLine(line []byte) error {
 		}
 		return c.sendLine(rewritten)
 	case env.Method != "":
-		return c.sendLine(line)
-	case len(env.ID) > 0:
-		if c.takeInitRequest(env.ID) {
-			if len(env.Error) > 0 && !isJSONNull(env.Error) {
-				c.finishInitialize(false)
-				return c.sendLine(line)
-			}
-			c.markInitialized()
-			if merged, ok := c.mergeInitializeResult(line, env); ok {
-				return c.sendLine(merged)
-			}
-			return c.sendLine(line)
-		}
 		return c.sendLine(line)
 	default:
 		return c.sendLine(line)
@@ -487,9 +493,6 @@ func (c *proxyConn) handleClientFrame(msg []byte) error {
 		}
 		return c.handleClientResponse(env.ID, line)
 	}
-	if len(env.ID) > 0 {
-		c.rememberClientID(env.ID)
-	}
 	switch route(env.Method, env.Params) {
 	case routeLocal:
 		return c.dispatchLocal(env)
@@ -501,9 +504,9 @@ func (c *proxyConn) handleClientFrame(msg []byte) error {
 			return c.dispatchGated(env, line)
 		}
 		if env.Method == "poo/initialize" {
-			c.beginInitialize(env.ID)
+			return c.forwardInitialize(env.ID, line)
 		}
-		return c.writeUpstream(c.ctx, line)
+		return c.forwardClientRequest(env.ID, line)
 	}
 }
 
@@ -795,14 +798,73 @@ func (c *proxyConn) writeUpstream(ctx context.Context, line []byte) error {
 	return nil
 }
 
-func (c *proxyConn) rememberClientID(id json.RawMessage) {
+func (c *proxyConn) mintClientID(original json.RawMessage) (string, json.RawMessage) {
+	c.idsMu.Lock()
+	defer c.idsMu.Unlock()
+	c.nextClientID++
+	minted := fmt.Sprintf("c%d-%d", c.id, c.nextClientID)
+	c.clientRequests[minted] = append(json.RawMessage(nil), original...)
+	encoded, _ := json.Marshal(minted)
+	return minted, encoded
+}
+
+func (c *proxyConn) dropClientRequest(key string) {
+	c.idsMu.Lock()
+	delete(c.clientRequests, key)
+	c.idsMu.Unlock()
+}
+
+func (c *proxyConn) takeClientRequest(id json.RawMessage) (string, json.RawMessage, bool) {
 	var key string
 	if err := json.Unmarshal(id, &key); err != nil {
-		return
+		return "", nil, false
 	}
-	c.internalMu.Lock()
-	c.clientIDs[key] = struct{}{}
-	c.internalMu.Unlock()
+	c.idsMu.Lock()
+	original, ok := c.clientRequests[key]
+	if ok {
+		delete(c.clientRequests, key)
+	}
+	c.idsMu.Unlock()
+	if !ok {
+		return "", nil, false
+	}
+	return key, original, true
+}
+
+func (c *proxyConn) forwardClientRequest(id json.RawMessage, line []byte) error {
+	if len(id) == 0 {
+		return c.writeUpstream(c.ctx, line)
+	}
+	key, mintedRaw := c.mintClientID(id)
+	rewritten, err := replaceID(line, mintedRaw)
+	if err != nil {
+		c.dropClientRequest(key)
+		return err
+	}
+	if err := c.writeUpstream(c.ctx, rewritten); err != nil {
+		c.dropClientRequest(key)
+		return err
+	}
+	return nil
+}
+
+func (c *proxyConn) forwardInitialize(id json.RawMessage, line []byte) error {
+	if len(id) == 0 {
+		return c.writeUpstream(c.ctx, line)
+	}
+	key, mintedRaw := c.mintClientID(id)
+	rewritten, err := replaceID(line, mintedRaw)
+	if err != nil {
+		c.dropClientRequest(key)
+		return err
+	}
+	c.beginInitialize(mintedRaw)
+	if err := c.writeUpstream(c.ctx, rewritten); err != nil {
+		c.finishInitialize(false)
+		c.dropClientRequest(key)
+		return err
+	}
+	return nil
 }
 
 func (c *proxyConn) mintInternalIDLocked() string {
@@ -819,9 +881,6 @@ func (c *proxyConn) mintInternalIDLocked() string {
 			continue
 		}
 		if _, ok := c.internalIDs[key]; ok {
-			continue
-		}
-		if _, ok := c.clientIDs[key]; ok {
 			continue
 		}
 		return key
@@ -842,14 +901,6 @@ func encodeRPCRequest(id json.RawMessage, method string, params json.RawMessage)
 		fields["params"] = params
 	}
 	return json.Marshal(fields)
-}
-
-func requestIDKey(id json.RawMessage) string {
-	var key string
-	if err := json.Unmarshal(id, &key); err == nil {
-		return "s:" + key
-	}
-	return "r:" + string(bytes.TrimSpace(id))
 }
 
 func (c *proxyConn) internalCall(ctx context.Context, method string, params json.RawMessage) ([]byte, error) {
@@ -888,17 +939,20 @@ func (c *proxyConn) clientCall(ctx context.Context, id json.RawMessage, method s
 	if len(id) == 0 {
 		return c.internalCall(ctx, method, params)
 	}
-	key := requestIDKey(id)
+	key, mintedRaw := c.mintClientID(id)
 	ch := make(chan []byte, 1)
 	c.interceptMu.Lock()
 	c.intercepts[key] = ch
 	c.interceptMu.Unlock()
 	cleanup := func() {
 		c.interceptMu.Lock()
-		delete(c.intercepts, key)
+		if c.intercepts[key] == ch {
+			delete(c.intercepts, key)
+		}
 		c.interceptMu.Unlock()
+		c.dropClientRequest(key)
 	}
-	line, err := encodeRPCRequest(id, method, params)
+	line, err := encodeRPCRequest(mintedRaw, method, params)
 	if err != nil {
 		cleanup()
 		return nil, err
@@ -950,8 +1004,7 @@ func (c *proxyConn) deliverInternalResponse(id json.RawMessage, line []byte) boo
 	return true
 }
 
-func (c *proxyConn) deliverInterceptResponse(id json.RawMessage, line []byte) bool {
-	key := requestIDKey(id)
+func (c *proxyConn) deliverIntercept(key string, line []byte) bool {
 	c.interceptMu.Lock()
 	ch, ok := c.intercepts[key]
 	if ok {
@@ -1015,10 +1068,37 @@ func (c *proxyConn) sendResult(id json.RawMessage, result any) error {
 }
 
 func replaceID(line []byte, id json.RawMessage) ([]byte, error) {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(line, &fields); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(line))
+	tok, err := dec.Token()
+	if err != nil {
 		return nil, err
 	}
-	fields["id"] = id
-	return json.Marshal(fields)
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return nil, errors.New("proxy: the RPC line is not an object")
+	}
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return nil, errors.New("proxy: the RPC object has a non-string field name")
+		}
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return nil, err
+		}
+		if key != "id" {
+			continue
+		}
+		end := dec.InputOffset()
+		start := end - int64(len(value))
+		out := make([]byte, 0, len(line)-len(value)+len(id))
+		out = append(out, line[:start]...)
+		out = append(out, id...)
+		out = append(out, line[end:]...)
+		return out, nil
+	}
+	return nil, errors.New("proxy: the RPC line has no id")
 }

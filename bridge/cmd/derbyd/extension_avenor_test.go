@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -375,8 +376,8 @@ func TestProxyAvenorWatchRemovedOnClose(t *testing.T) {
 	conn := awaitFakeConn(t, up)
 
 	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"init","method":"poo/initialize","params":{"client":{"name":"test","version":"1"},"protocol_versions":[1]}}`)
-	_ = awaitUpstreamWrite(t, conn)
-	conn.send(t, `{"jsonrpc":"2.0","id":"init","result":`+fakeInitializeResult+`}`)
+	initRequest := decodeRawMap(t, awaitUpstreamWrite(t, conn))
+	conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":%s}`, initRequest["id"], fakeInitializeResult))
 	initReply := decodeTestFrame(t, readWSFrame(t, ws))
 	if initReply.Error != nil || string(initReply.ID) != `"init"` {
 		t.Fatalf("initialize reply = %+v", initReply)

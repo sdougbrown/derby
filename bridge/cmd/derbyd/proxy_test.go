@@ -255,7 +255,7 @@ func TestProxyCompactsMultilineFrame(t *testing.T) {
 	writeWSFrame(t, ws, pretty)
 
 	line := awaitUpstreamWrite(t, conn)
-	want := `{"jsonrpc":"2.0","id":"call-1","method":"session/list","params":{"live_only":true}}`
+	want := `{"jsonrpc":"2.0","id":"c1-1","method":"session/list","params":{"live_only":true}}`
 	if string(line) != want {
 		t.Fatalf("compact upstream line = %s, want %s", line, want)
 	}
@@ -272,7 +272,8 @@ func TestProxyPermissionAskWhileCallPending(t *testing.T) {
 
 	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":1,"method":"run/prompt","params":{"session_id":"s","text":"hi"}}`)
 	pending := decodeRawMap(t, awaitUpstreamWrite(t, conn))
-	if string(pending["method"]) != `"run/prompt"` || string(pending["id"]) != `1` {
+	var pendingKey string
+	if err := json.Unmarshal(pending["id"], &pendingKey); err != nil || !strings.HasPrefix(pendingKey, "c1-") || string(pending["method"]) != `"run/prompt"` {
 		t.Fatalf("pending call upstream = %v", pending)
 	}
 
@@ -296,7 +297,7 @@ func TestProxyPermissionAskWhileCallPending(t *testing.T) {
 		t.Fatalf("mapped answer upstream = %v", answer)
 	}
 
-	conn.send(t, `{"jsonrpc":"2.0","id":1,"result":{"run_id":"r1"}}`)
+	conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"run_id":"r1"}}`, pending["id"]))
 	done := decodeTestFrame(t, readWSFrame(t, ws))
 	if string(done.ID) != `1` || string(done.Result) != `{"run_id":"r1"}` || done.Error != nil {
 		t.Fatalf("pending call response = %+v", done)
@@ -312,10 +313,11 @@ func TestProxyPreservesRequestIDTypes(t *testing.T) {
 	for _, id := range []string{`"abc"`, `123`, `9007199254740993`, `1e3`} {
 		writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":`+id+`,"method":"session/get","params":{"session_id":"s"}}`)
 		request := decodeRawMap(t, awaitUpstreamWrite(t, conn))
-		if string(request["id"]) != id {
-			t.Fatalf("upstream request id = %s, want %s", request["id"], id)
+		var minted string
+		if err := json.Unmarshal(request["id"], &minted); err != nil || !strings.HasPrefix(minted, "c1-") {
+			t.Fatalf("upstream request id = %s, want a proxy-minted c1-* string", request["id"])
 		}
-		conn.send(t, `{"jsonrpc":"2.0","id":`+id+`,"result":{"ok":true}}`)
+		conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"ok":true}}`, request["id"]))
 		reply := decodeTestFrame(t, readWSFrame(t, ws))
 		if string(reply.ID) != id {
 			t.Fatalf("client reply id = %s, want %s", reply.ID, id)
@@ -346,12 +348,13 @@ func TestProxyRefusesBatchAndBinary(t *testing.T) {
 
 	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"usable","method":"session/list","params":{}}`)
 	forwarded := decodeRawMap(t, awaitUpstreamWrite(t, conn))
-	if string(forwarded["id"]) != `"usable"` {
-		t.Fatalf("forwarded id = %s", forwarded["id"])
+	var forwardedKey string
+	if err := json.Unmarshal(forwarded["id"], &forwardedKey); err != nil || !strings.HasPrefix(forwardedKey, "c1-") {
+		t.Fatalf("forwarded id = %s, want a proxy-minted c1-* string", forwarded["id"])
 	}
-	conn.send(t, `{"jsonrpc":"2.0","id":"usable","result":{"sessions":[]}}`)
+	conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"sessions":[]}}`, forwarded["id"]))
 	usable := decodeTestFrame(t, readWSFrame(t, ws))
-	if usable.Error != nil || string(usable.Result) != `{"sessions":[]}` {
+	if usable.Error != nil || string(usable.ID) != `"usable"` || string(usable.Result) != `{"sessions":[]}` {
 		t.Fatalf("usable reply = %+v", usable)
 	}
 
@@ -397,10 +400,11 @@ func TestProxyGatesDerbyMethodsUntilInitialize(t *testing.T) {
 
 	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"init","method":"poo/initialize","params":{"client":{"name":"test","version":"1"},"protocol_versions":[1]}}`)
 	initRequest := decodeRawMap(t, awaitUpstreamWrite(t, conn))
-	if string(initRequest["method"]) != `"poo/initialize"` || string(initRequest["id"]) != `"init"` {
+	var initKey string
+	if err := json.Unmarshal(initRequest["id"], &initKey); err != nil || !strings.HasPrefix(initKey, "c1-") || string(initRequest["method"]) != `"poo/initialize"` {
 		t.Fatalf("initialize upstream = %v", initRequest)
 	}
-	conn.send(t, `{"jsonrpc":"2.0","id":"init","result":`+fakeInitializeResult+`}`)
+	conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":%s}`, initRequest["id"], fakeInitializeResult))
 	initReply := decodeTestFrame(t, readWSFrame(t, ws))
 	if initReply.Error != nil || string(initReply.ID) != `"init"` {
 		t.Fatalf("initialize reply = %+v", initReply)
@@ -423,8 +427,8 @@ func TestProxyInitializeMergesDerby(t *testing.T) {
 	conn := awaitFakeConn(t, up)
 
 	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"init","method":"poo/initialize","params":{"client":{"name":"test","version":"1"},"protocol_versions":[1]}}`)
-	_ = awaitUpstreamWrite(t, conn)
-	conn.send(t, `{"jsonrpc":"2.0","id":"init","result":`+fakeInitializeResult+`}`)
+	initRequest := decodeRawMap(t, awaitUpstreamWrite(t, conn))
+	conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":%s}`, initRequest["id"], fakeInitializeResult))
 
 	reply := decodeTestFrame(t, readWSFrame(t, ws))
 	if reply.Error != nil || string(reply.ID) != `"init"` {
@@ -491,8 +495,8 @@ func TestProxyInitializeMergesDerby(t *testing.T) {
 		conn := awaitFakeConn(t, up)
 
 		writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"init","method":"poo/initialize","params":{"client":{"name":"test","version":"1"},"protocol_versions":[1]}}`)
-		_ = awaitUpstreamWrite(t, conn)
-		conn.send(t, `{"jsonrpc":"2.0","id":"init","error":{"code":-32001,"message":"unsupported","data":{"code":"protocol_version_unsupported","detail":"unsupported"}}}`)
+		initRequest := decodeRawMap(t, awaitUpstreamWrite(t, conn))
+		conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32001,"message":"unsupported","data":{"code":"protocol_version_unsupported","detail":"unsupported"}}}`, initRequest["id"]))
 
 		reply := decodeTestFrame(t, readWSFrame(t, ws))
 		if reply.Error == nil || reply.Error.Code != -32001 || rpcDataCode(reply.Error.Data) != "protocol_version_unsupported" || reply.Error.Message != "unsupported" {
@@ -655,10 +659,11 @@ func TestProxyLocalBeforeInitializeGetsNotInitialized(t *testing.T) {
 		t.Fatalf("pre-initialize local reply = %+v", pre)
 	}
 	initRequest := decodeRawMap(t, awaitUpstreamWrite(t, conn))
-	if string(initRequest["method"]) != `"poo/initialize"` || string(initRequest["id"]) != `"init"` {
+	var initKey string
+	if err := json.Unmarshal(initRequest["id"], &initKey); err != nil || !strings.HasPrefix(initKey, "c1-") || string(initRequest["method"]) != `"poo/initialize"` {
 		t.Fatalf("initialize upstream = %v", initRequest)
 	}
-	conn.send(t, `{"jsonrpc":"2.0","id":"init","result":`+fakeInitializeResult+`}`)
+	conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":%s}`, initRequest["id"], fakeInitializeResult))
 	initReply := decodeTestFrame(t, readWSFrame(t, ws))
 	if initReply.Error != nil || string(initReply.ID) != `"init"` {
 		t.Fatalf("initialize reply = %+v", initReply)
@@ -702,8 +707,8 @@ func TestProxyRefusesLocalDispatchesBeyondLimit(t *testing.T) {
 	conn := awaitFakeConn(t, up)
 
 	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"init","method":"poo/initialize","params":{"client":{"name":"test","version":"1"},"protocol_versions":[1]}}`)
-	_ = awaitUpstreamWrite(t, conn)
-	conn.send(t, `{"jsonrpc":"2.0","id":"init","result":`+fakeInitializeResult+`}`)
+	initRequest := decodeRawMap(t, awaitUpstreamWrite(t, conn))
+	conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":%s}`, initRequest["id"], fakeInitializeResult))
 	initReply := decodeTestFrame(t, readWSFrame(t, ws))
 	if initReply.Error != nil || string(initReply.ID) != `"init"` {
 		t.Fatalf("initialize reply = %+v", initReply)
