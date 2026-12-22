@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/sdougbrown/derby/bridge/internal/api"
@@ -24,6 +25,9 @@ const (
 
 type uploadBackend interface {
 	ResolveUploadAttachments(ctx context.Context, sessionID string, blobIDs []string) ([]api.ResolvedAttachment, error)
+	ReserveSubmission(api.SubmissionReservationInput) (bool, error)
+	AcceptSubmission(api.SubmissionKey, api.SubmissionReceipt) error
+	ReleaseSubmission(api.SubmissionKey) error
 }
 
 type submissionAttachment struct {
@@ -191,12 +195,131 @@ func (c *proxyConn) dispatchUpload(env rpcEnvelope, line []byte) error {
 			c.gateError(id, rerr)
 			return
 		}
+		key := api.SubmissionKey{
+			SessionID:    prepared.sessionID,
+			SubmissionID: prepared.submission,
+			Method:       env.Method,
+			Fingerprint:  prepared.fingerprint,
+		}
+		owned, err := c.p.uploads.ReserveSubmission(api.SubmissionReservationInput{
+			SessionID:    key.SessionID,
+			SubmissionID: key.SubmissionID,
+			Method:       key.Method,
+			Fingerprint:  key.Fingerprint,
+			BlobIDs:      prepared.blobIDs,
+		})
+		if err != nil {
+			c.gateError(id, rpcErrorf(codeServerError, "service_unavailable", "reserve upload reservation: %v", err))
+			return
+		}
+		if len(id) == 0 {
+			if err := c.writeUpstream(c.ctx, prepared.line); err != nil && owned {
+				_ = c.p.uploads.ReleaseSubmission(key)
+			}
+			return
+		}
+		interceptKey := requestIDKey(id)
+		ch := make(chan []byte, 1)
+		c.interceptMu.Lock()
+		c.intercepts[interceptKey] = ch
+		c.interceptMu.Unlock()
+		cleanup := func() {
+			c.interceptMu.Lock()
+			if c.intercepts[interceptKey] == ch {
+				delete(c.intercepts, interceptKey)
+			}
+			c.interceptMu.Unlock()
+		}
 		if err := c.writeUpstream(c.ctx, prepared.line); err != nil {
+			cleanup()
+			if owned {
+				_ = c.p.uploads.ReleaseSubmission(key)
+			}
 			c.gateError(id, rpcErrorf(codeServerError, "service_unavailable", "%s", err))
 			return
 		}
+		response, err := c.awaitResponse(c.ctx, ch, cleanup)
+		if err != nil {
+			return
+		}
+		c.completeUploadRequest(id, env.Method, key, response)
 	}()
 	return nil
+}
+
+func (c *proxyConn) completeUploadRequest(id json.RawMessage, method string, key api.SubmissionKey, response []byte) {
+	var env rpcEnvelope
+	if err := json.Unmarshal(response, &env); err != nil {
+		if err := c.sendLine(response); err != nil {
+			c.stop()
+		}
+		return
+	}
+	if len(env.Error) > 0 && !isJSONNull(env.Error) {
+		if confirmedSubmissionRefusal(env.Error) {
+			if err := c.p.uploads.ReleaseSubmission(key); err != nil {
+				slog.Error("proxy: release upload reservation", "error", err)
+			}
+		}
+	} else if len(env.Result) > 0 && !isJSONNull(env.Result) {
+		if accepted := acceptedSubmissionID(method, env.Result); accepted != "" {
+			var receipt api.SubmissionReceipt
+			if method == submissionMethodsPrompt {
+				receipt.RunID = accepted
+			} else {
+				receipt.InputID = accepted
+			}
+			if err := c.p.uploads.AcceptSubmission(key, receipt); err != nil {
+				slog.Error("proxy: retain uploads after acceptance", "error", err)
+			}
+		}
+	}
+	if err := c.sendLine(response); err != nil {
+		c.stop()
+	}
+}
+
+type upstreamSubmissionError struct {
+	Code    int             `json:"code"`
+	Message string          `json:"message"`
+	Data    json.RawMessage `json:"data"`
+}
+
+type upstreamSubmissionErrorData struct {
+	Code string `json:"code"`
+}
+
+func confirmedSubmissionRefusal(raw json.RawMessage) bool {
+	var rerr upstreamSubmissionError
+	if err := json.Unmarshal(raw, &rerr); err != nil {
+		return false
+	}
+	code := ""
+	if len(rerr.Data) > 0 && !isJSONNull(rerr.Data) {
+		var data upstreamSubmissionErrorData
+		if err := json.Unmarshal(rerr.Data, &data); err == nil {
+			code = data.Code
+		}
+	}
+	switch code {
+	case dataBusy, "session_busy", "unknown":
+		return false
+	}
+	return true
+}
+
+func acceptedSubmissionID(method string, result json.RawMessage) string {
+	var fields struct {
+		RunID   string `json:"run_id"`
+		InputID string `json:"input_id"`
+	}
+	if err := json.Unmarshal(result, &fields); err != nil {
+		return ""
+	}
+	if method == submissionMethodsPrompt {
+		return fields.RunID
+	}
+	return fields.InputID
 }
 
 func prepareSubmission(ctx context.Context, uploads uploadBackend, env rpcEnvelope, original []byte) (*preparedSubmission, *rpcError) {

@@ -88,6 +88,11 @@ func (b *lockedBuffer) String() string {
 // t.Cleanup. The test is skipped when the poo binary cannot be built.
 func startPooServerFixture(t *testing.T) *pooServerFixture {
 	t.Helper()
+	return startPooServerFixtureWith(t, nil)
+}
+
+func startPooServerFixtureWith(t *testing.T, customize func(string) string) *pooServerFixture {
+	t.Helper()
 
 	binary := pooFixtureBinary(t)
 	base := t.TempDir()
@@ -118,6 +123,9 @@ models:
   fixture: {endpoint: fixture, model_id: fixture, api: chat_completions, tools_mode: native, ops: [chat], inputs: [text], context_limit: 32768}
 roles: {chat: fixture}
 `, filepath.Join(stateHome, "sessions"))
+	if customize != nil {
+		settings = customize(settings)
+	}
 	if err := os.WriteFile(filepath.Join(pooConfigDir, "settings.yaml"), []byte(settings), 0o600); err != nil {
 		t.Fatalf("write isolated poo settings: %v", err)
 	}

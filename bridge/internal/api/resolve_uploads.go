@@ -88,10 +88,11 @@ func (s *CatalogService) attachmentBatch(blobIDs []string) ([]uploads.Record, er
 	}
 	batch := make([]uploads.Record, len(blobIDs))
 	now := s.now()
+	reserved := reservedUploadIDs(snapshot, now)
 	remaining := int64(core.MaxImageBytes)
 	for i, id := range blobIDs {
 		upload, found := byID[id]
-		if !found || domain.ValidatePrefixedID("blob_id", id, "upl") != nil || upload.State != uploads.StateClaimable || uploadReservationExpired(upload, now) ||
+		if !found || domain.ValidatePrefixedID("blob_id", id, "upl") != nil || upload.State != uploads.StateClaimable || uploadReservationExpired(upload, reserved, now) ||
 			upload.ByteLength <= 0 || upload.ByteLength > remaining || !core.IsMediaType(core.ModalityImage, upload.MediaType) {
 			return nil, errAttachmentUnavailable
 		}

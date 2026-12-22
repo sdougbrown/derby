@@ -284,7 +284,7 @@ func (s *CatalogService) handlePutUploadContent(w http.ResponseWriter, r *http.R
 		WriteError(w, r, notFoundError("upload not found"))
 		return
 	}
-	expiredReservation := (upload.State == uploads.StateReserved || upload.State == uploads.StateClaimable) && uploadReservationExpired(upload, s.now())
+	expiredReservation := (upload.State == uploads.StateReserved || upload.State == uploads.StateClaimable) && uploadReservationExpired(upload, reservedUploadIDs(snapshot, s.now()), s.now())
 	if upload.State == uploads.StateExpired || upload.State == uploads.StateSwept || expiredReservation {
 		if upload.State == uploads.StateReserved {
 			next, transitionErr := uploads.ApplyTransition(upload.State, uploads.ActionMarkExpired)
@@ -358,7 +358,7 @@ func (s *CatalogService) handleGetUpload(w http.ResponseWriter, r *http.Request)
 		WriteError(w, r, notFoundError("upload not found"))
 		return
 	}
-	if (upload.State == uploads.StateReserved || upload.State == uploads.StateClaimable) && uploadReservationExpired(upload, s.now()) {
+	if (upload.State == uploads.StateReserved || upload.State == uploads.StateClaimable) && uploadReservationExpired(upload, reservedUploadIDs(snapshot, s.now()), s.now()) {
 		upload.State = uploads.StateExpired
 	}
 	WriteData(w, r, http.StatusOK, s.mapUploadRecord(upload))
@@ -380,6 +380,8 @@ func (s *CatalogService) handleGetMedia(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	upload, index := findUpload(snapshot.Uploads, uploadID)
+	now := s.now()
+	reserved := reservedUploadIDs(snapshot, now)
 	s.mu.RUnlock()
 	if index < 0 || mediaID != deterministicMediaID(upload.UploadID) {
 		WriteError(w, r, notFoundError("media not found"))
@@ -389,7 +391,7 @@ func (s *CatalogService) handleGetMedia(w http.ResponseWriter, r *http.Request) 
 		WriteError(w, r, notFoundError("media not found"))
 		return
 	}
-	if upload.State == uploads.StateClaimable && uploadReservationExpired(upload, s.now()) {
+	if upload.State == uploads.StateClaimable && uploadReservationExpired(upload, reserved, now) {
 		WriteError(w, r, notFoundError("media not found"))
 		return
 	}
@@ -700,9 +702,12 @@ func parseUploadContentLength(value string) (int64, bool, *APIError) {
 	return length, true, nil
 }
 
-func uploadReservationExpired(upload uploads.Record, now time.Time) bool {
+func uploadReservationExpired(upload uploads.Record, reserved map[string]struct{}, now time.Time) bool {
+	if upload.Retention != nil || isReservedUpload(reserved, upload.UploadID) {
+		return false
+	}
 	expiresAt, err := time.Parse(domain.TimestampLayout, upload.ExpiresAt)
-	return upload.Retention == nil && err == nil && !now.UTC().Before(expiresAt)
+	return err == nil && !now.UTC().Before(expiresAt)
 }
 
 func (s *CatalogService) uploadContentPath(uploadID string) string {
@@ -785,18 +790,38 @@ func (s *CatalogService) SweepExpiredUploads() error {
 	if err != nil {
 		return err
 	}
+	now := s.now().UTC()
+	kept := snapshot.SubmissionReservations[:0]
+	pruned := false
+	for _, reservation := range snapshot.SubmissionReservations {
+		if reservation.Receipt == nil && !reservation.live(now) {
+			pruned = true
+			continue
+		}
+		kept = append(kept, reservation)
+	}
+	if pruned {
+		snapshot.SubmissionReservations = kept
+		if err := s.writeUploadSnapshot(snapshot); err != nil {
+			return err
+		}
+	}
+	reserved := reservedUploadIDs(snapshot, now)
 	for index := range snapshot.Uploads {
 		upload := snapshot.Uploads[index]
 		if upload.State == uploads.StateWriting || upload.State == uploads.StateSwept || upload.State == uploads.StateWriteFailed {
 			continue
 		}
-		now := s.now()
+		if isReservedUpload(reserved, upload.UploadID) {
+			continue
+		}
+		expiryNow := now
 		if upload.State == uploads.StateClaimable {
 			// Readers stop resolving at expiry, but delay deleting published
 			// bytes for one sweep interval so an in-flight acceptance can retain them.
-			now = now.Add(-uploadSweepInterval)
+			expiryNow = now.Add(-uploadSweepInterval)
 		}
-		if upload.State != uploads.StateExpired && !uploadReservationExpired(upload, now) {
+		if upload.State != uploads.StateExpired && !uploadReservationExpired(upload, reserved, expiryNow) {
 			continue
 		}
 		if upload.State != uploads.StateExpired {
@@ -847,6 +872,7 @@ func (s *CatalogService) ReconcileInterruptedUploads() error {
 	if err != nil {
 		return err
 	}
+	reserved := reservedUploadIDs(snapshot, s.now())
 	byID := make(map[string]int, len(snapshot.Uploads))
 	for index, upload := range snapshot.Uploads {
 		byID[upload.UploadID] = index
@@ -933,7 +959,7 @@ func (s *CatalogService) ReconcileInterruptedUploads() error {
 			}
 			_ = file.Close()
 		case uploads.StateExpired:
-			if hasContent {
+			if hasContent && !isReservedUpload(reserved, upload.UploadID) {
 				if err := os.Remove(s.uploadContentPath(upload.UploadID)); err != nil {
 					return err
 				}

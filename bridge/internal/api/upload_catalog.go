@@ -8,11 +8,12 @@ import (
 	"github.com/sdougbrown/derby/bridge/internal/uploads"
 )
 
-// The v2 catalog commits reservations and their replay records in a single
-// rename.
+// The v2 catalog commits uploads, HTTP idempotency records and durable
+// submission reservations in a single rename.
 type uploadCatalog struct {
-	Uploads      []uploads.Record    `json:"uploads"`
-	Reservations []idempotencyRecord `json:"reservations"`
+	Uploads                []uploads.Record        `json:"uploads"`
+	Reservations           []idempotencyRecord     `json:"reservations"`
+	SubmissionReservations []submissionReservation `json:"submission_reservations,omitempty"`
 }
 
 func (s *CatalogService) uploadCatalogPath() string {
@@ -38,6 +39,11 @@ func (s *CatalogService) loadUploadSnapshot() (uploadCatalog, error) {
 		}
 	}
 	for _, reservation := range catalog.Reservations {
+		if err := reservation.Validate(); err != nil {
+			return catalog, err
+		}
+	}
+	for _, reservation := range catalog.SubmissionReservations {
 		if err := reservation.Validate(); err != nil {
 			return catalog, err
 		}
