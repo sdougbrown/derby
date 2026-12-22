@@ -635,3 +635,51 @@ func TestProxyStopsWhenLocalReplyCannotQueue(t *testing.T) {
 	awaitClosed(t, uconn.(*fakeUpstreamConn))
 	c.localWG.Wait()
 }
+func TestProxyLocalBeforeInitializeGetsNotInitialized(t *testing.T) {
+	dispatched := make(chan struct{}, 4)
+	ext := fakeProxyExtension{dispatch: func(string, json.RawMessage, notifier) (any, *rpcError) {
+		dispatched <- struct{}{}
+		return map[string]any{"ok": true}, nil
+	}}
+	up := newFakeUpstream()
+	p := newProxy(up, ext, "test-version")
+	ws, _ := startTestProxy(t, p)
+	conn := awaitFakeConn(t, up)
+
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"pre","method":"derby/test","params":{}}`)
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"init","method":"poo/initialize","params":{"client":{"name":"test","version":"1"},"protocol_versions":[1]}}`)
+
+	pre := decodeTestFrame(t, readWSFrame(t, ws))
+	if pre.Error == nil || pre.Error.Code != codeNotInitialized || rpcDataCode(pre.Error.Data) != dataNotInitialized || string(pre.ID) != `"pre"` {
+		t.Fatalf("pre-initialize local reply = %+v", pre)
+	}
+	initRequest := decodeRawMap(t, awaitUpstreamWrite(t, conn))
+	if string(initRequest["method"]) != `"poo/initialize"` || string(initRequest["id"]) != `"init"` {
+		t.Fatalf("initialize upstream = %v", initRequest)
+	}
+	conn.send(t, `{"jsonrpc":"2.0","id":"init","result":`+fakeInitializeResult+`}`)
+	initReply := decodeTestFrame(t, readWSFrame(t, ws))
+	if initReply.Error != nil || string(initReply.ID) != `"init"` {
+		t.Fatalf("initialize reply = %+v", initReply)
+	}
+	select {
+	case <-dispatched:
+		t.Fatal("pre-initialize local call was dispatched after initialize")
+	default:
+	}
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"post","method":"derby/test","params":{}}`)
+	post := decodeTestFrame(t, readWSFrame(t, ws))
+	if post.Error != nil || string(post.ID) != `"post"` || string(post.Result) != `{"ok":true}` {
+		t.Fatalf("post-initialize local reply = %+v", post)
+	}
+	select {
+	case <-dispatched:
+	default:
+		t.Fatal("post-initialize local call was not dispatched")
+	}
+	select {
+	case <-dispatched:
+		t.Fatal("extra local call was dispatched")
+	default:
+	}
+}

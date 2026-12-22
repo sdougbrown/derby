@@ -521,12 +521,27 @@ func (c *proxyConn) dispatchLocal(env rpcEnvelope) error {
 	id := append(json.RawMessage(nil), env.ID...)
 	method := env.Method
 	params := append(json.RawMessage(nil), env.Params...)
+	c.initMu.Lock()
+	initialized := c.initialized
+	initPending := c.initPending > 0
+	c.initMu.Unlock()
+	if !initialized && !initPending {
+		if len(id) > 0 {
+			if err := c.sendError(id, rpcErrorf(codeNotInitialized, dataNotInitialized, "the client must call poo/initialize first")); err != nil {
+				c.stop()
+				return err
+			}
+		}
+		return nil
+	}
 	c.localWG.Add(1)
 	go func() {
 		defer c.localWG.Done()
-		if !c.waitInitialized() {
+		if !initialized && !c.waitInitialized() {
 			if len(id) > 0 {
-				_ = c.sendError(id, rpcErrorf(codeNotInitialized, dataNotInitialized, "the client must call poo/initialize first"))
+				if err := c.sendError(id, rpcErrorf(codeNotInitialized, dataNotInitialized, "the client must call poo/initialize first")); err != nil {
+					c.stop()
+				}
 			}
 			return
 		}
