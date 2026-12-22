@@ -115,7 +115,7 @@ func (f *sessionFactory) projectRoot(id string) (string, error) {
 }
 
 func (f *sessionFactory) publish(sess *core.Session, info *wire.Info, projectID string) (*core.Session, *wire.Info, error) {
-	if err := f.bindings.Publish(sess.ID(), projectID); err != nil {
+	if err := f.bindings.Publish(sess.ID(), projectID, ""); err != nil {
 		return nil, nil, unavailable(errors.Join(err, sess.Close(), info.Release()))
 	}
 	f.trackOpening(info)

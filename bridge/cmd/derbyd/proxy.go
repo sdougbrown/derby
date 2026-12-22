@@ -186,6 +186,7 @@ func route(method string, params json.RawMessage) routeKind {
 type proxy struct {
 	upstream    upstream
 	extension   derbyExtension
+	gate        *sessionGate
 	version     string
 	ReadLimit   int64
 	IdleTimeout time.Duration
@@ -249,6 +250,15 @@ type proxyConn struct {
 	nextServerID   uint64
 	serverRequests map[string]json.RawMessage
 
+	internalMu       sync.Mutex
+	nextInternalID   uint64
+	internalRequests map[string]chan []byte
+	internalIDs      map[string]struct{}
+	clientIDs        map[string]struct{}
+
+	interceptMu sync.Mutex
+	intercepts  map[string]chan []byte
+
 	localWG sync.WaitGroup
 }
 
@@ -263,16 +273,20 @@ func (p *proxy) serveConn(ctx context.Context, ws *websocket.Conn) error {
 		return err
 	}
 	c := &proxyConn{
-		p:              p,
-		id:             connID,
-		ctx:            connCtx,
-		cancel:         cancel,
-		ws:             ws,
-		upstream:       uconn,
-		ext:            p.extension,
-		outbound:       newByteQueue(proxyQueueMessages, proxyQueueBytes),
-		initRequests:   map[string]struct{}{},
-		serverRequests: map[string]json.RawMessage{},
+		p:                p,
+		id:               connID,
+		ctx:              connCtx,
+		cancel:           cancel,
+		ws:               ws,
+		upstream:         uconn,
+		ext:              p.extension,
+		outbound:         newByteQueue(proxyQueueMessages, proxyQueueBytes),
+		initRequests:     map[string]struct{}{},
+		serverRequests:   map[string]json.RawMessage{},
+		internalRequests: map[string]chan []byte{},
+		internalIDs:      map[string]struct{}{},
+		clientIDs:        map[string]struct{}{},
+		intercepts:       map[string]chan []byte{},
 	}
 	var pumps sync.WaitGroup
 	defer func() {
@@ -359,6 +373,14 @@ func (c *proxyConn) routeUpstreamLine(line []byte) error {
 	if err := json.Unmarshal(line, &env); err != nil {
 		return c.sendLine(line)
 	}
+	if len(env.ID) > 0 && env.Method == "" {
+		if c.deliverInternalResponse(env.ID, line) {
+			return nil
+		}
+		if c.deliverInterceptResponse(env.ID, line) {
+			return nil
+		}
+	}
 	switch {
 	case len(env.ID) > 0 && env.Method != "":
 		_, mintedRaw := c.mintServerRequest(env.ID)
@@ -444,10 +466,16 @@ func (c *proxyConn) handleClientFrame(msg []byte) error {
 		}
 		return c.handleClientResponse(env.ID, line)
 	}
+	if len(env.ID) > 0 {
+		c.rememberClientID(env.ID)
+	}
 	switch route(env.Method, env.Params) {
 	case routeLocal:
 		return c.dispatchLocal(env)
 	default:
+		if c.p.gate != nil && c.p.gate.handles(env.Method) {
+			return c.dispatchGated(env, line)
+		}
 		if env.Method == "poo/initialize" {
 			c.beginInitialize(env.ID)
 		}
@@ -500,6 +528,19 @@ func (c *proxyConn) dispatchLocal(env rpcEnvelope) error {
 			return
 		}
 		_ = c.sendResult(id, result)
+	}()
+	return nil
+}
+
+func (c *proxyConn) dispatchGated(env rpcEnvelope, line []byte) error {
+	id := append(json.RawMessage(nil), env.ID...)
+	method := env.Method
+	params := append(json.RawMessage(nil), env.Params...)
+	original := append([]byte(nil), line...)
+	c.localWG.Add(1)
+	go func() {
+		defer c.localWG.Done()
+		c.p.gate.dispatch(c, id, method, params, original)
 	}()
 	return nil
 }
@@ -685,6 +726,167 @@ func (c *proxyConn) writeUpstream(ctx context.Context, line []byte) error {
 		return err
 	}
 	return nil
+}
+
+func (c *proxyConn) rememberClientID(id json.RawMessage) {
+	var key string
+	if err := json.Unmarshal(id, &key); err != nil {
+		return
+	}
+	c.internalMu.Lock()
+	c.clientIDs[key] = struct{}{}
+	c.internalMu.Unlock()
+}
+
+func (c *proxyConn) mintInternalIDLocked() string {
+	for {
+		c.nextInternalID++
+		key := fmt.Sprintf("d%d-%d", c.id, c.nextInternalID)
+		if _, ok := c.internalRequests[key]; ok {
+			continue
+		}
+		if _, ok := c.internalIDs[key]; ok {
+			continue
+		}
+		if _, ok := c.clientIDs[key]; ok {
+			continue
+		}
+		return key
+	}
+}
+
+func encodeRPCRequest(id json.RawMessage, method string, params json.RawMessage) ([]byte, error) {
+	methodRaw, err := json.Marshal(method)
+	if err != nil {
+		return nil, err
+	}
+	fields := map[string]json.RawMessage{
+		"jsonrpc": json.RawMessage(`"2.0"`),
+		"id":      id,
+		"method":  methodRaw,
+	}
+	if len(params) > 0 {
+		fields["params"] = params
+	}
+	return json.Marshal(fields)
+}
+
+func requestIDKey(id json.RawMessage) string {
+	var key string
+	if err := json.Unmarshal(id, &key); err == nil {
+		return "s:" + key
+	}
+	return "r:" + string(bytes.TrimSpace(id))
+}
+
+func (c *proxyConn) internalCall(ctx context.Context, method string, params json.RawMessage) ([]byte, error) {
+	c.internalMu.Lock()
+	key := c.mintInternalIDLocked()
+	ch := make(chan []byte, 1)
+	c.internalRequests[key] = ch
+	c.internalIDs[key] = struct{}{}
+	c.internalMu.Unlock()
+	cleanup := func() {
+		c.internalMu.Lock()
+		delete(c.internalRequests, key)
+		c.internalMu.Unlock()
+	}
+	idRaw, err := json.Marshal(key)
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
+	line, err := encodeRPCRequest(idRaw, method, params)
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
+	if err := c.writeUpstream(ctx, line); err != nil {
+		cleanup()
+		return nil, err
+	}
+	return c.awaitResponse(ctx, ch, cleanup)
+}
+
+func (c *proxyConn) clientCall(ctx context.Context, id json.RawMessage, method string, params json.RawMessage) ([]byte, error) {
+	if len(id) == 0 {
+		return c.internalCall(ctx, method, params)
+	}
+	key := requestIDKey(id)
+	ch := make(chan []byte, 1)
+	c.interceptMu.Lock()
+	c.intercepts[key] = ch
+	c.interceptMu.Unlock()
+	cleanup := func() {
+		c.interceptMu.Lock()
+		delete(c.intercepts, key)
+		c.interceptMu.Unlock()
+	}
+	line, err := encodeRPCRequest(id, method, params)
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
+	if err := c.writeUpstream(ctx, line); err != nil {
+		cleanup()
+		return nil, err
+	}
+	return c.awaitResponse(ctx, ch, cleanup)
+}
+
+func (c *proxyConn) awaitResponse(ctx context.Context, ch <-chan []byte, cleanup func()) ([]byte, error) {
+	select {
+	case line := <-ch:
+		return line, nil
+	case <-ctx.Done():
+		cleanup()
+		return nil, ctx.Err()
+	case <-c.ctx.Done():
+		cleanup()
+		return nil, c.ctx.Err()
+	}
+}
+
+func (c *proxyConn) deliverInternalResponse(id json.RawMessage, line []byte) bool {
+	var key string
+	if err := json.Unmarshal(id, &key); err != nil {
+		return false
+	}
+	c.internalMu.Lock()
+	ch, ok := c.internalRequests[key]
+	if ok {
+		delete(c.internalRequests, key)
+	}
+	_, known := c.internalIDs[key]
+	c.internalMu.Unlock()
+	if !known {
+		return false
+	}
+	if ok {
+		select {
+		case ch <- append([]byte(nil), line...):
+		default:
+		}
+	}
+	return true
+}
+
+func (c *proxyConn) deliverInterceptResponse(id json.RawMessage, line []byte) bool {
+	key := requestIDKey(id)
+	c.interceptMu.Lock()
+	ch, ok := c.intercepts[key]
+	if ok {
+		delete(c.intercepts, key)
+	}
+	c.interceptMu.Unlock()
+	if !ok {
+		return false
+	}
+	select {
+	case ch <- append([]byte(nil), line...):
+	default:
+	}
+	return true
 }
 
 func (c *proxyConn) sendLine(line []byte) error {

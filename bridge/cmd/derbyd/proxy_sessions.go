@@ -1,0 +1,605 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/sdougbrown/derby/bridge/internal/domain"
+	"github.com/sdougbrown/derby/bridge/internal/ledger"
+	"github.com/sdougbrown/derby/bridge/internal/projects"
+	"github.com/sdougbrown/derby/bridge/internal/store"
+)
+
+const (
+	gateListDefaultLimit = 50
+	gateListMaxLimit     = 500
+	gateCompensateWait   = 5 * time.Second
+)
+
+type gateBindings interface {
+	Publish(id, projectID, dir string) error
+	Hide(id string) error
+	Lookup(id string) (store.Binding, bool)
+	View() func(string) (store.Binding, bool)
+}
+
+type sessionGate struct {
+	bindings       gateBindings
+	projects       func() ([]projects.ProjectRecord, error)
+	workspaces     string
+	profile        string
+	requests       *admissions
+	publication    sync.RWMutex
+	beforeListLock func()
+}
+
+func newSessionGate(bindings gateBindings, listProjects func() ([]projects.ProjectRecord, error), root, profile string, requests *admissions) (*sessionGate, error) {
+	workspaces := filepath.Join(root, "workspaces")
+	if err := store.EnsurePrivateDirectory(workspaces); err != nil {
+		return nil, err
+	}
+	return &sessionGate{
+		bindings:   bindings,
+		projects:   listProjects,
+		workspaces: workspaces,
+		profile:    profile,
+		requests:   requests,
+	}, nil
+}
+
+func (g *sessionGate) handles(method string) bool {
+	switch method {
+	case "session/create", "session/fork", "session/load", "session/list":
+		return true
+	}
+	return false
+}
+
+func (g *sessionGate) dispatch(c *proxyConn, id json.RawMessage, method string, params json.RawMessage, original []byte) {
+	switch method {
+	case "session/create":
+		g.handleCreate(c, id, params)
+	case "session/fork":
+		g.handleFork(c, id, params)
+	case "session/load":
+		g.handleLoad(c, id, params, original)
+	case "session/list":
+		g.handleList(c, id, params)
+	}
+}
+
+func (g *sessionGate) begin() (func(), *rpcError) {
+	return func() {}, nil
+}
+
+func gateSessionDirError() *rpcError {
+	return rpcErrorf(codeInvalidParams, dataInvalidParams, "session_dir overrides are not allowed")
+}
+
+func (g *sessionGate) projectRoot(id string) (string, *rpcError) {
+	if err := domain.ValidateProjectID("project_id", id); err != nil {
+		return "", rpcErrorf(codeServerError, "path_not_allowed", "working_dir must be a registered project slug or -")
+	}
+	rows, err := g.projects()
+	if err != nil {
+		return "", rpcErrorf(codeServerError, "service_unavailable", "%s", err)
+	}
+	for _, project := range rows {
+		if project.ProjectID != id {
+			continue
+		}
+		root, err := ledger.CanonicalRoot(project.RootPath)
+		if err != nil || root != project.RootPath || ledger.RootHash(root) != project.RootHash {
+			message := "registered project root no longer matches"
+			if err != nil {
+				message = fmt.Sprintf("%s: %v", message, err)
+			}
+			return "", rpcErrorf(codeServerError, "service_unavailable", "%s", message)
+		}
+		return root, nil
+	}
+	return "", rpcErrorf(codeServerError, "not_found", "project not found")
+}
+
+func (g *sessionGate) handleCreate(c *proxyConn, id json.RawMessage, raw json.RawMessage) {
+	done, rpcErr := g.begin()
+	if rpcErr != nil {
+		c.gateError(id, rpcErr)
+		return
+	}
+	defer done()
+	params, rpcErr := decodeGateParams(raw)
+	if rpcErr != nil {
+		c.gateError(id, rpcErr)
+		return
+	}
+	sessionDir, _, rpcErr := gateStringParam(params, "session_dir")
+	if rpcErr != nil {
+		c.gateError(id, rpcErr)
+		return
+	}
+	if sessionDir != "" {
+		c.gateError(id, gateSessionDirError())
+		return
+	}
+	workingDir, _, rpcErr := gateStringParam(params, "working_dir")
+	if rpcErr != nil {
+		c.gateError(id, rpcErr)
+		return
+	}
+	profile, _, rpcErr := gateStringParam(params, "profile")
+	if rpcErr != nil {
+		c.gateError(id, rpcErr)
+		return
+	}
+	var projectID, dir, workspace string
+	if workingDir == "-" {
+		created, err := os.MkdirTemp(g.workspaces, "session-")
+		if err != nil {
+			c.gateError(id, rpcErrorf(codeServerError, "service_unavailable", "%s", err))
+			return
+		}
+		canonical, err := ledger.CanonicalRoot(created)
+		if err != nil {
+			_ = os.Remove(created)
+			c.gateError(id, rpcErrorf(codeServerError, "service_unavailable", "%s", err))
+			return
+		}
+		workspace = canonical
+		dir = canonical
+		workingDir = canonical
+	} else {
+		projectID = workingDir
+		root, rpcErr := g.projectRoot(projectID)
+		if rpcErr != nil {
+			c.gateError(id, rpcErr)
+			return
+		}
+		dir = root
+		workingDir = root
+	}
+	if err := setGateParam(params, "working_dir", workingDir); err != nil {
+		cleanupWorkspace(workspace)
+		c.gateError(id, rpcErrorf(codeInternalError, "internal_error", "%s", err))
+		return
+	}
+	if profile == "" && g.profile != "" {
+		if err := setGateParam(params, "profile", g.profile); err != nil {
+			cleanupWorkspace(workspace)
+			c.gateError(id, rpcErrorf(codeInternalError, "internal_error", "%s", err))
+			return
+		}
+	}
+	encoded, err := json.Marshal(params)
+	if err != nil {
+		cleanupWorkspace(workspace)
+		c.gateError(id, rpcErrorf(codeInternalError, "internal_error", "%s", err))
+		return
+	}
+	g.publication.Lock()
+	response, err := c.clientCall(c.ctx, id, "session/create", encoded)
+	if err != nil {
+		g.publication.Unlock()
+		cleanupWorkspace(workspace)
+		c.gateError(id, rpcErrorf(codeServerError, "service_unavailable", "%s", err))
+		return
+	}
+	g.finishPublication(c, id, response, projectID, dir, workspace)
+}
+
+func (g *sessionGate) handleFork(c *proxyConn, id json.RawMessage, raw json.RawMessage) {
+	done, rpcErr := g.begin()
+	if rpcErr != nil {
+		c.gateError(id, rpcErr)
+		return
+	}
+	defer done()
+	params, rpcErr := decodeGateParams(raw)
+	if rpcErr != nil {
+		c.gateError(id, rpcErr)
+		return
+	}
+	sessionDir, _, rpcErr := gateStringParam(params, "session_dir")
+	if rpcErr != nil {
+		c.gateError(id, rpcErr)
+		return
+	}
+	if sessionDir != "" {
+		c.gateError(id, gateSessionDirError())
+		return
+	}
+	sourceID, _, rpcErr := gateStringParam(params, "session_id")
+	if rpcErr != nil {
+		c.gateError(id, rpcErr)
+		return
+	}
+	encoded, err := json.Marshal(params)
+	if err != nil {
+		c.gateError(id, rpcErrorf(codeInternalError, "internal_error", "%s", err))
+		return
+	}
+	g.publication.Lock()
+	parent, _ := g.bindings.Lookup(sourceID)
+	response, err := c.clientCall(c.ctx, id, "session/fork", encoded)
+	if err != nil {
+		g.publication.Unlock()
+		c.gateError(id, rpcErrorf(codeServerError, "service_unavailable", "%s", err))
+		return
+	}
+	g.finishPublication(c, id, response, parent.ProjectID, parent.Dir, "")
+}
+
+func (g *sessionGate) handleLoad(c *proxyConn, id json.RawMessage, raw json.RawMessage, original []byte) {
+	done, rpcErr := g.begin()
+	if rpcErr != nil {
+		c.gateError(id, rpcErr)
+		return
+	}
+	defer done()
+	params, rpcErr := decodeGateParams(raw)
+	if rpcErr != nil {
+		c.gateError(id, rpcErr)
+		return
+	}
+	sessionDir, _, rpcErr := gateStringParam(params, "session_dir")
+	if rpcErr != nil {
+		c.gateError(id, rpcErr)
+		return
+	}
+	if sessionDir != "" {
+		c.gateError(id, gateSessionDirError())
+		return
+	}
+	sessionID, _, rpcErr := gateStringParam(params, "session_id")
+	if rpcErr != nil {
+		c.gateError(id, rpcErr)
+		return
+	}
+	if !validSessionID(sessionID) {
+		c.gateError(id, rpcErrorf(codeInvalidParams, dataInvalidParams, "the session id is not a plain name"))
+		return
+	}
+	if err := c.writeUpstream(c.ctx, original); err != nil {
+		c.gateError(id, rpcErrorf(codeServerError, "service_unavailable", "%s", err))
+	}
+}
+
+func (g *sessionGate) finishPublication(c *proxyConn, id json.RawMessage, response []byte, projectID, dir, workspace string) {
+	defer g.publication.Unlock()
+	var env rpcEnvelope
+	if err := json.Unmarshal(response, &env); err != nil {
+		cleanupWorkspace(workspace)
+		c.gateError(id, rpcErrorf(codeInternalError, "internal_error", "upstream response is not JSON: %v", err))
+		return
+	}
+	if len(env.Error) > 0 && !isJSONNull(env.Error) {
+		cleanupWorkspace(workspace)
+		c.gateErrorRaw(id, env.Error)
+		return
+	}
+	sessionID, ok := gateSessionID(env.Result)
+	if !ok {
+		cleanupWorkspace(workspace)
+		c.gateError(id, rpcErrorf(codeServerError, "service_unavailable", "session response named no session"))
+		return
+	}
+	if err := g.bindings.Publish(sessionID, projectID, dir); err != nil {
+		closeParams, _ := json.Marshal(map[string]string{"session_id": sessionID})
+		closeCtx, cancel := context.WithTimeout(c.ctx, gateCompensateWait)
+		_, _ = c.internalCall(closeCtx, "session/close", closeParams)
+		cancel()
+		hideErr := g.bindings.Hide(sessionID)
+		cleanupWorkspace(workspace)
+		c.gateError(id, rpcErrorf(codeServerError, "service_unavailable", "publish session binding: %v", errors.Join(err, hideErr)))
+		return
+	}
+	c.gateRawResult(id, env.Result)
+}
+
+func (g *sessionGate) handleList(c *proxyConn, id json.RawMessage, raw json.RawMessage) {
+	done, rpcErr := g.begin()
+	if rpcErr != nil {
+		c.gateError(id, rpcErr)
+		return
+	}
+	defer done()
+	params, rpcErr := decodeGateParams(raw)
+	if rpcErr != nil {
+		c.gateError(id, rpcErr)
+		return
+	}
+	limit, _, rpcErr := gateIntParam(params, "limit")
+	if rpcErr != nil {
+		c.gateError(id, rpcErr)
+		return
+	}
+	if limit < 0 {
+		c.gateError(id, rpcErrorf(codeInvalidParams, dataInvalidParams, "the limit must not be negative"))
+		return
+	}
+	if limit == 0 {
+		limit = gateListDefaultLimit
+	}
+	if limit > gateListMaxLimit {
+		limit = gateListMaxLimit
+	}
+	before, _, rpcErr := gateStringParam(params, "before")
+	if rpcErr != nil {
+		c.gateError(id, rpcErr)
+		return
+	}
+	if _, _, rpcErr := gateBoolParam(params, "live_only"); rpcErr != nil {
+		c.gateError(id, rpcErr)
+		return
+	}
+	pageSize := max(limit, gateListDefaultLimit)
+	if g.beforeListLock != nil {
+		g.beforeListLock()
+	}
+	g.publication.RLock()
+	defer g.publication.RUnlock()
+	lookup := g.bindings.View()
+	collected := make([]json.RawMessage, 0, limit)
+	currentBefore := before
+	first := true
+	for len(collected) <= limit {
+		pageParams := maps.Clone(params)
+		if err := setGateParam(pageParams, "limit", pageSize); err != nil {
+			c.gateError(id, rpcErrorf(codeInternalError, "internal_error", "%s", err))
+			return
+		}
+		if currentBefore != "" {
+			if err := setGateParam(pageParams, "before", currentBefore); err != nil {
+				c.gateError(id, rpcErrorf(codeInternalError, "internal_error", "%s", err))
+				return
+			}
+		} else {
+			delete(pageParams, "before")
+		}
+		encoded, err := json.Marshal(pageParams)
+		if err != nil {
+			c.gateError(id, rpcErrorf(codeInternalError, "internal_error", "%s", err))
+			return
+		}
+		var response []byte
+		if first {
+			first = false
+			response, err = c.clientCall(c.ctx, id, "session/list", encoded)
+		} else {
+			response, err = c.internalCall(c.ctx, "session/list", encoded)
+		}
+		if err != nil {
+			c.gateError(id, rpcErrorf(codeServerError, "service_unavailable", "%s", err))
+			return
+		}
+		var env rpcEnvelope
+		if err := json.Unmarshal(response, &env); err != nil {
+			c.gateError(id, rpcErrorf(codeInternalError, "internal_error", "upstream response is not JSON: %v", err))
+			return
+		}
+		if len(env.Error) > 0 && !isJSONNull(env.Error) {
+			c.gateErrorRaw(id, env.Error)
+			return
+		}
+		page, err := decodeListPage(env.Result)
+		if err != nil {
+			c.gateError(id, rpcErrorf(codeInternalError, "internal_error", "%s", err))
+			return
+		}
+		for _, row := range page.rows {
+			if b, ok := lookup(rowSessionID(row)); ok && b.Deleted {
+				continue
+			}
+			collected = append(collected, row)
+			if len(collected) > limit {
+				break
+			}
+		}
+		if len(collected) > limit {
+			break
+		}
+		if len(page.rows) == 0 || !page.hasMore {
+			break
+		}
+		lastID := rowSessionID(page.rows[len(page.rows)-1])
+		if lastID == "" {
+			break
+		}
+		currentBefore = lastID
+	}
+	hasMore := len(collected) > limit
+	if hasMore {
+		collected = collected[:limit]
+	}
+	c.gateRawResult(id, encodeListResult(collected, hasMore))
+}
+
+type listPage struct {
+	rows    []json.RawMessage
+	hasMore bool
+}
+
+func decodeListPage(raw json.RawMessage) (listPage, error) {
+	var fields struct {
+		Sessions []json.RawMessage `json:"sessions"`
+		HasMore  bool              `json:"has_more"`
+	}
+	if len(raw) == 0 || isJSONNull(raw) {
+		return listPage{}, nil
+	}
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return listPage{}, err
+	}
+	return listPage{rows: fields.Sessions, hasMore: fields.HasMore}, nil
+}
+
+func rowSessionID(row json.RawMessage) string {
+	var fields struct {
+		SessionID string `json:"session_id"`
+	}
+	if err := json.Unmarshal(row, &fields); err != nil {
+		return ""
+	}
+	return fields.SessionID
+}
+
+func encodeListResult(rows []json.RawMessage, hasMore bool) json.RawMessage {
+	var buf bytes.Buffer
+	buf.WriteString(`{"sessions":[`)
+	for i, row := range rows {
+		if i > 0 {
+			buf.WriteByte(',')
+		}
+		buf.Write(row)
+	}
+	buf.WriteString(`],"has_more":`)
+	if hasMore {
+		buf.WriteString("true")
+	} else {
+		buf.WriteString("false")
+	}
+	buf.WriteByte('}')
+	return buf.Bytes()
+}
+
+func gateSessionID(result json.RawMessage) (string, bool) {
+	var fields struct {
+		SessionID string `json:"session_id"`
+	}
+	if err := json.Unmarshal(result, &fields); err != nil || fields.SessionID == "" {
+		return "", false
+	}
+	return fields.SessionID, true
+}
+
+func validSessionID(id string) bool {
+	if id == "" || id == "." || id == ".." {
+		return false
+	}
+	if strings.ContainsAny(id, `/\`) || strings.Contains(id, "..") {
+		return false
+	}
+	return true
+}
+
+func cleanupWorkspace(workspace string) {
+	if workspace != "" {
+		_ = os.Remove(workspace)
+	}
+}
+
+func decodeGateParams(raw json.RawMessage) (map[string]json.RawMessage, *rpcError) {
+	if len(raw) == 0 {
+		return map[string]json.RawMessage{}, nil
+	}
+	if isJSONNull(raw) {
+		return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "the params are null")
+	}
+	var params map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &params); err != nil {
+		return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "%s", err)
+	}
+	if params == nil {
+		return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "the params are null")
+	}
+	return params, nil
+}
+
+func gateStringParam(params map[string]json.RawMessage, name string) (string, bool, *rpcError) {
+	raw, ok := params[name]
+	if !ok {
+		return "", false, nil
+	}
+	if isJSONNull(raw) {
+		return "", true, rpcErrorf(codeInvalidParams, dataInvalidParams, "the field %q is null", name)
+	}
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return "", true, rpcErrorf(codeInvalidParams, dataInvalidParams, "the field %q must be a string", name)
+	}
+	return value, true, nil
+}
+
+func gateIntParam(params map[string]json.RawMessage, name string) (int, bool, *rpcError) {
+	raw, ok := params[name]
+	if !ok {
+		return 0, false, nil
+	}
+	if isJSONNull(raw) {
+		return 0, true, rpcErrorf(codeInvalidParams, dataInvalidParams, "the field %q is null", name)
+	}
+	var value int
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return 0, true, rpcErrorf(codeInvalidParams, dataInvalidParams, "the field %q must be an integer", name)
+	}
+	return value, true, nil
+}
+
+func gateBoolParam(params map[string]json.RawMessage, name string) (bool, bool, *rpcError) {
+	raw, ok := params[name]
+	if !ok {
+		return false, false, nil
+	}
+	if isJSONNull(raw) {
+		return false, true, rpcErrorf(codeInvalidParams, dataInvalidParams, "the field %q is null", name)
+	}
+	var value bool
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return false, true, rpcErrorf(codeInvalidParams, dataInvalidParams, "the field %q must be a boolean", name)
+	}
+	return value, true, nil
+}
+
+func setGateParam(params map[string]json.RawMessage, name string, value any) error {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	params[name] = encoded
+	return nil
+}
+
+func (c *proxyConn) gateError(id json.RawMessage, rerr *rpcError) {
+	if len(id) == 0 {
+		return
+	}
+	_ = c.sendError(id, rerr)
+}
+
+func (c *proxyConn) gateErrorRaw(id json.RawMessage, rawError json.RawMessage) {
+	if len(id) == 0 {
+		return
+	}
+	line := make([]byte, 0, len(id)+len(rawError)+40)
+	line = append(line, `{"jsonrpc":"2.0","id":`...)
+	line = append(line, id...)
+	line = append(line, `,"error":`...)
+	line = append(line, rawError...)
+	line = append(line, '}')
+	_ = c.sendLine(line)
+}
+
+func (c *proxyConn) gateRawResult(id json.RawMessage, result json.RawMessage) {
+	if len(id) == 0 {
+		return
+	}
+	if len(result) == 0 {
+		result = json.RawMessage("null")
+	}
+	line := make([]byte, 0, len(id)+len(result)+40)
+	line = append(line, `{"jsonrpc":"2.0","id":`...)
+	line = append(line, id...)
+	line = append(line, `,"result":`...)
+	line = append(line, result...)
+	line = append(line, '}')
+	_ = c.sendLine(line)
+}

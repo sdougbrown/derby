@@ -15,6 +15,7 @@ import (
 // outside Derby have no binding.
 type Binding struct {
 	ProjectID string `json:"project_id,omitempty"`
+	Dir       string `json:"dir,omitempty"`
 	Deleted   bool   `json:"deleted,omitempty"`
 }
 
@@ -64,13 +65,25 @@ func (b *Bindings) View() func(string) (Binding, bool) {
 
 func (b *Bindings) Lookup(id string) (Binding, bool) { return b.View()(id) }
 
-func (b *Bindings) Publish(id, projectID string) error {
+func (b *Bindings) Publish(id, projectID, dir string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if _, ok := b.rows[id]; ok {
 		return fmt.Errorf("session %s already has a binding", id)
 	}
-	return b.write(id, Binding{ProjectID: projectID})
+	return b.write(id, Binding{ProjectID: projectID, Dir: dir})
+}
+
+// Hide durably records an id as never listed, even when no binding exists.
+func (b *Bindings) Hide(id string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	row := b.rows[id]
+	if row.Deleted {
+		return nil
+	}
+	row.Deleted = true
+	return b.write(id, row)
 }
 
 // Delete changes visibility without removing the native record or the binding.

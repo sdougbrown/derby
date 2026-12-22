@@ -1,0 +1,815 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/sdougbrown/derby/bridge/internal/ledger"
+	"github.com/sdougbrown/derby/bridge/internal/projects"
+	"github.com/sdougbrown/derby/bridge/internal/store"
+)
+
+type hookBindings struct {
+	*store.Bindings
+	beforePublish func(id string)
+	publishErr    error
+}
+
+func (h *hookBindings) Publish(id, projectID, dir string) error {
+	if h.beforePublish != nil {
+		h.beforePublish(id)
+	}
+	if h.publishErr != nil {
+		return h.publishErr
+	}
+	return h.Bindings.Publish(id, projectID, dir)
+}
+
+func testGateProject(t *testing.T, id, root string) projects.ProjectRecord {
+	t.Helper()
+	canonical, err := ledger.CanonicalRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return projects.ProjectRecord{
+		ProjectID: id,
+		RootPath:  canonical,
+		RootHash:  ledger.RootHash(canonical),
+	}
+}
+
+func testGate(t *testing.T, bindings gateBindings, listProjects func() ([]projects.ProjectRecord, error), root, profile string) *sessionGate {
+	t.Helper()
+	gate, err := newSessionGate(bindings, listProjects, root, profile, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return gate
+}
+
+func startGateProxy(t *testing.T, gate *sessionGate) (*fakeUpstreamConn, *websocket.Conn) {
+	t.Helper()
+	up := newFakeUpstream()
+	p := newProxy(up, derbyExtension{}, "test-version")
+	p.gate = gate
+	ws, _ := startTestProxy(t, p)
+	return awaitFakeConn(t, up), ws
+}
+
+func decodeGateRequest(t *testing.T, line []byte) (json.RawMessage, string, map[string]json.RawMessage) {
+	t.Helper()
+	var req struct {
+		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
+		Params json.RawMessage `json:"params"`
+	}
+	if err := json.Unmarshal(line, &req); err != nil {
+		t.Fatalf("decode upstream request %s: %v", line, err)
+	}
+	return req.ID, req.Method, decodeRawMap(t, req.Params)
+}
+
+func gateParamString(t *testing.T, params map[string]json.RawMessage, name string) string {
+	t.Helper()
+	raw, ok := params[name]
+	if !ok {
+		t.Fatalf("params missing %q: %v", name, params)
+	}
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		t.Fatalf("param %q = %s: %v", name, raw, err)
+	}
+	return value
+}
+
+func TestGateCreateResolvesProjectSlug(t *testing.T) {
+	root := t.TempDir()
+	bindingsPath := filepath.Join(t.TempDir(), "bindings.json")
+	bindings, err := store.OpenBindings(bindingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projectDir := t.TempDir()
+	project := testGateProject(t, "demo", projectDir)
+	gate := testGate(t, bindings, func() ([]projects.ProjectRecord, error) {
+		return []projects.ProjectRecord{project}, nil
+	}, root, "configured-profile")
+	conn, ws := startGateProxy(t, gate)
+
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"c1","method":"session/create","params":{"working_dir":"demo","profile":"","mode":"logged","name":"demo run"}}`)
+	reqID, method, params := decodeGateRequest(t, awaitUpstreamWrite(t, conn))
+	if string(reqID) != `"c1"` || method != "session/create" {
+		t.Fatalf("upstream create = id %s method %q", reqID, method)
+	}
+	if got := gateParamString(t, params, "working_dir"); got != project.RootPath {
+		t.Fatalf("forwarded working_dir = %q, want canonical root %q", got, project.RootPath)
+	}
+	if got := gateParamString(t, params, "profile"); got != "configured-profile" {
+		t.Fatalf("forwarded profile = %q, want configured-profile", got)
+	}
+	if got := gateParamString(t, params, "name"); got != "demo run" {
+		t.Fatalf("forwarded name = %q", got)
+	}
+	if got := gateParamString(t, params, "mode"); got != "logged" {
+		t.Fatalf("forwarded mode = %q", got)
+	}
+
+	result := `{"session_id":"s1","name":"demo run","mode":"logged","working_dir":` + quoteJSON(t, project.RootPath) + `}`
+	conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":%s}`, reqID, result))
+	reply := decodeTestFrame(t, readWSFrame(t, ws))
+	if reply.Error != nil || string(reply.ID) != `"c1"` || string(reply.Result) != result {
+		t.Fatalf("create reply = %+v", reply)
+	}
+
+	row, ok := bindings.Lookup("s1")
+	if !ok || row.ProjectID != "demo" || row.Dir != project.RootPath || row.Deleted {
+		t.Fatalf("binding = %+v, %v", row, ok)
+	}
+	reopened, err := store.OpenBindings(bindingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, ok = reopened.Lookup("s1")
+	if !ok || row.ProjectID != "demo" || row.Dir != project.RootPath || row.Deleted {
+		t.Fatalf("reopened binding = %+v, %v", row, ok)
+	}
+}
+
+func TestGateCreateTempWorkspace(t *testing.T) {
+	root := t.TempDir()
+	bindings, err := store.OpenBindings(filepath.Join(t.TempDir(), "bindings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := testGate(t, bindings, func() ([]projects.ProjectRecord, error) { return nil, nil }, root, "")
+	conn, ws := startGateProxy(t, gate)
+
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"c1","method":"session/create","params":{"working_dir":"-"}}`)
+	reqID, method, params := decodeGateRequest(t, awaitUpstreamWrite(t, conn))
+	if method != "session/create" {
+		t.Fatalf("upstream method = %q", method)
+	}
+	dir1 := gateParamString(t, params, "working_dir")
+	if filepath.Dir(dir1) != filepath.Join(root, "workspaces") || !strings.HasPrefix(filepath.Base(dir1), "session-") {
+		t.Fatalf("temp workspace = %q, want under %q", dir1, filepath.Join(root, "workspaces"))
+	}
+	info, err := os.Stat(dir1)
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+		t.Fatalf("temp workspace %q stat = %+v, %v", dir1, info, err)
+	}
+	conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"session_id":"s1"}}`, reqID))
+	reply := decodeTestFrame(t, readWSFrame(t, ws))
+	if reply.Error != nil {
+		t.Fatalf("create reply error = %+v", reply.Error)
+	}
+	row, ok := bindings.Lookup("s1")
+	if !ok || row.Dir != dir1 || row.ProjectID != "" || row.Deleted {
+		t.Fatalf("binding = %+v, %v", row, ok)
+	}
+
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"c2","method":"session/create","params":{"working_dir":"-"}}`)
+	reqID, _, params = decodeGateRequest(t, awaitUpstreamWrite(t, conn))
+	dir2 := gateParamString(t, params, "working_dir")
+	if dir2 == dir1 {
+		t.Fatalf("second workspace reused %q", dir2)
+	}
+	if _, err := os.Stat(dir2); err != nil {
+		t.Fatalf("second workspace missing before upstream error: %v", err)
+	}
+	conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"create failed","data":{"code":"store_error"}}}`, reqID))
+	failed := decodeTestFrame(t, readWSFrame(t, ws))
+	if failed.Error == nil || failed.Error.Message != "create failed" {
+		t.Fatalf("failed create reply = %+v", failed)
+	}
+	if _, err := os.Stat(dir2); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed temp workspace still exists: %v", err)
+	}
+	if _, err := os.Stat(dir1); err != nil {
+		t.Fatalf("published temp workspace removed: %v", err)
+	}
+	if _, ok := bindings.Lookup("s2"); ok {
+		t.Fatal("failed create persisted a binding")
+	}
+}
+
+func TestGateCreateRefusesRawDirAndSessionDir(t *testing.T) {
+	root := t.TempDir()
+	bindings, err := store.OpenBindings(filepath.Join(t.TempDir(), "bindings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	projectDir := t.TempDir()
+	project := testGateProject(t, "demo", projectDir)
+	gate := testGate(t, bindings, func() ([]projects.ProjectRecord, error) {
+		return []projects.ProjectRecord{project}, nil
+	}, root, "")
+	conn, ws := startGateProxy(t, gate)
+
+	rawDir := `{"jsonrpc":"2.0","id":"raw","method":"session/create","params":{"working_dir":` + quoteJSON(t, project.RootPath) + `}}`
+	writeWSFrame(t, ws, rawDir)
+	rawReply := decodeTestFrame(t, readWSFrame(t, ws))
+	if rawReply.Error == nil || rawReply.Error.Code != codeServerError || rpcDataCode(rawReply.Error.Data) != "path_not_allowed" {
+		t.Fatalf("raw dir reply = %+v", rawReply)
+	}
+
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"missing","method":"session/create","params":{"working_dir":"unregistered"}}`)
+	missingReply := decodeTestFrame(t, readWSFrame(t, ws))
+	if missingReply.Error == nil || missingReply.Error.Code != codeServerError || rpcDataCode(missingReply.Error.Data) != "not_found" {
+		t.Fatalf("unregistered slug reply = %+v", missingReply)
+	}
+
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"override","method":"session/create","params":{"working_dir":"-","session_dir":"/elsewhere"}}`)
+	overrideReply := decodeTestFrame(t, readWSFrame(t, ws))
+	if overrideReply.Error == nil || overrideReply.Error.Code != codeInvalidParams || rpcDataCode(overrideReply.Error.Data) != "invalid_params" || overrideReply.Error.Message != "session_dir overrides are not allowed" {
+		t.Fatalf("session_dir reply = %+v", overrideReply)
+	}
+
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"load-override","method":"session/load","params":{"session_id":"plain","session_dir":"/elsewhere"}}`)
+	loadOverride := decodeTestFrame(t, readWSFrame(t, ws))
+	if loadOverride.Error == nil || loadOverride.Error.Code != codeInvalidParams || rpcDataCode(loadOverride.Error.Data) != "invalid_params" || loadOverride.Error.Message != "session_dir overrides are not allowed" {
+		t.Fatalf("load session_dir reply = %+v", loadOverride)
+	}
+	for _, bad := range []string{"../escape", "a/b", `a\b`, "..", ".", ""} {
+		writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"load-bad","method":"session/load","params":{"session_id":`+quoteJSON(t, bad)+`}}`)
+		badReply := decodeTestFrame(t, readWSFrame(t, ws))
+		if badReply.Error == nil || badReply.Error.Code != codeInvalidParams || rpcDataCode(badReply.Error.Data) != "invalid_params" {
+			t.Fatalf("load %q reply = %+v", bad, badReply)
+		}
+	}
+	if writes := conn.written(); len(writes) != 0 {
+		t.Fatalf("refused request reached upstream: %q", writes)
+	}
+	entries, err := os.ReadDir(filepath.Join(root, "workspaces"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("refused create left workspaces: %v", entries)
+	}
+
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"load-ok","method":"session/load","params":{"session_id":"plain"}}`)
+	loadID, loadMethod, loadParams := decodeGateRequest(t, awaitUpstreamWrite(t, conn))
+	if loadMethod != "session/load" || string(loadID) != `"load-ok"` || gateParamString(t, loadParams, "session_id") != "plain" {
+		t.Fatalf("upstream load = id %s method %q params %v", loadID, loadMethod, loadParams)
+	}
+	conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"session_id":"plain","mode":"logged"}}`, loadID))
+	loadReply := decodeTestFrame(t, readWSFrame(t, ws))
+	if loadReply.Error != nil || string(loadReply.ID) != `"load-ok"` || string(loadReply.Result) != `{"session_id":"plain","mode":"logged"}` {
+		t.Fatalf("load reply = %+v", loadReply)
+	}
+}
+
+func TestGateCreatePublishFailureCompensates(t *testing.T) {
+	root := t.TempDir()
+	bindingsPath := filepath.Join(t.TempDir(), "bindings.json")
+	bindings, err := store.OpenBindings(bindingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapped := &hookBindings{Bindings: bindings, publishErr: errors.New("injected publish failure")}
+	gate := testGate(t, wrapped, func() ([]projects.ProjectRecord, error) { return nil, nil }, root, "")
+	conn, ws := startGateProxy(t, gate)
+
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"c1","method":"session/create","params":{"working_dir":"-"}}`)
+	reqID, _, params := decodeGateRequest(t, awaitUpstreamWrite(t, conn))
+	workspace := gateParamString(t, params, "working_dir")
+	conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"session_id":"hidden-1"}}`, reqID))
+
+	closeID, closeMethod, closeParams := decodeGateRequest(t, awaitUpstreamWrite(t, conn))
+	if closeMethod != "session/close" || gateParamString(t, closeParams, "session_id") != "hidden-1" {
+		t.Fatalf("compensating request = %s %s %v", closeID, closeMethod, closeParams)
+	}
+	var closeKey string
+	if err := json.Unmarshal(closeID, &closeKey); err != nil || !strings.HasPrefix(closeKey, "d1-") {
+		t.Fatalf("compensating id = %s, want proxy-minted d1-*", closeID)
+	}
+	if string(closeID) == string(reqID) {
+		t.Fatalf("compensating request reused client id %s", closeID)
+	}
+	conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{}}`, closeID))
+
+	reply := decodeTestFrame(t, readWSFrame(t, ws))
+	if reply.Error == nil || reply.Error.Code != codeServerError || rpcDataCode(reply.Error.Data) != "service_unavailable" {
+		t.Fatalf("publish failure reply = %+v", reply)
+	}
+	if _, err := os.Stat(workspace); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("publish failure workspace still exists: %v", err)
+	}
+	row, ok := bindings.Lookup("hidden-1")
+	if !ok || !row.Deleted {
+		t.Fatalf("binding after hide = %+v, %v", row, ok)
+	}
+	reopened, err := store.OpenBindings(bindingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, ok = reopened.Lookup("hidden-1")
+	if !ok || !row.Deleted {
+		t.Fatalf("reopened binding after hide = %+v, %v", row, ok)
+	}
+
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"l1","method":"session/list","params":{}}`)
+	listID, listMethod, _ := decodeGateRequest(t, awaitUpstreamWrite(t, conn))
+	if listMethod != "session/list" || string(listID) != `"l1"` {
+		t.Fatalf("upstream list = id %s method %q", listID, listMethod)
+	}
+	rows := `[{"session_id":"hidden-1","working_dir":"/x","mode":"logged","created_at":"t","open":false},{"session_id":"visible-1","working_dir":"/y","mode":"logged","created_at":"t","open":false}]`
+	conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"sessions":%s,"has_more":false}}`, listID, rows))
+	listReply := decodeTestFrame(t, readWSFrame(t, ws))
+	if listReply.Error != nil {
+		t.Fatalf("list reply = %+v", listReply)
+	}
+	var listed struct {
+		Sessions []struct {
+			SessionID string `json:"session_id"`
+		} `json:"sessions"`
+		HasMore bool `json:"has_more"`
+	}
+	if err := json.Unmarshal(listReply.Result, &listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Sessions) != 1 || listed.Sessions[0].SessionID != "visible-1" || listed.HasMore {
+		t.Fatalf("listed = %+v, want only visible-1", listed)
+	}
+}
+
+func TestGateForkInheritsBinding(t *testing.T) {
+	root := t.TempDir()
+	bindings, err := store.OpenBindings(filepath.Join(t.TempDir(), "bindings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parentDir := t.TempDir()
+	canonical, err := ledger.CanonicalRoot(parentDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bindings.Publish("parent", "demo", canonical); err != nil {
+		t.Fatal(err)
+	}
+	gate := testGate(t, bindings, func() ([]projects.ProjectRecord, error) { return nil, nil }, root, "")
+	conn, ws := startGateProxy(t, gate)
+
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"f1","method":"session/fork","params":{"session_id":"parent","at_seq":3}}`)
+	reqID, method, params := decodeGateRequest(t, awaitUpstreamWrite(t, conn))
+	if method != "session/fork" || string(reqID) != `"f1"` || gateParamString(t, params, "session_id") != "parent" {
+		t.Fatalf("upstream fork = id %s method %q params %v", reqID, method, params)
+	}
+	conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"session_id":"child","mode":"logged"}}`, reqID))
+	reply := decodeTestFrame(t, readWSFrame(t, ws))
+	if reply.Error != nil || string(reply.ID) != `"f1"` {
+		t.Fatalf("fork reply = %+v", reply)
+	}
+	row, ok := bindings.Lookup("child")
+	if !ok || row.ProjectID != "demo" || row.Dir != canonical || row.Deleted {
+		t.Fatalf("fork binding = %+v, %v", row, ok)
+	}
+
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"f2","method":"session/fork","params":{"session_id":"parent","session_dir":"/elsewhere"}}`)
+	override := decodeTestFrame(t, readWSFrame(t, ws))
+	if override.Error == nil || override.Error.Code != codeInvalidParams || rpcDataCode(override.Error.Data) != "invalid_params" {
+		t.Fatalf("fork session_dir reply = %+v", override)
+	}
+	if writes := conn.written(); len(writes) != 1 {
+		t.Fatalf("refused fork reached upstream: %q", writes)
+	}
+}
+
+type fakeListRow struct {
+	id  string
+	raw string
+}
+
+type recordedListRequest struct {
+	id       string
+	limit    int
+	before   string
+	liveOnly bool
+}
+
+type listResponder struct {
+	mu       sync.Mutex
+	requests []recordedListRequest
+	errCh    chan error
+}
+
+func (r *listResponder) record(req recordedListRequest) {
+	r.mu.Lock()
+	r.requests = append(r.requests, req)
+	r.mu.Unlock()
+}
+
+func (r *listResponder) requestsSnapshot() []recordedListRequest {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]recordedListRequest(nil), r.requests...)
+}
+
+func serveFakeListPages(t *testing.T, conn *fakeUpstreamConn, rows []fakeListRow, pageSize int) *listResponder {
+	t.Helper()
+	recorder := &listResponder{errCh: make(chan error, 1)}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	var once sync.Once
+	shutdown := func() {
+		once.Do(func() { close(stop) })
+		<-done
+	}
+	t.Cleanup(shutdown)
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			case line := <-conn.wrote:
+				var req struct {
+					ID     json.RawMessage `json:"id"`
+					Method string          `json:"method"`
+					Params json.RawMessage `json:"params"`
+				}
+				if json.Unmarshal(line, &req) != nil || req.Method != "session/list" {
+					continue
+				}
+				var params struct {
+					Limit    int    `json:"limit"`
+					Before   string `json:"before"`
+					LiveOnly bool   `json:"live_only"`
+				}
+				if err := json.Unmarshal(req.Params, &params); err != nil {
+					recorder.errCh <- err
+					return
+				}
+				var id string
+				if err := json.Unmarshal(req.ID, &id); err != nil {
+					recorder.errCh <- err
+					return
+				}
+				recorder.record(recordedListRequest{id: id, limit: params.Limit, before: params.Before, liveOnly: params.LiveOnly})
+				var page []fakeListRow
+				hasMore := false
+				for _, row := range rows {
+					if params.Before != "" && row.id >= params.Before {
+						continue
+					}
+					if len(page) == pageSize {
+						hasMore = true
+						break
+					}
+					page = append(page, row)
+				}
+				var b strings.Builder
+				b.WriteString(`{"jsonrpc":"2.0","id":`)
+				b.Write(req.ID)
+				b.WriteString(`,"result":{"sessions":[`)
+				for i, row := range page {
+					if i > 0 {
+						b.WriteByte(',')
+					}
+					b.WriteString(row.raw)
+				}
+				b.WriteString(`],"has_more":`)
+				if hasMore {
+					b.WriteString("true")
+				} else {
+					b.WriteString("false")
+				}
+				b.WriteString(`}}`)
+				select {
+				case conn.toProxy <- []byte(b.String()):
+				case <-conn.closed:
+					recorder.errCh <- errors.New("connection closed before list reply")
+					return
+				case <-stop:
+					return
+				}
+			}
+		}
+	}()
+	return recorder
+}
+
+func TestGateListSkipsHiddenAndPagesExactly(t *testing.T) {
+	row := func(id, extra string) fakeListRow {
+		return fakeListRow{id: id, raw: `{ "session_id": "` + id + `", "working_dir": "/w/` + id + `", "mode": "logged", "created_at": "2026-01-01T00:00:00Z", "open": false` + extra + ` }`}
+	}
+	run := func(t *testing.T, rows []fakeListRow, hidden []string, wantIDs []string, wantMore bool) {
+		t.Helper()
+		root := t.TempDir()
+		bindings, err := store.OpenBindings(filepath.Join(t.TempDir(), "bindings.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range hidden {
+			if err := bindings.Hide(id); err != nil {
+				t.Fatal(err)
+			}
+		}
+		gate := testGate(t, bindings, func() ([]projects.ProjectRecord, error) { return nil, nil }, root, "")
+		conn, ws := startGateProxy(t, gate)
+		responder := serveFakeListPages(t, conn, rows, 2)
+
+		writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"l1","method":"session/list","params":{"limit":3}}`)
+		reply := decodeTestFrame(t, readWSFrame(t, ws))
+		if reply.Error != nil {
+			t.Fatalf("list reply = %+v", reply)
+		}
+		var listed struct {
+			Sessions []json.RawMessage `json:"sessions"`
+			HasMore  bool              `json:"has_more"`
+		}
+		if err := json.Unmarshal(reply.Result, &listed); err != nil {
+			t.Fatalf("decode list result %s: %v", reply.Result, err)
+		}
+		if listed.HasMore != wantMore {
+			t.Fatalf("has_more = %v, want %v (result %s)", listed.HasMore, wantMore, reply.Result)
+		}
+		if len(listed.Sessions) != len(wantIDs) {
+			t.Fatalf("rows = %d, want %d (%s)", len(listed.Sessions), len(wantIDs), reply.Result)
+		}
+		byID := map[string]fakeListRow{}
+		for _, row := range rows {
+			byID[row.id] = row
+		}
+		for i, raw := range listed.Sessions {
+			if string(raw) != byID[wantIDs[i]].raw {
+				t.Fatalf("row %d = %s, want byte-for-byte %s", i, raw, byID[wantIDs[i]].raw)
+			}
+		}
+		requests := responder.requestsSnapshot()
+		if len(requests) < 2 {
+			t.Fatalf("upstream list requests = %+v, want paging past the first page", requests)
+		}
+		if requests[0].id != "l1" || requests[0].limit != 50 || requests[0].before != "" {
+			t.Fatalf("first upstream list request = %+v", requests[0])
+		}
+		for _, req := range requests[1:] {
+			if !strings.HasPrefix(req.id, "d1-") || req.limit != 50 {
+				t.Fatalf("paged upstream list request = %+v", req)
+			}
+		}
+		if reqs := responder.requestsSnapshot(); len(reqs) < 2 || reqs[1].before != rows[1].id {
+			t.Fatalf("second page before = %q, want last row id %q", reqs[1].before, rows[1].id)
+		}
+	}
+
+	t.Run("more visible rows exist", func(t *testing.T) {
+		rows := []fakeListRow{
+			row("s8", `, "extra": {"n": 1.50}`),
+			row("s7", `, "extra": {"hidden": true}`),
+			row("s6", ``),
+			row("s5", ``),
+			row("s4", ``),
+			row("s3", ``),
+		}
+		run(t, rows, []string{"s7", "s4"}, []string{"s8", "s6", "s5"}, true)
+	})
+	t.Run("only hidden rows remain", func(t *testing.T) {
+		rows := []fakeListRow{
+			row("s8", `, "extra": {"n": 1.50}`),
+			row("s7", ``),
+			row("s6", ``),
+			row("s5", ``),
+			row("s4", ``),
+			row("s3", ``),
+		}
+		run(t, rows, []string{"s7", "s4", "s3"}, []string{"s8", "s6", "s5"}, false)
+	})
+}
+
+func TestGateListWaitsForPublication(t *testing.T) {
+	root := t.TempDir()
+	bindings, err := store.OpenBindings(filepath.Join(t.TempDir(), "bindings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	atPublish := make(chan struct{})
+	releasePublish := make(chan struct{})
+	var hookOnce sync.Once
+	wrapped := &hookBindings{Bindings: bindings, beforePublish: func(string) {
+		hookOnce.Do(func() { close(atPublish) })
+		<-releasePublish
+	}}
+	gate := testGate(t, wrapped, func() ([]projects.ProjectRecord, error) { return nil, nil }, root, "")
+	listAtLock := make(chan struct{})
+	var listOnce sync.Once
+	gate.beforeListLock = func() { listOnce.Do(func() { close(listAtLock) }) }
+	conn, ws := startGateProxy(t, gate)
+
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"c1","method":"session/create","params":{"working_dir":"-"}}`)
+	reqID, _, params := decodeGateRequest(t, awaitUpstreamWrite(t, conn))
+	if gateParamString(t, params, "working_dir") == "" {
+		t.Fatal("create forwarded an empty working_dir")
+	}
+	conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"session_id":"new-session"}}`, reqID))
+	<-atPublish
+
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"l1","method":"session/list","params":{"limit":10}}`)
+	<-listAtLock
+	close(releasePublish)
+
+	listID, listMethod, _ := decodeGateRequest(t, awaitUpstreamWrite(t, conn))
+	if listMethod != "session/list" || string(listID) != `"l1"` {
+		t.Fatalf("upstream list = id %s method %q", listID, listMethod)
+	}
+	row, ok := bindings.Lookup("new-session")
+	if !ok || row.Deleted {
+		t.Fatalf("list reached upstream before publication: binding = %+v, %v", row, ok)
+	}
+	conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"sessions":[{"session_id":"new-session","working_dir":"/w","mode":"logged","created_at":"t","open":false}],"has_more":false}}`, listID))
+
+	seen := map[string]bool{}
+	for len(seen) < 2 {
+		frame := decodeTestFrame(t, readWSFrame(t, ws))
+		if frame.Error != nil {
+			t.Fatalf("frame error = %+v", frame.Error)
+		}
+		var key string
+		if err := json.Unmarshal(frame.ID, &key); err != nil {
+			t.Fatalf("frame id %s: %v", frame.ID, err)
+		}
+		seen[key] = true
+		if key == "l1" {
+			var listed struct {
+				Sessions []struct {
+					SessionID string `json:"session_id"`
+				} `json:"sessions"`
+			}
+			if err := json.Unmarshal(frame.Result, &listed); err != nil {
+				t.Fatal(err)
+			}
+			if len(listed.Sessions) != 1 || listed.Sessions[0].SessionID != "new-session" {
+				t.Fatalf("list reply = %s", frame.Result)
+			}
+		}
+	}
+}
+
+func TestGateForwardsClientIDWithInternalPrefix(t *testing.T) {
+	root := t.TempDir()
+	bindings, err := store.OpenBindings(filepath.Join(t.TempDir(), "bindings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bindings.Hide("s2"); err != nil {
+		t.Fatal(err)
+	}
+	gate := testGate(t, bindings, func() ([]projects.ProjectRecord, error) { return nil, nil }, root, "")
+	conn, ws := startGateProxy(t, gate)
+
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"d1-1","method":"session/get","params":{"session_id":"plain"}}`)
+	reqID, method, _ := decodeGateRequest(t, awaitUpstreamWrite(t, conn))
+	if string(reqID) != `"d1-1"` || method != "session/get" {
+		t.Fatalf("upstream request = id %s method %q", reqID, method)
+	}
+	conn.send(t, `{"jsonrpc":"2.0","id":"d1-1","result":{"session_id":"plain"}}`)
+	reply := decodeTestFrame(t, readWSFrame(t, ws))
+	if reply.Error != nil || string(reply.ID) != `"d1-1"` || string(reply.Result) != `{"session_id":"plain"}` {
+		t.Fatalf("client id reply = %+v", reply)
+	}
+
+	rows := []fakeListRow{
+		{id: "s3", raw: `{"session_id":"s3","working_dir":"/w","mode":"logged","created_at":"t","open":false}`},
+		{id: "s2", raw: `{"session_id":"s2","working_dir":"/w","mode":"logged","created_at":"t","open":false}`},
+		{id: "s1", raw: `{"session_id":"s1","working_dir":"/w","mode":"logged","created_at":"t","open":false}`},
+	}
+	serveFakeListPages(t, conn, rows, 2)
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"l1","method":"session/list","params":{"limit":1}}`)
+	listReply := decodeTestFrame(t, readWSFrame(t, ws))
+	if listReply.Error != nil {
+		t.Fatalf("list reply = %+v", listReply)
+	}
+	var listed struct {
+		Sessions []json.RawMessage `json:"sessions"`
+		HasMore  bool              `json:"has_more"`
+	}
+	if err := json.Unmarshal(listReply.Result, &listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Sessions) != 1 || !listed.HasMore || !strings.Contains(string(listed.Sessions[0]), `"s3"`) {
+		t.Fatalf("list result = %s, want s3 with has_more", listReply.Result)
+	}
+	found := false
+	for _, line := range conn.written() {
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		if json.Unmarshal(line, &req) != nil || req.Method != "session/list" {
+			continue
+		}
+		var id string
+		_ = json.Unmarshal(req.ID, &id)
+		if strings.HasPrefix(id, "d1-") {
+			if id == "d1-1" {
+				t.Fatalf("internal request reused client id %q: %s", id, line)
+			}
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("list paging used no d1-* internal id: %q", conn.written())
+	}
+}
+
+func quoteJSON(t *testing.T, value string) string {
+	t.Helper()
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(encoded)
+}
+
+func TestGateCreateTempWorkspaceAgainstPooServer(t *testing.T) {
+	fixture := startPooServerFixture(t)
+	root := t.TempDir()
+	bindings, err := store.OpenBindings(filepath.Join(t.TempDir(), "bindings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := testGate(t, bindings, func() ([]projects.ProjectRecord, error) { return nil, nil }, root, "")
+	p := newProxy(unixUpstream{path: fixture.socket}, derbyExtension{}, "test-version")
+	p.gate = gate
+	ws, _ := startTestProxy(t, p)
+
+	readFrame := func() []byte {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		kind, data, err := ws.Read(ctx)
+		if err != nil {
+			t.Fatalf("read websocket frame: %v", err)
+		}
+		if kind != websocket.MessageText {
+			t.Fatalf("frame kind = %v", kind)
+		}
+		return data
+	}
+
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"init","method":"poo/initialize","params":{"client":{"name":"derby-proxy-test","version":"1"},"protocol_versions":[1]}}`)
+	initReply := decodeTestFrame(t, readFrame())
+	if initReply.Error != nil {
+		t.Fatalf("initialize error = %+v", initReply.Error)
+	}
+
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"c1","method":"session/create","params":{"working_dir":"-"}}`)
+	createReply := decodeTestFrame(t, readFrame())
+	if createReply.Error != nil {
+		t.Fatalf("create error = %+v", createReply.Error)
+	}
+	var created struct {
+		SessionID  string `json:"session_id"`
+		WorkingDir string `json:"working_dir"`
+	}
+	if err := json.Unmarshal(createReply.Result, &created); err != nil {
+		t.Fatalf("decode create result %s: %v", createReply.Result, err)
+	}
+	if created.SessionID == "" {
+		t.Fatalf("create result named no session: %s", createReply.Result)
+	}
+	row, ok := bindings.Lookup(created.SessionID)
+	if !ok || row.Deleted || row.Dir == "" {
+		t.Fatalf("create binding = %+v, %v", row, ok)
+	}
+	if filepath.Dir(row.Dir) != filepath.Join(root, "workspaces") || !strings.HasPrefix(filepath.Base(row.Dir), "session-") {
+		t.Fatalf("binding dir = %q, want temp workspace under %q", row.Dir, filepath.Join(root, "workspaces"))
+	}
+
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"l1","method":"session/list","params":{}}`)
+	listReply := decodeTestFrame(t, readFrame())
+	if listReply.Error != nil {
+		t.Fatalf("list error = %+v", listReply.Error)
+	}
+	var listed struct {
+		Sessions []struct {
+			SessionID  string `json:"session_id"`
+			WorkingDir string `json:"working_dir"`
+		} `json:"sessions"`
+		HasMore bool `json:"has_more"`
+	}
+	if err := json.Unmarshal(listReply.Result, &listed); err != nil {
+		t.Fatalf("decode list result %s: %v", listReply.Result, err)
+	}
+	found := false
+	for _, session := range listed.Sessions {
+		if session.SessionID == created.SessionID {
+			found = true
+			if session.WorkingDir != row.Dir && session.WorkingDir != created.WorkingDir {
+				t.Fatalf("listed working_dir = %q, binding dir = %q", session.WorkingDir, row.Dir)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("session/list did not return created session %q: %s", created.SessionID, listReply.Result)
+	}
+}
