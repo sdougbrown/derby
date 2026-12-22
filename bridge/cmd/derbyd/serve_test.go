@@ -128,11 +128,7 @@ func TestShutdownClosesProxyConnections(t *testing.T) {
 			t.Fatalf("shutdown sent session/close: %s", line)
 		}
 	}
-	readCtx, readCancel := context.WithTimeout(t.Context(), testProxyWait)
-	defer readCancel()
-	if _, _, err := ws.Read(readCtx); err == nil {
-		t.Fatal("websocket stayed open after shutdown")
-	}
+	requireWebSocketClosed(t, ws)
 }
 
 func requireWebSocketClosed(t *testing.T, ws *websocket.Conn) {
