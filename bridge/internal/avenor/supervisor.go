@@ -72,7 +72,36 @@ type Supervisor struct {
 	mu           sync.Mutex
 	launchRunner commandRunner
 	unit         string
-	proc         process
+	proc         *childProcess
+}
+
+type childProcess struct {
+	proc process
+	done chan struct{}
+	err  error
+}
+
+func reapProcess(proc process) *childProcess {
+	child := &childProcess{proc: proc, done: make(chan struct{})}
+	go func() {
+		child.err = proc.Wait()
+		close(child.done)
+	}()
+	return child
+}
+
+func (c *childProcess) wait() error {
+	<-c.done
+	return c.err
+}
+
+func (c *childProcess) exited() bool {
+	select {
+	case <-c.done:
+		return true
+	default:
+		return false
+	}
 }
 
 // Ensure returns an owner-authenticated connection to the supervisor for this
@@ -119,7 +148,7 @@ func (s *Supervisor) Ensure(ctx context.Context) (*Control, string, error) {
 
 	var (
 		unit    string
-		proc    process
+		proc    *childProcess
 		logPath string
 	)
 	if !s.forceChild && runtime.GOOS == "linux" && s.systemdReachable(ctx, runner) {
@@ -144,7 +173,7 @@ func (s *Supervisor) Ensure(ctx context.Context) (*Control, string, error) {
 			_ = logFile.Close()
 			return nil, "", fmt.Errorf("chmod avenor supervisor log %s: %w", logPath, err)
 		}
-		proc, err = runner.Start(command{
+		started, err := runner.Start(command{
 			Name:    argv[0],
 			Args:    argv[1:],
 			Env:     []string{},
@@ -156,6 +185,7 @@ func (s *Supervisor) Ensure(ctx context.Context) (*Control, string, error) {
 		if err != nil {
 			return nil, "", fmt.Errorf("start avenor supervisor (log %s): %w", logPath, err)
 		}
+		proc = reapProcess(started)
 		s.recordLaunch(runner, "", proc)
 	}
 
@@ -359,7 +389,7 @@ func (s *Supervisor) systemdReachable(ctx context.Context, runner commandRunner)
 	return state == "running" || state == "degraded"
 }
 
-func (s *Supervisor) recordLaunch(runner commandRunner, unit string, proc process) {
+func (s *Supervisor) recordLaunch(runner commandRunner, unit string, proc *childProcess) {
 	s.mu.Lock()
 	s.launchRunner = runner
 	s.unit = unit
@@ -367,7 +397,7 @@ func (s *Supervisor) recordLaunch(runner commandRunner, unit string, proc proces
 	s.mu.Unlock()
 }
 
-func (s *Supervisor) clearLaunch(proc process) {
+func (s *Supervisor) clearLaunch(proc *childProcess) {
 	s.mu.Lock()
 	if s.proc == proc {
 		s.proc = nil
@@ -377,7 +407,7 @@ func (s *Supervisor) clearLaunch(proc process) {
 	s.mu.Unlock()
 }
 
-func (s *Supervisor) failReadiness(runner commandRunner, unit string, proc process) {
+func (s *Supervisor) failReadiness(runner commandRunner, unit string, proc *childProcess) {
 	if unit != "" {
 		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_ = runner.Run(stopCtx, command{Name: "systemctl", Args: []string{"--user", "stop", unit}})
@@ -391,8 +421,8 @@ func (s *Supervisor) failReadiness(runner commandRunner, unit string, proc proce
 		return
 	}
 	if proc != nil {
-		_ = proc.Kill()
-		_ = proc.Wait()
+		_ = proc.proc.Kill()
+		_ = proc.wait()
 		s.clearLaunch(proc)
 	}
 }
@@ -435,18 +465,22 @@ func (s *Supervisor) Stop(ctx context.Context) error {
 	if proc == nil {
 		return nil
 	}
-	if err := proc.Signal(syscall.SIGTERM); err != nil {
-		_ = proc.Kill()
-		return proc.Wait()
+	if proc.exited() {
+		return proc.wait()
 	}
-	waitCh := make(chan error, 1)
-	go func() { waitCh <- proc.Wait() }()
+	if err := proc.proc.Signal(syscall.SIGTERM); err != nil {
+		if proc.exited() {
+			return proc.wait()
+		}
+		_ = proc.proc.Kill()
+		return proc.wait()
+	}
 	select {
-	case err := <-waitCh:
-		return err
+	case <-proc.done:
+		return proc.wait()
 	case <-ctx.Done():
-		_ = proc.Kill()
-		<-waitCh
+		_ = proc.proc.Kill()
+		<-proc.done
 		return ctx.Err()
 	}
 }

@@ -126,6 +126,60 @@ func (p *fakeProcess) counts() (kills, waits int) {
 	return p.kills, p.waits
 }
 
+type blockingProcess struct {
+	exit        chan struct{}
+	exitOnce    sync.Once
+	waitEntered chan struct{}
+	enteredOnce sync.Once
+	waitErr     error
+
+	mu      sync.Mutex
+	waits   int
+	kills   int
+	signals []syscall.Signal
+}
+
+func newBlockingProcess(waitErr error) *blockingProcess {
+	return &blockingProcess{
+		exit:        make(chan struct{}),
+		waitEntered: make(chan struct{}),
+		waitErr:     waitErr,
+	}
+}
+
+func (p *blockingProcess) Signal(sig syscall.Signal) error {
+	p.mu.Lock()
+	p.signals = append(p.signals, sig)
+	p.mu.Unlock()
+	return nil
+}
+
+func (p *blockingProcess) Kill() error {
+	p.mu.Lock()
+	p.kills++
+	p.mu.Unlock()
+	return nil
+}
+
+func (p *blockingProcess) Wait() error {
+	p.mu.Lock()
+	p.waits++
+	p.mu.Unlock()
+	p.enteredOnce.Do(func() { close(p.waitEntered) })
+	<-p.exit
+	return p.waitErr
+}
+
+func (p *blockingProcess) release() {
+	p.exitOnce.Do(func() { close(p.exit) })
+}
+
+func (p *blockingProcess) counts() (kills, waits, signals int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.kills, p.waits, len(p.signals)
+}
+
 func expectedSupervisorArgv(stateRoot, socketPath, avenorBinary, policy, pathEnv, home, runtimeDir string) []string {
 	argv := []string{
 		"/usr/bin/env", "-i",
@@ -598,6 +652,68 @@ func TestSupervisorFallbackSetpgid(t *testing.T) {
 	want := expectedSupervisorArgv(stateRoot, socketPath, bin, "", os.Getenv("PATH"), home, runtimeDir)
 	if !slices.Equal(starts[0].Args, want[1:]) {
 		t.Fatalf("argv =\n  %q\nwant\n  %q", starts[0].Args, want[1:])
+	}
+}
+
+func TestFallbackChildReaped(t *testing.T) {
+	stateRoot := t.TempDir()
+	socketPath := filepath.Join(stateRoot, "avenor", "derby.sock")
+	childErr := errors.New("exit status 7")
+	proc := newBlockingProcess(childErr)
+	t.Cleanup(proc.release)
+
+	runner := &fakeRunner{
+		outputFn: func(string, []string) (string, error) { return "", errors.New("systemd offline") },
+		startFn: func(command) (process, error) {
+			avenortest.NewAt(t, socketPath)
+			return proc, nil
+		},
+	}
+	sup := &Supervisor{
+		StateRoot:    stateRoot,
+		LogRoot:      t.TempDir(),
+		AvenorBinary: filepath.Join(t.TempDir(), "avenor"),
+		Env: map[string]string{
+			"PATH":            os.Getenv("PATH"),
+			"HOME":            t.TempDir(),
+			"XDG_RUNTIME_DIR": t.TempDir(),
+		},
+		runner:     runner,
+		forceChild: true,
+	}
+
+	control, _, err := sup.Ensure(context.Background())
+	if err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+	t.Cleanup(func() { _ = control.Close() })
+
+	select {
+	case <-proc.waitEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("fallback child was not waited on after launch")
+	}
+
+	proc.release()
+	sup.mu.Lock()
+	child := sup.proc
+	sup.mu.Unlock()
+	if child == nil {
+		t.Fatal("launched child state was not recorded")
+	}
+	if err := child.wait(); !errors.Is(err, childErr) {
+		t.Fatalf("recorded child exit = %v, want %v", err, childErr)
+	}
+
+	if err := sup.Stop(context.Background()); !errors.Is(err, childErr) {
+		t.Fatalf("Stop error = %v, want recorded exit %v", err, childErr)
+	}
+	kills, waits, signals := proc.counts()
+	if waits != 1 {
+		t.Fatalf("child waits = %d, want 1", waits)
+	}
+	if kills != 0 || signals != 0 {
+		t.Fatalf("Stop signalled an already-exited child: kills=%d signals=%d", kills, signals)
 	}
 }
 
