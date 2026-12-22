@@ -335,6 +335,7 @@ func startExternalPooServer(ctx context.Context, dir, settings, socket string) (
 	cmd := exec.Command(binary, "server", "--listen", socket, "--settings", settings)
 	cmd.Dir = dir
 	cmd.Env = os.Environ()
+	configureExternalPooProcess(cmd)
 	stderr := &syncBuffer{}
 	cmd.Stdout = io.Discard
 	cmd.Stderr = stderr
