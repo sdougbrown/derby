@@ -1,6 +1,6 @@
 use crate::{
     Frame, State,
-    model::{Action, ActiveView, Mode, Row, Section},
+    model::{Action, ActiveView, Mode, Row, Section, SessionFilter, SessionStatus, session_status},
 };
 use derby_hosts::{HostDescriptor, HostId};
 use derby_theme::{HEADING, Layout, TOUCH};
@@ -113,6 +113,26 @@ impl State {
         self.apply_filter();
     }
 
+    pub(crate) fn open_filter(&mut self, tx: &mut Tx) {
+        self.filter_open = true;
+        self.drawer = true;
+        tx.focus_when_shown("filter", true);
+    }
+
+    fn select_first_row(&mut self, frame: Frame, tx: &mut Tx) -> bool {
+        let action = self.model.rows.iter().find_map(|row| match row {
+            Row::Session(id) => Some(Action::Select(id.clone())),
+            Row::Room(id) => Some(Action::SelectRoom(id.clone())),
+            _ => None,
+        });
+        if let Some(action) = action {
+            self.perform(frame, action, tx);
+            true
+        } else {
+            false
+        }
+    }
+
     pub(super) fn focus_selection(&self, tx: &mut Tx) {
         if self.model.view() == ActiveView::Room
             && let Some(room) = self.model.selected_room_id()
@@ -173,38 +193,6 @@ impl State {
         }
         true
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SessionStatus {
-    Waiting,
-    Running,
-    Errored,
-    LiveIdle,
-    Idle,
-}
-
-fn session_status(model: &crate::Model, session: &crate::model::Session) -> SessionStatus {
-    let transcript = model.transcript(&session.id);
-    if transcript.is_some_and(|t| {
-        (t.ask().is_some() && t.answer().is_none())
-            || t.sub_runs()
-                .iter()
-                .any(|run| run.state == crate::transcript::RunState::Permission)
-    }) {
-        return SessionStatus::Waiting;
-    }
-    if session.running || transcript.is_some_and(|t| t.streaming()) {
-        return SessionStatus::Running;
-    }
-    let blocked = model.blocked.is_some() && model.selected_id() == Some(session.id.as_str());
-    if blocked || transcript.is_some_and(|t| t.errored()) {
-        return SessionStatus::Errored;
-    }
-    if session.live {
-        return SessionStatus::LiveIdle;
-    }
-    SessionStatus::Idle
 }
 
 fn room_status(room: &derby_wire::derby::RoomSummary) -> SessionStatus {
@@ -1115,6 +1103,7 @@ fn sessions_header(s: &State, frame: Frame) -> El {
             }
         });
     let mut bar = row()
+        .key("sessions-header-bar")
         .w_full()
         .h(height)
         .px(8.0)
@@ -1155,11 +1144,91 @@ fn sessions_header(s: &State, frame: Frame) -> El {
                 s.apply_filter();
                 tx.scroll_to_instant("sidebar-scroll", 0.0, 0.0)
             })
+            .on_submit(move |s: &mut State, tx| {
+                s.select_first_row(frame, tx);
+            })
+            .on_key(|s: &mut State, ev, tx| {
+                if ev.key != Key::Escape {
+                    return false;
+                }
+                s.filter_open = false;
+                s.clear_filter();
+                tx.focus_when_shown("open-filter", true);
+                true
+            })
             .build(k)
             .key("filter");
         header = header.child(filter);
     }
+    let hidden_inactive = s.model.hidden_inactive_count();
+    if s.filter_open || hidden_inactive > 0 || s.model.session_filter() != SessionFilter::Active {
+        header = header.child(session_filter_chips(s, frame, hidden_inactive));
+    }
     header
+}
+
+fn session_filter_chips(s: &State, frame: Frame, hidden_inactive: usize) -> El {
+    let k = frame.k;
+    let c = &k.c;
+    let chip_height = frame.layout.target(26.0);
+    let current = s.model.session_filter();
+    let chip = |filter: SessionFilter, key: &'static str, label: String| {
+        let active = current == filter;
+        row()
+            .key(key)
+            .role("button")
+            .label(&label)
+            .a11y_selected(active)
+            .focusable(true)
+            .press_on_return()
+            .h(chip_height)
+            .px(8.0)
+            .center_y()
+            .radius(k.radius.md)
+            .border(1.0, if active { c.bg_accent } else { c.border_base })
+            .hover_fill(c.hover)
+            .fill(if active {
+                c.layer_01
+            } else {
+                rune::Color::TRANSPARENT
+            })
+            .child(
+                text(&label)
+                    .font(if active { k.ty.ui_medium } else { k.ty.ui })
+                    .color(if active { c.text_base } else { c.text_muted }),
+            )
+            .on_press(move |s: &mut State, _tx: &mut Tx| {
+                s.model.dispatch(Action::SetSessionFilter(filter));
+            })
+    };
+    let all = if hidden_inactive > 0 {
+        format!("All (+{hidden_inactive})")
+    } else {
+        "All".into()
+    };
+    row()
+        .key("session-filters")
+        .w_full()
+        .px(8.0)
+        .gap(4.0)
+        .flex_wrap()
+        .center_y()
+        .child(chip(
+            SessionFilter::Active,
+            "session-filter-active",
+            "Active".into(),
+        ))
+        .child(chip(
+            SessionFilter::Waiting,
+            "session-filter-waiting",
+            "Waiting".into(),
+        ))
+        .child(chip(
+            SessionFilter::Running,
+            "session-filter-running",
+            "Running".into(),
+        ))
+        .child(chip(SessionFilter::All, "session-filter-all", all))
 }
 
 pub fn view(s: &State, frame: Frame) -> El {

@@ -341,6 +341,9 @@ impl LiveHost {
             self.send(Input::Visible(visible));
         }
     }
+    pub(crate) fn visible(&self) -> bool {
+        self.visible.get()
+    }
     pub(crate) fn answer(&self, a: crate::transcript::Answer, s: &Snapshot) {
         if let (Some(c), Some(id)) = (s.connection, s.transcript.request(&a.ask_id)) {
             self.send(Input::Answer(a, c, id))

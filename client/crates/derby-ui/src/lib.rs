@@ -627,6 +627,21 @@ pub fn app() -> App<State> {
         }),
         ..AppSpec::new("Derby", (1280.0, 800.0), State::default, view)
     });
+    let app = app.on_key_capture(|s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx| {
+        if !(ev.mods.ctrl || ev.mods.cmd) || ev.mods.shift || ev.mods.alt {
+            return false;
+        }
+        let k = match &ev.key {
+            rune::Key::Command(ch) => ch.eq_ignore_ascii_case(&'k'),
+            rune::Key::Text(text) => text.eq_ignore_ascii_case("k"),
+            _ => false,
+        };
+        if !k {
+            return false;
+        }
+        s.open_filter(tx);
+        true
+    });
     #[cfg(not(target_arch = "wasm32"))]
     let app = app.titlebar(rune::Titlebar::new(48.0));
     app

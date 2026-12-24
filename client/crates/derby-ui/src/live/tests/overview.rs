@@ -394,6 +394,68 @@ fn the_attention_poll_stops_when_its_tab_is_hidden() {
     p.thread.join().unwrap();
 }
 #[test]
+fn background_attention_poll_lights_the_dot_while_overview_is_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.initialize_avenor_with(false, false);
+    p.reply(
+        "derby/projects.list",
+        json!({"items":[],"page":{"page_size":50}}),
+    );
+    p.reply(
+        "session/list",
+        json!({"sessions":[{"session_id":"s","mode":"logged","name":"Selected","created_at":"today","open":true,"working_dir":"-"}],"has_more":false}),
+    );
+    p.reply(
+        "derby/conversations.bindings",
+        json!({"bindings":[{"session_id":"s"}]}),
+    );
+    p.until(&mut ui, |m| {
+        m.avenor().is_some() && m.session("s").is_some()
+    });
+    assert!(ui.state.model.overview().is_none());
+
+    ui.frame(35.);
+    let request = p.wait_pump(&mut ui, "derby/avenor.conversations");
+    assert_eq!(request["params"], json!({}));
+    p.answer(
+        &request,
+        json!({
+            "source": "hub",
+            "conversations": [{
+                "conversation_id": "conv-bg",
+                "label": "Background ask",
+                "node": "rocky",
+                "kind": "poo",
+                "status": "running",
+                "backend": "poo",
+                "model": "horse",
+                "dir": "/srv/background",
+                "working_on": "waiting in the background",
+                "pending_permission": true,
+                "activity_at": 1766350000
+            }]
+        }),
+    );
+    ui.frame(2.);
+    p.until(&mut ui, |m| m.attention_waiting());
+    ui.frame(1.);
+    assert!(ui.find("nav-overview-attention").is_some());
+
+    ui.set_live_visible(false);
+    ui.frame(1.);
+    ui.frame(35.);
+    assert!(
+        !p.drain()
+            .iter()
+            .any(|msg| msg["method"] == "derby/avenor.conversations"),
+        "a hidden window stops background attention polling"
+    );
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
 fn a_post_sends_notify_members_and_clears_the_composer() {
     let dir = tempfile::tempdir().unwrap();
     let (mut ui, p) = Peer::start(&dir);

@@ -1,5 +1,8 @@
 use derby_theme::{Accent, Appearance, Density, FontSize, Scheme};
-use derby_ui::{AppearanceStore, State, app, model::Mode};
+use derby_ui::{
+    AppearanceStore, State, app,
+    model::{Mode, Model, Session},
+};
 use rune::{Env, Key, KeyEvent, Runtime};
 use serde_json::Value;
 
@@ -597,4 +600,138 @@ fn sidebar_labels_claude_and_codex_badges_and_disables_rename() {
     click(&mut rt, "session-a");
     key(&mut rt, Key::Function(2));
     assert_eq!(rt.state.model.mode(), Mode::Browse);
+}
+
+fn plain_session(id: &str, title: &str) -> Session {
+    Session {
+        id: id.into(),
+        title: title.into(),
+        project_id: None,
+        harness: None,
+        placement: None,
+        room_id: None,
+        can_fork: false,
+        working_dir: "-".into(),
+        untitled: false,
+        live: false,
+        running: false,
+        active_jobs: 0,
+        active_feeds: 0,
+        terminal: false,
+        created_at: None,
+        last_activity: None,
+        worktree_id: None,
+        worktree_name: None,
+        worktree_gone: false,
+    }
+}
+
+#[test]
+fn ctrl_k_opens_sidebar_filter_and_enter_selects_the_first_match() {
+    let mut rt = runtime();
+    rt.key(KeyEvent {
+        key: Key::Command('k'),
+        mods: rune::Mods {
+            ctrl: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.3);
+    assert!(rt.find("filter").is_some());
+    focus(&rt, "input");
+    key(&mut rt, Key::Text("SQL".into()));
+    assert!(rt.find("session-d").is_none());
+    assert!(rt.find("session-e").is_some());
+    key(&mut rt, Key::Enter);
+    assert_eq!(rt.state.model.selected().unwrap().id, "e");
+
+    rt.key(KeyEvent {
+        key: Key::Command('k'),
+        mods: rune::Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.3);
+    focus(&rt, "input");
+    key(&mut rt, Key::Escape);
+    assert!(rt.find("filter").is_none());
+    assert!(rt.find("session-d").is_some());
+}
+
+#[test]
+fn active_filter_hides_old_sessions_and_all_chip_reveals_them() {
+    let now = 1_800_000_000;
+    let mut old = plain_session("old", "Old idle");
+    old.last_activity = Some(now - 25 * 3600);
+    let mut recent = plain_session("recent", "Recent idle");
+    recent.last_activity = Some(now - 3600);
+    let mut state = State::default();
+    state.model = Model::load(vec![], vec![old, recent], Default::default());
+    state.model.set_now_secs(Some(now));
+    let mut rt = app()
+        .with_state(state)
+        .headless_runtime((1280.0, 800.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    assert!(rt.find("session-old").is_none());
+    assert!(rt.find("session-recent").is_some());
+    assert!(rt.find("session-filter-all").is_some());
+    assert!(contains(&rt, "All (+1)"));
+
+    click(&mut rt, "session-filter-all");
+    assert!(rt.find("session-old").is_some());
+    assert_eq!(rt.state.model.hidden_inactive_count(), 0);
+
+    click(&mut rt, "session-filter-active");
+    assert!(rt.find("session-old").is_none());
+    assert_eq!(rt.state.model.hidden_inactive_count(), 1);
+}
+
+#[test]
+fn sidebar_filter_chips_narrow_waiting_and_running_sessions() {
+    let mut running = plain_session("running", "Running one");
+    running.running = true;
+    let mut state = State::default();
+    state.model = Model::load(
+        vec![],
+        vec![
+            plain_session("idle", "Idle one"),
+            running,
+            plain_session("waiting", "Waiting one"),
+        ],
+        Default::default(),
+    );
+    state
+        .model
+        .transcript_mut("waiting")
+        .unwrap()
+        .open(derby_ui::transcript::Ask {
+            ask_id: "ask".into(),
+            run_id: "run".into(),
+            tool: "bash".into(),
+            summary: "Run the tests".into(),
+            related_handle: None,
+            disclosure: Default::default(),
+        });
+    state.model.set_now_secs(Some(1000));
+    let mut rt = app()
+        .with_state(state)
+        .headless_runtime((1280.0, 800.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.try_click("open-filter").unwrap();
+    rt.frame(0.3);
+    rt.try_click("session-filter-waiting").unwrap();
+    rt.frame(0.3);
+    assert!(rt.find("session-waiting").is_some());
+    assert!(rt.find("session-running").is_none());
+    assert!(rt.find("session-idle").is_none());
+
+    rt.try_click("session-filter-running").unwrap();
+    rt.frame(0.3);
+    assert!(rt.find("session-running").is_some());
+    assert!(rt.find("session-waiting").is_none());
+
+    rt.try_click("session-filter-active").unwrap();
+    rt.frame(0.3);
+    assert!(rt.find("session-idle").is_some());
 }

@@ -2,7 +2,8 @@ use super::*;
 use derby_hosts::HostId;
 use derby_theme::{HEADING, Layout};
 use derby_wire::derby;
-use rune::Tx;
+use rune::{Color, Tx};
+use rune_kit_core::TextInput;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The hub's conversation list, or the local supervisors' rows when no hub is
@@ -19,6 +20,30 @@ pub struct Attention {
     /// The row a press highlighted without opening anything.
     pub selected: Option<String>,
     pub load: Load,
+    pub show_ended: bool,
+    pub filter: rune::TextEdit,
+}
+
+fn is_ended(row: &derby::AvenorConversation) -> bool {
+    row.status
+        .as_deref()
+        .is_some_and(|status| status.eq_ignore_ascii_case("ended"))
+}
+
+fn matches_filter(row: &derby::AvenorConversation, query: &str) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    [
+        Some(row.label.as_str()),
+        row.dir.as_deref().map(String::as_str),
+        row.working_on.as_deref().map(String::as_str),
+        row.backend.as_deref().map(String::as_str),
+        row.node.as_deref().map(String::as_str),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|field| field.to_lowercase().contains(query))
 }
 
 /// The session a row opens, when a conversation anywhere carries one that
@@ -81,7 +106,7 @@ pub(crate) fn home() -> Option<String> {
 /// A parent outside the group leaves its row at the top; a cycle stops at the
 /// rows already placed.
 pub(crate) fn grouped<'a>(
-    rows: &'a [derby::AvenorConversation],
+    rows: impl IntoIterator<Item = &'a derby::AvenorConversation>,
     home: Option<&str>,
 ) -> Vec<NodeGroup<'a>> {
     let mut buckets: BTreeMap<(String, String), Vec<&'a derby::AvenorConversation>> =
@@ -170,6 +195,69 @@ fn place<'a>(
     }
 }
 
+fn controls(frame: Frame, attention: &Attention, ended_count: usize) -> El {
+    let k = frame.k;
+    let c = &k.c;
+    let chip_height = frame.layout.target(26.0);
+    let filter = TextInput::new(&attention.filter)
+        .label("Filter conversations")
+        .placeholder("Filter conversations")
+        .width(None)
+        .height(frame.layout.target(32.0))
+        .text_style(k.ty.ui)
+        .on_edit_opt(|s: &mut State| Some(&mut s.model.overview_mut()?.attention.filter))
+        .build(k)
+        .key("overview-attention-filter");
+    let chip = |key: &'static str, label: String, active: bool, show: bool| {
+        row()
+            .key(key)
+            .role("button")
+            .label(&label)
+            .a11y_selected(active)
+            .focusable(true)
+            .press_on_return()
+            .h(chip_height)
+            .px(8.0)
+            .center_y()
+            .radius(k.radius.md)
+            .border(1.0, if active { c.bg_accent } else { c.border_base })
+            .hover_fill(c.hover)
+            .fill(if active {
+                c.layer_01
+            } else {
+                Color::TRANSPARENT
+            })
+            .child(
+                text(&label)
+                    .font(if active { k.ty.ui_medium } else { k.ty.ui })
+                    .color(if active { c.text_base } else { c.text_muted }),
+            )
+            .on_press(move |s: &mut State, _tx: &mut Tx| {
+                if let Some(attention) = s.model.overview_mut().map(|o| &mut o.attention) {
+                    attention.show_ended = show;
+                }
+            })
+    };
+    row()
+        .w_full()
+        .gap(6.0)
+        .center_y()
+        .flex_wrap()
+        .child(filter.grow(1.0).min_w(180.0).shrink())
+        .child(chip(
+            "overview-attention-active",
+            "Active only".into(),
+            !attention.show_ended,
+            false,
+        ))
+        .child(chip(
+            "overview-attention-ended",
+            format!("Show ended ({ended_count})"),
+            attention.show_ended,
+            true,
+        ))
+}
+
 pub(super) fn view(s: &State, frame: Frame, attention: &Attention, style: WorkStyle) -> El {
     let k = frame.k;
     let mut body = col().w_full().gap(10.0);
@@ -192,10 +280,17 @@ pub(super) fn view(s: &State, frame: Frame, attention: &Attention, style: WorkSt
             .wrap(),
         );
     }
+    let query = attention.filter.text.trim().to_lowercase();
+    let ended_count = attention
+        .rows
+        .iter()
+        .filter(|row| is_ended(row) && matches_filter(row, &query))
+        .count();
+    body = body.child(controls(frame, attention, ended_count));
     let mut urgent: Vec<&derby::AvenorConversation> = attention
         .rows
         .iter()
-        .filter(|row| row.pending_permission)
+        .filter(|row| row.pending_permission && matches_filter(row, &query))
         .collect();
     urgent.sort_by_key(|row| std::cmp::Reverse(row.activity_at.unwrap_or(0)));
     body = body.child(section(style, "Needs attention"));
@@ -218,7 +313,12 @@ pub(super) fn view(s: &State, frame: Frame, attention: &Attention, style: WorkSt
     if attention.rows.is_empty() && attention.load == Load::Ready {
         body = body.child(muted(style, "No conversations are known to this host."));
     }
-    for node in grouped(&attention.rows, home().as_deref()) {
+    let listed: Vec<&derby::AvenorConversation> = attention
+        .rows
+        .iter()
+        .filter(|row| matches_filter(row, &query) && (attention.show_ended || !is_ended(row)))
+        .collect();
+    for node in grouped(listed.iter().copied(), home().as_deref()) {
         body = body.child(
             row()
                 .w_full()
@@ -599,6 +699,117 @@ mod tests {
     }
 
     #[test]
+    fn attention_text_filter_matches_label_dir_working_backend_and_node() {
+        let row = conversation(Conv {
+            id: "a",
+            node: "scenty",
+            dir: Some("/srv/release"),
+            backend: "claude-code",
+            ..Default::default()
+        });
+        for query in [
+            "label a",
+            "release",
+            "wiring the surface",
+            "claude",
+            "scenty",
+        ] {
+            assert!(matches_filter(&row, query), "{query}");
+        }
+        assert!(!matches_filter(&row, "unmatched"));
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn attention_hides_ended_rows_and_filters_by_text() {
+        use rune::{Key, KeyEvent, Runtime};
+        fn runtime(rows: Value) -> Runtime<State> {
+            let mut s = State::default();
+            s.model.avenor = Some(derby_wire::AvenorCapability {
+                version: 1,
+                hub: true,
+                operator: false,
+                workflows: false,
+            });
+            s.model.dispatch(crate::model::Action::OpenOverview);
+            let overview = s.model.overview_mut().unwrap();
+            overview.attention.rows = serde_json::from_value(rows).unwrap();
+            overview.attention.load = Load::Ready;
+            let mut rt = crate::app()
+                .with_state(s)
+                .headless_runtime((1280.0, 800.0), rune::Env::new(true, 1.0));
+            rt.frame(0.0);
+            rt
+        }
+        fn click(rt: &mut Runtime<State>, key: &str) {
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.3);
+        }
+        fn contains(rt: &Runtime<State>, needle: &str) -> bool {
+            rt.accessibility_json().to_string().contains(needle)
+        }
+        let mut rt = runtime(json!([
+            {
+                "conversation_id": "active",
+                "label": "Active conversation",
+                "node": "rocky",
+                "kind": "poo",
+                "status": "running",
+                "backend": "poo",
+                "model": "horse",
+                "dir": "/srv/active",
+                "working_on": "active work",
+                "pending_permission": false,
+                "activity_at": 3
+            },
+            {
+                "conversation_id": "ended-quiet",
+                "label": "Ended quiet conversation",
+                "node": "rocky",
+                "kind": "poo",
+                "status": "ended",
+                "backend": "poo",
+                "model": "horse",
+                "dir": "/srv/old",
+                "working_on": "old work",
+                "pending_permission": false,
+                "activity_at": 2
+            },
+            {
+                "conversation_id": "ended-pending",
+                "label": "Ended pending conversation",
+                "node": "rocky",
+                "kind": "poo",
+                "status": "ended",
+                "backend": "poo",
+                "model": "horse",
+                "dir": "/srv/wait",
+                "working_on": "needs a decision",
+                "pending_permission": true,
+                "activity_at": 1
+            }
+        ]));
+        assert!(contains(&rt, "Active conversation"));
+        assert!(!contains(&rt, "Ended quiet conversation"));
+        assert!(contains(&rt, "Ended pending conversation"));
+        assert!(contains(&rt, "Show ended (2)"));
+
+        click(&mut rt, "overview-attention-ended");
+        assert!(contains(&rt, "Ended quiet conversation"));
+
+        click(&mut rt, "overview-attention-active");
+        assert!(!contains(&rt, "Ended quiet conversation"));
+
+        click(&mut rt, "overview-attention-filter");
+        rt.key(KeyEvent::from(Key::Text("needs a decision".into())));
+        rt.frame(0.3);
+        assert!(contains(&rt, "Ended pending conversation"));
+        assert!(!contains(&rt, "Active conversation"));
+    }
+
+    #[test]
     #[cfg(not(target_arch = "wasm32"))]
     fn attention_opens_an_agy_session_on_an_inactive_host() {
         use crate::model::{Action, ActiveView, Session};
@@ -620,6 +831,11 @@ mod tests {
             active_jobs: 0,
             active_feeds: 0,
             terminal: false,
+            created_at: None,
+            last_activity: None,
+            worktree_id: None,
+            worktree_name: None,
+            worktree_gone: false,
         }]);
         s.model.avenor = Some(derby_wire::AvenorCapability {
             version: 1,

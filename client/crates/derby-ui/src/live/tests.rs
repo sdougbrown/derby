@@ -390,7 +390,7 @@ fn session_row(id: &str, name: &str, working_dir: &str) -> Value {
         "session_id": id,
         "mode": "logged",
         "name": name,
-        "created_at": "2026-12-13T17:00:00Z",
+        "created_at": "today",
         "open": false,
         "working_dir": working_dir,
     })
@@ -429,7 +429,7 @@ fn first_prompt_renames_an_untitled_session() {
         "derby/projects.list",
         json!({"items":[{"id":"atlas","name":"Atlas","source_path_display":"~/Code/atlas","created_at":"2026-12-13T17:00:00Z","updated_at":"2026-12-13T17:00:00Z"}],"page":{"page_size":50}}),
     );
-    p.reply("session/list", json!({"sessions":[{"session_id":"s","mode":"logged","created_at":"2026-12-13T17:00:00Z","open":true,"working_dir":"/tmp/atlas"}],"has_more":false}));
+    p.reply("session/list", json!({"sessions":[{"session_id":"s","mode":"logged","created_at":"today","open":true,"working_dir":"/tmp/atlas"}],"has_more":false}));
     p.reply(
         "derby/conversations.bindings",
         json!({"bindings":[{"session_id":"s","project_id":"atlas"}]}),
