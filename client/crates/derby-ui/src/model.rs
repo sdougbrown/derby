@@ -2769,6 +2769,7 @@ impl Model {
                         .as_deref()
                         .and_then(|id| self.sessions.get(id))
                     && session.project_id.as_deref() == Some(project_id)
+                    && !session.worktree_gone
                     && let Some(worktree_id) = session.worktree_id.clone()
                     && let Some(project) = self.projects.get_mut(project_id)
                 {

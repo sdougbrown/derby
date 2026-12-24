@@ -333,16 +333,20 @@ func worktreeDirGone(worktree *derbygit.Worktree, dir string) bool {
 	return err != nil && os.IsNotExist(err)
 }
 
-func worktreeLabel(worktree derbygit.Worktree) string {
-	label := worktree.Branch
-	if label == "" {
-		label = worktree.Name
-	}
+func truncateWorktreeLabel(label string) string {
 	runes := []rune(label)
 	if len(runes) > 128 {
 		return string(runes[:128])
 	}
 	return label
+}
+
+func worktreeLabel(worktree derbygit.Worktree) string {
+	label := worktree.Branch
+	if label == "" {
+		label = worktree.Name
+	}
+	return truncateWorktreeLabel(label)
 }
 
 func (d derbyExtension) Dispatch(method string, raw json.RawMessage, notify notifier) (any, *rpcError) {
@@ -423,7 +427,7 @@ func (d derbyExtension) Dispatch(method string, raw json.RawMessage, notify noti
 					} else if bound && root != "" && root != canonicalDir {
 						if _, err := os.Stat(dir); err != nil && os.IsNotExist(err) {
 							view.WorktreeGone = true
-							view.WorktreeName = filepath.Base(canonicalDir)
+							view.WorktreeName = truncateWorktreeLabel(filepath.Base(canonicalDir))
 						}
 					}
 				}

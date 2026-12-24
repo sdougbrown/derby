@@ -213,13 +213,26 @@ func (g *sessionGate) forgetDir(sessionID string) {
 	g.dirsMu.Unlock()
 }
 
-func (g *sessionGate) replaceDirs(seen map[string]string) {
+func (g *sessionGate) currentDirsSeq() uint64 {
+	g.dirsMu.Lock()
+	defer g.dirsMu.Unlock()
+	return g.dirsSeq
+}
+
+func (g *sessionGate) replaceDirs(seen map[string]string, sinceSeq uint64) {
 	g.dirsMu.Lock()
 	defer g.dirsMu.Unlock()
 	next := make(map[string]knownDirEntry, len(seen))
 	for id, dir := range seen {
 		g.dirsSeq++
 		next[id] = knownDirEntry{dir: dir, seq: g.dirsSeq}
+	}
+	for id, entry := range g.dirs {
+		if entry.seq > sinceSeq {
+			if _, ok := next[id]; !ok {
+				next[id] = entry
+			}
+		}
 	}
 	g.dirs = next
 	g.trimDirsLocked()
@@ -600,6 +613,7 @@ func (g *sessionGate) handleList(c *proxyConn, id json.RawMessage, raw json.RawM
 	lookup := g.bindings.View()
 	collected := make([]json.RawMessage, 0, limit)
 	seenDirs := map[string]string{}
+	startDirsSeq := g.currentDirsSeq()
 	exhausted := false
 	currentBefore := before
 	first := true
@@ -648,15 +662,15 @@ func (g *sessionGate) handleList(c *proxyConn, id json.RawMessage, raw json.RawM
 			return
 		}
 		for _, row := range page.rows {
-			if sid, dir := rowSessionDir(row); sid != "" {
-				seenDirs[sid] = dir
-			}
 			rowID := rowSessionID(row)
 			if strings.HasPrefix(rowID, "av-") || slices.Contains(hidden, rowID) {
 				continue
 			}
 			if b, ok := lookup(rowID); ok && b.Deleted {
 				continue
+			}
+			if sid, dir := rowSessionDir(row); sid != "" {
+				seenDirs[sid] = dir
 			}
 			collected = append(collected, row)
 			if len(collected) > limit {
@@ -677,7 +691,7 @@ func (g *sessionGate) handleList(c *proxyConn, id json.RawMessage, raw json.RawM
 		currentBefore = lastID
 	}
 	if before == "" && !liveOnly && exhausted {
-		g.replaceDirs(seenDirs)
+		g.replaceDirs(seenDirs, startDirsSeq)
 	} else {
 		g.mergeDirs(seenDirs)
 	}
