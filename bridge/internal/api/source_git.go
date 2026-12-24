@@ -496,21 +496,25 @@ func (s *CatalogService) GitWorktrees(ctx context.Context, id string) (gitWorktr
 	}
 	items := make([]gitWorktreeView, 0, len(worktrees))
 	for _, worktree := range worktrees {
-		items = append(items, gitWorktreeView{
-			ID:             worktree.ID,
-			Name:           worktree.Name,
-			PathDisplay:    displayPath(worktree.Path),
-			Branch:         worktree.Branch,
-			HeadSHA:        worktree.HeadSHA,
-			IsMain:         worktree.IsMain,
-			Dirty:          worktree.Dirty,
-			ModifiedCount:  worktree.ModifiedCount,
-			UntrackedCount: worktree.UntrackedCount,
-			Merged:         worktree.Merged,
-			Prunable:       worktree.Prunable,
-		})
+		items = append(items, mapGitWorktree(worktree))
 	}
 	return gitWorktreeListView{Items: items}, nil
+}
+
+func mapGitWorktree(worktree derbygit.Worktree) gitWorktreeView {
+	return gitWorktreeView{
+		ID:             worktree.ID,
+		Name:           worktree.Name,
+		PathDisplay:    displayPath(worktree.Path),
+		Branch:         worktree.Branch,
+		HeadSHA:        worktree.HeadSHA,
+		IsMain:         worktree.IsMain,
+		Dirty:          worktree.Dirty,
+		ModifiedCount:  worktree.ModifiedCount,
+		UntrackedCount: worktree.UntrackedCount,
+		Merged:         worktree.Merged,
+		Prunable:       worktree.Prunable,
+	}
 }
 
 const worktreeIndexTTL = 5 * time.Second

@@ -203,6 +203,8 @@ methods! {
     "derby/git.branches" => GitBranches(derby::GitBranchesResult),
     "derby/git.log" => GitLog(derby::GitLogResult),
     "derby/git.worktrees" => GitWorktrees(derby::GitWorktreesResult),
+    "derby/git.create_worktree" => GitCreateWorktree(derby::GitCreateWorktreeResult),
+    "derby/git.remove_worktree" => GitRemoveWorktree(derby::GitRemoveWorktreeResult),
     "derby/avenor.status" => AvenorStatus(derby::AvenorStatusResult),
     "derby/avenor.runs" => AvenorRuns(derby::AvenorRunsResult),
     "derby/avenor.run_events" => AvenorRunEvents(derby::AvenorRunEventsResult),
@@ -459,6 +461,103 @@ mod tests {
         assert_eq!(result.items[0].id.to_string(), "main");
         assert!(result.items[0].branch.is_none());
         assert_eq!(result.items[0].head_sha.to_string(), "");
+    }
+
+    #[test]
+    fn worktree_create_and_remove_round_trip_and_decode_refusal_codes() {
+        let create = crate::derby::GitCreateWorktreeParams {
+            project_id: crate::derby::GitCreateWorktreeParamsProjectId::try_from("derby").unwrap(),
+            name: crate::derby::GitCreateWorktreeParamsName::try_from("linked").unwrap(),
+            branch: Some(
+                crate::derby::GitCreateWorktreeParamsBranch::try_from("feat/linked").unwrap(),
+            ),
+            base_ref: None,
+            run_hook: true,
+        };
+        assert_eq!(
+            serde_json::to_value(&create).unwrap(),
+            json!({
+                "project_id": "derby",
+                "name": "linked",
+                "branch": "feat/linked",
+                "run_hook": true
+            })
+        );
+        assert!(
+            crate::derby::GitCreateWorktreeParamsName::try_from("../escape")
+                .unwrap_err()
+                .to_string()
+                .contains("pattern")
+        );
+        let worktree = json!({
+            "id": "wt_0123456789ab",
+            "name": "derby-linked",
+            "path_display": "~/Code/_wt/derby-linked",
+            "branch": "feat/linked",
+            "head_sha": "b".repeat(40),
+            "is_main": false,
+            "dirty": false,
+            "modified_count": 0,
+            "untracked_count": 0,
+            "merged": false,
+            "prunable": false
+        });
+        let result: crate::derby::GitCreateWorktreeResult =
+            serde_json::from_value(json!({"worktree": worktree})).unwrap();
+        assert_eq!(result.worktree.id.to_string(), "wt_0123456789ab");
+        assert_eq!(result.worktree.branch.unwrap().to_string(), "feat/linked");
+
+        let remove = crate::derby::GitRemoveWorktreeParams {
+            project_id: crate::derby::GitRemoveWorktreeParamsProjectId::try_from("derby").unwrap(),
+            worktree_id: crate::derby::GitRemoveWorktreeParamsWorktreeId::try_from(
+                "wt_0123456789ab",
+            )
+            .unwrap(),
+            force: true,
+            delete_branch: true,
+        };
+        assert_eq!(
+            serde_json::to_value(&remove).unwrap(),
+            json!({
+                "project_id": "derby",
+                "worktree_id": "wt_0123456789ab",
+                "force": true,
+                "delete_branch": true
+            })
+        );
+        let result: crate::derby::GitRemoveWorktreeResult =
+            serde_json::from_value(json!({"removed": true, "branch_deleted": false})).unwrap();
+        assert!(result.removed);
+        assert!(!result.branch_deleted);
+
+        for code in ["worktree_dirty", "worktree_busy"] {
+            let error = Method::GitRemoveWorktree
+                .decode_error(json!({
+                    "code": -32000,
+                    "message": "refused",
+                    "data": {"code": code}
+                }))
+                .unwrap();
+            assert_eq!(error.data.unwrap().code.to_string(), code);
+        }
+        assert!(
+            Method::GitRemoveWorktree
+                .decode_error(json!({
+                    "code": -32000,
+                    "message": "refused",
+                    "data": {"code": "conflict"}
+                }))
+                .is_err()
+        );
+        assert!(
+            Method::GitCreateWorktree
+                .decode_error(json!({
+                    "code": -32000,
+                    "message": "refused",
+                    "data": {"code": "worktree_busy"}
+                }))
+                .is_err()
+        );
     }
 
     #[test]

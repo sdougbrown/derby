@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/sdougbrown/derby/bridge/internal/domain"
+	derbygit "github.com/sdougbrown/derby/bridge/internal/git"
 	"github.com/sdougbrown/derby/bridge/internal/harness"
 	"github.com/sdougbrown/derby/bridge/internal/ledger"
 	"github.com/sdougbrown/derby/bridge/internal/projects"
@@ -37,6 +38,10 @@ type gateBindings interface {
 	View() func(string) (store.Binding, bool)
 }
 
+type worktreeResolver interface {
+	ResolveWorktree(ctx context.Context, root, worktreeID string) (derbygit.Worktree, error)
+}
+
 type sessionGate struct {
 	bindings       gateBindings
 	projects       func() ([]projects.ProjectRecord, error)
@@ -49,6 +54,7 @@ type sessionGate struct {
 	hidden         map[string]struct{}
 	sessionDirs    *sessionDirResolver
 	engine         *harness.Manager
+	worktrees      worktreeResolver
 }
 
 const maxKnownDirs = 4096
@@ -505,8 +511,9 @@ func (g *sessionGate) projectRoot(id string) (string, *rpcError) {
 }
 
 // resolveWorkingDir applies the session_create working_dir rules: "-" makes
-// an isolated workspace, a slug resolves to its registered canonical root, and
-// anything else is refused.
+// an isolated workspace, a slug resolves to its registered canonical root,
+// "<project_id>:<worktree_id>" resolves to that project's linked worktree
+// path, and anything else is refused.
 func (g *sessionGate) resolveWorkingDir(workingDir string) (projectID, dir, workspace string, rpcErr *rpcError) {
 	if workingDir == "-" {
 		created, err := os.MkdirTemp(g.workspaces, "session-")
@@ -519,6 +526,34 @@ func (g *sessionGate) resolveWorkingDir(workingDir string) (projectID, dir, work
 			return "", "", "", rpcErrorf(codeServerError, "service_unavailable", "%s", err)
 		}
 		return "", canonical, canonical, nil
+	}
+	if project, worktreeID, ok := strings.Cut(workingDir, ":"); ok {
+		if project == "" || worktreeID == "" {
+			return "", "", "", rpcErrorf(codeInvalidParams, dataInvalidParams, "working_dir worktree selector must be <project_id>:<worktree_id>")
+		}
+		root, rpcErr := g.projectRoot(project)
+		if rpcErr != nil {
+			return "", "", "", rpcErr
+		}
+		if worktreeID == "main" {
+			return project, root, "", nil
+		}
+		if g.worktrees == nil {
+			return "", "", "", rpcErrorf(codeServerError, "service_unavailable", "worktree resolver is unavailable")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		worktree, err := g.worktrees.ResolveWorktree(ctx, root, worktreeID)
+		if err != nil {
+			if errors.Is(err, derbygit.ErrWorktreeNotFound) {
+				return "", "", "", rpcErrorf(codeServerError, "not_found", "worktree not found")
+			}
+			return "", "", "", rpcErrorf(codeServerError, "service_unavailable", "resolve worktree: %v", err)
+		}
+		if worktree.IsMain {
+			return project, root, "", nil
+		}
+		return project, worktree.Path, "", nil
 	}
 	projectID = workingDir
 	root, rpcErr := g.projectRoot(projectID)

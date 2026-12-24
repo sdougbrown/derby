@@ -152,6 +152,7 @@ func pooCall(ctx context.Context, conn upstreamConn, method string, params any) 
 type pooListedSession struct {
 	SessionID  string `json:"session_id"`
 	WorkingDir string `json:"working_dir"`
+	Live       *bool  `json:"live,omitempty"`
 }
 
 func pooWalkSessions(ctx context.Context, socket, version string, visit func(pooListedSession) bool) error {

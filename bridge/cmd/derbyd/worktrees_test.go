@@ -4,13 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/sdougbrown/derby/bridge/internal/api"
+	"github.com/sdougbrown/derby/bridge/internal/avenor/avenortest"
+	derbygit "github.com/sdougbrown/derby/bridge/internal/git"
+	"github.com/sdougbrown/derby/bridge/internal/harness"
 	"github.com/sdougbrown/derby/bridge/internal/ledger"
 	"github.com/sdougbrown/derby/bridge/internal/projects"
+	"github.com/sdougbrown/derby/bridge/internal/room"
 	"github.com/sdougbrown/derby/bridge/internal/store"
 )
 
@@ -442,4 +449,265 @@ func TestSourcePatchMainWorktreeNormalizesIdempotencyKey(t *testing.T) {
 	if firstView.AuditRecordID != replayView.AuditRecordID || firstView.SHA256 != replayView.SHA256 {
 		t.Fatalf("replay payload mismatch: first=%+v replay=%+v", firstView, replayView)
 	}
+}
+
+func TestWorktreeCreateRemoveRPCAndBusyRefusal(t *testing.T) {
+	root, _ := readFixtureCheckout(t)
+	cfg := readFixtureConfig(t, root)
+	ext := derbyExtension{catalog: seedReadCatalog(t, cfg, root)}
+	got, rpcErr := dispatchWorktreeRPC(t, ext, "derby/git.create_worktree", map[string]any{
+		"project_id": "derby", "name": "linked", "branch": "feat/linked",
+	})
+	if rpcErr != nil {
+		t.Fatalf("create_worktree: %+v", rpcErr)
+	}
+	var created struct {
+		Worktree struct {
+			ID      string `json:"id"`
+			Name    string `json:"name"`
+			Branch  string `json:"branch"`
+			Path    string `json:"path_display"`
+			IsMain  bool   `json:"is_main"`
+			HeadSHA string `json:"head_sha"`
+		} `json:"worktree"`
+	}
+	mustReadFixture(t, json.Unmarshal(writeFixtureJSON(t, got), &created))
+	target := filepath.Join(cfg.Roots.WorkspaceRoot, "_wt", "derby-linked")
+	if created.Worktree.ID == "" || created.Worktree.ID == "main" || created.Worktree.Name != "derby-linked" || created.Worktree.Branch != "feat/linked" || created.Worktree.IsMain || len(created.Worktree.HeadSHA) != 40 {
+		t.Fatalf("created=%+v target=%s", created.Worktree, target)
+	}
+	if _, err := os.Stat(target); err != nil {
+		t.Fatalf("created worktree path: %v", err)
+	}
+
+	if _, rpcErr := dispatchWorktreeRPC(t, ext, "derby/git.create_worktree", map[string]any{
+		"project_id": "derby", "name": "linked",
+	}); rpcErr == nil || rpcDataCode(rpcErr.Data) != "conflict" {
+		t.Fatalf("duplicate create refusal = %+v", rpcErr)
+	}
+	if _, rpcErr := dispatchWorktreeRPC(t, ext, "derby/git.create_worktree", map[string]any{
+		"project_id": "derby", "name": "bad..name",
+	}); rpcErr == nil || rpcDataCode(rpcErr.Data) != "invalid_request" {
+		t.Fatalf("bad name refusal = %+v", rpcErr)
+	}
+
+	writeReadFixture(t, target, "README.md", "Changed\n")
+	writeReadFixture(t, target, "untracked.txt", "New\n")
+	if _, rpcErr := dispatchWorktreeRPC(t, ext, "derby/git.remove_worktree", map[string]any{
+		"project_id": "derby", "worktree_id": created.Worktree.ID,
+	}); rpcErr == nil || rpcDataCode(rpcErr.Data) != "worktree_dirty" || !strings.Contains(rpcErr.Message, "1 modified and 1 untracked") || !strings.Contains(string(rpcErr.Data), "1 modified and 1 untracked") {
+		t.Fatalf("dirty refusal = %+v", rpcErr)
+	}
+
+	busyCalls := 0
+	ext.liveSessionsInDir = func(_ context.Context, dir string) (int, error) {
+		busyCalls++
+		if derbygit.CanonicalWorktreePath(dir) == derbygit.CanonicalWorktreePath(target) {
+			return 1, nil
+		}
+		return 0, nil
+	}
+	if _, rpcErr := dispatchWorktreeRPC(t, ext, "derby/git.remove_worktree", map[string]any{
+		"project_id": "derby", "worktree_id": created.Worktree.ID, "force": true, "delete_branch": true,
+	}); rpcErr == nil || rpcDataCode(rpcErr.Data) != "worktree_busy" {
+		t.Fatalf("busy refusal with force = %+v", rpcErr)
+	}
+	if busyCalls == 0 {
+		t.Fatal("live session check was skipped")
+	}
+	if _, err := os.Stat(target); err != nil {
+		t.Fatalf("busy worktree was removed: %v", err)
+	}
+
+	ext.liveSessionsInDir = func(context.Context, string) (int, error) { return 0, nil }
+	removed, rpcErr := dispatchWorktreeRPC(t, ext, "derby/git.remove_worktree", map[string]any{
+		"project_id": "derby", "worktree_id": created.Worktree.ID, "force": true, "delete_branch": true,
+	})
+	if rpcErr != nil {
+		t.Fatalf("force remove: %+v", rpcErr)
+	}
+	var result struct {
+		Removed       bool `json:"removed"`
+		BranchDeleted bool `json:"branch_deleted"`
+	}
+	mustReadFixture(t, json.Unmarshal(writeFixtureJSON(t, removed), &result))
+	if !result.Removed || !result.BranchDeleted {
+		t.Fatalf("remove result = %+v", result)
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("worktree path remains: %v", err)
+	}
+	if branches := gitReadFixture(t, root, "branch", "--list", "feat/linked"); strings.Contains(branches, "feat/linked") {
+		t.Fatalf("branch remains: %q", branches)
+	}
+
+	for _, tc := range []struct {
+		params map[string]any
+		code   string
+	}{
+		{map[string]any{"project_id": "derby", "worktree_id": "main"}, "invalid_request"},
+		{map[string]any{"project_id": "derby", "worktree_id": "wt_000000000000"}, "not_found"},
+		{map[string]any{"project_id": "unknown", "worktree_id": "wt_000000000000"}, "not_found"},
+	} {
+		if _, rpcErr := dispatchWorktreeRPC(t, ext, "derby/git.remove_worktree", tc.params); rpcErr == nil || rpcDataCode(rpcErr.Data) != tc.code {
+			t.Fatalf("remove %v refusal = %+v, want %s", tc.params, rpcErr, tc.code)
+		}
+	}
+}
+
+func TestWorktreeCreateHookRunsAndRollsBackOnFailure(t *testing.T) {
+	root, _ := readFixtureCheckout(t)
+	cfg := readFixtureConfig(t, root)
+	marker := filepath.Join(t.TempDir(), "hook-ran")
+	hook := filepath.Join(t.TempDir(), "post-create")
+	script := "#!/bin/sh\nprintf '%s\\n%s\\n' \"$1\" \"$2\" > " + marker + "\n"
+	mustReadFixture(t, os.WriteFile(hook, []byte(script), 0o755))
+	cfg.Worktrees.PostCreateHook = hook
+	ext := derbyExtension{catalog: seedReadCatalog(t, cfg, root)}
+	got, rpcErr := dispatchWorktreeRPC(t, ext, "derby/git.create_worktree", map[string]any{
+		"project_id": "derby", "name": "hooked",
+	})
+	if rpcErr != nil {
+		t.Fatalf("hooked create: %+v", rpcErr)
+	}
+	var created struct {
+		Worktree struct {
+			Path string `json:"path_display"`
+		} `json:"worktree"`
+	}
+	mustReadFixture(t, json.Unmarshal(writeFixtureJSON(t, got), &created))
+	recorded, err := os.ReadFile(marker)
+	if err != nil {
+		t.Fatalf("hook marker: %v", err)
+	}
+	if !strings.Contains(string(recorded), root) || !strings.Contains(string(recorded), filepath.Join(cfg.Roots.WorkspaceRoot, "_wt", "derby-hooked")) {
+		t.Fatalf("hook args = %q", recorded)
+	}
+
+	failRoot, _ := readFixtureCheckout(t)
+	failCfg := readFixtureConfig(t, failRoot)
+	failing := filepath.Join(t.TempDir(), "failing-hook")
+	mustReadFixture(t, os.WriteFile(failing, []byte("#!/bin/sh\necho boom >&2\nexit 3\n"), 0o755))
+	failCfg.Worktrees.PostCreateHook = failing
+	failExt := derbyExtension{catalog: seedReadCatalog(t, failCfg, failRoot)}
+	_, rpcErr = dispatchWorktreeRPC(t, failExt, "derby/git.create_worktree", map[string]any{
+		"project_id": "derby", "name": "failing",
+	})
+	if rpcErr == nil || rpcDataCode(rpcErr.Data) != "service_unavailable" || !strings.Contains(rpcErr.Message, "boom") {
+		t.Fatalf("hook failure refusal = %+v", rpcErr)
+	}
+	failTarget := filepath.Join(failCfg.Roots.WorkspaceRoot, "_wt", "derby-failing")
+	if _, err := os.Stat(failTarget); !os.IsNotExist(err) {
+		t.Fatalf("hook failure left worktree: %v", err)
+	}
+	if branches := gitReadFixture(t, failRoot, "branch", "--list", "failing"); strings.Contains(branches, "failing") {
+		t.Fatalf("hook failure left branch: %q", branches)
+	}
+
+	if _, rpcErr := dispatchWorktreeRPC(t, failExt, "derby/git.create_worktree", map[string]any{
+		"project_id": "derby", "name": "nohook", "run_hook": false,
+	}); rpcErr != nil {
+		t.Fatalf("run_hook false: %+v", rpcErr)
+	}
+}
+
+func TestWorktreeSelectorAcrossSessionHarnessAndRoomCreate(t *testing.T) {
+	root, _ := readFixtureCheckout(t)
+	cfg := readFixtureConfig(t, root)
+	catalog := seedReadCatalog(t, cfg, root)
+	ext := derbyExtension{catalog: catalog}
+	linked := filepath.Join(cfg.Roots.WorkspaceRoot, "_wt", "derby-linked")
+	wt, apiErr := catalog.CreateWorktree(t.Context(), "derby", api.CreateWorktreeRequest{Name: "linked"})
+	if apiErr != nil {
+		t.Fatalf("create worktree: %+v", apiErr)
+	}
+	if _, err := os.Stat(linked); err != nil {
+		t.Fatalf("linked worktree missing: %v", err)
+	}
+	selector := "derby:" + wt.ID
+	resolver, err := derbygit.NewReadRunner(cfg.Validation.Project.ForbiddenPathSegments, cfg.Validation.Project.ForbiddenPathPrefixes)
+	mustReadFixture(t, err)
+	project := testGateProject(t, "derby", root)
+	listProjects := func() ([]projects.ProjectRecord, error) { return []projects.ProjectRecord{project}, nil }
+
+	gate := testGate(t, mustBindings(t), listProjects, privateTestRoot(t), "")
+	gate.worktrees = resolver
+	conn, ws := startGateProxy(t, gate)
+	result := `{"session_id":"s-wt","name":"linked run","mode":"logged","working_dir":` + quoteJSON(t, linked) + `}`
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"c1","method":"session/create","params":{"working_dir":`+quoteJSON(t, selector)+`}}`)
+	reqID, method, params := decodeGateRequest(t, awaitUpstreamWrite(t, conn))
+	if method != "session/create" || gateParamString(t, params, "working_dir") != linked {
+		t.Fatalf("session/create forwarded method=%q params=%v", method, params)
+	}
+	conn.send(t, `{"jsonrpc":"2.0","id":`+string(reqID)+`,"result":`+result+`}`)
+	reply := decodeTestFrame(t, readWSFrame(t, ws))
+	if reply.Error != nil {
+		t.Fatalf("session/create reply: %+v", reply.Error)
+	}
+	binding, ok := gate.bindings.Lookup("s-wt")
+	if !ok || binding.ProjectID != "derby" || binding.Dir != linked {
+		t.Fatalf("session binding = %+v ok=%v", binding, ok)
+	}
+
+	driver := &cmdRoomDriver{}
+	roomManager, err := room.NewManager(context.Background(), room.Options{StateRoot: t.TempDir(), Driver: driver, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	mustReadFixture(t, err)
+	t.Cleanup(func() { _ = roomManager.Close() })
+	roomGate := testGate(t, mustBindings(t), listProjects, privateTestRoot(t), "")
+	roomGate.worktrees = resolver
+	roomExt := derbyExtension{bindings: roomGate.bindings.(*store.Bindings), room: newRoomSurface(roomManager, roomGate)}
+	paramsRaw, _ := json.Marshal(map[string]any{
+		"name": "worktree room", "working_dir": selector,
+		"heads": []any{map[string]any{"name": "a", "harness": "poo"}},
+	})
+	roomResult, rerr := roomExt.Dispatch("derby/room.create", paramsRaw, nil)
+	if rerr != nil {
+		t.Fatalf("room.create worktree selector: %+v", rerr)
+	}
+	encoded, _ := json.Marshal(roomResult)
+	var created struct {
+		Room struct {
+			ProjectID  string `json:"project_id"`
+			WorkingDir string `json:"working_dir"`
+		} `json:"room"`
+	}
+	mustReadFixture(t, json.Unmarshal(encoded, &created))
+	if created.Room.ProjectID != "derby" || created.Room.WorkingDir != linked {
+		t.Fatalf("room detail = %+v", created.Room)
+	}
+
+	// derby/harness.create uses the same gate selector resolution.
+	fs := avenortest.NewAt(t, filepath.Join(privateTestRoot(t), "avenor", "derby.sock"))
+	engine, err := harness.NewManager(context.Background(), harness.Options{StateRoot: privateTestRoot(t), Supervisor: &cmdEngineSupervisor{fs: fs}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	mustReadFixture(t, err)
+	t.Cleanup(func() { _ = engine.Close() })
+	gate.engine = engine
+	harnessRouter := &avenorRouter{engine: engine, gate: gate, bindings: gate.bindings}
+	harnessParams, _ := json.Marshal(map[string]any{"harness": "agy", "working_dir": selector})
+	target := nilHarnessTarget{}
+	harnessResult, herr := harnessRouter.create(harnessParams, target)
+	if herr != nil {
+		t.Fatalf("harness.create worktree selector: %+v", herr)
+	}
+	encoded, _ = json.Marshal(harnessResult)
+	var info struct {
+		SessionID string `json:"session_id"`
+	}
+	mustReadFixture(t, json.Unmarshal(encoded, &info))
+	row, ok := gate.bindings.Lookup(info.SessionID)
+	if !ok || row.ProjectID != "derby" || row.Dir != linked {
+		t.Fatalf("harness binding = %+v ok=%v", row, ok)
+	}
+	_ = ext
+}
+
+type nilHarnessTarget struct{}
+
+func (nilHarnessTarget) Notify(string, any) error { return nil }
+
+func mustBindings(t *testing.T) *store.Bindings {
+	t.Helper()
+	bindings, err := store.OpenBindings(filepath.Join(t.TempDir(), "bindings.json"))
+	mustReadFixture(t, err)
+	return bindings
 }

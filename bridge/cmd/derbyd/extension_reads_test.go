@@ -62,6 +62,9 @@ func TestCatalogReadFixtures(t *testing.T) {
 			if !strings.HasPrefix(request.Method, "derby/projects.") && !strings.HasPrefix(request.Method, "derby/git.") && (!strings.HasPrefix(request.Method, "derby/source.") || request.Method == "derby/source.patch") {
 				continue
 			}
+			if request.Method == "derby/git.create_worktree" || request.Method == "derby/git.remove_worktree" {
+				continue
+			}
 			if !slices.Contains(ext.Methods(), request.Method) {
 				t.Fatalf("fixture method %s is not registered", request.Method)
 			}

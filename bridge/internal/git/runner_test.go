@@ -411,3 +411,118 @@ func TestRunnerWorktreesParsesStatusMergedDetachedAndPrunable(t *testing.T) {
 		t.Fatalf("locked worktrees len=%d err=%v", len(lockedItems), err)
 	}
 }
+
+func TestRunnerCreateAndRemoveWorktreeLifecycle(t *testing.T) {
+	ctx := t.Context()
+	root, runner := gitRepository(t)
+	base := filepath.Join(t.TempDir(), "wt-base")
+
+	target := filepath.Join(base, "repo-one")
+	created, err := runner.CreateWorktree(ctx, root, target, "feat/one", "")
+	if err != nil {
+		t.Fatalf("create worktree: %v", err)
+	}
+	canonicalTarget := canonicalWorktreePath(target)
+	if created.Path != canonicalTarget || created.Name != "repo-one" || created.Branch != "feat/one" || created.IsMain || created.Dirty || len(created.HeadSHA) != 40 {
+		t.Fatalf("created=%+v", created)
+	}
+	if exists, err := runner.BranchExists(ctx, root, "feat/one"); err != nil || !exists {
+		t.Fatalf("branch exists=%v err=%v", exists, err)
+	}
+	if _, err := runner.CreateWorktree(ctx, root, target, "feat/two", ""); !errors.Is(err, ErrWorktreeConflict) {
+		t.Fatalf("existing target err=%v", err)
+	}
+	if _, err := runner.CreateWorktree(ctx, root, filepath.Join(base, "repo-two"), "feat/one", ""); !errors.Is(err, ErrWorktreeConflict) {
+		t.Fatalf("checked-out branch err=%v", err)
+	}
+	if _, err := runner.CreateWorktree(ctx, root, filepath.Join(base, "repo-bad"), "bad branch", ""); !errors.Is(err, ErrInvalidBranch) {
+		t.Fatalf("invalid branch err=%v", err)
+	}
+
+	gitCommand(t, root, "branch", "existing")
+	reused, err := runner.CreateWorktree(ctx, root, filepath.Join(base, "repo-existing"), "existing", "")
+	if err != nil {
+		t.Fatalf("existing branch worktree: %v", err)
+	}
+	if reused.Branch != "existing" || reused.ID == "" {
+		t.Fatalf("reused=%+v", reused)
+	}
+	if deleted, err := runner.RemoveWorktree(ctx, root, reused, false, false); err != nil || deleted {
+		t.Fatalf("remove existing branch worktree deleted=%v err=%v", deleted, err)
+	}
+	if exists, err := runner.BranchExists(ctx, root, "existing"); err != nil || !exists {
+		t.Fatalf("existing branch must remain exists=%v err=%v", exists, err)
+	}
+
+	if deleted, err := runner.RemoveWorktree(ctx, root, created, false, true); err != nil || !deleted {
+		t.Fatalf("clean remove deleted=%v err=%v", deleted, err)
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("worktree path still present: %v", err)
+	}
+	if exists, err := runner.BranchExists(ctx, root, "feat/one"); err != nil || exists {
+		t.Fatalf("deleted branch exists=%v err=%v", exists, err)
+	}
+
+	dirtyTarget := filepath.Join(base, "repo-dirty")
+	dirty, err := runner.CreateWorktree(ctx, root, dirtyTarget, "feat/dirty", "")
+	if err != nil {
+		t.Fatalf("create dirty candidate: %v", err)
+	}
+	gitCommand(t, dirtyTarget, "-c", "user.name=Derby Test", "-c", "user.email=derby@example.invalid", "commit", "-q", "--allow-empty", "-m", "unmerged branch commit")
+	if err := os.WriteFile(filepath.Join(dirtyTarget, "tracked.txt"), []byte("changed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dirtyTarget, "untracked.txt"), []byte("new\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var dirtyErr *WorktreeDirtyError
+	if _, err := runner.RemoveWorktree(ctx, root, dirty, false, true); !errors.Is(err, ErrWorktreeDirty) || !errors.As(err, &dirtyErr) || dirtyErr.Modified != 1 || dirtyErr.Untracked != 1 {
+		t.Fatalf("dirty refusal err=%v", err)
+	}
+	if _, err := os.Stat(dirtyTarget); err != nil {
+		t.Fatalf("dirty worktree removed without force: %v", err)
+	}
+	if deleted, err := runner.RemoveWorktree(ctx, root, dirty, true, true); err != nil || !deleted {
+		t.Fatalf("force purge deleted=%v err=%v", deleted, err)
+	}
+	if exists, err := runner.BranchExists(ctx, root, "feat/dirty"); err != nil || exists {
+		t.Fatalf("force-deleted branch exists=%v err=%v", exists, err)
+	}
+
+	pruneTarget := filepath.Join(base, "repo-prune")
+	pruned, err := runner.CreateWorktree(ctx, root, pruneTarget, "feat/prune", "")
+	if err != nil {
+		t.Fatalf("create prune candidate: %v", err)
+	}
+	if err := os.RemoveAll(pruneTarget); err != nil {
+		t.Fatal(err)
+	}
+	listed, err := runner.Worktrees(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prunable := false
+	for _, item := range listed {
+		if item.ID == pruned.ID && item.Prunable {
+			prunable = true
+		}
+	}
+	if !prunable {
+		t.Fatalf("missing prunable entry: %+v", listed)
+	}
+	if deleted, err := runner.RemoveWorktree(ctx, root, pruned, false, true); err != nil || !deleted {
+		t.Fatalf("prune cleanup deleted=%v err=%v", deleted, err)
+	}
+	if exists, err := runner.BranchExists(ctx, root, "feat/prune"); err != nil || exists {
+		t.Fatalf("pruned branch exists=%v err=%v", exists, err)
+	}
+
+	main, err := runner.ResolveWorktree(ctx, root, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runner.RemoveWorktree(ctx, root, main, true, false); !errors.Is(err, ErrWorktreeConflict) {
+		t.Fatalf("main refusal err=%v", err)
+	}
+}

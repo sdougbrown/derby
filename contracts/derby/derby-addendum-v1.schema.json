@@ -1872,6 +1872,12 @@
           "$ref": "#/$defs/GitWorktreesRequest"
         },
         {
+          "$ref": "#/$defs/GitCreateWorktreeRequest"
+        },
+        {
+          "$ref": "#/$defs/GitRemoveWorktreeRequest"
+        },
+        {
           "$ref": "#/$defs/ProjectsRegisterRequest"
         },
         {
@@ -2168,7 +2174,9 @@
         "unavailable",
         "unknown_field",
         "unsupported",
-        "version_conflict"
+        "version_conflict",
+        "worktree_busy",
+        "worktree_dirty"
       ]
     },
     "ErrorData": {
@@ -3947,6 +3955,12 @@
               "$ref": "#/$defs/GitWorktreesResult"
             },
             {
+              "$ref": "#/$defs/GitCreateWorktreeResult"
+            },
+            {
+              "$ref": "#/$defs/GitRemoveWorktreeResult"
+            },
+            {
               "$ref": "#/$defs/ProjectSummary"
             },
             {
@@ -5508,6 +5522,30 @@
           "$ref": "#/$defs/GitWorktreesErrorCode"
         }
       },
+      "derby/git.create_worktree": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/GitCreateWorktreeParams"
+        },
+        "result": {
+          "$ref": "#/$defs/GitCreateWorktreeResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/GitCreateWorktreeErrorCode"
+        }
+      },
+      "derby/git.remove_worktree": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/GitRemoveWorktreeParams"
+        },
+        "result": {
+          "$ref": "#/$defs/GitRemoveWorktreeResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/GitRemoveWorktreeErrorCode"
+        }
+      },
       "derby/projects.register": {
         "direction": "client_to_server",
         "params": {
@@ -6369,6 +6407,175 @@
         "unsupported",
         "unavailable"
       ]
+    },
+    "GitCreateWorktreeErrorCode": {
+      "type": "string",
+      "enum": [
+        "invalid_request",
+        "not_found",
+        "conflict",
+        "capability_unavailable",
+        "service_unavailable"
+      ]
+    },
+    "GitCreateWorktreeParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project_id",
+        "name"
+      ],
+      "properties": {
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Registered project ID. Malformed or unregistered IDs are not_found."
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$",
+          "description": "Worktree name; must not contain \"..\" or path separators."
+        },
+        "branch": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Local branch to check out; defaults to name when omitted."
+        },
+        "base_ref": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Commit or ref to base a new branch on; defaults to current HEAD when omitted."
+        },
+        "run_hook": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run the configured post_create_hook after creation; defaults to true."
+        }
+      }
+    },
+    "GitCreateWorktreeRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/git.create_worktree"
+        },
+        "params": {
+          "$ref": "#/$defs/GitCreateWorktreeParams"
+        }
+      },
+      "description": "Create a linked worktree under the configured worktrees base directory and return its fresh GitWorktree row. The optional post_create_hook runs as <hook> <main_root> <worktree_path>; a failed hook rolls the creation back."
+    },
+    "GitCreateWorktreeResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "worktree"
+      ],
+      "properties": {
+        "worktree": {
+          "$ref": "#/$defs/GitWorktree"
+        }
+      }
+    },
+    "GitRemoveWorktreeErrorCode": {
+      "type": "string",
+      "enum": [
+        "invalid_request",
+        "not_found",
+        "worktree_dirty",
+        "worktree_busy",
+        "capability_unavailable",
+        "service_unavailable"
+      ]
+    },
+    "GitRemoveWorktreeParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project_id",
+        "worktree_id"
+      ],
+      "properties": {
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Registered project ID. Malformed or unregistered IDs are not_found."
+        },
+        "worktree_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Linked worktree ID from derby/git.worktrees; main is invalid_request, unknown IDs are not_found."
+        },
+        "force": {
+          "type": "boolean",
+          "default": false,
+          "description": "Purge a dirty worktree; never overrides worktree_busy."
+        },
+        "delete_branch": {
+          "type": "boolean",
+          "default": false,
+          "description": "Delete the worktree local branch after removal (branch -d, or branch -D when force is true)."
+        }
+      }
+    },
+    "GitRemoveWorktreeRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/git.remove_worktree"
+        },
+        "params": {
+          "$ref": "#/$defs/GitRemoveWorktreeParams"
+        }
+      },
+      "description": "Remove a linked worktree, refusing worktree_busy while any live session runs in it even with force true. Clean worktrees remove with git worktree remove; force true purges dirty or prunable entries."
+    },
+    "GitRemoveWorktreeResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "removed",
+        "branch_deleted"
+      ],
+      "properties": {
+        "removed": {
+          "type": "boolean",
+          "description": "Always true on success."
+        },
+        "branch_deleted": {
+          "type": "boolean",
+          "description": "True when delete_branch was requested and the local branch was deleted."
+        }
+      }
     }
   }
 }

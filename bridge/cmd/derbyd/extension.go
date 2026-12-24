@@ -176,23 +176,33 @@ func isJSONNull(raw json.RawMessage) bool {
 }
 
 type derbyExtension struct {
-	bindings         *store.Bindings
-	requests         *admissions
-	catalog          *api.CatalogService
-	avenor           *avenorSurface
-	engine           *harness.Manager
-	room             *roomSurface
-	catalogSurface   *harnessCatalogSurface
-	node             *nodeSurface
-	sessionDir       func(context.Context, string) string
-	sessionExists    func(context.Context, string) (bool, error)
-	harnessAvailable func() bool
+	bindings          *store.Bindings
+	requests          *admissions
+	catalog           *api.CatalogService
+	avenor            *avenorSurface
+	engine            *harness.Manager
+	room              *roomSurface
+	catalogSurface    *harnessCatalogSurface
+	node              *nodeSurface
+	sessionDir        func(context.Context, string) string
+	sessionExists     func(context.Context, string) (bool, error)
+	harnessAvailable  func() bool
+	liveSessionsInDir func(context.Context, string) (int, error)
 }
 
 var catalogReads = []map[string]readMethod{projectReads, sourceReads, gitReads}
-var catalogWrites = map[string]readMethod{
-	"derby/projects.register": dispatchProjectRegister,
-	"derby/source.patch":      dispatchSourcePatch,
+
+type catalogWriteMethod func(context.Context, derbyExtension, json.RawMessage) (any, *rpcError)
+
+var catalogWrites = map[string]catalogWriteMethod{
+	"derby/projects.register": func(ctx context.Context, d derbyExtension, raw json.RawMessage) (any, *rpcError) {
+		return dispatchProjectRegister(ctx, d.catalog, raw)
+	},
+	"derby/source.patch": func(ctx context.Context, d derbyExtension, raw json.RawMessage) (any, *rpcError) {
+		return dispatchSourcePatch(ctx, d.catalog, raw)
+	},
+	"derby/git.create_worktree": dispatchGitCreateWorktree,
+	"derby/git.remove_worktree": dispatchGitRemoveWorktree,
 }
 
 func (d derbyExtension) Methods() []string {
@@ -513,7 +523,7 @@ func (d derbyExtension) Dispatch(method string, raw json.RawMessage, notify noti
 					return nil, rpcErrorf(codeServerError, "service_unavailable", "%s", errDraining)
 				}
 				defer done()
-				return write(context.Background(), d.catalog, raw)
+				return write(context.Background(), d, raw)
 			}
 			for _, area := range catalogReads {
 				if read := area[method]; read != nil {

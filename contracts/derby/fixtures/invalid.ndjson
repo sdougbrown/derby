@@ -150,3 +150,11 @@
 {"jsonrpc":"2.0","method":"derby/room.event","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","event":{"id":"ev_1","seq":1,"at":"2026-12-24T12:00:00Z","author":"human","kind":"human_input","body":"Start","targets":["lead"],"depth":0},"unknown_field":true}}
 {"jsonrpc":"2.0","method":"derby/room.stream","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","head":"lead","phase":"start","unknown_field":true}}
 {"jsonrpc":"2.0","method":"derby/room.state","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","heads":[{"name":"lead","session_id":"01M9NEXGEXKA2SC84PDD627SKZ","harness":"poo","status":"idle"}],"turn_active":false,"active_heads":[],"pending_asks":[],"unknown_field":true}}
+{"jsonrpc":"2.0","id":"git.create_worktree/extra-param/unknown_field","method":"derby/git.create_worktree","params":{"project_id":"derby","name":"poo-limit-reset","unknown_field":true}}
+{"jsonrpc":"2.0","id":"git.create_worktree/extra-param/unknown_field","error":{"code":-32602,"message":"Unknown field","data":{"code":"unknown_field"}}}
+{"jsonrpc":"2.0","id":"git.create_worktree/extra-result-field/invalid_reply","method":"derby/git.create_worktree","params":{"project_id":"derby","name":"poo-limit-reset"}}
+{"jsonrpc":"2.0","id":"git.create_worktree/extra-result-field/invalid_reply","result":{"worktree":{"id":"wt_0123456789ab","name":"poo-limit-reset","path_display":"~/Code/_wt/derby-poo-limit-reset","branch":"feat/poo-limit-reset","head_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","is_main":false,"dirty":false,"modified_count":0,"untracked_count":0,"merged":false,"prunable":false},"unknown_field":true}}
+{"jsonrpc":"2.0","id":"git.remove_worktree/extra-param/unknown_field","method":"derby/git.remove_worktree","params":{"project_id":"derby","worktree_id":"wt_0123456789ab","unknown_field":true}}
+{"jsonrpc":"2.0","id":"git.remove_worktree/extra-param/unknown_field","error":{"code":-32602,"message":"Unknown field","data":{"code":"unknown_field"}}}
+{"jsonrpc":"2.0","id":"git.remove_worktree/extra-result-field/invalid_reply","method":"derby/git.remove_worktree","params":{"project_id":"derby","worktree_id":"wt_0123456789ab"}}
+{"jsonrpc":"2.0","id":"git.remove_worktree/extra-result-field/invalid_reply","result":{"removed":true,"branch_deleted":false,"unknown_field":true}}

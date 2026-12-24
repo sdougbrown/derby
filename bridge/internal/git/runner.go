@@ -30,7 +30,23 @@ var (
 	ErrCommand               = errors.New("git command failed")
 	ErrPathNotAllowed        = errors.New("git path not allowed")
 	ErrWorktreeNotFound      = errors.New("git worktree not found")
+	ErrWorktreeConflict      = errors.New("git worktree conflict")
+	ErrWorktreeDirty         = errors.New("git worktree is dirty")
+	ErrWorktreeHookFailed    = errors.New("git worktree hook failed")
+	ErrInvalidBranch         = errors.New("git branch name is invalid")
+	ErrInvalidRef            = errors.New("git ref name is invalid")
 )
+
+type WorktreeDirtyError struct {
+	Modified  int
+	Untracked int
+}
+
+func (e *WorktreeDirtyError) Error() string {
+	return fmt.Sprintf("worktree has %d modified and %d untracked item(s)", e.Modified, e.Untracked)
+}
+
+func (e *WorktreeDirtyError) Unwrap() error { return ErrWorktreeDirty }
 
 const (
 	maxStatusPaths  = 5000
@@ -395,6 +411,186 @@ func (r *Runner) ResolveWorktree(ctx context.Context, root, worktreeID string) (
 		}
 	}
 	return Worktree{}, ErrWorktreeNotFound
+}
+
+func (r *Runner) BranchExists(ctx context.Context, root, branch string) (bool, error) {
+	if !validRefSelector(branch) {
+		return false, ErrInvalidRef
+	}
+	var exists bool
+	err := r.withProjectContext(ctx, root, func() error {
+		code, err := r.runExit(ctx, root, 5*time.Second, 128, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
+		if err != nil {
+			return err
+		}
+		exists = code == 0
+		return nil
+	})
+	return exists, err
+}
+
+// CreateWorktree adds a linked worktree at targetPath, creating branch when it
+// does not exist locally and checking out the existing branch otherwise.
+func (r *Runner) CreateWorktree(ctx context.Context, mainRoot, targetPath, branch, baseRef string) (Worktree, error) {
+	if strings.TrimSpace(targetPath) == "" || !filepath.IsAbs(targetPath) {
+		return Worktree{}, ErrPathNotAllowed
+	}
+	targetPath = canonicalWorktreePath(targetPath)
+	if branch == "" || strings.ContainsAny(branch, "\x00\r\n") || utf8.RuneCountInString(branch) > 200 {
+		return Worktree{}, ErrInvalidBranch
+	}
+	if baseRef != "" && (!validRefSelector(baseRef) || utf8.RuneCountInString(baseRef) > 200) {
+		return Worktree{}, ErrInvalidRef
+	}
+	err := r.withProjectContext(ctx, mainRoot, func() error {
+		if code, err := r.runExit(ctx, mainRoot, 5*time.Second, 128, "check-ref-format", "--branch", branch); err != nil {
+			return err
+		} else if code != 0 {
+			return ErrInvalidBranch
+		}
+		if _, err := os.Lstat(targetPath); err == nil {
+			return ErrWorktreeConflict
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(targetPath), 0o700); err != nil {
+			return err
+		}
+		if parent, err := filepath.EvalSymlinks(filepath.Dir(targetPath)); err == nil {
+			targetPath = filepath.Join(parent, filepath.Base(targetPath))
+		}
+		code, err := r.runExit(ctx, mainRoot, 5*time.Second, 128, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
+		if err != nil {
+			return err
+		}
+		if code == 0 {
+			entries, err := r.readWorktreeEntries(ctx, mainRoot)
+			if err != nil {
+				return err
+			}
+			for _, entry := range entries {
+				if !entry.bare && entry.branch == branch {
+					return ErrWorktreeConflict
+				}
+			}
+			_, err = r.run(ctx, mainRoot, 15*time.Second, maxGitStderr, false, "worktree", "add", targetPath, branch)
+			return err
+		}
+		args := []string{"worktree", "add", "-b", branch, targetPath}
+		if baseRef != "" {
+			args = append(args, baseRef)
+		}
+		_, err = r.run(ctx, mainRoot, 15*time.Second, maxGitStderr, false, args...)
+		return err
+	})
+	if err != nil {
+		return Worktree{}, err
+	}
+	items, err := r.Worktrees(ctx, mainRoot)
+	if err != nil {
+		return Worktree{}, err
+	}
+	for _, item := range items {
+		if item.Path == targetPath {
+			return item, nil
+		}
+	}
+	return Worktree{}, ErrCommand
+}
+
+// RemoveWorktree removes a linked worktree and optionally deletes its local
+// branch. Dirty worktrees refuse unless force is true; prunable entries are
+// pruned. The returned bool reports whether a branch was deleted.
+func (r *Runner) RemoveWorktree(ctx context.Context, mainRoot string, wt Worktree, force, deleteBranch bool) (bool, error) {
+	if wt.IsMain {
+		return false, ErrWorktreeConflict
+	}
+	canonical := canonicalWorktreePath(wt.Path)
+	branchDeleted := false
+	err := r.withProjectContext(ctx, mainRoot, func() error {
+		entries, err := r.readWorktreeEntries(ctx, mainRoot)
+		if err != nil {
+			return err
+		}
+		items := buildWorktrees(entries, mainRoot)
+		var current *Worktree
+		for i := range items {
+			if items[i].Path == canonical {
+				current = &items[i]
+				break
+			}
+		}
+		if current == nil {
+			return ErrWorktreeNotFound
+		}
+		if current.IsMain {
+			return ErrWorktreeConflict
+		}
+		prunable := current.Prunable
+		if !prunable && !force {
+			output, err := r.run(ctx, current.Path, 5*time.Second, maxGitOutput, false, "status", "--porcelain=v2", "-z", "--untracked-files=normal", "--ignore-submodules=all")
+			if err != nil {
+				if _, statErr := os.Stat(current.Path); statErr != nil && os.IsNotExist(statErr) {
+					prunable = true
+				} else {
+					return err
+				}
+			} else {
+				dirty, modified, untracked, err := parseWorktreeStatusCounts(output.stdout)
+				if err != nil {
+					return err
+				}
+				if dirty {
+					return &WorktreeDirtyError{Modified: modified, Untracked: untracked}
+				}
+			}
+		}
+		if prunable {
+			if _, err := r.run(ctx, mainRoot, 5*time.Second, maxGitStderr, false, "worktree", "prune"); err != nil {
+				return err
+			}
+		} else {
+			args := []string{"worktree", "remove"}
+			if force {
+				args = append(args, "--force")
+			}
+			args = append(args, current.Path)
+			if _, err := r.run(ctx, mainRoot, 15*time.Second, maxGitStderr, false, args...); err != nil {
+				if _, statErr := os.Stat(current.Path); statErr != nil && os.IsNotExist(statErr) {
+					if _, pruneErr := r.run(ctx, mainRoot, 5*time.Second, maxGitStderr, false, "worktree", "prune"); pruneErr != nil {
+						return pruneErr
+					}
+				} else {
+					return err
+				}
+			}
+		}
+		if deleteBranch && current.Branch != "" {
+			code, err := r.runExit(ctx, mainRoot, 5*time.Second, 128, "show-ref", "--verify", "--quiet", "refs/heads/"+current.Branch)
+			if err != nil {
+				return err
+			}
+			if code == 0 {
+				flag := "-d"
+				if force {
+					flag = "-D"
+				}
+				if _, err := r.run(ctx, mainRoot, 5*time.Second, 512, false, "branch", flag, "--", current.Branch); err != nil {
+					return err
+				}
+				branchDeleted = true
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return branchDeleted, nil
+}
+
+func validRefSelector(value string) bool {
+	return value != "" && utf8.ValidString(value) && utf8.RuneCountInString(value) <= 255 && value[0] != '-' && !strings.ContainsAny(value, " \t\r\n\x00")
 }
 
 func (r *Runner) readWorktreeEntries(ctx context.Context, root string) ([]worktreeEntry, error) {
