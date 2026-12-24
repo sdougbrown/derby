@@ -154,8 +154,8 @@ pub(crate) struct Snapshot {
     pub caps: Option<derby_wire::derby::SessionCapsResult>,
     /// The node-info state for this host.
     pub node_info: Option<derby_state::NodeInfoState>,
-    /// The harness model catalog state for this host.
-    pub harness_models: Option<derby_state::HarnessModelsState>,
+    /// The harness model catalog states for this host, keyed by harness name.
+    pub harness_models: BTreeMap<String, derby_state::HarnessModelsState>,
     /// The harness quota usage state for this host.
     pub harness_usage: Option<derby_state::HarnessUsageState>,
     /// The connected host's poo model catalog.
@@ -194,7 +194,10 @@ enum Input {
     Action(Action),
     RefreshModels,
     RefreshNode,
-    RefreshHarnessModels(bool),
+    RefreshHarnessModels {
+        harness: String,
+        refresh: bool,
+    },
     RefreshHarnessUsage(bool),
     Room(room::Request),
     AutoTitle(String, String),
@@ -315,8 +318,11 @@ impl LiveHost {
     pub(crate) fn refresh_node(&self) {
         self.send(Input::RefreshNode)
     }
-    pub(crate) fn refresh_harness_models(&self, refresh: bool) {
-        self.send(Input::RefreshHarnessModels(refresh))
+    pub(crate) fn refresh_harness_models(&self, harness: impl Into<String>, refresh: bool) {
+        self.send(Input::RefreshHarnessModels {
+            harness: harness.into(),
+            refresh,
+        })
     }
     pub(crate) fn refresh_harness_usage(&self, refresh: bool) {
         self.send(Input::RefreshHarnessUsage(refresh))
@@ -556,10 +562,10 @@ fn pump<L: Link, T: Transfer>(
                     }
                 }
                 Input::RefreshNode => {}
-                Input::RefreshHarnessModels(refresh) if status == Status::Connected => {
+                Input::RefreshHarnessModels { harness, refresh } if status == Status::Connected => {
                     if driver
                         .dispatch(|s, _| {
-                            let command = s.request_harness_models(refresh);
+                            let command = s.request_harness_models(&harness, refresh);
                             ((), command.into_iter().collect())
                         })
                         .is_err()
@@ -567,7 +573,7 @@ fn pump<L: Link, T: Transfer>(
                         sidebar.notice = Some("Could not refresh harness models.".into());
                     }
                 }
-                Input::RefreshHarnessModels(_) => {}
+                Input::RefreshHarnessModels { .. } => {}
                 Input::RefreshHarnessUsage(refresh) if status == Status::Connected => {
                     if driver
                         .dispatch(|s, _| {
@@ -682,7 +688,7 @@ fn pump<L: Link, T: Transfer>(
             watched_room: driver.store().watched_room().cloned(),
             caps,
             node_info: driver.store().node_info_state().cloned(),
-            harness_models: driver.store().harness_models_state().cloned(),
+            harness_models: driver.store().harness_models_map().clone(),
             harness_usage: driver.store().harness_usage_state().cloned(),
             poo_models: poo_models.clone(),
             creating_session: sidebar.creating,

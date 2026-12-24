@@ -246,3 +246,93 @@ fn room_permission_deny_answers_and_removes_the_card() {
     assert!(rt.find("room-permission-ask-1").is_none());
     assert!(contains(&rt, "Permission deny for beta: bash"));
 }
+
+fn harness_rt() -> Ui {
+    let mut state = State::default();
+    derby_ui::harness_scene(&mut state);
+    let mut rt = app()
+        .with_state(state)
+        .headless_runtime((1280.0, 800.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt
+}
+
+#[test]
+fn new_room_with_claude_and_codex_heads_passes_model_reasoning_and_placement() {
+    let mut rt = harness_rt();
+    click(&mut rt, "nav-new");
+    click(&mut rt, "new-mode-room");
+
+    click(&mut rt, "new-room-head-0-harness-claude");
+    click(&mut rt, "new-room-head-0-model");
+    click(&mut rt, "new-model-search");
+    key(&mut rt, Key::Text("claude-opus-4-6".into()));
+    assert!(rt.find("room-head-0-model-option-custom").is_some());
+    click(&mut rt, "room-head-0-model-option-custom");
+    rt.update(|_, tx| tx.scroll_to_instant("new-session-scroll", 0.0, 1000.0));
+    rt.frame(0.3);
+    click(&mut rt, "new-room-head-0-reasoning-max");
+    click(&mut rt, "new-room-head-0-placement-sandbox");
+
+    rt.update(|_, tx| tx.scroll_to_instant("new-session-scroll", 0.0, 1000.0));
+    rt.frame(0.3);
+    click(&mut rt, "new-room-head-1-harness-codex");
+    click(&mut rt, "new-room-head-1-model");
+    click(&mut rt, "new-model-search");
+    key(&mut rt, Key::Text("gpt-5.4".into()));
+    assert!(rt.find("room-head-1-model-option-custom").is_some());
+    click(&mut rt, "room-head-1-model-option-custom");
+    rt.update(|_, tx| tx.scroll_to_instant("new-session-scroll", 0.0, 1000.0));
+    rt.frame(0.3);
+    click(&mut rt, "new-room-head-1-reasoning-xhigh");
+    click(&mut rt, "new-room-head-1-placement-plain");
+
+    click(&mut rt, "new-session-input");
+    key(&mut rt, Key::Text("Plan the rollout".into()));
+    rt.frame(0.3);
+    click(&mut rt, "new-session-send");
+    rt.frame(0.3);
+
+    let watched = rt.state.model.watched_room().expect("watched room");
+    assert_eq!(watched.detail.heads.len(), 2);
+    let claude = &watched.detail.heads[0];
+    assert_eq!(claude.harness, derby_wire::derby::HarnessName::Claude);
+    assert_eq!(claude.model.as_deref(), Some("claude-opus-4-6"));
+    assert_eq!(claude.reasoning.as_deref(), Some("max"));
+    assert_eq!(claude.placement.as_deref(), Some("sandbox"));
+    let codex = &watched.detail.heads[1];
+    assert_eq!(codex.harness, derby_wire::derby::HarnessName::Codex);
+    assert_eq!(codex.model.as_deref(), Some("gpt-5.4"));
+    assert_eq!(codex.reasoning.as_deref(), Some("xhigh"));
+    assert_eq!(codex.placement.as_deref(), Some("plain"));
+}
+
+#[test]
+fn room_add_head_form_passes_claude_reasoning_and_placement() {
+    let mut rt = room_rt();
+    click(&mut rt, "room-stop");
+    click(&mut rt, "room-add-head");
+    click(&mut rt, "room-add-head-harness-claude");
+    click(&mut rt, "room-add-head-name");
+    key(&mut rt, Key::Text("gamma".into()));
+    click(&mut rt, "room-add-head-model");
+    click(&mut rt, "new-model-search");
+    key(&mut rt, Key::Text("claude-opus-4-6".into()));
+    assert!(rt.find("room-add-head-model-option-custom").is_some());
+    click(&mut rt, "room-add-head-model-option-custom");
+    assert!(rt.find("room-add-head-reasoning-max").is_some());
+    click(&mut rt, "room-add-head-reasoning-max");
+    click(&mut rt, "room-add-head-placement-sandbox");
+    click(&mut rt, "room-add-head-submit");
+    let watched = rt.state.model.watched_room().expect("watched room");
+    let head = watched
+        .detail
+        .heads
+        .iter()
+        .find(|head| head.name.to_string() == "gamma")
+        .expect("added head");
+    assert_eq!(head.harness, derby_wire::derby::HarnessName::Claude);
+    assert_eq!(head.model.as_deref(), Some("claude-opus-4-6"));
+    assert_eq!(head.reasoning.as_deref(), Some("max"));
+    assert_eq!(head.placement.as_deref(), Some("sandbox"));
+}

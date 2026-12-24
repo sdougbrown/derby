@@ -279,6 +279,10 @@
 {"jsonrpc":"2.0","id":"node.info/service_unavailable","error":{"code":-32000,"message":"Service unavailable","data":{"code":"service_unavailable"}}}
 {"jsonrpc":"2.0","id":"harness.create","method":"derby/harness.create","params":{"harness":"agy","working_dir":"derby","model":"agy-default","thinking":"high","placement":"sandbox"}}
 {"jsonrpc":"2.0","id":"harness.create","result":{"session_id":"av-01ARZ3NDEKTSV4RRFFQ69G5FA0","mode":"logged","models":{"chat":"agy-default"},"opening":1,"history_before_seq":1}}
+{"jsonrpc":"2.0","id":"harness.create/claude","method":"derby/harness.create","params":{"harness":"claude","working_dir":"derby","model":"claude-opus-4-6","thinking":"high","placement":"sandbox"}}
+{"jsonrpc":"2.0","id":"harness.create/claude","result":{"session_id":"av-01ARZ3NDEKTSV4RRFFQ69G5FC1","mode":"logged","models":{"chat":"claude-opus-4-6"},"opening":1,"history_before_seq":1}}
+{"jsonrpc":"2.0","id":"harness.create/codex","method":"derby/harness.create","params":{"harness":"codex","working_dir":"derby","model":"gpt-5.4","thinking":"xhigh","placement":"plain"}}
+{"jsonrpc":"2.0","id":"harness.create/codex","result":{"session_id":"av-01ARZ3NDEKTSV4RRFFQ69G5FC2","mode":"logged","models":{"chat":"gpt-5.4"},"opening":1,"history_before_seq":1}}
 {"jsonrpc":"2.0","id":"harness.create/not_found","method":"derby/harness.create","params":{"harness":"agy","working_dir":"missing"}}
 {"jsonrpc":"2.0","id":"harness.create/not_found","error":{"code":-32000,"message":"project not found","data":{"code":"not_found"}}}
 {"jsonrpc":"2.0","id":"harness.create/path_not_allowed","method":"derby/harness.create","params":{"harness":"agy","working_dir":"/tmp/raw"}}
@@ -291,6 +295,8 @@
 {"jsonrpc":"2.0","id":"harness.create/placement_stale","error":{"code":-32000,"message":"placement stale","data":{"code":"placement_stale"}}}
 {"jsonrpc":"2.0","id":"conversations.bindings/harness","method":"derby/conversations.bindings","params":{"session_ids":["av-01ARZ3NDEKTSV4RRFFQ69G5FA0"]}}
 {"jsonrpc":"2.0","id":"conversations.bindings/harness","result":{"bindings":[{"session_id":"av-01ARZ3NDEKTSV4RRFFQ69G5FA0","project_id":"derby","harness":"agy","placement":"sandbox"}]}}
+{"jsonrpc":"2.0","id":"conversations.bindings/harness-claude-codex","method":"derby/conversations.bindings","params":{"session_ids":["av-01ARZ3NDEKTSV4RRFFQ69G5FC1","av-01ARZ3NDEKTSV4RRFFQ69G5FC2"]}}
+{"jsonrpc":"2.0","id":"conversations.bindings/harness-claude-codex","result":{"bindings":[{"session_id":"av-01ARZ3NDEKTSV4RRFFQ69G5FC1","project_id":"derby","harness":"claude","placement":"sandbox"},{"session_id":"av-01ARZ3NDEKTSV4RRFFQ69G5FC2","project_id":"derby","harness":"codex","placement":"plain"}]}}
 {"jsonrpc":"2.0","id":"session.caps","method":"derby/session.caps","params":{"session_id":"av-01ARZ3NDEKTSV4RRFFQ69G5FA0"}}
 {"jsonrpc":"2.0","id":"session.caps","result":{"steer":false,"interrupt":true,"fork":false,"attachments":false,"configure_model":false,"subthreads":false}}
 {"jsonrpc":"2.0","id":"session.caps/native","method":"derby/session.caps","params":{"session_id":"01M9NEXGEXKA2SC84PDD627SKZ"}}
@@ -301,6 +307,10 @@
 {"jsonrpc":"2.0","id":"session.caps/unavailable","error":{"code":-32000,"message":"avenor session engine is unavailable","data":{"code":"unavailable"}}}
 {"jsonrpc":"2.0","id":"harness.models","method":"derby/harness.models","params":{"harness":"agy"}}
 {"jsonrpc":"2.0","id":"harness.models","result":{"harness":"agy","models":[{"id":"gemini-4-neon-high","label":"Gemini Neon (High)"},{"id":"claude-opus-5-5-high","label":"Claude Opus 5.5 (High)"}],"probed_at":"2026-12-22T12:00:00Z"}}
+{"jsonrpc":"2.0","id":"harness.models/claude","method":"derby/harness.models","params":{"harness":"claude"}}
+{"jsonrpc":"2.0","id":"harness.models/claude","result":{"harness":"claude","models":[{"id":"sonnet","label":"Sonnet"},{"id":"opus","label":"Opus"},{"id":"haiku","label":"Haiku"},{"id":"opusplan","label":"Opus Plan"}],"probed_at":"2026-12-22T12:00:00Z"}}
+{"jsonrpc":"2.0","id":"harness.models/codex","method":"derby/harness.models","params":{"harness":"codex"}}
+{"jsonrpc":"2.0","id":"harness.models/codex","result":{"harness":"codex","models":[{"id":"gpt-5.4","label":"GPT-5.4"},{"id":"gpt-5.4-mini","label":"GPT-5.4 Mini"}],"probed_at":"2026-12-22T12:00:00Z"}}
 {"jsonrpc":"2.0","id":"harness.models/refresh","method":"derby/harness.models","params":{"harness":"agy","refresh":true}}
 {"jsonrpc":"2.0","id":"harness.models/refresh","result":{"harness":"agy","models":[],"probed_at":"2026-12-22T12:01:00Z","error":"agy models timed out"}}
 {"jsonrpc":"2.0","id":"harness.models/unsupported","method":"derby/harness.models","params":{"harness":"poo"}}
@@ -315,6 +325,8 @@
 {"jsonrpc":"2.0","id":"harness.usage/error","result":{"harness":"agy","groups":[],"probed_at":"2026-12-22T12:01:00Z","error":"agy usage requires login"}}
 {"jsonrpc":"2.0","id":"harness.usage/unsupported","method":"derby/harness.usage","params":{"harness":"poo"}}
 {"jsonrpc":"2.0","id":"harness.usage/unsupported","error":{"code":-32000,"message":"harness \"poo\" does not report usage","data":{"code":"unsupported"}}}
+{"jsonrpc":"2.0","id":"harness.usage/unsupported-claude","method":"derby/harness.usage","params":{"harness":"claude"}}
+{"jsonrpc":"2.0","id":"harness.usage/unsupported-claude","error":{"code":-32000,"message":"harness \"claude\" does not report usage","data":{"code":"unsupported"}}}
 {"jsonrpc":"2.0","id":"harness.usage/unavailable","method":"derby/harness.usage","params":{"harness":"agy"}}
 {"jsonrpc":"2.0","id":"harness.usage/unavailable","error":{"code":-32000,"message":"harness catalog is unavailable","data":{"code":"unavailable"}}}
 {"jsonrpc":"2.0","id":"harness.usage/invalid_params","method":"derby/harness.usage","params":{"harness":"agy"}}

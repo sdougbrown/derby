@@ -5710,9 +5710,11 @@
       "type": "string",
       "enum": [
         "poo",
-        "agy"
+        "agy",
+        "claude",
+        "codex"
       ],
-      "description": "Harness selector: native poo or the Avenor agy backend."
+      "description": "Harness selector: native poo or an Avenor harness backend (agy, claude, codex)."
     },
     "ModelRoles": {
       "type": "object",
@@ -5743,8 +5745,11 @@
         "harness": {
           "type": "string",
           "enum": [
-            "agy"
-          ]
+            "agy",
+            "claude",
+            "codex"
+          ],
+          "description": "Avenor harness backend to launch."
         },
         "working_dir": {
           "type": "string",

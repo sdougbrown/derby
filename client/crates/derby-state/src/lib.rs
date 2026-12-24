@@ -465,14 +465,14 @@ fn node_info_request(refresh: bool) -> Command {
     }
 }
 
-fn harness_models_request(refresh: bool) -> Command {
+fn harness_models_request(harness: &str, refresh: bool) -> Command {
     if refresh {
         request(
             Method::HarnessModels,
-            json!({"harness": "agy", "refresh": true}),
+            json!({"harness": harness, "refresh": true}),
         )
     } else {
-        request(Method::HarnessModels, json!({"harness": "agy"}))
+        request(Method::HarnessModels, json!({"harness": harness}))
     }
 }
 
@@ -526,8 +526,8 @@ pub struct Store {
     room: Option<RoomCapability>,
     /// The node snapshot state for this host connection.
     node_info: Option<NodeInfoState>,
-    /// The harness model catalog state for this host connection.
-    harness_models: Option<HarnessModelsState>,
+    /// The harness model catalog states for this host connection, keyed by harness name.
+    harness_models: BTreeMap<String, HarnessModelsState>,
     /// The harness quota usage state for this host connection.
     harness_usage: Option<HarnessUsageState>,
     /// The room catalog and watched room state for this host connection.
@@ -615,7 +615,7 @@ enum OperationKind {
     View(ViewOperation),
     Runs,
     NodeInfo,
-    HarnessModels,
+    HarnessModels(String),
     HarnessUsage,
     Caps,
     Room(room::RoomOperation),
@@ -719,14 +719,20 @@ impl Store {
         }
     }
 
-    /// The harness model catalog state, if the host advertised `derby.harness.models`.
-    pub fn harness_models_state(&self) -> Option<&HarnessModelsState> {
-        self.harness_models.as_ref()
+    /// The harness model catalog state for every advertised harness.
+    pub fn harness_models_map(&self) -> &BTreeMap<String, HarnessModelsState> {
+        &self.harness_models
     }
 
-    /// The most recent harness model catalog, once it has loaded.
-    pub fn harness_models(&self) -> Option<&HarnessModelsResult> {
-        match self.harness_models.as_ref()? {
+    /// The harness model catalog state for one harness, if the host advertised
+    /// `derby.harness.models` for it.
+    pub fn harness_models_state(&self, harness: &str) -> Option<&HarnessModelsState> {
+        self.harness_models.get(harness)
+    }
+
+    /// The most recent harness model catalog for one harness, once it has loaded.
+    pub fn harness_models(&self, harness: &str) -> Option<&HarnessModelsResult> {
+        match self.harness_models.get(harness)? {
             HarnessModelsState::Ready(models) => Some(models.as_ref()),
             _ => None,
         }
@@ -745,10 +751,10 @@ impl Store {
         }
     }
 
-    /// Request the harness model catalog, reusing a ready or in-flight read
+    /// Request one harness's model catalog, reusing a ready or in-flight read
     /// unless `refresh` is true.
-    pub fn request_harness_models(&mut self, refresh: bool) -> Option<Command> {
-        let state = self.harness_models.as_ref()?;
+    pub fn request_harness_models(&mut self, harness: &str, refresh: bool) -> Option<Command> {
+        let state = self.harness_models.get(harness)?;
         if !refresh
             && matches!(
                 state,
@@ -757,8 +763,9 @@ impl Store {
         {
             return None;
         }
-        self.harness_models = Some(HarnessModelsState::Loading);
-        Some(harness_models_request(refresh))
+        self.harness_models
+            .insert(harness.to_owned(), HarnessModelsState::Loading);
+        Some(harness_models_request(harness, refresh))
     }
 
     /// Request the harness quota usage, reusing a ready or in-flight read
@@ -778,19 +785,23 @@ impl Store {
     }
 
     fn sync_harness_catalog(&mut self) {
-        let models = self
-            .harness
-            .as_ref()
-            .is_some_and(|capability| capability.models);
-        let usage = self
-            .harness
-            .as_ref()
-            .is_some_and(|capability| capability.usage);
-        if !models {
-            self.harness_models = None;
-        } else if self.harness_models.is_none() {
-            self.harness_models = Some(HarnessModelsState::Idle);
+        let Some(capability) = self.harness.clone() else {
+            self.harness_models.clear();
+            self.harness_usage = None;
+            return;
+        };
+        if capability.models {
+            self.harness_models
+                .retain(|harness, _| capability.harnesses.contains(harness));
+            for harness in &capability.harnesses {
+                self.harness_models
+                    .entry(harness.clone())
+                    .or_insert(HarnessModelsState::Idle);
+            }
+        } else {
+            self.harness_models.clear();
         }
+        let usage = capability.usage && capability.harnesses.iter().any(|harness| harness == "agy");
         if !usage {
             self.harness_usage = None;
         } else if self.harness_usage.is_none() {
@@ -847,10 +858,9 @@ impl Store {
         self.connection = None;
         self.view = None;
         self.view_fault = None;
-        self.harness_models = self
-            .harness_models
-            .as_ref()
-            .map(|_| HarnessModelsState::Idle);
+        for state in self.harness_models.values_mut() {
+            *state = HarnessModelsState::Idle;
+        }
         self.harness_usage = self.harness_usage.as_ref().map(|_| HarnessUsageState::Idle);
         for (request, op) in self.operations.drain() {
             let Some(s) = op
@@ -1099,7 +1109,9 @@ impl Store {
             // The run inspector owns these tickets; the store only routes them.
             Method::AvenorRunEvents | Method::AvenorRunResult => OperationKind::Other,
             Method::NodeInfo => OperationKind::NodeInfo,
-            Method::HarnessModels => OperationKind::HarnessModels,
+            Method::HarnessModels => OperationKind::HarnessModels(
+                params["harness"].as_str().unwrap_or_default().to_owned(),
+            ),
             Method::HarnessUsage => OperationKind::HarnessUsage,
             Method::RoomList => OperationKind::Room(room::RoomOperation::List),
             Method::RoomCreate => OperationKind::Room(room::RoomOperation::Create),
@@ -1564,15 +1576,21 @@ impl Store {
                 });
                 vec![]
             }
-            (OperationKind::HarnessModels, outcome) => {
-                self.harness_models = Some(match outcome {
-                    Ok(CallResult::HarnessModels(models)) => HarnessModelsState::Ready(models),
-                    Ok(_) => HarnessModelsState::Failed("unexpected harness models reply".into()),
-                    Err(ReplyError::Server(error)) => {
-                        HarnessModelsState::Failed(error.message.clone())
-                    }
-                    Err(ReplyError::Decode(error)) => HarnessModelsState::Failed(error.to_string()),
-                });
+            (OperationKind::HarnessModels(harness), outcome) => {
+                if let Some(state) = self.harness_models.get_mut(&harness) {
+                    *state = match outcome {
+                        Ok(CallResult::HarnessModels(models)) => HarnessModelsState::Ready(models),
+                        Ok(_) => {
+                            HarnessModelsState::Failed("unexpected harness models reply".into())
+                        }
+                        Err(ReplyError::Server(error)) => {
+                            HarnessModelsState::Failed(error.message.clone())
+                        }
+                        Err(ReplyError::Decode(error)) => {
+                            HarnessModelsState::Failed(error.to_string())
+                        }
+                    };
+                }
                 vec![]
             }
             (OperationKind::HarnessUsage, outcome) => {

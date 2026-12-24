@@ -934,13 +934,13 @@ fn harness_catalog_requests_cache_and_refresh() {
     );
     p.wait_reply("session/list", json!({"sessions": [], "has_more": false}));
     p.until(&mut ui, |m| {
-        m.harness_models() == Some(&derby_state::HarnessModelsState::Idle)
+        m.harness_models_state("agy") == Some(&derby_state::HarnessModelsState::Idle)
             && m.harness_usage() == Some(&derby_state::HarnessUsageState::Idle)
     });
     let capability = ui.state.model.harness.as_ref().expect("capability");
     assert!(capability.models && capability.usage);
 
-    ui.update(|s, _| s.model.refresh_harness_models(false));
+    ui.update(|s, _| s.model.refresh_harness_models("agy", false));
     let models = p.wait_pump(&mut ui, "derby/harness.models");
     assert_eq!(models["params"], json!({"harness": "agy"}));
     p.answer(
@@ -953,18 +953,19 @@ fn harness_catalog_requests_cache_and_refresh() {
     );
     p.until(&mut ui, |m| {
         matches!(
-            m.harness_models(),
+            m.harness_models_state("agy"),
             Some(derby_state::HarnessModelsState::Ready(_))
         )
     });
-    let derby_state::HarnessModelsState::Ready(result) = ui.state.model.harness_models().unwrap()
+    let derby_state::HarnessModelsState::Ready(result) =
+        ui.state.model.harness_models_state("agy").unwrap()
     else {
         unreachable!()
     };
     assert_eq!(result.models[0].id.as_str(), "gemini-4-neon-high");
 
     while p.wake.try_recv().is_ok() {}
-    ui.update(|s, _| s.model.refresh_harness_models(false));
+    ui.update(|s, _| s.model.refresh_harness_models("agy", false));
     p.wake.recv_timeout(WAIT).expect("host loop settled");
     ui.frame(2.);
     assert!(
@@ -974,7 +975,7 @@ fn harness_catalog_requests_cache_and_refresh() {
         "cached harness models issued another request"
     );
 
-    ui.update(|s, _| s.model.refresh_harness_models(true));
+    ui.update(|s, _| s.model.refresh_harness_models("agy", true));
     let refreshed = p.wait_pump(&mut ui, "derby/harness.models");
     assert_eq!(
         refreshed["params"],
@@ -990,7 +991,7 @@ fn harness_catalog_requests_cache_and_refresh() {
     );
     p.until(&mut ui, |m| {
         matches!(
-            m.harness_models(),
+            m.harness_models_state("agy"),
             Some(derby_state::HarnessModelsState::Ready(result))
             if result.models[0].id.as_str() == "claude-opus-5-5-high"
         )
@@ -2225,7 +2226,22 @@ fn poo_create_unchanged() {
 }
 
 fn initialize_caps(p: &Peer, models: bool, usage: bool, node: bool) {
-    let mut capability = json!({"version": 1, "harnesses": ["agy"]});
+    initialize_caps_with(p, &["agy"], models, usage, node);
+}
+
+fn initialize_caps_with(p: &Peer, harnesses: &[&str], models: bool, usage: bool, node: bool) {
+    initialize_caps_with_room(p, harnesses, models, usage, node, false);
+}
+
+fn initialize_caps_with_room(
+    p: &Peer,
+    harnesses: &[&str],
+    models: bool,
+    usage: bool,
+    node: bool,
+    room: bool,
+) {
+    let mut capability = json!({"version": 1, "harnesses": harnesses});
     if models {
         capability["models"] = json!(true);
     }
@@ -2248,6 +2264,9 @@ fn initialize_caps(p: &Peer, models: bool, usage: bool, node: bool) {
     caps["derby.harness"] = capability;
     if node {
         caps["derby.node"] = json!({"version": 1});
+    }
+    if room {
+        caps["derby.room"] = json!({"version": 1});
     }
     p.reply(
         "poo/initialize",
@@ -2462,6 +2481,7 @@ fn agy_new_session_picker_shows_usage_and_creates_with_prompt() {
         m.harness_choices().is_some() && m.node_info().is_some()
     });
     click(&mut ui, "nav-new");
+    click(&mut ui, "harness-agy");
     let models = p.wait_pump(&mut ui, "derby/harness.models");
     assert_eq!(models["params"], json!({"harness": "agy"}));
     p.answer(&models, agy_models_result());
@@ -2470,7 +2490,7 @@ fn agy_new_session_picker_shows_usage_and_creates_with_prompt() {
     p.answer(&usage, agy_usage_result());
     p.until(&mut ui, |m| {
         matches!(
-            m.harness_models(),
+            m.harness_models_state("agy"),
             Some(derby_state::HarnessModelsState::Ready(result)) if !result.models.is_empty()
         ) && matches!(
             m.harness_usage(),
@@ -2562,6 +2582,7 @@ fn new_session_setup_changes_make_no_create_rpc() {
             && m.project(Some("atlas")).is_some()
     });
     click(&mut ui, "nav-new");
+    click(&mut ui, "harness-agy");
     let models = p.wait_pump(&mut ui, "derby/harness.models");
     p.answer(&models, agy_models_result());
     let usage = p.wait_pump(&mut ui, "derby/harness.usage");
@@ -2578,7 +2599,7 @@ fn new_session_setup_changes_make_no_create_rpc() {
     click(&mut ui, "new-model-picker");
     click(&mut ui, "new-model-option-gemini-flash");
     assert_eq!(
-        ui.state.model.new_draft.poo_model.as_deref(),
+        ui.state.model.new_selected_model().as_deref(),
         Some("gemini-flash")
     );
     click(&mut ui, "new-model-picker");
@@ -2610,6 +2631,7 @@ fn agy_model_catalog_failure_falls_back_to_text_input() {
     p.reply("session/list", json!({"sessions": [], "has_more": false}));
     p.until(&mut ui, |m| m.harness_choices().is_some());
     click(&mut ui, "nav-new");
+    click(&mut ui, "harness-agy");
     let models = p.wait_pump(&mut ui, "derby/harness.models");
     p.answer(
         &models,
@@ -2622,7 +2644,7 @@ fn agy_model_catalog_failure_falls_back_to_text_input() {
     );
     p.until(&mut ui, |m| {
         matches!(
-            m.harness_models(),
+            m.harness_models_state("agy"),
             Some(derby_state::HarnessModelsState::Ready(result)) if result.error.is_some()
         )
     });
@@ -2690,11 +2712,11 @@ fn failed_new_session_create_preserves_draft_and_settings() {
     assert!(!ui.state.model.new_draft.creating);
     assert_eq!(ui.state.model.new_draft.prompt.text, "Keep this prompt");
     assert_eq!(
-        ui.state.model.new_draft.poo_model.as_deref(),
+        ui.state.model.new_selected_model().as_deref(),
         Some("deepseek-v4")
     );
     assert_eq!(
-        ui.state.model.new_draft.poo_reasoning.as_deref(),
+        ui.state.model.new_selected_reasoning().as_deref(),
         Some("high")
     );
     assert!(ui.state.model.selected().is_none());
@@ -2750,11 +2772,11 @@ fn disconnect_during_pending_prompt_clears_creating_and_preserves_the_draft() {
     assert_eq!(ui.state.model.view(), ActiveView::NewSession);
     assert_eq!(ui.state.model.new_draft.prompt.text, "Keep this prompt");
     assert_eq!(
-        ui.state.model.new_draft.poo_model.as_deref(),
+        ui.state.model.new_selected_model().as_deref(),
         Some("deepseek-v4")
     );
     assert_eq!(
-        ui.state.model.new_draft.poo_reasoning.as_deref(),
+        ui.state.model.new_selected_reasoning().as_deref(),
         Some("high")
     );
     assert!(ui.find("new-session-error").is_some());
@@ -2762,6 +2784,300 @@ fn disconnect_during_pending_prompt_clears_creating_and_preserves_the_draft() {
         ui.accessibility_json()
             .to_string()
             .contains("Connection lost before the session became ready.")
+    );
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+fn claude_models_result() -> Value {
+    json!({
+        "harness": "claude",
+        "models": [
+            {"id": "sonnet", "label": "Sonnet"},
+            {"id": "opus", "label": "Opus"},
+            {"id": "haiku", "label": "Haiku"},
+            {"id": "opusplan", "label": "Opus Plan"}
+        ],
+        "probed_at": "2026-12-22T12:00:00Z"
+    })
+}
+
+fn codex_models_result() -> Value {
+    json!({
+        "harness": "codex",
+        "models": [],
+        "probed_at": "2026-12-22T12:00:00Z"
+    })
+}
+
+#[test]
+fn claude_new_session_uses_custom_model_thinking_and_hides_usage() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    initialize_caps_with(&p, &["agy", "claude", "codex"], true, true, true);
+    answer_node(&p);
+    p.reply(
+        "derby/projects.list",
+        json!({"items": [], "page": {"page_size": 50}}),
+    );
+    p.reply("session/list", json!({"sessions": [], "has_more": false}));
+    p.until(&mut ui, |m| {
+        m.harness_choices().is_some() && m.node_info().is_some()
+    });
+    click(&mut ui, "nav-new");
+    click(&mut ui, "harness-claude");
+    let models = p.wait_pump(&mut ui, "derby/harness.models");
+    assert_eq!(models["params"], json!({"harness": "claude"}));
+    p.answer(&models, claude_models_result());
+    p.until(&mut ui, |m| {
+        matches!(
+            m.harness_models_state("claude"),
+            Some(derby_state::HarnessModelsState::Ready(_))
+        )
+    });
+    let frames = p.drain();
+    assert!(
+        frames
+            .iter()
+            .all(|frame| frame["method"] != "derby/harness.usage"),
+        "claude requested usage: {frames:?}"
+    );
+    assert!(ui.find("agy-usage").is_none());
+    assert!(ui.find("new-model-picker").is_some());
+    click(&mut ui, "new-model-picker");
+    assert!(ui.find("new-model-option-sonnet").is_some());
+    assert!(ui.find("new-model-option-opus").is_some());
+    assert!(ui.find("new-model-option-haiku").is_some());
+    assert!(ui.find("new-model-option-opusplan").is_some());
+    click(&mut ui, "new-model-search");
+    ui.key(KeyEvent::from(Key::Text("claude-opus-4-6".into())));
+    ui.frame(0.3);
+    assert!(ui.find("new-model-option-custom").is_some());
+    click(&mut ui, "new-model-option-custom");
+    ui.frame(0.3);
+    click(&mut ui, "new-reasoning-max");
+    click(&mut ui, "placement-sandbox");
+    send_new_prompt(&mut ui, "Hello claude");
+    let create = p.take();
+    assert_eq!(create["method"], "derby/harness.create");
+    assert_eq!(
+        create["params"],
+        json!({
+            "harness": "claude",
+            "working_dir": "-",
+            "model": "claude-opus-4-6",
+            "thinking": "max",
+            "placement": "sandbox"
+        })
+    );
+    p.put(json!({
+        "jsonrpc": "2.0",
+        "id": create["id"],
+        "result": {
+            "session_id": "claude-1",
+            "mode": "logged",
+            "models": {},
+            "opening": 1
+        }
+    }));
+    answer_created_establishment(&mut ui, &p, "claude-1", Some("claude"));
+    let prompt = p.wait_pump(&mut ui, "run/prompt");
+    assert_eq!(prompt["params"]["session_id"], "claude-1");
+    assert_eq!(prompt["params"]["text"], "Hello claude");
+    p.answer(&prompt, json!({"run_id": "run-claude"}));
+    p.until(&mut ui, |m| {
+        m.view() == ActiveView::Session
+            && m.selected().is_some_and(|session| session.id == "claude-1")
+            && !m.new_draft.creating
+    });
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
+fn codex_new_session_empty_catalog_uses_custom_model_and_thinking() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    initialize_caps_with(&p, &["agy", "claude", "codex"], true, true, true);
+    answer_node(&p);
+    p.reply(
+        "derby/projects.list",
+        json!({"items": [], "page": {"page_size": 50}}),
+    );
+    p.reply("session/list", json!({"sessions": [], "has_more": false}));
+    p.until(&mut ui, |m| {
+        m.harness_choices().is_some() && m.node_info().is_some()
+    });
+    click(&mut ui, "nav-new");
+    click(&mut ui, "harness-codex");
+    let models = p.wait_pump(&mut ui, "derby/harness.models");
+    assert_eq!(models["params"], json!({"harness": "codex"}));
+    p.answer(&models, codex_models_result());
+    p.until(&mut ui, |m| {
+        matches!(
+            m.harness_models_state("codex"),
+            Some(derby_state::HarnessModelsState::Ready(result)) if result.models.is_empty()
+        )
+    });
+    let frames = p.drain();
+    assert!(
+        frames
+            .iter()
+            .all(|frame| frame["method"] != "derby/harness.usage"),
+        "codex requested usage: {frames:?}"
+    );
+    assert!(ui.find("agy-usage").is_none());
+    assert!(ui.find("new-model-picker").is_some());
+    click(&mut ui, "new-model-picker");
+    assert!(ui.find("new-model-option-default").is_some());
+    assert!(ui.find("new-model-hint").is_some());
+    click(&mut ui, "new-model-search");
+    ui.key(KeyEvent::from(Key::Text("gpt-5.4".into())));
+    ui.frame(0.3);
+    assert!(ui.find("new-model-option-custom").is_some());
+    click(&mut ui, "new-model-option-custom");
+    ui.frame(0.3);
+    for key in [
+        "new-reasoning-off",
+        "new-reasoning-minimal",
+        "new-reasoning-low",
+        "new-reasoning-medium",
+        "new-reasoning-high",
+        "new-reasoning-xhigh",
+        "new-reasoning-max",
+    ] {
+        assert!(ui.find(key).is_some(), "missing {key}");
+    }
+    click(&mut ui, "new-reasoning-xhigh");
+    click(&mut ui, "placement-plain");
+    send_new_prompt(&mut ui, "Hello codex");
+    let create = p.take();
+    assert_eq!(create["method"], "derby/harness.create");
+    assert_eq!(
+        create["params"],
+        json!({
+            "harness": "codex",
+            "working_dir": "-",
+            "model": "gpt-5.4",
+            "thinking": "xhigh",
+            "placement": "plain"
+        })
+    );
+    p.put(json!({
+        "jsonrpc": "2.0",
+        "id": create["id"],
+        "result": {
+            "session_id": "codex-1",
+            "mode": "logged",
+            "models": {},
+            "opening": 1
+        }
+    }));
+    answer_created_establishment(&mut ui, &p, "codex-1", Some("codex"));
+    let prompt = p.wait_pump(&mut ui, "run/prompt");
+    assert_eq!(prompt["params"]["session_id"], "codex-1");
+    assert_eq!(prompt["params"]["text"], "Hello codex");
+    p.answer(&prompt, json!({"run_id": "run-codex"}));
+    p.until(&mut ui, |m| {
+        m.view() == ActiveView::Session
+            && m.selected().is_some_and(|session| session.id == "codex-1")
+            && !m.new_draft.creating
+    });
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
+fn live_room_create_passes_claude_and_codex_head_options() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    initialize_caps_with_room(&p, &["claude", "codex"], true, true, true, true);
+    answer_node(&p);
+    let rooms = p.wait_for("derby/room.list");
+    p.answer(&rooms, json!({"rooms": []}));
+    let projects = p.wait_for("derby/projects.list");
+    p.answer(&projects, json!({"items": [], "page": {"page_size": 50}}));
+    let sessions = p.wait_for("session/list");
+    p.answer(&sessions, json!({"sessions": [], "has_more": false}));
+    p.until(&mut ui, |m| {
+        m.harness_choices().is_some() && m.node_info().is_some()
+    });
+    click(&mut ui, "nav-new");
+    click(&mut ui, "new-mode-room");
+    click(&mut ui, "new-room-head-0-harness-claude");
+    let claude_models = p.wait_pump(&mut ui, "derby/harness.models");
+    assert_eq!(claude_models["params"], json!({"harness": "claude"}));
+    p.answer(&claude_models, claude_models_result());
+    p.until(&mut ui, |m| {
+        matches!(
+            m.harness_models_state("claude"),
+            Some(derby_state::HarnessModelsState::Ready(_))
+        )
+    });
+    ui.update(|_, tx| tx.scroll_to_instant("new-session-scroll", 0.0, 1000.0));
+    ui.frame(0.3);
+    click(&mut ui, "new-room-head-1-harness-codex");
+    let codex_models = p.wait_pump(&mut ui, "derby/harness.models");
+    assert_eq!(codex_models["params"], json!({"harness": "codex"}));
+    p.answer(&codex_models, codex_models_result());
+    p.until(&mut ui, |m| {
+        matches!(
+            m.harness_models_state("codex"),
+            Some(derby_state::HarnessModelsState::Ready(_))
+        )
+    });
+
+    click(&mut ui, "new-room-head-0-model");
+    click(&mut ui, "new-model-search");
+    ui.key(KeyEvent::from(Key::Text("claude-opus-4-6".into())));
+    ui.frame(0.3);
+    assert!(ui.find("room-head-0-model-option-custom").is_some());
+    click(&mut ui, "room-head-0-model-option-custom");
+    ui.update(|_, tx| tx.scroll_to_instant("new-session-scroll", 0.0, 1000.0));
+    ui.frame(0.3);
+    click(&mut ui, "new-room-head-0-reasoning-max");
+    click(&mut ui, "new-room-head-0-placement-sandbox");
+
+    ui.update(|_, tx| tx.scroll_to_instant("new-session-scroll", 0.0, 1000.0));
+    ui.frame(0.3);
+    click(&mut ui, "new-room-head-1-model");
+    click(&mut ui, "new-model-search");
+    ui.key(KeyEvent::from(Key::Text("gpt-5.4".into())));
+    ui.frame(0.3);
+    assert!(ui.find("room-head-1-model-option-custom").is_some());
+    click(&mut ui, "room-head-1-model-option-custom");
+    ui.update(|_, tx| tx.scroll_to_instant("new-session-scroll", 0.0, 1000.0));
+    ui.frame(0.3);
+    click(&mut ui, "new-room-head-1-reasoning-xhigh");
+    click(&mut ui, "new-room-head-1-placement-plain");
+
+    type_new_prompt(&mut ui, "Plan the rollout");
+    click(&mut ui, "new-session-send");
+    let create = p.take();
+    assert_eq!(create["method"], "derby/room.create");
+    assert_eq!(
+        create["params"],
+        json!({
+            "name": "Plan the rollout",
+            "working_dir": "-",
+            "heads": [
+                {
+                    "name": "alpha",
+                    "harness": "claude",
+                    "model": "claude-opus-4-6",
+                    "reasoning": "max",
+                    "placement": "sandbox"
+                },
+                {
+                    "name": "beta",
+                    "harness": "codex",
+                    "model": "gpt-5.4",
+                    "reasoning": "xhigh",
+                    "placement": "plain"
+                }
+            ],
+            "parallel_fanout": false
+        })
     );
     drop(ui);
     p.thread.join().unwrap();

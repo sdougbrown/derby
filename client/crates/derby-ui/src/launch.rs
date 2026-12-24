@@ -435,8 +435,9 @@ impl State {
         std::mem::swap(&mut self.model, &mut next);
         if target.is_some() {
             self.model.set_view(view);
-            if view == crate::model::ActiveView::NewSession && self.model.new_harness() == "agy" {
-                self.model.ensure_harness_catalog();
+            if view == crate::model::ActiveView::NewSession {
+                let harness = self.model.new_harness().to_owned();
+                self.model.ensure_harness_catalog_for(&harness);
             }
         }
         if let Some(old) = std::mem::replace(&mut l.current, target) {

@@ -81,6 +81,7 @@ fn location_control(s: &State, frame: Frame) -> El {
 
 fn location_section(s: &State, frame: Frame) -> El {
     col()
+        .key("new-location-section")
         .w_full()
         .gap(6.0)
         .child(section_label(frame, "LOCATION"))
@@ -93,6 +94,7 @@ fn host_section(s: &State, frame: Frame) -> El {
         let _ = s;
         let _ = frame;
         col()
+            .key("new-host-section")
             .w_full()
             .gap(6.0)
             .child(section_label(frame, "HOST / NODE"))
@@ -164,6 +166,7 @@ fn host_section(s: &State, frame: Frame) -> El {
                 );
             }
             return col()
+                .key("new-host-section")
                 .w_full()
                 .gap(6.0)
                 .child(section_label(frame, "HOST / NODE"))
@@ -179,6 +182,7 @@ fn host_section(s: &State, frame: Frame) -> El {
             .or_else(crate::local_host_name)
             .unwrap_or_else(|| "This host".into());
         col()
+            .key("new-host-section")
             .w_full()
             .gap(6.0)
             .child(section_label(frame, "HOST / NODE"))
@@ -240,6 +244,7 @@ fn harness_section(s: &State, frame: Frame) -> Option<El> {
     }
     Some(
         col()
+            .key("new-harness-section")
             .w_full()
             .gap(6.0)
             .child(section_label(frame, "HARNESS"))
@@ -350,6 +355,7 @@ fn mode_toggle(s: &State, frame: Frame) -> Option<El> {
     };
     Some(
         col()
+            .key("new-mode-section")
             .w_full()
             .gap(6.0)
             .child(section_label(frame, "MODE"))
@@ -377,6 +383,7 @@ fn room_name_section(s: &State, frame: Frame) -> El {
         .build(k)
         .key("new-room-name");
     col()
+        .key("new-room-name-section")
         .w_full()
         .gap(6.0)
         .child(section_label(frame, "ROOM"))
@@ -423,6 +430,7 @@ fn room_dispatch_section(s: &State, frame: Frame) -> El {
             })
     };
     col()
+        .key("new-room-dispatch-section")
         .w_full()
         .gap(6.0)
         .child(section_label(frame, "DISPATCH"))
@@ -827,7 +835,7 @@ fn room_heads_section(s: &State, frame: Frame) -> El {
     section.child(add)
 }
 
-fn display_level(level: &str) -> String {
+pub(crate) fn display_level(level: &str) -> String {
     let mut label = level.to_owned();
     if let Some(first) = label.get_mut(..1) {
         first.make_ascii_uppercase();
@@ -874,12 +882,15 @@ fn reasoning_chip(
 }
 
 fn reasoning_section(s: &State, frame: Frame) -> Option<El> {
-    let levels = s.model.poo_reasoning_levels();
+    let model = s.model.new_selected_model();
+    let levels = s
+        .model
+        .reasoning_levels_for(s.model.new_harness(), model.as_deref());
     if levels.is_empty() {
         return None;
     }
     let height = frame.layout.target(28.0);
-    let selected = s.model.new_draft.poo_reasoning.clone();
+    let selected = s.model.new_selected_reasoning();
     let mut choices = row()
         .key("new-reasoning-choice")
         .role("group")
@@ -899,7 +910,7 @@ fn reasoning_section(s: &State, frame: Frame) -> Option<El> {
         choices = choices.child(reasoning_chip(
             frame,
             &format!("new-reasoning-{level}"),
-            &display_level(level),
+            &display_level(&level),
             active,
             Some(level.clone()),
             height,
@@ -907,6 +918,7 @@ fn reasoning_section(s: &State, frame: Frame) -> Option<El> {
     }
     Some(
         col()
+            .key("new-reasoning-section")
             .w_full()
             .gap(4.0)
             .child(section_label(frame, "REASONING"))
@@ -918,39 +930,39 @@ fn model_section(s: &State, frame: Frame) -> El {
     let k = frame.k;
     let c = &k.c;
     let mut section = col()
+        .key("new-model-section")
         .w_full()
         .gap(6.0)
         .child(section_label(frame, "MODEL & REASONING"));
-    if s.model.new_harness() == "poo" {
+    let harness = s.model.new_harness().to_owned();
+    if harness == "poo" || s.model.new_model_picker_available() {
         section = section.child(model_trigger(s, frame));
-        if let Some(reasoning) = reasoning_section(s, frame) {
-            section = section.child(reasoning);
-        }
     } else {
-        if s.model.new_model_picker_available() {
-            section = section.child(model_trigger(s, frame));
-        } else {
-            let input = TextInput::new(s.model.new_model_edit())
-                .label("Model")
-                .placeholder("Model (agy default)")
-                .width(None)
-                .height(frame.layout.target(32.0))
-                .on_edit(|s: &mut State| s.model.new_model_edit_mut())
-                .build(k)
-                .key("harness-model");
-            section = section.child(input);
-            if let Some(note) = s.model.new_model_fallback_note() {
-                section = section.child(
-                    text(note)
-                        .key("harness-model-note")
-                        .font(k.ty.ui)
-                        .color(c.text_muted)
-                        .px(4.0)
-                        .wrap(),
-                );
-            }
+        let input = TextInput::new(s.model.new_model_edit())
+            .label("Model")
+            .placeholder("Model (agy default)")
+            .width(None)
+            .height(frame.layout.target(32.0))
+            .on_edit(|s: &mut State| s.model.new_model_edit_mut())
+            .build(k)
+            .key("harness-model");
+        section = section.child(input);
+        if let Some(note) = s.model.new_model_fallback_note() {
+            section = section.child(
+                text(note)
+                    .key("harness-model-note")
+                    .font(k.ty.ui)
+                    .color(c.text_muted)
+                    .px(4.0)
+                    .wrap(),
+            );
         }
-        if let Some(usage) = crate::usage::section(
+    }
+    if let Some(reasoning) = reasoning_section(s, frame) {
+        section = section.child(reasoning);
+    }
+    if harness == "agy"
+        && let Some(usage) = crate::usage::section(
             s,
             frame,
             crate::usage::Keys {
@@ -959,9 +971,9 @@ fn model_section(s: &State, frame: Frame) -> El {
                 label: "USAGE",
             },
             false,
-        ) {
-            section = section.child(usage);
-        }
+        )
+    {
+        section = section.child(usage);
     }
     section
 }
@@ -1056,6 +1068,7 @@ fn placement_section(s: &State, frame: Frame) -> Option<El> {
         }));
     }
     let mut section = col()
+        .key("new-placement-section")
         .w_full()
         .gap(6.0)
         .child(section_label(frame, "PLACEMENT"))
@@ -1379,7 +1392,7 @@ pub(crate) fn popover(s: &State, frame: Frame) -> Option<El> {
         .picker_active
         .min(choices.len().saturating_sub(1));
     let active_key = choices.get(active).map(|choice| choice.key.clone());
-    let is_agy = s.model.picker_harness(target) == "agy";
+    let picker_harness = s.model.picker_harness(target);
     let current = s.model.picker_model(target);
     let focus_return = match target {
         ModelPickerTarget::Session => "new-model-picker".to_owned(),
@@ -1387,10 +1400,17 @@ pub(crate) fn popover(s: &State, frame: Frame) -> Option<El> {
         ModelPickerTarget::RoomAddHead => "room-add-head-model".to_owned(),
     };
     let anchor = focus_return.clone();
-    let loading = is_agy
+    let is_harness = picker_harness != "poo";
+    let loading = is_harness
         && matches!(
-            s.model.harness_models.as_ref(),
+            s.model.harness_models.get(&picker_harness),
             Some(derby_state::HarnessModelsState::Idle | derby_state::HarnessModelsState::Loading)
+        );
+    let codex_empty = picker_harness == "codex"
+        && matches!(
+            s.model.harness_models.get(&picker_harness),
+            Some(derby_state::HarnessModelsState::Ready(result))
+                if result.models.is_empty() && result.error.is_none()
         );
     let mut search_kit = k.clone();
     search_kit.c.text_faint = c.text_muted;
@@ -1434,8 +1454,8 @@ pub(crate) fn popover(s: &State, frame: Frame) -> Option<El> {
         .press_fill(c.pressed)
         .child(text("Refresh").font(k.ty.ui).color(c.text_muted))
         .on_press(move |s: &mut State, _tx: &mut Tx| {
-            if is_agy {
-                s.model.refresh_harness_models(true);
+            if is_harness {
+                s.model.refresh_harness_models(&picker_harness, true);
             } else {
                 s.model.refresh_models();
             }
@@ -1476,6 +1496,16 @@ pub(crate) fn popover(s: &State, frame: Frame) -> Option<El> {
                 .color(c.text_muted)
                 .role("status")
                 .label("Loading models"),
+        );
+    }
+    if codex_empty {
+        panel = panel.child(
+            text("Type any model ID to use it, or leave Default.")
+                .key("new-model-hint")
+                .padding(8.0)
+                .font(k.ty.ui)
+                .color(c.text_muted)
+                .wrap(),
         );
     }
     let mut list = col()

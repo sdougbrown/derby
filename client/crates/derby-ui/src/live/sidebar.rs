@@ -44,6 +44,7 @@ fn create_request(
     working_dir: String,
     harness: String,
     model: String,
+    reasoning: &str,
     placement: String,
 ) -> (Method, Value) {
     if harness == "poo" {
@@ -56,6 +57,9 @@ fn create_request(
         let mut params = json!({"harness": harness, "working_dir": working_dir});
         if !model.is_empty() {
             params["model"] = json!(model);
+        }
+        if !reasoning.is_empty() {
+            params["thinking"] = json!(reasoning);
         }
         if !placement.is_empty() {
             params["placement"] = json!(placement);
@@ -142,16 +146,21 @@ impl Sidebar {
             if self.pending_prompt.is_some() || prompt.trim().is_empty() {
                 return;
             }
+            let configure_reasoning = harness == "poo";
+            let request = create_request(working_dir, harness, model, &reasoning, placement);
             self.pending_prompt = Some(PendingPrompt {
                 session_id: None,
                 prompt,
-                reasoning,
+                reasoning: if configure_reasoning {
+                    reasoning
+                } else {
+                    String::new()
+                },
                 configured: false,
                 deadline: None,
             });
             self.creating = true;
             self.create_error = None;
-            let request = create_request(working_dir, harness, model, placement);
             if self.pending.is_some() || self.ticket.is_some() {
                 self.deferred_create = Some(request);
             } else {

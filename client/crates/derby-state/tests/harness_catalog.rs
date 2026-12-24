@@ -35,10 +35,10 @@ fn initialize(store: &mut Store, connection: Connection, harness: Option<Value>)
     store.reply(connection, reply)
 }
 
-fn models_result(id: &str) -> Value {
+fn models_result(harness: &str, id: &str) -> Value {
     json!({
-        "harness": "agy",
-        "models": [{"id": id, "label": "Gemini Neon (High)"}],
+        "harness": harness,
+        "models": [{"id": id, "label": "Some Model"}],
         "probed_at": "2026-12-22T12:00:00Z",
     })
 }
@@ -89,8 +89,12 @@ fn harness_catalog_capability_sets_idle_state() {
     let capability = store.harness().expect("harness capability");
     assert!(capability.models && capability.usage);
     assert_eq!(
-        store.harness_models_state(),
+        store.harness_models_state("agy"),
         Some(&HarnessModelsState::Idle)
+    );
+    assert_eq!(
+        store.harness_models_map().keys().collect::<Vec<_>>(),
+        vec!["agy"]
     );
     assert_eq!(store.harness_usage_state(), Some(&HarnessUsageState::Idle));
 
@@ -101,14 +105,56 @@ fn harness_catalog_capability_sets_idle_state() {
         connection,
         Some(json!({"version": 1, "harnesses": ["agy"]})),
     );
-    assert!(legacy.harness_models_state().is_none());
+    assert!(legacy.harness_models_state("agy").is_none());
+    assert!(legacy.harness_models_map().is_empty());
     assert!(legacy.harness_usage_state().is_none());
 
     let mut unsupported = Store::default();
     let connection = unsupported.connected();
     initialize(&mut unsupported, connection, None);
     assert!(unsupported.harness().is_none());
-    assert!(unsupported.harness_models_state().is_none());
+    assert!(unsupported.harness_models_state("agy").is_none());
+    assert!(unsupported.harness_usage_state().is_none());
+}
+
+#[test]
+fn harness_catalog_tracks_each_advertised_harness_and_usage_needs_agy() {
+    let mut store = Store::default();
+    let connection = store.connected();
+    initialize(
+        &mut store,
+        connection,
+        Some(json!({
+            "version": 1,
+            "harnesses": ["claude", "codex"],
+            "models": true,
+            "usage": true
+        })),
+    );
+    assert_eq!(
+        store.harness_models_map().keys().collect::<Vec<_>>(),
+        vec!["claude", "codex"]
+    );
+    assert_eq!(
+        store.harness_models_state("claude"),
+        Some(&HarnessModelsState::Idle)
+    );
+    assert_eq!(
+        store.harness_models_state("codex"),
+        Some(&HarnessModelsState::Idle)
+    );
+    assert!(store.harness_usage_state().is_none());
+
+    let mut agy = Store::default();
+    let connection = agy.connected();
+    initialize(
+        &mut agy,
+        connection,
+        Some(json!({"version": 1, "harnesses": ["agy"], "models": false, "usage": true})),
+    );
+    assert!(agy.harness_models_map().is_empty());
+    assert!(agy.harness_models_state("agy").is_none());
+    assert_eq!(agy.harness_usage_state(), Some(&HarnessUsageState::Idle));
 }
 
 #[test]
@@ -120,15 +166,17 @@ fn harness_models_requests_and_caches_until_refresh() {
         connection,
         Some(json!({"version": 1, "harnesses": ["agy"], "models": true})),
     );
-    let command = store.request_harness_models(false).expect("first request");
+    let command = store
+        .request_harness_models("agy", false)
+        .expect("first request");
     let (method, params) = command.request_parts().unwrap();
     assert_eq!(method, Method::HarnessModels);
     assert_eq!(params, &json!({"harness": "agy"}));
     assert_eq!(
-        store.harness_models_state(),
+        store.harness_models_state("agy"),
         Some(&HarnessModelsState::Loading)
     );
-    assert!(store.request_harness_models(false).is_none());
+    assert!(store.request_harness_models("agy", false).is_none());
 
     let mut pending = PendingCalls::default();
     let id = pending.register(Method::HarnessModels);
@@ -138,24 +186,26 @@ fn harness_models_requests_and_caches_until_refresh() {
         &mut store,
         connection,
         id,
-        models_result("first"),
+        models_result("agy", "first"),
     );
     assert_eq!(
-        store.harness_models().unwrap().models[0].id.as_str(),
+        store.harness_models("agy").unwrap().models[0].id.as_str(),
         "first"
     );
     assert!(matches!(
-        store.harness_models_state(),
+        store.harness_models_state("agy"),
         Some(HarnessModelsState::Ready(_))
     ));
-    assert!(store.request_harness_models(false).is_none());
+    assert!(store.request_harness_models("agy", false).is_none());
 
-    let refresh = store.request_harness_models(true).expect("refresh request");
+    let refresh = store
+        .request_harness_models("agy", true)
+        .expect("refresh request");
     let (method, params) = refresh.request_parts().unwrap();
     assert_eq!(method, Method::HarnessModels);
     assert_eq!(params, &json!({"harness": "agy", "refresh": true}));
     assert_eq!(
-        store.harness_models_state(),
+        store.harness_models_state("agy"),
         Some(&HarnessModelsState::Loading)
     );
     let id = pending.register(Method::HarnessModels);
@@ -165,11 +215,111 @@ fn harness_models_requests_and_caches_until_refresh() {
         &mut store,
         connection,
         id,
-        models_result("second"),
+        models_result("agy", "second"),
     );
     assert_eq!(
-        store.harness_models().unwrap().models[0].id.as_str(),
+        store.harness_models("agy").unwrap().models[0].id.as_str(),
         "second"
+    );
+}
+
+#[test]
+fn harness_models_caches_and_refreshes_each_harness_independently() {
+    let mut store = Store::default();
+    let connection = store.connected();
+    initialize(
+        &mut store,
+        connection,
+        Some(json!({
+            "version": 1,
+            "harnesses": ["agy", "claude", "codex"],
+            "models": true
+        })),
+    );
+    let claude = store
+        .request_harness_models("claude", false)
+        .expect("claude request");
+    assert_eq!(
+        claude.request_parts().unwrap().1,
+        &json!({"harness": "claude"})
+    );
+    let codex = store
+        .request_harness_models("codex", false)
+        .expect("codex request");
+    assert_eq!(
+        codex.request_parts().unwrap().1,
+        &json!({"harness": "codex"})
+    );
+    assert_eq!(
+        store.harness_models_state("agy"),
+        Some(&HarnessModelsState::Idle)
+    );
+
+    let mut pending = PendingCalls::default();
+    let claude_id = pending.register(Method::HarnessModels);
+    assert!(store.sent_command(connection, claude_id, &claude));
+    resolve(
+        &mut pending,
+        &mut store,
+        connection,
+        claude_id,
+        models_result("claude", "sonnet"),
+    );
+    let codex_id = pending.register(Method::HarnessModels);
+    assert!(store.sent_command(connection, codex_id, &codex));
+    resolve(
+        &mut pending,
+        &mut store,
+        connection,
+        codex_id,
+        models_result("codex", "gpt-5.4"),
+    );
+    assert_eq!(
+        store.harness_models("claude").unwrap().models[0]
+            .id
+            .as_str(),
+        "sonnet"
+    );
+    assert_eq!(
+        store.harness_models("codex").unwrap().models[0].id.as_str(),
+        "gpt-5.4"
+    );
+    assert_eq!(
+        store.harness_models_state("agy"),
+        Some(&HarnessModelsState::Idle)
+    );
+    assert!(store.request_harness_models("claude", false).is_none());
+    assert!(store.request_harness_models("codex", false).is_none());
+    let agy = store
+        .request_harness_models("agy", false)
+        .expect("agy request");
+    assert_eq!(agy.request_parts().unwrap().1, &json!({"harness": "agy"}));
+
+    let refresh = store
+        .request_harness_models("codex", true)
+        .expect("codex refresh");
+    assert_eq!(
+        refresh.request_parts().unwrap().1,
+        &json!({"harness": "codex", "refresh": true})
+    );
+    let id = pending.register(Method::HarnessModels);
+    assert!(store.sent_command(connection, id, &refresh));
+    resolve(
+        &mut pending,
+        &mut store,
+        connection,
+        id,
+        models_result("codex", "gpt-5.5"),
+    );
+    assert_eq!(
+        store.harness_models("codex").unwrap().models[0].id.as_str(),
+        "gpt-5.5"
+    );
+    assert_eq!(
+        store.harness_models("claude").unwrap().models[0]
+            .id
+            .as_str(),
+        "sonnet"
     );
 }
 
@@ -225,9 +375,52 @@ fn harness_usage_requests_refresh_and_resets_on_disconnect() {
     );
 
     store.disconnected(connection);
-    assert!(store.harness_models_state().is_none());
+    assert!(store.harness_models_state("agy").is_none());
     assert_eq!(store.harness_usage_state(), Some(&HarnessUsageState::Idle));
     assert!(store.harness_usage().is_none());
+}
+
+#[test]
+fn harness_models_reset_to_idle_on_disconnect() {
+    let mut store = Store::default();
+    let connection = store.connected();
+    initialize(
+        &mut store,
+        connection,
+        Some(json!({
+            "version": 1,
+            "harnesses": ["agy", "claude"],
+            "models": true
+        })),
+    );
+    let command = store
+        .request_harness_models("claude", false)
+        .expect("claude request");
+    let mut pending = PendingCalls::default();
+    let id = pending.register(Method::HarnessModels);
+    assert!(store.sent_command(connection, id, &command));
+    resolve(
+        &mut pending,
+        &mut store,
+        connection,
+        id,
+        models_result("claude", "sonnet"),
+    );
+    assert!(matches!(
+        store.harness_models_state("claude"),
+        Some(HarnessModelsState::Ready(_))
+    ));
+
+    store.disconnected(connection);
+    assert_eq!(
+        store.harness_models_state("agy"),
+        Some(&HarnessModelsState::Idle)
+    );
+    assert_eq!(
+        store.harness_models_state("claude"),
+        Some(&HarnessModelsState::Idle)
+    );
+    assert!(store.harness_models("claude").is_none());
 }
 
 #[test]
@@ -239,7 +432,9 @@ fn harness_models_failure_is_stored_and_retried() {
         connection,
         Some(json!({"version": 1, "harnesses": ["agy"], "models": true})),
     );
-    let command = store.request_harness_models(false).expect("first request");
+    let command = store
+        .request_harness_models("agy", false)
+        .expect("first request");
     let mut pending = PendingCalls::default();
     let id = pending.register(Method::HarnessModels);
     assert!(store.sent_command(connection, id, &command));
@@ -259,12 +454,12 @@ fn harness_models_failure_is_stored_and_retried() {
     assert!(reply.outcome.is_err(), "{reply:?}");
     assert!(store.reply(connection, reply).is_empty());
     assert_eq!(
-        store.harness_models_state(),
+        store.harness_models_state("agy"),
         Some(&HarnessModelsState::Failed(
             "harness catalog unavailable".into()
         ))
     );
-    assert!(store.request_harness_models(false).is_some());
+    assert!(store.request_harness_models("agy", false).is_some());
 }
 
 #[test]
@@ -276,7 +471,7 @@ fn harness_models_result_error_is_kept_ready() {
         connection,
         Some(json!({"version": 1, "harnesses": ["agy"], "models": true})),
     );
-    let command = store.request_harness_models(false).unwrap();
+    let command = store.request_harness_models("agy", false).unwrap();
     let mut pending = PendingCalls::default();
     let id = pending.register(Method::HarnessModels);
     assert!(store.sent_command(connection, id, &command));
@@ -292,7 +487,9 @@ fn harness_models_result_error_is_kept_ready() {
             "error": "agy models timed out"
         }),
     );
-    let result = store.harness_models().expect("ready result with error");
+    let result = store
+        .harness_models("agy")
+        .expect("ready result with error");
     assert!(result.models.is_empty());
     assert_eq!(
         result.error.as_ref().map(|error| error.as_str()),

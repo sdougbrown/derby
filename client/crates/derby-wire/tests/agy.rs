@@ -1,5 +1,7 @@
 use derby_wire::{
-    CallResult, Incoming, InitializeResult, Method, PendingCalls, derby::HarnessName, poo,
+    CallResult, ClientRequest, Incoming, InitializeResult, Method, PendingCalls,
+    derby::{self, HarnessName},
+    poo,
 };
 use serde_json::{Value, json};
 
@@ -124,6 +126,113 @@ fn harness_models_and_usage_results_decode() {
     assert_eq!(bucket.window.as_str(), "weekly");
     assert!((bucket.remaining_fraction - 0.3441203534603119).abs() < 1e-12);
     assert!(bucket.reset_time.is_some());
+}
+
+#[test]
+fn claude_and_codex_harness_names_decode_across_wire_types() {
+    let capability = harness_capability(json!({
+        "version": 1,
+        "harnesses": ["agy", "claude", "codex"],
+        "models": true,
+        "usage": false,
+    }))
+    .expect("capability present");
+    assert_eq!(capability.harnesses, ["agy", "claude", "codex"]);
+
+    for (name, expected, thinking, session_id) in [
+        (
+            "claude",
+            derby::HarnessCreateParamsHarness::Claude,
+            "high",
+            "av-01ARZ3NDEKTSV4RRFFQ69G5FC1",
+        ),
+        (
+            "codex",
+            derby::HarnessCreateParamsHarness::Codex,
+            "xhigh",
+            "av-01ARZ3NDEKTSV4RRFFQ69G5FC2",
+        ),
+    ] {
+        let frame = json!({
+            "jsonrpc": "2.0",
+            "id": "create",
+            "method": "derby/harness.create",
+            "params": {
+                "harness": name,
+                "working_dir": "-",
+                "model": name,
+                "thinking": thinking
+            }
+        });
+        let Incoming::ClientRequest(ClientRequest::Derby { request, .. }) =
+            Incoming::decode(&frame.to_string()).expect("client request decodes")
+        else {
+            panic!("expected derby client request");
+        };
+        let derby::DerbyRequest::HarnessCreateRequest(request) = *request else {
+            panic!("expected harness.create request");
+        };
+        assert_eq!(request.params.harness, expected);
+        assert_eq!(
+            request.params.thinking.as_deref().map(|value| &**value),
+            Some(thinking)
+        );
+
+        let result = decode_result(
+            Method::HarnessCreate,
+            json!({
+                "session_id": session_id,
+                "mode": "logged",
+                "models": {"chat": name},
+                "opening": 1
+            }),
+        );
+        let CallResult::HarnessCreate(result) = result else {
+            panic!("expected harness.create result");
+        };
+        assert_eq!(result.session_id.as_str(), session_id);
+        assert_eq!(result.mode.as_str(), "logged");
+        assert_eq!(
+            result.models.chat.as_deref().map(String::as_str),
+            Some(name)
+        );
+
+        let models = decode_result(
+            Method::HarnessModels,
+            json!({
+                "harness": name,
+                "models": [{"id": name, "label": name}],
+                "probed_at": "2026-12-22T12:00:00Z"
+            }),
+        );
+        let CallResult::HarnessModels(models) = models else {
+            panic!("expected harness.models result");
+        };
+        assert_eq!(
+            models.harness,
+            match expected {
+                derby::HarnessCreateParamsHarness::Claude => HarnessName::Claude,
+                derby::HarnessCreateParamsHarness::Codex => HarnessName::Codex,
+                derby::HarnessCreateParamsHarness::Agy => HarnessName::Agy,
+            }
+        );
+        assert_eq!(models.models[0].id.as_str(), name);
+    }
+
+    let bindings = decode_result(
+        Method::ConversationsBindings,
+        json!({
+            "bindings": [
+                {"session_id": "av-01ARZ3NDEKTSV4RRFFQ69G5FC1", "harness": "claude"},
+                {"session_id": "av-01ARZ3NDEKTSV4RRFFQ69G5FC2", "harness": "codex"}
+            ]
+        }),
+    );
+    let CallResult::ConversationsBindings(bindings) = bindings else {
+        panic!("expected conversations.bindings result");
+    };
+    assert_eq!(bindings.bindings[0].harness, Some(HarnessName::Claude));
+    assert_eq!(bindings.bindings[1].harness, Some(HarnessName::Codex));
 }
 
 #[test]

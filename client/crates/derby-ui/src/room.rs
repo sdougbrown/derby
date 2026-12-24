@@ -289,6 +289,42 @@ fn roster(
         ))
 }
 
+fn option_chip(
+    frame: Frame,
+    key: String,
+    label: &str,
+    accessible: String,
+    active: bool,
+    on_press: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    let k = frame.k;
+    let c = &k.c;
+    row()
+        .key(key)
+        .role("button")
+        .label(&accessible)
+        .a11y_selected(active)
+        .focusable(true)
+        .press_on_return()
+        .h(frame.layout.target(26.0))
+        .px(8.0)
+        .center_y()
+        .radius(k.radius.md)
+        .border(1.0, if active { c.bg_accent } else { c.border_base })
+        .hover_fill(c.hover)
+        .fill(if active {
+            c.layer_01
+        } else {
+            rune::Color::TRANSPARENT
+        })
+        .child(
+            text(label)
+                .font(if active { k.ty.ui_medium } else { k.ty.ui })
+                .color(if active { c.text_base } else { c.text_muted }),
+        )
+        .on_press(on_press)
+}
+
 fn add_head_bar(s: &State, frame: Frame, room_id: &str) -> El {
     let k = frame.k;
     let c = &k.c;
@@ -379,12 +415,16 @@ fn add_head_bar(s: &State, frame: Frame, room_id: &str) -> El {
             let name = s.model.room_view.add_name.text.clone();
             let harness = s.model.room_view.add_harness.clone();
             let model = s.model.room_view.add_model.clone();
+            let reasoning = s.model.room_view.add_reasoning.clone();
+            let placement = s.model.room_view.add_placement.clone();
             let role = s.model.room_view.add_role.text.trim().to_owned();
             s.model.dispatch(Action::AddRoomHead {
                 room_id: rid.clone(),
                 name,
                 harness,
                 model,
+                reasoning,
+                placement: (!placement.is_empty()).then_some(placement),
                 role: (!role.is_empty()).then_some(role),
             });
         });
@@ -407,6 +447,93 @@ fn add_head_bar(s: &State, frame: Frame, room_id: &str) -> El {
         )
         .child(harness)
         .child(model);
+    let levels = s
+        .model
+        .reasoning_levels_for(&view.add_harness, view.add_model.as_deref());
+    if !levels.is_empty() {
+        let selected = view.add_reasoning.clone();
+        let mut chips = row().w_full().gap(4.0).flex_wrap().center_y().child(
+            text("REASONING")
+                .font(k.ty.small_medium)
+                .color(c.text_muted),
+        );
+        chips = chips.child(option_chip(
+            frame,
+            "room-add-head-reasoning-default".into(),
+            "Default",
+            "Reasoning: Default".into(),
+            selected.is_none(),
+            |s, _| s.model.dispatch(Action::SetRoomAddHeadReasoning(None)),
+        ));
+        for level in levels {
+            let active = selected.as_deref() == Some(level.as_str());
+            let label = crate::new_session::display_level(&level);
+            let value = Some(level.clone());
+            chips = chips.child(option_chip(
+                frame,
+                format!("room-add-head-reasoning-{level}"),
+                &label,
+                format!("Reasoning: {label}"),
+                active,
+                move |s, _| {
+                    s.model
+                        .dispatch(Action::SetRoomAddHeadReasoning(value.clone()));
+                },
+            ));
+        }
+        bar = bar.child(chips);
+    }
+    if let Some((placements, stale)) = s.model.placement_options_for_harness(&view.add_harness) {
+        if stale {
+            bar = bar.child(
+                text("Policy changed; placements are unavailable until the supervisor restarts.")
+                    .font(k.ty.small)
+                    .color(c.text_muted)
+                    .wrap(),
+            );
+        } else {
+            let selected = view.add_placement.clone();
+            let mut chips = row().w_full().gap(4.0).flex_wrap().center_y().child(
+                text("PLACEMENT")
+                    .font(k.ty.small_medium)
+                    .color(c.text_muted),
+            );
+            chips = chips.child(option_chip(
+                frame,
+                "room-add-head-placement-local".into(),
+                "On this machine",
+                "Placement: On this machine".into(),
+                selected.is_empty(),
+                |s, _| {
+                    s.model
+                        .dispatch(Action::SetRoomAddHeadPlacement(String::new()));
+                },
+            ));
+            for placement in placements {
+                let value = placement.id.as_str().to_owned();
+                let active = selected == value;
+                let label = placement.description.clone();
+                let accessible = if placement.paddock {
+                    format!("Placement: {label} (Paddock)")
+                } else {
+                    format!("Placement: {label}")
+                };
+                let target = value.clone();
+                chips = chips.child(option_chip(
+                    frame,
+                    format!("room-add-head-placement-{value}"),
+                    &label,
+                    accessible,
+                    active,
+                    move |s, _| {
+                        s.model
+                            .dispatch(Action::SetRoomAddHeadPlacement(target.clone()));
+                    },
+                ));
+            }
+            bar = bar.child(chips);
+        }
+    }
     if let Some(error) = &view.add_error {
         bar = bar.child(
             text(error)

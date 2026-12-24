@@ -492,3 +492,109 @@ fn stale_placements_disable_choice() {
     rt.frame(0.3);
     assert_eq!(rt.state.model.new_placement(), "");
 }
+
+fn harness_runtime() -> Runtime<State> {
+    let mut state = State::default();
+    derby_ui::harness_scene(&mut state);
+    let mut rt = app()
+        .with_state(state)
+        .headless_runtime((1280.0, 800.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt
+}
+
+#[test]
+fn claude_new_session_shows_aliases_reasoning_placement_and_custom_model() {
+    let mut rt = harness_runtime();
+    click(&mut rt, "nav-new");
+    click(&mut rt, "harness-claude");
+    assert_eq!(rt.state.model.new_harness(), "claude");
+    assert!(rt.find("harness-model").is_none());
+    assert!(rt.find("new-model-picker").is_some());
+    assert!(rt.find("agy-usage").is_none());
+    for key in [
+        "new-reasoning-low",
+        "new-reasoning-medium",
+        "new-reasoning-high",
+        "new-reasoning-xhigh",
+        "new-reasoning-max",
+    ] {
+        assert!(rt.find(key).is_some(), "missing {key}");
+    }
+    assert!(rt.find("placement-choice").is_some());
+
+    click(&mut rt, "new-model-picker");
+    assert!(rt.find("new-model-option-sonnet").is_some());
+    assert!(rt.find("new-model-option-opus").is_some());
+    assert!(rt.find("new-model-option-haiku").is_some());
+    assert!(rt.find("new-model-option-opusplan").is_some());
+    click(&mut rt, "new-model-search");
+    key(&mut rt, Key::Text("claude-opus-4-6".into()));
+    assert!(rt.find("new-model-option-custom").is_some());
+    assert!(contains(&rt, "claude-opus-4-6"));
+    assert!(contains(&rt, "Custom model ID"));
+    click(&mut rt, "new-model-option-custom");
+    assert!(rt.find("new-model-popover").is_none());
+    assert!(contains(&rt, "claude-opus-4-6"));
+    click(&mut rt, "new-reasoning-max");
+    click(&mut rt, "placement-sandbox");
+    start_new_session(&mut rt, "Hello claude");
+    let session = rt.state.model.selected().expect("created session");
+    assert_eq!(
+        session.harness,
+        Some(derby_wire::derby::HarnessName::Claude)
+    );
+    assert_eq!(session.placement.as_deref(), Some("sandbox"));
+}
+
+#[test]
+fn codex_new_session_empty_catalog_accepts_custom_model_and_reasoning() {
+    let mut rt = harness_runtime();
+    click(&mut rt, "nav-new");
+    click(&mut rt, "harness-codex");
+    assert_eq!(rt.state.model.new_harness(), "codex");
+    assert!(rt.find("agy-usage").is_none());
+    click(&mut rt, "new-model-picker");
+    assert!(rt.find("new-model-option-default").is_some());
+    assert!(rt.find("new-model-hint").is_some());
+    assert!(contains(
+        &rt,
+        "Type any model ID to use it, or leave Default."
+    ));
+    click(&mut rt, "new-model-search");
+    key(&mut rt, Key::Text("gpt-5.4".into()));
+    assert!(rt.find("new-model-option-custom").is_some());
+    assert!(contains(&rt, "gpt-5.4"));
+    assert!(contains(&rt, "Custom model ID"));
+    click(&mut rt, "new-model-option-custom");
+    assert!(rt.find("new-model-popover").is_none());
+    for key in [
+        "new-reasoning-off",
+        "new-reasoning-minimal",
+        "new-reasoning-low",
+        "new-reasoning-medium",
+        "new-reasoning-high",
+        "new-reasoning-xhigh",
+        "new-reasoning-max",
+    ] {
+        assert!(rt.find(key).is_some(), "missing {key}");
+    }
+    click(&mut rt, "new-reasoning-xhigh");
+    click(&mut rt, "placement-plain");
+    start_new_session(&mut rt, "Hello codex");
+    let session = rt.state.model.selected().expect("created session");
+    assert_eq!(session.harness, Some(derby_wire::derby::HarnessName::Codex));
+    assert_eq!(session.placement.as_deref(), Some("plain"));
+}
+
+#[test]
+fn sidebar_labels_claude_and_codex_badges_and_disables_rename() {
+    let mut rt = harness_runtime();
+    assert!(rt.find("harness-label-a").is_some());
+    assert!(rt.find("harness-label-b").is_some());
+    assert!(contains(&rt, "claude"));
+    assert!(contains(&rt, "codex"));
+    click(&mut rt, "session-a");
+    key(&mut rt, Key::Function(2));
+    assert_eq!(rt.state.model.mode(), Mode::Browse);
+}

@@ -104,6 +104,8 @@ pub enum Action {
         name: String,
         harness: String,
         model: Option<String>,
+        reasoning: Option<String>,
+        placement: Option<String>,
         role: Option<String>,
     },
     /// Delete a room after confirmation.
@@ -180,10 +182,14 @@ pub enum Action {
     ToggleThread(String),
     SetHarness(String),
     SetPlacement(String),
-    /// Choose the new-session model (or `None` for the harness default).
+    /// Choose the new-session model for one harness (or `None` for its default).
     SetNewModel(Option<String>),
-    /// Choose the new-session reasoning level (or `None` for the default).
+    /// Choose the new-session reasoning level for one harness (or `None` for its default).
     SetNewReasoning(Option<String>),
+    /// Choose the reasoning level for the room pane's add-head form.
+    SetRoomAddHeadReasoning(Option<String>),
+    /// Choose the placement for the room pane's add-head form.
+    SetRoomAddHeadPlacement(String),
     Select(String),
     Begin(String, Mode),
     Cancel,
@@ -276,9 +282,8 @@ impl Row {
 #[derive(Default)]
 pub(crate) struct NewSessionDraft {
     pub prompt: rune::TextEdit,
-    pub poo_model: Option<String>,
-    pub poo_reasoning: Option<String>,
-    pub agy_model: Option<String>,
+    pub harness_models: BTreeMap<String, Option<String>>,
+    pub harness_reasoning: BTreeMap<String, Option<String>>,
     pub picker_open: bool,
     pub picker_search: rune::TextEdit,
     pub picker_active: usize,
@@ -345,6 +350,8 @@ pub(crate) struct RoomView {
     pub add_name: rune::TextEdit,
     pub add_harness: String,
     pub add_model: Option<String>,
+    pub add_reasoning: Option<String>,
+    pub add_placement: String,
     pub add_role: rune::TextEdit,
     pub add_error: Option<String>,
     pub delete_confirm: bool,
@@ -360,6 +367,8 @@ impl Default for RoomView {
             add_name: rune::TextEdit::default(),
             add_harness: "poo".into(),
             add_model: None,
+            add_reasoning: None,
+            add_placement: String::new(),
             add_role: rune::TextEdit::default(),
             add_error: None,
             delete_confirm: false,
@@ -421,7 +430,7 @@ pub struct Model {
     pub(crate) poo_models: Vec<derby_wire::poo::ModelInfo>,
     pub(crate) caps: Option<derby_wire::derby::SessionCapsResult>,
     pub(crate) node_info: Option<derby_state::NodeInfoState>,
-    pub(crate) harness_models: Option<derby_state::HarnessModelsState>,
+    pub(crate) harness_models: BTreeMap<String, derby_state::HarnessModelsState>,
     pub(crate) harness_usage: Option<derby_state::HarnessUsageState>,
     pub(crate) overview: Option<crate::overview::Overview>,
     mode: Mode,
@@ -728,7 +737,7 @@ impl Model {
             poo_models: crate::fixtures::poo_models(),
             caps: None,
             node_info: None,
-            harness_models: None,
+            harness_models: BTreeMap::new(),
             harness_usage: None,
             overview: None,
             mode: Mode::Browse,
@@ -825,9 +834,9 @@ impl Model {
         self.node_info.as_ref()
     }
 
-    /// The harness model catalog state this host reported.
-    pub fn harness_models(&self) -> Option<&derby_state::HarnessModelsState> {
-        self.harness_models.as_ref()
+    /// The harness model catalog state this host reported for one harness.
+    pub fn harness_models_state(&self, harness: &str) -> Option<&derby_state::HarnessModelsState> {
+        self.harness_models.get(harness)
     }
 
     /// The harness quota usage state this host reported.
@@ -842,10 +851,10 @@ impl Model {
         }
     }
 
-    /// Request the harness model catalog; `refresh` bypasses the host cache.
-    pub fn refresh_harness_models(&mut self, refresh: bool) {
+    /// Request one harness's model catalog; `refresh` bypasses the host cache.
+    pub fn refresh_harness_models(&mut self, harness: &str, refresh: bool) {
         if let Some(live) = &self.live {
-            live.host().refresh_harness_models(refresh);
+            live.host().refresh_harness_models(harness, refresh);
         }
     }
 
@@ -980,7 +989,7 @@ impl Model {
         &self,
         harness: &str,
     ) -> Option<(&[derby_wire::derby::NodePlacement], bool)> {
-        if harness != "agy" {
+        if !matches!(harness, "agy" | "claude" | "codex") {
             return None;
         }
         let derby_state::NodeInfoState::Ready(info) = self.node_info.as_ref()? else {
@@ -1047,31 +1056,54 @@ impl Model {
         }
     }
 
-    /// The reasoning levels the chosen poo model declares, if any.
-    pub(crate) fn poo_reasoning_levels(&self) -> &[String] {
-        let Some(name) = self.new_draft.poo_model.as_deref() else {
-            return &[];
-        };
-        self.poo_models
-            .iter()
-            .find(|model| model.name == name)
-            .and_then(|model| model.reasoning_levels.as_deref())
-            .unwrap_or(&[])
-    }
-
     /// The reasoning levels a harness/model pair declares.
     pub(crate) fn reasoning_levels_for(&self, harness: &str, model: Option<&str>) -> Vec<String> {
-        if harness != "poo" {
-            return vec![];
+        match harness {
+            "poo" => {
+                let Some(name) = model else {
+                    return vec![];
+                };
+                self.poo_models
+                    .iter()
+                    .find(|model| model.name == name)
+                    .and_then(|model| model.reasoning_levels.clone())
+                    .unwrap_or_default()
+            }
+            "agy" => ["low", "medium", "high", "xhigh"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            "claude" => ["low", "medium", "high", "xhigh", "max"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            "codex" => ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            _ => vec![],
         }
-        let Some(name) = model else {
-            return vec![];
-        };
-        self.poo_models
-            .iter()
-            .find(|model| model.name == name)
-            .and_then(|model| model.reasoning_levels.clone())
-            .unwrap_or_default()
+    }
+
+    pub(crate) fn new_selected_model(&self) -> Option<String> {
+        self.new_draft
+            .harness_models
+            .get(&self.new_harness)
+            .cloned()
+            .flatten()
+    }
+
+    pub(crate) fn new_selected_reasoning(&self) -> Option<String> {
+        self.new_draft
+            .harness_reasoning
+            .get(&self.new_harness)
+            .cloned()
+            .flatten()
+    }
+
+    fn harness_supported(&self, harness: &str) -> bool {
+        self.harness_choices()
+            .is_some_and(|choices| choices.iter().any(|choice| choice == harness))
     }
 
     /// The available harness names for a room head or session setup.
@@ -1095,13 +1127,7 @@ impl Model {
 
     pub(crate) fn picker_model(&self, target: ModelPickerTarget) -> Option<String> {
         match target {
-            ModelPickerTarget::Session => {
-                if self.new_harness == "poo" {
-                    self.new_draft.poo_model.clone()
-                } else {
-                    self.new_draft.agy_model.clone()
-                }
-            }
+            ModelPickerTarget::Session => self.new_selected_model(),
             ModelPickerTarget::RoomHead(index) => self
                 .new_draft
                 .room
@@ -1119,18 +1145,18 @@ impl Model {
     }
 
     pub(crate) fn new_model_picker_available_for(&self, target: ModelPickerTarget) -> bool {
-        match self.picker_harness(target).as_str() {
+        let harness = self.picker_harness(target);
+        match harness.as_str() {
             "poo" => true,
-            "agy" => match self.harness_models.as_ref() {
-                Some(
-                    derby_state::HarnessModelsState::Idle
-                    | derby_state::HarnessModelsState::Loading,
-                ) => true,
-                Some(derby_state::HarnessModelsState::Ready(result)) => {
-                    result.error.is_none() && !result.models.is_empty()
+            "agy" => match self.harness_models.get("agy") {
+                Some(derby_state::HarnessModelsState::Failed(_)) => false,
+                Some(derby_state::HarnessModelsState::Ready(result)) if result.error.is_some() => {
+                    false
                 }
-                Some(derby_state::HarnessModelsState::Failed(_)) | None => false,
+                Some(_) => self.harness_supported("agy"),
+                None => false,
             },
+            "claude" | "codex" => self.harness_supported(&harness),
             _ => false,
         }
     }
@@ -1140,7 +1166,7 @@ impl Model {
         if self.new_harness != "agy" || self.new_model_picker_available() {
             return None;
         }
-        match self.harness_models.as_ref() {
+        match self.harness_models.get("agy") {
             Some(derby_state::HarnessModelsState::Failed(message)) => Some(message.clone()),
             Some(derby_state::HarnessModelsState::Ready(result)) => {
                 if let Some(error) = &result.error {
@@ -1157,13 +1183,15 @@ impl Model {
 
     /// The label on the new-session model trigger.
     pub(crate) fn new_model_trigger_label_for(&self, target: ModelPickerTarget) -> String {
-        if self.picker_harness(target) == "poo" {
+        let harness = self.picker_harness(target);
+        if harness == "poo" {
             return self
                 .picker_model(target)
                 .unwrap_or_else(|| "Default model".into());
         }
         if let Some(id) = &self.picker_model(target) {
-            if let Some(derby_state::HarnessModelsState::Ready(result)) = &self.harness_models
+            if let Some(derby_state::HarnessModelsState::Ready(result)) =
+                self.harness_models.get(&harness)
                 && let Some(model) = result.models.iter().find(|model| model.id.as_str() == id)
             {
                 return model.label.to_string();
@@ -1173,13 +1201,17 @@ impl Model {
         "Default model".into()
     }
 
-    /// The default and catalog choices for the new-session model picker.
-    pub(crate) fn new_model_choices_for(&self, target: ModelPickerTarget) -> Vec<ModelChoice> {
-        let prefix = match target {
+    fn model_choice_prefix(target: ModelPickerTarget) -> String {
+        match target {
             ModelPickerTarget::Session => "new-model-option".to_owned(),
             ModelPickerTarget::RoomHead(index) => format!("room-head-{index}-model-option"),
             ModelPickerTarget::RoomAddHead => "room-add-head-model-option".to_owned(),
-        };
+        }
+    }
+
+    /// The default and catalog choices for the new-session model picker.
+    pub(crate) fn new_model_choices_for(&self, target: ModelPickerTarget) -> Vec<ModelChoice> {
+        let prefix = Self::model_choice_prefix(target);
         let harness = self.picker_harness(target);
         let mut choices = vec![ModelChoice {
             key: format!("{prefix}-default"),
@@ -1203,8 +1235,8 @@ impl Model {
                     detail: (model.model_id != model.name).then(|| model.model_id.clone()),
                 });
             }
-        } else if harness == "agy"
-            && let Some(derby_state::HarnessModelsState::Ready(result)) = &self.harness_models
+        } else if let Some(derby_state::HarnessModelsState::Ready(result)) =
+            self.harness_models.get(&harness)
             && result.error.is_none()
         {
             for model in &result.models {
@@ -1225,9 +1257,14 @@ impl Model {
         &self,
         target: ModelPickerTarget,
     ) -> Vec<ModelChoice> {
-        let query = self.new_draft.picker_search.text.trim().to_lowercase();
-        let mut hits = self
-            .new_model_choices_for(target)
+        let trimmed = self.new_draft.picker_search.text.trim();
+        let query = trimmed.to_lowercase();
+        let choices = self.new_model_choices_for(target);
+        let exact = choices
+            .iter()
+            .filter(|choice| choice.value.is_some())
+            .any(|choice| choice.value.as_deref() == Some(trimmed) || choice.label == trimmed);
+        let mut hits = choices
             .into_iter()
             .filter_map(|choice| {
                 let rank = crate::settings::rank(&choice.label, &query).or_else(|| {
@@ -1240,7 +1277,16 @@ impl Model {
             })
             .collect::<Vec<_>>();
         hits.sort_by(|(a, ac), (b, bc)| a.cmp(b).then_with(|| ac.label.cmp(&bc.label)));
-        hits.into_iter().map(|(_, choice)| choice).collect()
+        let mut out: Vec<ModelChoice> = hits.into_iter().map(|(_, choice)| choice).collect();
+        if self.picker_harness(target) != "poo" && !trimmed.is_empty() && !exact {
+            out.push(ModelChoice {
+                key: format!("{}-custom", Self::model_choice_prefix(target)),
+                value: Some(trimmed.to_owned()),
+                label: format!("Use \"{trimmed}\""),
+                detail: Some("Custom model ID".into()),
+            });
+        }
+        out
     }
 
     pub(crate) fn open_model_picker(&mut self, target: ModelPickerTarget) {
@@ -1251,9 +1297,8 @@ impl Model {
         self.new_draft.picker_target = Some(target);
         self.new_draft.picker_search = rune::TextEdit::default();
         self.new_draft.picker_active = 0;
-        if self.picker_harness(target) == "agy" {
-            self.ensure_harness_catalog();
-        }
+        let harness = self.picker_harness(target);
+        self.ensure_harness_catalog_for(&harness);
     }
 
     pub(crate) fn close_new_model_picker(&mut self) {
@@ -1263,18 +1308,23 @@ impl Model {
         self.new_draft.picker_active = 0;
     }
 
-    /// Fetch the lazy agy catalog and usage while each is still idle.
-    pub(crate) fn ensure_harness_catalog(&mut self) {
-        if matches!(
-            self.harness_models,
-            Some(derby_state::HarnessModelsState::Idle)
-        ) {
-            self.refresh_harness_models(false);
+    /// Fetch one harness's catalog while it is idle, plus agy usage while it is idle.
+    pub(crate) fn ensure_harness_catalog_for(&mut self, harness: &str) {
+        if harness == "poo" {
+            return;
         }
         if matches!(
-            self.harness_usage,
-            Some(derby_state::HarnessUsageState::Idle)
+            self.harness_models.get(harness),
+            Some(derby_state::HarnessModelsState::Idle)
         ) {
+            self.refresh_harness_models(harness, false);
+        }
+        if harness == "agy"
+            && matches!(
+                self.harness_usage,
+                Some(derby_state::HarnessUsageState::Idle)
+            )
+        {
             self.refresh_harness_usage(false);
         }
     }
@@ -1298,18 +1348,14 @@ impl Model {
         if self.new_draft.room.initialized {
             return;
         }
-        let beta_harness = if self
+        let beta_harness = self
             .room_harness_choices()
-            .iter()
-            .any(|choice| choice == "agy")
-        {
-            "agy"
-        } else {
-            "poo"
-        };
+            .into_iter()
+            .find(|choice| choice != "poo")
+            .unwrap_or_else(|| "poo".into());
         self.new_draft.room.heads = vec![
             RoomHeadDraft::new("alpha", "poo"),
-            RoomHeadDraft::new("beta", beta_harness),
+            RoomHeadDraft::new("beta", &beta_harness),
         ];
         self.new_draft.room.initialized = true;
     }
@@ -1381,19 +1427,16 @@ impl Model {
                 .map(str::trim)
                 .filter(|model| !model.is_empty())
                 .map(str::to_owned);
-            let reasoning = if harness == derby_wire::derby::HarnessName::Poo {
-                let levels = self.reasoning_levels_for("poo", model.as_deref());
-                head.reasoning
-                    .as_ref()
-                    .filter(|level| levels.iter().any(|declared| declared == *level))
-                    .cloned()
-            } else {
-                None
-            };
-            let placement = if harness == derby_wire::derby::HarnessName::Agy
+            let levels = self.reasoning_levels_for(&head.harness, model.as_deref());
+            let reasoning = head
+                .reasoning
+                .as_ref()
+                .filter(|level| levels.iter().any(|declared| declared == *level))
+                .cloned();
+            let placement = if harness != derby_wire::derby::HarnessName::Poo
                 && !head.placement.is_empty()
                 && self
-                    .placement_options_for_harness("agy")
+                    .placement_options_for_harness(&head.harness)
                     .is_some_and(|(placements, stale)| {
                         !stale
                             && placements
@@ -1480,25 +1523,27 @@ impl Model {
             .filter(|choices| choices.contains(&self.new_harness))
             .map_or_else(|| "poo".into(), |_| self.new_harness.clone());
         let working_dir = self.new_project.clone().unwrap_or_else(|| "-".into());
-        let (model, reasoning, placement) = if harness == "poo" {
-            let model = self.new_draft.poo_model.clone().unwrap_or_default();
-            let levels = self.poo_reasoning_levels();
-            let reasoning = self
-                .new_draft
-                .poo_reasoning
-                .as_ref()
-                .filter(|level| levels.iter().any(|declared| declared == *level))
+        let model = if self.new_model_picker_available() {
+            self.new_draft
+                .harness_models
+                .get(&harness)
                 .cloned()
-                .unwrap_or_default();
-            (model, reasoning, String::new())
+                .flatten()
+                .unwrap_or_default()
         } else {
-            let model = if self.new_model_picker_available() {
-                self.new_draft.agy_model.clone().unwrap_or_default()
-            } else {
-                self.new_model.text.trim().to_owned()
-            };
-            (model, String::new(), self.selected_placement())
+            self.new_model.text.trim().to_owned()
         };
+        let levels =
+            self.reasoning_levels_for(&harness, (!model.is_empty()).then_some(model.as_str()));
+        let reasoning = self
+            .new_draft
+            .harness_reasoning
+            .get(&harness)
+            .cloned()
+            .flatten()
+            .filter(|level| levels.iter().any(|declared| declared == level))
+            .unwrap_or_default();
+        let placement = self.selected_placement();
         Some(Action::CreateAndSend {
             working_dir,
             harness,
@@ -1950,7 +1995,8 @@ impl Model {
                     self.mode = Mode::Browse;
                     self.overview = None;
                     self.view = ActiveView::NewSession;
-                    self.ensure_harness_catalog();
+                    let harness = self.new_harness.clone();
+                    self.ensure_harness_catalog_for(&harness);
                     return;
                 }
                 CreateAndSend { prompt, .. } if !prompt.trim().is_empty() => {
@@ -2044,7 +2090,8 @@ impl Model {
                 self.mode = Mode::Browse;
                 self.overview = None;
                 self.view = ActiveView::NewSession;
-                self.ensure_harness_catalog();
+                let harness = self.new_harness.clone();
+                self.ensure_harness_catalog_for(&harness);
                 if self.new_draft.mode == NewSessionMode::Room {
                     self.ensure_room_draft();
                 }
@@ -2055,7 +2102,8 @@ impl Model {
                 self.overview = None;
                 self.new_project = Some(id);
                 self.view = ActiveView::NewSession;
-                self.ensure_harness_catalog();
+                let harness = self.new_harness.clone();
+                self.ensure_harness_catalog_for(&harness);
                 if self.new_draft.mode == NewSessionMode::Room {
                     self.ensure_room_draft();
                 }
@@ -2077,6 +2125,8 @@ impl Model {
                     let harness = self.room_view.add_harness.clone();
                     if harness.is_empty() {
                         self.room_view.add_harness = "poo".into();
+                    } else {
+                        self.ensure_harness_catalog_for(&harness);
                     }
                 }
                 return;
@@ -2168,6 +2218,8 @@ impl Model {
                 name,
                 harness,
                 model,
+                reasoning,
+                placement,
                 role,
             } => {
                 let raw = name.trim();
@@ -2206,12 +2258,32 @@ impl Model {
                     .map(str::trim)
                     .filter(|role| !role.is_empty())
                     .map(str::to_owned);
+                let model = model
+                    .map(|model| model.trim().to_owned())
+                    .filter(|model| !model.is_empty());
+                let levels = self.reasoning_levels_for(&harness, model.as_deref());
+                let reasoning =
+                    reasoning.filter(|level| levels.iter().any(|declared| declared == level));
+                let placement = placement
+                    .map(|placement| placement.trim().to_owned())
+                    .filter(|placement| {
+                        parsed_harness != derby_wire::derby::HarnessName::Poo
+                            && !placement.is_empty()
+                            && self.placement_options_for_harness(&harness).is_some_and(
+                                |(placements, stale)| {
+                                    !stale
+                                        && placements
+                                            .iter()
+                                            .any(|entry| entry.id.as_str() == placement)
+                                },
+                            )
+                    });
                 let spec = derby_wire::derby::RoomHeadSpec {
                     name: parsed_name,
                     harness: Some(parsed_harness),
-                    model: model.filter(|model| !model.trim().is_empty()),
-                    reasoning: None,
-                    placement: None,
+                    model,
+                    reasoning,
+                    placement,
                     role,
                     session_id: None,
                 };
@@ -2223,6 +2295,8 @@ impl Model {
                 }
                 self.room_view.add_name = rune::TextEdit::default();
                 self.room_view.add_model = None;
+                self.room_view.add_reasoning = None;
+                self.room_view.add_placement.clear();
                 self.room_view.add_role = rune::TextEdit::default();
                 self.room_view.add_open = false;
                 self.room_view.add_error = None;
@@ -2249,11 +2323,38 @@ impl Model {
                 }
                 if self.room_view.add_harness != harness {
                     self.room_view.add_model = None;
+                    self.room_view.add_reasoning = None;
+                    self.room_view.add_placement.clear();
                     self.room_view.add_harness = harness.clone();
                     self.close_new_model_picker();
                 }
-                if harness == "agy" {
-                    self.ensure_harness_catalog();
+                self.ensure_harness_catalog_for(&harness);
+                return;
+            }
+            SetRoomAddHeadReasoning(level) => {
+                let harness = self.room_view.add_harness.clone();
+                let model = self.room_view.add_model.clone();
+                let levels = self.reasoning_levels_for(&harness, model.as_deref());
+                let allowed =
+                    level.is_none() || level.as_ref().is_some_and(|level| levels.contains(level));
+                if allowed {
+                    self.room_view.add_reasoning = level;
+                }
+                return;
+            }
+            SetRoomAddHeadPlacement(placement) => {
+                let harness = self.room_view.add_harness.clone();
+                let valid = placement.is_empty()
+                    || self.placement_options_for_harness(&harness).is_some_and(
+                        |(placements, stale)| {
+                            !stale
+                                && placements
+                                    .iter()
+                                    .any(|entry| entry.id.as_str() == placement)
+                        },
+                    );
+                if valid {
+                    self.room_view.add_placement = placement;
                 }
                 return;
             }
@@ -2286,14 +2387,19 @@ impl Model {
                         head.placement.clear();
                     }
                 }
-                if harness == "agy" {
-                    self.ensure_harness_catalog();
-                }
+                self.ensure_harness_catalog_for(&harness);
                 return;
             }
             SetRoomHeadPlacement { index, placement } => {
+                let harness = self
+                    .new_draft
+                    .room
+                    .heads
+                    .get(index)
+                    .map(|head| head.harness.clone())
+                    .unwrap_or_default();
                 let valid = placement.is_empty()
-                    || self.placement_options_for_harness("agy").is_some_and(
+                    || self.placement_options_for_harness(&harness).is_some_and(
                         |(placements, stale)| {
                             !stale
                                 && placements
@@ -2519,8 +2625,10 @@ impl Model {
                 self.filter.clear();
                 self.create("New session".into(), project);
                 let id = self.selected.clone().unwrap();
-                if harness == "agy" {
-                    self.set_session_harness(&id, Some(HarnessName::Agy));
+                if let Ok(parsed) = HarnessName::try_from(harness.as_str())
+                    && parsed != HarnessName::Poo
+                {
+                    self.set_session_harness(&id, Some(parsed));
                     self.set_session_placement(&id, (!placement.is_empty()).then_some(placement));
                 }
                 self.transcripts
@@ -2587,9 +2695,8 @@ impl Model {
                 if changed {
                     self.close_new_model_picker();
                 }
-                if self.new_harness == "agy" {
-                    self.ensure_harness_catalog();
-                }
+                let harness = self.new_harness.clone();
+                self.ensure_harness_catalog_for(&harness);
                 return;
             }
             SetPlacement(placement)
@@ -2611,16 +2718,18 @@ impl Model {
                     .unwrap_or(ModelPickerTarget::Session);
                 match target {
                     ModelPickerTarget::Session => {
-                        if self.new_harness == "poo" {
-                            self.new_draft.poo_model = value;
-                            let levels = self.poo_reasoning_levels().to_vec();
-                            if !self.new_draft.poo_reasoning.as_ref().is_some_and(|level| {
-                                levels.iter().any(|declared| declared == level)
-                            }) {
-                                self.new_draft.poo_reasoning = None;
-                            }
-                        } else {
-                            self.new_draft.agy_model = value;
+                        let harness = self.new_harness.clone();
+                        let levels = self.reasoning_levels_for(&harness, value.as_deref());
+                        self.new_draft.harness_models.insert(harness.clone(), value);
+                        let keep = self
+                            .new_draft
+                            .harness_reasoning
+                            .get(&harness)
+                            .cloned()
+                            .flatten()
+                            .is_some_and(|level| levels.contains(&level));
+                        if !keep {
+                            self.new_draft.harness_reasoning.insert(harness, None);
                         }
                     }
                     ModelPickerTarget::RoomHead(index) => {
@@ -2642,6 +2751,16 @@ impl Model {
                         }
                     }
                     ModelPickerTarget::RoomAddHead => {
+                        let harness = self.room_view.add_harness.clone();
+                        let levels = self.reasoning_levels_for(&harness, value.as_deref());
+                        let keep = self
+                            .room_view
+                            .add_reasoning
+                            .as_ref()
+                            .is_some_and(|level| levels.contains(level));
+                        if !keep {
+                            self.room_view.add_reasoning = None;
+                        }
                         self.room_view.add_model = value;
                     }
                 }
@@ -2676,12 +2795,13 @@ impl Model {
                         self.close_new_model_picker();
                     }
                     ModelPickerTarget::Session => {
+                        let harness = self.new_harness.clone();
+                        let model = self.new_selected_model();
+                        let levels = self.reasoning_levels_for(&harness, model.as_deref());
                         if level.is_none()
-                            || level
-                                .as_ref()
-                                .is_some_and(|level| self.poo_reasoning_levels().contains(level))
+                            || level.as_ref().is_some_and(|level| levels.contains(level))
                         {
-                            self.new_draft.poo_reasoning = level;
+                            self.new_draft.harness_reasoning.insert(harness, level);
                             self.close_new_model_picker();
                         }
                     }
@@ -3402,11 +3522,11 @@ mod tests {
         let mut model = Model::load(vec![], vec![], BTreeSet::new());
         model.dispatch(SetNewModel(Some("deepseek-v4".into())));
         model.dispatch(SetNewReasoning(Some("high".into())));
-        assert_eq!(model.new_draft.poo_reasoning.as_deref(), Some("high"));
+        assert_eq!(model.new_selected_reasoning().as_deref(), Some("high"));
         model.dispatch(SetNewModel(Some("gemini-flash".into())));
-        assert_eq!(model.new_draft.poo_reasoning, None);
+        assert_eq!(model.new_selected_reasoning(), None);
         model.dispatch(SetNewReasoning(Some("high".into())));
-        assert_eq!(model.new_draft.poo_reasoning, None);
+        assert_eq!(model.new_selected_reasoning(), None);
     }
 
     #[test]

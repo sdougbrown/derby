@@ -35,7 +35,7 @@ mod tray;
 mod usage;
 pub mod work;
 use derby_theme::{Appearance, FAMILIES, FONTS, HEADING};
-pub use fixtures::{SCENES, room_scene};
+pub use fixtures::{SCENES, harness_scene, room_scene};
 #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
 pub const ICON: &[u8] = include_bytes!("../assets/AppIcon-macOS.png");
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "macos")))]

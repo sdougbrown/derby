@@ -562,6 +562,80 @@ pub(crate) fn shared_projects() -> Model {
     )
 }
 
+fn ready_harness_models(
+    harness: &str,
+    models: serde_json::Value,
+) -> derby_state::HarnessModelsState {
+    derby_state::HarnessModelsState::Ready(Box::new(
+        serde_json::from_value(serde_json::json!({
+            "harness": harness,
+            "models": models,
+            "probed_at": "2026-12-24T12:00:00Z"
+        }))
+        .expect("harness models fixture"),
+    ))
+}
+
+/// A populated Avenor harness fixture for headless UI tests.
+pub fn harness_scene(s: &mut State) {
+    let mut model = projects();
+    model.room = Some(derby_wire::RoomCapability { version: 1 });
+    model.harness = Some(derby_wire::HarnessCapability {
+        version: 1,
+        harnesses: vec!["agy".into(), "claude".into(), "codex".into()],
+        models: true,
+        usage: true,
+    });
+    model.harness_models = std::collections::BTreeMap::from([
+        (
+            "agy".into(),
+            ready_harness_models(
+                "agy",
+                serde_json::json!([
+                    {"id": "gemini-4-neon-high", "label": "Gemini 4 Neon (High)"}
+                ]),
+            ),
+        ),
+        (
+            "claude".into(),
+            ready_harness_models(
+                "claude",
+                serde_json::json!([
+                    {"id": "sonnet", "label": "Sonnet"},
+                    {"id": "opus", "label": "Opus"},
+                    {"id": "haiku", "label": "Haiku"},
+                    {"id": "opusplan", "label": "Opus Plan"}
+                ]),
+            ),
+        ),
+        (
+            "codex".into(),
+            ready_harness_models("codex", serde_json::json!([])),
+        ),
+    ]);
+    model.harness_usage = Some(derby_state::HarnessUsageState::Ready(Box::new(
+        serde_json::from_value(serde_json::json!({
+            "harness": "agy",
+            "groups": [{
+                "name": "Gemini Models",
+                "buckets": [{
+                    "id": "gemini-weekly",
+                    "name": "Weekly Limit Remaining",
+                    "window": "weekly",
+                    "remaining_fraction": 0.5,
+                    "reset_time": "2026-12-25T05:18:40Z"
+                }]
+            }],
+            "probed_at": "2026-12-24T12:00:00Z"
+        }))
+        .expect("harness usage fixture"),
+    )));
+    model.node_info = Some(placement_node_info(false));
+    model.set_session_harness("a", Some(derby_wire::derby::HarnessName::Claude));
+    model.set_session_harness("b", Some(derby_wire::derby::HarnessName::Codex));
+    s.model = model;
+}
+
 /// A populated room fixture for headless UI tests and fixture browsing.
 pub fn room_scene(s: &mut State) {
     const ROOM_ID: &str = "rm-01ARZ3NDEKTSV4RRFFQ69G5FA0";
@@ -583,18 +657,38 @@ pub fn room_scene(s: &mut State) {
     model.room = Some(derby_wire::RoomCapability { version: 1 });
     model.harness = Some(derby_wire::HarnessCapability {
         version: 1,
-        harnesses: vec!["agy".into()],
+        harnesses: vec!["agy".into(), "claude".into(), "codex".into()],
         models: true,
         usage: true,
     });
-    model.harness_models = Some(derby_state::HarnessModelsState::Ready(Box::new(
-        serde_json::from_value(serde_json::json!({
-            "harness": "agy",
-            "models": [{"id": "gemini-4-neon-high", "label": "Gemini 4 Neon (High)"}],
-            "probed_at": "2026-12-24T12:00:00Z"
-        }))
-        .expect("harness models fixture"),
-    )));
+    model.harness_models = std::collections::BTreeMap::from([
+        (
+            "agy".into(),
+            ready_harness_models(
+                "agy",
+                serde_json::json!([
+                    {"id": "gemini-4-neon-high", "label": "Gemini 4 Neon (High)"}
+                ]),
+            ),
+        ),
+        (
+            "claude".into(),
+            ready_harness_models(
+                "claude",
+                serde_json::json!([
+                    {"id": "sonnet", "label": "Sonnet"},
+                    {"id": "opus", "label": "Opus"},
+                    {"id": "haiku", "label": "Haiku"},
+                    {"id": "opusplan", "label": "Opus Plan"}
+                ]),
+            ),
+        ),
+        (
+            "codex".into(),
+            ready_harness_models("codex", serde_json::json!([])),
+        ),
+    ]);
+    model.node_info = Some(placement_node_info(false));
     let heads = serde_json::json!([
         {
             "name": "alpha",
