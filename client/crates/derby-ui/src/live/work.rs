@@ -76,6 +76,13 @@ impl Failure {
             _ => None,
         }
     }
+
+    pub(super) fn detail(&self) -> &str {
+        match self {
+            Self::Server { detail, .. } => detail,
+            _ => "",
+        }
+    }
 }
 
 impl Pending {
@@ -124,7 +131,6 @@ enum View {
     Automations,
     Source(source::View),
     Git(git::View),
-    Worktrees,
 }
 
 impl View {
@@ -135,10 +141,7 @@ impl View {
             Tab::Tasks => Self::Tasks,
             Tab::Automations => Self::Automations,
             Tab::Source => Self::Source(source::View::current(&work.source)?),
-            Tab::Git => match git::View::current(&work.git) {
-                Some(view) => Self::Git(view),
-                None => Self::Worktrees,
-            },
+            Tab::Git => Self::Git(git::View::current(&work.git)?),
         })
     }
 }
@@ -196,7 +199,6 @@ fn start(
                 page_size: None,
             },
         ),
-        View::Worktrees => unreachable!("worktrees uses Controller::worktrees_pending"),
     }
 }
 
@@ -204,13 +206,14 @@ pub(super) fn wire_worktree_id<T: TryFrom<String>>(value: Option<String>) -> Opt
     value.and_then(|value| T::try_from(value).ok())
 }
 
+pub(crate) fn worktree_models(items: Vec<wire::GitWorktree>) -> Vec<crate::work::Worktree> {
+    git::worktree_models(items)
+}
+
 #[derive(Default)]
 pub(crate) struct Controller {
     current: Option<(String, Option<String>, View)>,
     pending: Option<Pending>,
-    worktrees_pending: Option<Pending>,
-    worktrees_project: Option<String>,
-    worktrees_failed: bool,
     token: Option<String>,
 }
 
@@ -225,7 +228,6 @@ impl Controller {
         let changed = self.current.as_ref().is_none_or(|(id, worktree, last)| {
             id != &project.id || worktree != &worktree_id || last != &view
         });
-        let mut updated = false;
         if changed || matches!(project.work.fetch, Fetch::Refresh | Fetch::More(_)) {
             let previous = self
                 .current
@@ -251,31 +253,6 @@ impl Controller {
                 project.work.fetch = Fetch::Ready;
                 return true;
             }
-            let entering_project = self.worktrees_project.as_deref() != Some(project.id.as_str());
-            let retrying_worktrees = view == View::Worktrees
-                && (matches!(project.work.fetch, Fetch::Refresh)
-                    || (self.worktrees_failed && self.worktrees_pending.is_none()));
-            if entering_project || retrying_worktrees {
-                self.worktrees_pending = Some(host.request(
-                    Method::GitWorktrees,
-                    wire::GitWorktreesParams {
-                        project_id: project.id.clone(),
-                    },
-                ));
-                self.worktrees_project = Some(project.id.clone());
-                self.worktrees_failed = false;
-            }
-            if view == View::Worktrees {
-                self.pending = None;
-                self.token = None;
-                self.current = Some((project.id.clone(), worktree_id, view));
-                project.work.fetch = if self.worktrees_pending.is_some() {
-                    Fetch::Loading
-                } else {
-                    Fetch::Ready
-                };
-                return true;
-            }
             self.token = match &project.work.fetch {
                 Fetch::More(token) if !changed => Some(token.clone()),
                 _ => None,
@@ -292,30 +269,8 @@ impl Controller {
             project.work.fetch = Fetch::Loading;
             return true;
         }
-        if let Some(reply) = self.worktrees_pending.as_mut().and_then(Pending::poll) {
-            self.worktrees_pending = None;
-            match reply {
-                Ok(CallResult::GitWorktrees(p)) => {
-                    self.worktrees_failed = false;
-                    project.work.worktrees = git::worktree_models(p.items);
-                    if view == View::Worktrees {
-                        project.work.fetch = Fetch::Ready;
-                    }
-                }
-                Err(error) => {
-                    self.worktrees_failed = true;
-                    if view == View::Worktrees {
-                        project.work.fetch = Fetch::Failed(error.read(), None);
-                    }
-                }
-                _ => {
-                    self.worktrees_failed = true;
-                }
-            }
-            updated = true;
-        }
         let Some(reply) = self.pending.as_mut().and_then(Pending::poll) else {
-            return updated;
+            return false;
         };
         self.pending = None;
         let result = match &view {

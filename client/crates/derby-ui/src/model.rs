@@ -218,6 +218,28 @@ pub enum Action {
     InsertNewRoomMention(String),
     /// Switch the new-session screen between session and room setup.
     SetNewSessionMode(NewSessionMode),
+    /// Select the worktree a new session or room starts in.
+    SetNewSessionWorktree(NewSessionWorktree),
+    /// Open the Work view's inline new-worktree form.
+    WorktreeBeginCreate,
+    /// Close the Work view's inline new-worktree form.
+    WorktreeCancelCreate,
+    /// Create a worktree from the Work view's inline form.
+    WorktreeCreate,
+    /// Open an inline removal confirmation for one linked worktree.
+    WorktreeBeginRemove(String),
+    /// Toggle whether removal deletes the worktree's local branch.
+    WorktreeSetDeleteBranch(bool),
+    /// Close the inline removal confirmation.
+    WorktreeCancelRemove,
+    /// Confirm removal (or force purge) of one linked worktree.
+    WorktreeConfirmRemove {
+        worktree_id: String,
+        force: bool,
+        delete_branch: bool,
+    },
+    /// Remove every clean merged linked worktree.
+    WorktreePruneMerged,
     /// Choose a room's dispatch mode.
     SetRoomParallel(bool),
     /// Choose the harness for the room pane's add-head form.
@@ -385,6 +407,19 @@ pub(crate) struct NewSessionDraft {
     pub error: Option<String>,
     pub mode: NewSessionMode,
     pub room: RoomDraft,
+    pub worktree: NewSessionWorktree,
+    pub new_worktree_name: rune::TextEdit,
+    pub new_worktree_branch: rune::TextEdit,
+    pub worktree_creating: bool,
+    pub worktree_error: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum NewSessionWorktree {
+    #[default]
+    Main,
+    Existing(String),
+    New,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -536,8 +571,103 @@ pub struct Model {
     pub(crate) rows: Vec<Row>,
 }
 
+#[derive(Clone, Debug)]
+struct NewWorktreeRequest {
+    project_id: String,
+    name: String,
+    branch: Option<String>,
+}
+
+fn validate_worktree_name(name: &str) -> Result<(), String> {
+    if name.is_empty() {
+        return Err("Enter a worktree name.".into());
+    }
+    if name.chars().count() > 64 {
+        return Err("Worktree name must be 64 characters or fewer.".into());
+    }
+    if name.contains("..") || name.contains('/') || name.contains('\\') {
+        return Err("Worktree name cannot contain .. or path separators.".into());
+    }
+    let mut chars = name.chars();
+    let first = chars.next().expect("non-empty checked");
+    if !first.is_ascii_alphanumeric()
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    {
+        return Err(
+            "Worktree name must start with a letter or digit and use letters, digits, ., _, or -."
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn with_working_dir(action: Action, working_dir: String) -> Action {
+    match action {
+        Action::CreateAndSend {
+            harness,
+            model,
+            reasoning,
+            placement,
+            prompt,
+            ..
+        } => Action::CreateAndSend {
+            working_dir,
+            harness,
+            model,
+            reasoning,
+            placement,
+            prompt,
+        },
+        Action::CreateRoomAndSend {
+            name,
+            heads,
+            max_depth,
+            max_auto,
+            parallel_fanout,
+            prompt,
+            targets,
+            ..
+        } => Action::CreateRoomAndSend {
+            name,
+            working_dir,
+            heads,
+            max_depth,
+            max_auto,
+            parallel_fanout,
+            prompt,
+            targets,
+        },
+        other => other,
+    }
+}
+
+fn split_working_dir(value: &str) -> (Option<&str>, Option<&str>) {
+    if value == "-" {
+        return (None, None);
+    }
+    if let Some((project, worktree)) = value.split_once(':') {
+        (Some(project), Some(worktree))
+    } else {
+        (Some(value), None)
+    }
+}
+
+fn unique_worktree_id(worktrees: &[crate::work::Worktree]) -> String {
+    let mut n = worktrees.len();
+    loop {
+        let candidate = format!("wt_local_{n:012x}");
+        if !worktrees.iter().any(|item| item.id == candidate) {
+            return candidate;
+        }
+        n += 1;
+    }
+}
+
 struct Live {
     work: crate::live::work::Controller,
+    worktrees: crate::live::worktrees::Controller,
     manager: crate::live::HostManager,
     id: crate::live::HostId,
     current: crate::live::Snapshot,
@@ -590,6 +720,7 @@ impl Model {
         model.poo_models.clear();
         model.live = Some(Live {
             work: Default::default(),
+            worktrees: Default::default(),
             manager,
             id,
             current: Default::default(),
@@ -608,6 +739,11 @@ impl Model {
         let changed = self.poll_host(tx);
         #[cfg(not(target_arch = "wasm32"))]
         let changed = self.poll_host();
+        let worktree_target = match self.view {
+            ActiveView::Work => self.work_id.clone(),
+            ActiveView::NewSession => self.new_project.clone(),
+            _ => None,
+        };
         let Some(live) = &mut self.live else {
             return false;
         };
@@ -621,7 +757,17 @@ impl Model {
             .work_id
             .as_ref()
             .and_then(|id| self.projects.get_mut(id));
-        live.work.poll(host, project) || changed
+        let work_changed = live.work.poll(host, project);
+        let next_action = live.worktrees.poll(
+            host,
+            worktree_target.as_deref(),
+            &mut self.projects,
+            &mut self.new_draft,
+        );
+        if let Some(action) = next_action {
+            self.dispatch(action);
+        }
+        work_changed || changed
     }
 
     /// The open run inspector, if any. It belongs to the conversation pane.
@@ -811,9 +957,16 @@ impl Model {
             create_error
         };
         let was_creating = self.new_draft.creating;
-        self.new_draft.creating = creating;
-        self.new_draft.error = create_error.clone();
-        if was_creating && !creating && create_error.is_none() {
+        let combined_creating = creating || self.new_draft.worktree_creating;
+        self.new_draft.creating = combined_creating;
+        self.new_draft.error = create_error
+            .clone()
+            .or_else(|| self.new_draft.worktree_error.clone());
+        if was_creating
+            && !combined_creating
+            && create_error.is_none()
+            && self.new_draft.worktree_error.is_none()
+        {
             if room_mode {
                 if let Some(watched) = &self.watched_room {
                     let room_id = watched.detail.room_id.to_string();
@@ -1593,6 +1746,11 @@ impl Model {
         self.new_draft.picker_active = 0;
         self.new_draft.creating = false;
         self.new_draft.error = None;
+        self.new_draft.worktree = NewSessionWorktree::Main;
+        self.new_draft.new_worktree_name = rune::TextEdit::default();
+        self.new_draft.new_worktree_branch = rune::TextEdit::default();
+        self.new_draft.worktree_creating = false;
+        self.new_draft.worktree_error = None;
     }
 
     fn finish_new_room(&mut self) {
@@ -1716,7 +1874,7 @@ impl Model {
         Ok(specs)
     }
 
-    fn new_room_action(&mut self) -> Result<Action, String> {
+    fn new_room_action(&mut self, working_dir: String) -> Result<Action, String> {
         let prompt = self.new_draft.prompt.text.clone();
         if prompt.trim().is_empty() {
             return Err("Type a message to start the room.".into());
@@ -1741,7 +1899,6 @@ impl Model {
         } else {
             configured
         };
-        let working_dir = self.new_project.clone().unwrap_or_else(|| "-".into());
         let head_names: BTreeSet<&str> = self
             .new_draft
             .room
@@ -1769,7 +1926,7 @@ impl Model {
         })
     }
 
-    fn new_session_action(&self) -> Option<Action> {
+    fn new_session_action(&self, working_dir: String) -> Option<Action> {
         let prompt = self.new_draft.prompt.text.clone();
         if prompt.trim().is_empty() || self.new_draft.creating {
             return None;
@@ -1778,7 +1935,6 @@ impl Model {
             .harness_choices()
             .filter(|choices| choices.contains(&self.new_harness))
             .map_or_else(|| "poo".into(), |_| self.new_harness.clone());
-        let working_dir = self.new_project.clone().unwrap_or_else(|| "-".into());
         let model = if self.new_model_picker_available() {
             self.new_draft
                 .harness_models
@@ -1818,23 +1974,312 @@ impl Model {
             .collect()
     }
 
+    fn new_session_target(&self) -> Result<(String, Option<NewWorktreeRequest>), String> {
+        let Some(project_id) = self.new_project.clone() else {
+            return Ok(("-".into(), None));
+        };
+        match &self.new_draft.worktree {
+            NewSessionWorktree::Main => Ok((project_id, None)),
+            NewSessionWorktree::Existing(id) => Ok((format!("{project_id}:{id}"), None)),
+            NewSessionWorktree::New => {
+                let name = self.new_draft.new_worktree_name.text.trim().to_owned();
+                validate_worktree_name(&name)?;
+                let branch = self.new_draft.new_worktree_branch.text.trim();
+                let branch = if branch.is_empty() {
+                    None
+                } else {
+                    if branch.chars().count() > 200 {
+                        return Err("Branch name is too long.".into());
+                    }
+                    Some(branch.to_owned())
+                };
+                Ok((
+                    project_id.clone(),
+                    Some(NewWorktreeRequest {
+                        project_id,
+                        name,
+                        branch,
+                    }),
+                ))
+            }
+        }
+    }
+
+    fn dispatch_or_create_worktree(
+        &mut self,
+        action: Action,
+        new_worktree: Option<NewWorktreeRequest>,
+    ) {
+        let Some(request) = new_worktree else {
+            self.dispatch(action);
+            return;
+        };
+        self.new_draft.creating = true;
+        self.new_draft.worktree_creating = true;
+        self.new_draft.error = None;
+        self.new_draft.worktree_error = None;
+        if let Some(live) = &mut self.live {
+            let host = live.manager.host(&live.id).unwrap();
+            if live.worktrees.start_create(
+                host,
+                &request.project_id,
+                &request.name,
+                request.branch.clone(),
+                crate::live::worktrees::Origin::NewSession(action),
+            ) {
+                return;
+            }
+            self.new_draft.creating = false;
+            self.new_draft.worktree_creating = false;
+            self.new_draft.error = Some("A worktree change is already in progress.".into());
+            self.new_draft.worktree_error = self.new_draft.error.clone();
+            return;
+        }
+        let id = {
+            let Some(project) = self.projects.get_mut(&request.project_id) else {
+                self.new_draft.creating = false;
+                self.new_draft.worktree_creating = false;
+                self.new_draft.error = Some("Project not found.".into());
+                self.new_draft.worktree_error = self.new_draft.error.clone();
+                return;
+            };
+            let mut n = project.work.worktrees.len();
+            let id = loop {
+                let candidate = format!("wt_local_{n:012x}");
+                if !project.work.worktrees.iter().any(|w| w.id == candidate) {
+                    break candidate;
+                }
+                n += 1;
+            };
+            project.work.worktrees.push(crate::work::Worktree {
+                id: id.clone(),
+                name: format!("{}-{}", request.project_id, request.name),
+                path_display: format!("~/_wt/{}-{}", request.project_id, request.name),
+                branch: request
+                    .branch
+                    .clone()
+                    .or_else(|| Some(request.name.clone())),
+                head_sha: "0".repeat(40),
+                is_main: false,
+                dirty: false,
+                modified_count: 0,
+                untracked_count: 0,
+                merged: false,
+                prunable: false,
+            });
+            id
+        };
+        let working_dir = format!("{}:{}", request.project_id, id);
+        self.new_draft.worktree_creating = false;
+        self.dispatch(with_working_dir(action, working_dir));
+    }
+
     /// Submit the new-session screen's composer, creating the session or room lazily.
     pub(crate) fn send_new_session(&mut self) {
         if self.new_draft.creating || self.new_draft.prompt.text.trim().is_empty() {
             return;
         }
+        let (working_dir, new_worktree) = match self.new_session_target() {
+            Ok(target) => target,
+            Err(error) => {
+                self.new_draft.error = Some(error.clone());
+                self.new_draft.worktree_error = Some(error);
+                return;
+            }
+        };
         if self.new_draft.mode == NewSessionMode::Room {
             self.ensure_room_draft();
-            match self.new_room_action() {
-                Ok(action) => self.dispatch(action),
-                Err(error) => self.new_draft.error = Some(error),
+            match self.new_room_action(working_dir) {
+                Ok(action) => self.dispatch_or_create_worktree(action, new_worktree),
+                Err(error) => {
+                    self.new_draft.error = Some(error.clone());
+                    self.new_draft.worktree_error = Some(error);
+                }
             }
             return;
         }
-        if let Some(action) = self.new_session_action() {
-            self.dispatch(action);
+        if let Some(action) = self.new_session_action(working_dir) {
+            self.dispatch_or_create_worktree(action, new_worktree);
         }
     }
+    fn set_new_project(&mut self, project: Option<String>) {
+        if self.new_project != project {
+            self.new_draft.worktree = NewSessionWorktree::Main;
+            self.new_draft.new_worktree_name = rune::TextEdit::default();
+            self.new_draft.new_worktree_branch = rune::TextEdit::default();
+        }
+        self.new_project = project;
+    }
+
+    fn work_git_mut(&mut self) -> Option<&mut crate::work::git::Git> {
+        let id = self.work_id.clone()?;
+        Some(&mut self.projects.get_mut(&id)?.work.git)
+    }
+
+    fn start_worktree_create(&mut self) {
+        let Some(project_id) = self.work_id.clone() else {
+            return;
+        };
+        let (name, branch) = match self.projects.get(&project_id) {
+            Some(project) => (
+                project.work.git.new_worktree.name.text.trim().to_owned(),
+                project.work.git.new_worktree.branch.text.trim().to_owned(),
+            ),
+            None => return,
+        };
+        if let Err(error) = validate_worktree_name(&name) {
+            if let Some(project) = self.projects.get_mut(&project_id) {
+                project.work.git.new_worktree.error = Some(error);
+            }
+            return;
+        }
+        if branch.chars().count() > 200 {
+            if let Some(project) = self.projects.get_mut(&project_id) {
+                project.work.git.new_worktree.error = Some("Branch name is too long.".into());
+            }
+            return;
+        }
+        let branch_option = (!branch.is_empty()).then_some(branch);
+        let started = if let Some(live) = &mut self.live {
+            let host = live.manager.host(&live.id).unwrap();
+            Some(live.worktrees.start_create(
+                host,
+                &project_id,
+                &name,
+                branch_option.clone(),
+                crate::live::worktrees::Origin::Work,
+            ))
+        } else {
+            None
+        };
+        let Some(project) = self.projects.get_mut(&project_id) else {
+            return;
+        };
+        match started {
+            Some(true) => {
+                project.work.git.new_worktree.creating = true;
+                project.work.git.new_worktree.error = None;
+            }
+            Some(false) => {
+                project.work.git.new_worktree.creating = false;
+                project.work.git.new_worktree.error =
+                    Some("A worktree change is already in progress.".into());
+            }
+            None => {
+                let id = unique_worktree_id(&project.work.worktrees);
+                project.work.worktrees.push(crate::work::Worktree {
+                    id,
+                    name: format!("{project_id}-{name}"),
+                    path_display: format!("~/_wt/{project_id}-{name}"),
+                    branch: branch_option.clone().or(Some(name)),
+                    head_sha: "0".repeat(40),
+                    is_main: false,
+                    dirty: false,
+                    modified_count: 0,
+                    untracked_count: 0,
+                    merged: false,
+                    prunable: false,
+                });
+                project.work.git.new_worktree = Default::default();
+            }
+        }
+    }
+
+    fn start_worktree_remove(&mut self, worktree_id: String, force: bool, delete_branch: bool) {
+        let Some(project_id) = self.work_id.clone() else {
+            return;
+        };
+        let live_started = if let Some(live) = &mut self.live {
+            let host = live.manager.host(&live.id).unwrap();
+            Some(
+                live.worktrees
+                    .start_remove(host, &project_id, &worktree_id, force, delete_branch),
+            )
+        } else {
+            None
+        };
+        let Some(project) = self.projects.get_mut(&project_id) else {
+            return;
+        };
+        if let Some(started) = live_started {
+            if let Some(removal) = project.work.git.remove_worktree.as_mut() {
+                if removal.worktree_id == worktree_id {
+                    removal.pending = started;
+                    removal.error = if started {
+                        None
+                    } else {
+                        Some("A worktree change is already in progress.".into())
+                    };
+                }
+            }
+            return;
+        }
+        let Some(index) = project
+            .work
+            .worktrees
+            .iter()
+            .position(|item| item.id == worktree_id)
+        else {
+            return;
+        };
+        let worktree = project.work.worktrees[index].clone();
+        if worktree.dirty && !force {
+            if let Some(removal) = project.work.git.remove_worktree.as_mut() {
+                removal.force_offer = true;
+                removal.busy = false;
+                removal.error = Some(format!(
+                    "worktree has {} modified and {} untracked item(s)",
+                    worktree.modified_count, worktree.untracked_count
+                ));
+            }
+            return;
+        }
+        project.work.worktrees.remove(index);
+        if project.work.worktree_id.as_deref() == Some(worktree_id.as_str()) {
+            project.work.select_worktree(None);
+        }
+        project.work.git.remove_worktree = None;
+        project.work.git.worktree_notice = None;
+    }
+
+    fn start_prune_merged(&mut self) {
+        let Some(project_id) = self.work_id.clone() else {
+            return;
+        };
+        let ids: Vec<String> = self
+            .projects
+            .get(&project_id)
+            .map(|project| {
+                project
+                    .work
+                    .worktrees
+                    .iter()
+                    .filter(|item| !item.is_main && item.merged && !item.dirty)
+                    .map(|item| item.id.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if ids.is_empty() {
+            return;
+        }
+        if let Some(live) = &mut self.live {
+            let host = live.manager.host(&live.id).unwrap();
+            live.worktrees.start_prune(host, &project_id, ids);
+            return;
+        }
+        if let Some(project) = self.projects.get_mut(&project_id) {
+            let selected = project.work.worktree_id.clone();
+            project
+                .work
+                .worktrees
+                .retain(|item| !ids.contains(&item.id));
+            if selected.is_some_and(|id| ids.contains(&id)) {
+                project.work.select_worktree(None);
+            }
+            project.work.git.remove_worktree = None;
+        }
+    }
+
     pub fn work_mut(&mut self) -> Option<&mut crate::work::Work> {
         Some(&mut self.projects.get_mut(self.work_id.as_ref()?)?.work)
     }
@@ -2288,8 +2733,8 @@ impl Model {
             match &action {
                 Select(id) if self.sessions.contains_key(id) => live.host().action(action.clone()),
                 NewSessionIn(id) if self.projects.contains_key(id) => {
-                    self.new_project = Some(id.clone());
                     live.host().action(SetNewProject(Some(id.clone())));
+                    self.set_new_project(Some(id.clone()));
                     self.mode = Mode::Browse;
                     self.overview = None;
                     self.view = ActiveView::NewSession;
@@ -2335,8 +2780,8 @@ impl Model {
                     return;
                 }
                 SetNewProject(project) => {
-                    self.new_project = project.clone();
                     live.host().action(SetNewProject(project.clone()));
+                    self.set_new_project(project.clone());
                     return;
                 }
                 RegisterProject { .. } => {
@@ -2471,6 +2916,69 @@ impl Model {
                 if mode == NewSessionMode::Room {
                     self.ensure_room_draft();
                 }
+                return;
+            }
+            SetNewSessionWorktree(worktree) => {
+                self.new_draft.worktree = worktree;
+                self.new_draft.error = None;
+                self.new_draft.worktree_error = None;
+                return;
+            }
+            WorktreeBeginCreate => {
+                if let Some(git) = self.work_git_mut() {
+                    git.new_worktree.open = true;
+                    git.new_worktree.error = None;
+                }
+                return;
+            }
+            WorktreeCancelCreate => {
+                if let Some(git) = self.work_git_mut() {
+                    git.new_worktree = crate::work::git::NewWorktreeForm::default();
+                }
+                return;
+            }
+            WorktreeCreate => {
+                self.start_worktree_create();
+                return;
+            }
+            WorktreeBeginRemove(worktree_id) => {
+                if let Some(git) = self.work_git_mut() {
+                    git.remove_worktree = Some(crate::work::git::WorktreeRemoval {
+                        worktree_id,
+                        delete_branch: true,
+                        force_offer: false,
+                        busy: false,
+                        pending: false,
+                        error: None,
+                    });
+                    git.worktree_notice = None;
+                }
+                return;
+            }
+            WorktreeSetDeleteBranch(delete) => {
+                if let Some(git) = self.work_git_mut()
+                    && let Some(removal) = git.remove_worktree.as_mut()
+                {
+                    removal.delete_branch = delete;
+                }
+                return;
+            }
+            WorktreeCancelRemove => {
+                if let Some(git) = self.work_git_mut() {
+                    git.remove_worktree = None;
+                }
+                return;
+            }
+            WorktreeConfirmRemove {
+                worktree_id,
+                force,
+                delete_branch,
+            } => {
+                self.start_worktree_remove(worktree_id, force, delete_branch);
+                return;
+            }
+            WorktreePruneMerged => {
+                self.start_prune_merged();
                 return;
             }
             SendRoomMessage {
@@ -2854,7 +3362,7 @@ impl Model {
                 return;
             }
             SetNewProject(project) => {
-                self.new_project = project;
+                self.set_new_project(project);
                 return;
             }
             RegisterProject { .. } => {
@@ -2939,10 +3447,38 @@ impl Model {
                 if prompt.trim().is_empty() {
                     return;
                 }
-                let project = (working_dir != "-").then_some(working_dir);
+                let (project_key, worktree_key) = split_working_dir(&working_dir);
+                let project = project_key.map(str::to_owned);
+                let worktree = match (project_key, worktree_key) {
+                    (Some(project_id), Some(worktree_id)) => {
+                        self.project(Some(project_id)).and_then(|project| {
+                            project
+                                .work
+                                .worktrees
+                                .iter()
+                                .find(|item| item.id == worktree_id)
+                                .map(|item| {
+                                    (
+                                        item.id.clone(),
+                                        item.name.clone(),
+                                        item.branch.clone(),
+                                        item.path_display.clone(),
+                                    )
+                                })
+                        })
+                    }
+                    _ => None,
+                };
                 self.filter.clear();
                 self.create("New session".into(), project);
                 let id = self.selected.clone().unwrap();
+                if let Some((worktree_id, worktree_name, branch, path)) = worktree {
+                    if let Some(session) = self.sessions.get_mut(&id) {
+                        session.worktree_id = Some(worktree_id);
+                        session.worktree_name = branch.or(Some(worktree_name));
+                        session.working_dir = path;
+                    }
+                }
                 if let Ok(parsed) = HarnessName::try_from(harness.as_str())
                     && parsed != HarnessName::Poo
                 {
@@ -3254,14 +3790,32 @@ impl Model {
             }
             n += 1;
         };
-        let project_id = if working_dir != "-" && self.projects.contains_key(working_dir) {
-            derby_wire::derby::ProjectId::try_from(working_dir.to_owned()).ok()
-        } else {
-            None
+        let (project_key, worktree_key) = split_working_dir(working_dir);
+        let project_id = project_key
+            .filter(|id| self.projects.contains_key(*id))
+            .and_then(|id| derby_wire::derby::ProjectId::try_from(id.to_owned()).ok());
+        let worktree = match (project_key, worktree_key) {
+            (Some(project), Some(worktree_id)) => self.project(Some(project)).and_then(|project| {
+                project
+                    .work
+                    .worktrees
+                    .iter()
+                    .find(|item| item.id == worktree_id)
+                    .map(|item| {
+                        (
+                            Some(item.id.clone()),
+                            item.branch.clone().or_else(|| Some(item.name.clone())),
+                            item.path_display.clone(),
+                        )
+                    })
+            }),
+            _ => None,
         };
         let stored_dir = if working_dir == "-" {
             "-".to_owned()
-        } else if let Some(project) = self.project(Some(working_dir)) {
+        } else if let Some((_, _, path)) = &worktree {
+            path.clone()
+        } else if let Some(project) = project_key.and_then(|id| self.project(Some(id))) {
             project.path.clone()
         } else {
             working_dir.to_owned()
@@ -3307,8 +3861,8 @@ impl Model {
                         terminal: false,
                         created_at: None,
                         last_activity: None,
-                        worktree_id: None,
-                        worktree_name: None,
+                        worktree_id: worktree.as_ref().and_then(|(id, _, _)| id.clone()),
+                        worktree_name: worktree.as_ref().and_then(|(_, name, _)| name.clone()),
                         worktree_gone: false,
                     },
                 );

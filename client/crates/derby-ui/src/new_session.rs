@@ -3,7 +3,7 @@
 use crate::{
     Frame, State,
     chat_room::{self, ComposerHandlers, ComposerProps, ParticipantChip, ParticipantStatus},
-    model::{Action, ActiveView, ModelPickerTarget, NewSessionMode},
+    model::{Action, ActiveView, ModelPickerTarget, NewSessionMode, NewSessionWorktree},
 };
 use derby_theme::{COLUMN, ComposerStyle, HEADING, PickerStyle, on_yellow, yellow};
 use rune::{
@@ -86,6 +86,120 @@ fn location_section(s: &State, frame: Frame) -> El {
         .gap(6.0)
         .child(section_label(frame, "LOCATION"))
         .child(location_control(s, frame))
+}
+
+fn worktree_chip(
+    frame: Frame,
+    key: &str,
+    label: &str,
+    active: bool,
+    target: NewSessionWorktree,
+) -> El {
+    let k = frame.k;
+    let c = &k.c;
+    let height = frame.layout.target(28.0);
+    row()
+        .key(key)
+        .role("button")
+        .label(format!("Worktree: {label}"))
+        .a11y_selected(active)
+        .focusable(true)
+        .press_on_return()
+        .h(height)
+        .px(8.0)
+        .center_y()
+        .radius(k.radius.md)
+        .border(1.0, if active { c.bg_accent } else { c.border_base })
+        .hover_fill(c.hover)
+        .fill(if active {
+            c.layer_01
+        } else {
+            Color::TRANSPARENT
+        })
+        .child(
+            text(label)
+                .font(if active { k.ty.ui_medium } else { k.ty.ui })
+                .color(if active { c.text_base } else { c.text_muted }),
+        )
+        .on_press(move |s: &mut State, _tx: &mut Tx| {
+            s.model
+                .dispatch(Action::SetNewSessionWorktree(target.clone()));
+        })
+}
+
+fn worktree_section(s: &State, frame: Frame) -> Option<El> {
+    let project = s
+        .model
+        .new_project
+        .as_deref()
+        .and_then(|id| s.model.project(Some(id)))?;
+    if project.work.worktrees.is_empty() {
+        return None;
+    }
+    let k = frame.k;
+    let selected = &s.model.new_draft.worktree;
+    let mut chips = row()
+        .key("new-worktree-choice")
+        .role("group")
+        .label("Worktree")
+        .w_full()
+        .gap(4.0)
+        .scroll_x()
+        .child(worktree_chip(
+            frame,
+            "new-worktree-main",
+            "Main",
+            *selected == NewSessionWorktree::Main,
+            NewSessionWorktree::Main,
+        ));
+    for worktree in project
+        .work
+        .worktrees
+        .iter()
+        .filter(|worktree| !worktree.is_main)
+    {
+        let active = matches!(selected, NewSessionWorktree::Existing(id) if id == &worktree.id);
+        chips = chips.child(worktree_chip(
+            frame,
+            &format!("new-worktree-{}", worktree.id),
+            &worktree.name,
+            active,
+            NewSessionWorktree::Existing(worktree.id.clone()),
+        ));
+    }
+    chips = chips.child(worktree_chip(
+        frame,
+        "new-worktree-new",
+        "+ New worktree",
+        *selected == NewSessionWorktree::New,
+        NewSessionWorktree::New,
+    ));
+    let mut section = col()
+        .key("new-worktree-section")
+        .w_full()
+        .gap(6.0)
+        .child(section_label(frame, "WORKTREE"))
+        .child(chips);
+    if *selected == NewSessionWorktree::New {
+        let name = TextInput::new(&s.model.new_draft.new_worktree_name)
+            .label("Worktree name")
+            .placeholder("Worktree name (e.g. fix-cache)")
+            .width(None)
+            .height(frame.layout.target(32.0))
+            .on_edit(|s: &mut State| &mut s.model.new_draft.new_worktree_name)
+            .build(k)
+            .key("new-worktree-name");
+        let branch = TextInput::new(&s.model.new_draft.new_worktree_branch)
+            .label("Branch (optional)")
+            .placeholder("Branch (optional — defaults to name)")
+            .width(None)
+            .height(frame.layout.target(32.0))
+            .on_edit(|s: &mut State| &mut s.model.new_draft.new_worktree_branch)
+            .build(k)
+            .key("new-worktree-branch");
+        section = section.child(name).child(branch);
+    }
+    Some(section)
 }
 
 fn host_section(s: &State, frame: Frame) -> El {
@@ -1103,6 +1217,9 @@ fn config_card(s: &State, frame: Frame) -> El {
     card = card
         .child(host_section(s, frame))
         .child(location_section(s, frame));
+    if let Some(worktree) = worktree_section(s, frame) {
+        card = card.child(worktree);
+    }
     match s.model.new_draft.mode {
         NewSessionMode::Session => {
             if let Some(harness) = harness_section(s, frame) {
