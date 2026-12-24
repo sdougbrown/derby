@@ -405,15 +405,7 @@ impl State {
     pub(crate) fn filter_inactive(&mut self) {
         if let Some(l) = &mut self.launch {
             for model in l.inactive.values_mut() {
-                model.dispatch(crate::Action::Filter(self.filter.text.clone()));
-            }
-        }
-    }
-
-    pub(crate) fn session_filter_inactive(&mut self, filter: crate::model::SessionFilter) {
-        if let Some(l) = &mut self.launch {
-            for model in l.inactive.values_mut() {
-                model.dispatch(crate::Action::SetSessionFilter(filter));
+                sync_model_filters(model, &self.filter.text, self.session_filter);
             }
         }
     }
@@ -436,17 +428,12 @@ impl State {
             return;
         }
         let view = self.model.view();
-        let session_filter = self.model.session_filter();
         let mut next = match &target {
             Some(id) => l.inactive.remove(id).expect("connected host"),
             None => Model::load(vec![], vec![], Default::default()),
         };
         std::mem::swap(&mut self.model, &mut next);
         if target.is_some() {
-            if self.model.session_filter() != session_filter {
-                self.model
-                    .dispatch(crate::Action::SetSessionFilter(session_filter));
-            }
             self.model.set_view(view);
             if view == crate::model::ActiveView::NewSession {
                 let harness = self.model.new_harness().to_owned();
@@ -516,6 +503,15 @@ pub(crate) fn poll(s: &mut State) -> bool {
     changed
 }
 
+fn sync_model_filters(
+    model: &mut Model,
+    text: &str,
+    session_filter: crate::model::SessionFilter,
+) {
+    model.dispatch(crate::Action::Filter(text.to_owned()));
+    model.dispatch(crate::Action::SetSessionFilter(session_filter));
+}
+
 fn poll_launch(s: &mut State) -> bool {
     let Some(l) = s.launch.as_deref_mut() else {
         return false;
@@ -532,8 +528,7 @@ fn poll_launch(s: &mut State) -> bool {
         {
             l.inactive.entry(id.clone()).or_insert_with(|| {
                 let mut model = live(host.clone(), l.root.clone().unwrap(), l.wake.clone());
-                model.dispatch(crate::Action::Filter(s.filter.text.clone()));
-                model.dispatch(crate::Action::SetSessionFilter(s.model.session_filter()));
+                sync_model_filters(&mut model, &s.filter.text, s.session_filter);
                 model
             });
             changed = true;

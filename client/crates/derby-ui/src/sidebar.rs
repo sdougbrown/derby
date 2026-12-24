@@ -104,14 +104,15 @@ impl State {
     fn apply_filter(&mut self) {
         self.model
             .dispatch(Action::Filter(self.filter.text.clone()));
+        self.model
+            .dispatch(Action::SetSessionFilter(self.session_filter));
         #[cfg(not(target_arch = "wasm32"))]
         self.filter_inactive();
     }
 
     fn apply_session_filter(&mut self, filter: SessionFilter) {
-        self.model.dispatch(Action::SetSessionFilter(filter));
-        #[cfg(not(target_arch = "wasm32"))]
-        self.session_filter_inactive(filter);
+        self.session_filter = filter;
+        self.apply_filter();
     }
 
     pub(super) fn clear_filter(&mut self) {
@@ -1175,14 +1176,14 @@ fn sessions_header(s: &State, frame: Frame) -> El {
         .groups()
         .map(|group| group.model.hidden_inactive_count())
         .sum();
-    if s.filter_open || hidden_inactive > 0 || s.model.session_filter() != SessionFilter::Active {
+    if s.filter_open || hidden_inactive > 0 || s.session_filter != SessionFilter::Active {
         header = header.child(session_filter_chips(s, frame, hidden_inactive));
     }
     header
 }
 
 fn session_filter_chips(s: &State, frame: Frame, hidden_inactive: usize) -> El {
-    let current = s.model.session_filter();
+    let current = s.session_filter;
     let chip = |filter: SessionFilter, key: &'static str, label: &str| {
         crate::option_chip(
             frame,
