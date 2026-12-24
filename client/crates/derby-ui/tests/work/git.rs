@@ -249,3 +249,84 @@ fn git_accessibility_exposes_only_read_controls() {
         check(&scene(name, PHONE).accessibility_json());
     }
 }
+
+#[test]
+fn worktree_switcher_and_section_switch_worktrees_and_clear_cached_views() {
+    let mut rt = scene("work-git-status", DESKTOP);
+    assert!(rt.find("git-worktrees").is_none());
+    assert!(rt.find("worktree-switcher").is_none());
+    let work = rt.state.model.work_mut().unwrap();
+    work.worktrees = vec![
+        derby_ui::work::Worktree {
+            id: "main".into(),
+            name: "atlas".into(),
+            path_display: "~/Code/atlas".into(),
+            branch: Some("main".into()),
+            head_sha: "a".repeat(40),
+            is_main: true,
+            dirty: false,
+            modified_count: 0,
+            untracked_count: 0,
+            merged: false,
+            prunable: false,
+        },
+        derby_ui::work::Worktree {
+            id: "wt_0123456789ab".into(),
+            name: "poo-limit-reset".into(),
+            path_display: "~/Code/_wt/atlas-poo-limit-reset".into(),
+            branch: Some("feat/poo-limit-reset".into()),
+            head_sha: "b".repeat(40),
+            is_main: false,
+            dirty: true,
+            modified_count: 2,
+            untracked_count: 1,
+            merged: true,
+            prunable: false,
+        },
+        derby_ui::work::Worktree {
+            id: "wt_abcdef012345".into(),
+            name: "old-branch".into(),
+            path_display: "~/Code/_wt/atlas-old".into(),
+            branch: None,
+            head_sha: "c".repeat(40),
+            is_main: false,
+            dirty: false,
+            modified_count: 0,
+            untracked_count: 0,
+            merged: false,
+            prunable: true,
+        },
+    ];
+    work.git.section = Section::Worktrees;
+    rt.frame(0.3);
+    assert!(rt.find("git-worktrees").is_some());
+    assert!(rt.find("worktree-switcher").is_some());
+    for needle in [
+        "poo-limit-reset",
+        "main",
+        "merged",
+        "prunable",
+        "dirty (2 mod, 1 untracked)",
+        "clean",
+        "detached",
+    ] {
+        assert!(contains(&rt, needle), "missing {needle}");
+    }
+    assert!(rt.find("worktree-wt_0123456789ab").is_some());
+    assert!(rt.find("worktree-switch-wt_0123456789ab").is_some());
+    click(&mut rt, "worktree-switch-wt_0123456789ab");
+    let work = rt.state.model.work_mut().unwrap();
+    assert_eq!(work.worktree_id.as_deref(), Some("wt_0123456789ab"));
+    assert!(work.git.status.is_none());
+    assert!(work.source.files.is_empty());
+    assert!(work.source.directories.is_empty());
+    rt.frame(0.3);
+    click(&mut rt, "worktree-wt_abcdef012345");
+    assert_eq!(
+        rt.state.model.work_mut().unwrap().worktree_id.as_deref(),
+        Some("wt_abcdef012345")
+    );
+    rt.frame(0.3);
+    click(&mut rt, "worktree-switch-main");
+    assert_eq!(rt.state.model.work_mut().unwrap().worktree_id, None);
+}

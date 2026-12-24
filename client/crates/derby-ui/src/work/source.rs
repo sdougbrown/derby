@@ -67,6 +67,25 @@ pub struct Source {
 }
 
 impl Source {
+    pub(crate) fn clear(&mut self) {
+        self.regex = false;
+        self.glob = TextEdit::default();
+        self.directory.clear();
+        self.directories.clear();
+        self.files.clear();
+        self.selected = None;
+        self.query = TextEdit::default();
+        self.results = None;
+        self.search_responses.clear();
+        self.read_error = None;
+        self.editor = None;
+        self.patches.clear();
+        self.responses.clear();
+        self.line = None;
+        self.due = None;
+        self.return_key.clear();
+    }
+
     pub fn search(&mut self) {
         self.due = None;
         if self.live {

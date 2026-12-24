@@ -38,6 +38,9 @@ pub struct Session {
     pub terminal: bool,
     pub created_at: Option<i64>,
     pub last_activity: Option<i64>,
+    pub worktree_id: Option<String>,
+    pub worktree_name: Option<String>,
+    pub worktree_gone: bool,
 }
 
 impl Session {
@@ -994,6 +997,9 @@ impl Model {
         if !quiet {
             return false;
         }
+        if session.worktree_gone {
+            return true;
+        }
         session
             .activity_ts()
             .is_some_and(|ts| now_secs.saturating_sub(ts) >= INACTIVE_AFTER_SECS)
@@ -1043,6 +1049,13 @@ impl Model {
             Some(HarnessName::Codex) => "codex",
         };
         if harness.contains(query) {
+            return true;
+        }
+        if session
+            .worktree_name
+            .as_deref()
+            .is_some_and(|name| name.to_lowercase().contains(query))
+        {
             return true;
         }
         let dir = session
@@ -2261,6 +2274,9 @@ impl Model {
                 terminal: false,
                 created_at: None,
                 last_activity: None,
+                worktree_id: None,
+                worktree_name: None,
+                worktree_gone: false,
             },
         );
         self.select(id);
@@ -2746,7 +2762,19 @@ impl Model {
             ShowWork => {
                 self.mode = Mode::Browse;
                 self.overview = None;
-                self.work_id = self.work_target();
+                let target = self.work_target();
+                if let Some(project_id) = target.as_deref()
+                    && let Some(session) = self
+                        .selected
+                        .as_deref()
+                        .and_then(|id| self.sessions.get(id))
+                    && session.project_id.as_deref() == Some(project_id)
+                    && let Some(worktree_id) = session.worktree_id.clone()
+                    && let Some(project) = self.projects.get_mut(project_id)
+                {
+                    project.work.select_worktree(Some(worktree_id));
+                }
+                self.work_id = target;
                 self.view = ActiveView::Work;
                 return;
             }
@@ -3272,6 +3300,9 @@ impl Model {
                         terminal: false,
                         created_at: None,
                         last_activity: None,
+                        worktree_id: None,
+                        worktree_name: None,
+                        worktree_gone: false,
                     },
                 );
                 id
@@ -3499,6 +3530,9 @@ impl Model {
                 terminal: false,
                 created_at: None,
                 last_activity: None,
+                worktree_id: None,
+                worktree_name: None,
+                worktree_gone: false,
             },
         );
         let Ok(session_id) = derby_wire::derby::SessionId::try_from(session_id) else {
@@ -3741,6 +3775,9 @@ mod tests {
             terminal: false,
             created_at: None,
             last_activity: None,
+            worktree_id: None,
+            worktree_name: None,
+            worktree_gone: false,
         }
     }
 

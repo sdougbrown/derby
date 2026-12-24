@@ -16,9 +16,41 @@ pub struct Work {
     pub automations: Pages<Automation>,
     pub source: super::source::Source,
     pub git: super::git::Git,
+    pub worktrees: Vec<Worktree>,
+    pub worktree_id: Option<String>,
 }
 
-#[derive(Clone, Debug, Default)]
+impl Work {
+    pub fn select_worktree(&mut self, id: Option<String>) {
+        let id = id.filter(|value| value != "main");
+        if self.worktree_id == id {
+            return;
+        }
+        self.worktree_id = id;
+        self.git.clear();
+        self.source.clear();
+        if self.fetch != Fetch::Fixture {
+            self.fetch = Fetch::Refresh;
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Worktree {
+    pub id: String,
+    pub name: String,
+    pub path_display: String,
+    pub branch: Option<String>,
+    pub head_sha: String,
+    pub is_main: bool,
+    pub dirty: bool,
+    pub modified_count: u64,
+    pub untracked_count: u64,
+    pub merged: bool,
+    pub prunable: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum Fetch {
     #[default]
     Fixture,
@@ -93,7 +125,7 @@ pub struct Automation {
     pub status: Option<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum ReadError {
     NotFound(String),
     InvalidPagination(String),

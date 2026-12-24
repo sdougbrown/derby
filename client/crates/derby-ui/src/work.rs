@@ -109,6 +109,56 @@ pub fn empty(s: &State, frame: Frame) -> El {
         )
 }
 
+fn worktree_switcher(frame: Frame, project: &Project) -> Option<El> {
+    let worktrees = &project.work.worktrees;
+    if worktrees.len() <= 1 || worktrees.iter().all(|worktree| worktree.is_main) {
+        return None;
+    }
+    let k = frame.k;
+    let mut switcher = row().key("worktree-switcher").center_y().gap(4.0);
+    for worktree in worktrees {
+        let selected = match project.work.worktree_id.as_deref() {
+            None => worktree.is_main,
+            Some(id) => worktree.id == id,
+        };
+        let target = (!worktree.is_main).then(|| worktree.id.clone());
+        let name = worktree.name.clone();
+        let key = format!("worktree-switch-{}", worktree.id);
+        let mut pill = row()
+            .key(&key)
+            .role("button")
+            .label(format!("Switch to worktree {name}"))
+            .a11y_selected(selected)
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(1.0, -1.0, k.c.bg_accent)
+            .hover_fill(k.c.hover)
+            .center()
+            .h(frame.layout.target(28.0).max(24.0))
+            .px(8.0)
+            .radius(k.radius.md)
+            .child(
+                text(&name)
+                    .font(k.ty.small_medium)
+                    .color(if selected {
+                        k.c.bg_accent
+                    } else {
+                        k.c.text_base
+                    })
+                    .truncate(),
+            );
+        if selected {
+            pill = pill.fill(k.c.layer_01);
+        }
+        switcher = switcher.child(pill.on_press(move |s: &mut State, _tx: &mut Tx| {
+            if let Some(work) = s.model.work_mut() {
+                work.select_worktree(target.clone());
+            }
+        }));
+    }
+    Some(switcher)
+}
+
 pub(crate) fn view(s: &State, frame: Frame, project: &Project) -> El {
     let k = frame.k;
     let style = WorkStyle::new(k, s.appearance.density, frame.layout);
@@ -131,6 +181,10 @@ pub(crate) fn view(s: &State, frame: Frame, project: &Project) -> El {
                 .min_w(0.0)
                 .truncate(),
         );
+    let header = match worktree_switcher(frame, project) {
+        Some(switcher) => header.child(switcher),
+        None => header,
+    };
     let current = project.work.tab;
     let tabs = Tabs::new("work")
         .label("Project work")
