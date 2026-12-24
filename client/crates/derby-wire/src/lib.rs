@@ -10,7 +10,8 @@ pub mod poo;
 
 pub use calls::{
     AvenorCapability, CallResult, HarnessCapability, InitializeResult, Method, NodeCapability,
-    PROTOCOL_VERSION, PendingCalls, Reply, ReplyError, RequestId, UnknownResponseId,
+    PROTOCOL_VERSION, PendingCalls, Reply, ReplyError, RequestId, RoomCapability,
+    UnknownResponseId,
 };
 pub use event::Event;
 use serde::Deserialize;
@@ -112,6 +113,9 @@ pub enum Notification {
     PermissionResolved(poo::ResolvedParams),
     LiveStateChanged(poo::LiveStateChangedParams),
     ViewUpdate(Box<poo::ViewUpdate>),
+    RoomEvent(Box<derby::RoomEventParams>),
+    RoomStream(derby::RoomStreamParams),
+    RoomState(Box<derby::RoomStateParams>),
     Unknown {
         method: String,
         params: Option<Value>,
@@ -223,6 +227,30 @@ impl Incoming {
                                 Notification::LiveStateChanged(decode_params(msg.params)?)
                             }
                             "view/update" => Notification::ViewUpdate(decode_params(msg.params)?),
+                            "derby/room.event" => {
+                                let value: Value = serde_json::from_str(line)?;
+                                addendum::validate("RoomEventNotification", &value)?;
+                                let params = msg
+                                    .params
+                                    .ok_or(WireError::InvalidMessage("expected a params object"))?;
+                                Notification::RoomEvent(Box::new(serde_json::from_value(params)?))
+                            }
+                            "derby/room.stream" => {
+                                let value: Value = serde_json::from_str(line)?;
+                                addendum::validate("RoomStreamNotification", &value)?;
+                                let params = msg
+                                    .params
+                                    .ok_or(WireError::InvalidMessage("expected a params object"))?;
+                                Notification::RoomStream(serde_json::from_value(params)?)
+                            }
+                            "derby/room.state" => {
+                                let value: Value = serde_json::from_str(line)?;
+                                addendum::validate("RoomStateNotification", &value)?;
+                                let params = msg
+                                    .params
+                                    .ok_or(WireError::InvalidMessage("expected a params object"))?;
+                                Notification::RoomState(Box::new(serde_json::from_value(params)?))
+                            }
                             _ => Notification::Unknown {
                                 method,
                                 params: msg.params,

@@ -127,3 +127,22 @@
 {"jsonrpc":"2.0","id":"harness.usage/null-harness/invalid_params","error":{"code":-32602,"message":"Invalid params","data":{"code":"invalid_params"}}}
 {"jsonrpc":"2.0","id":"harness.usage/extra-result-field/invalid_reply","method":"derby/harness.usage","params":{"harness":"agy"}}
 {"jsonrpc":"2.0","id":"harness.usage/extra-result-field/invalid_reply","result":{"harness":"agy","groups":[],"probed_at":"2026-12-22T12:00:00Z","unknown_field":true}}
+{"jsonrpc":"2.0","id":"room.list/extra-param/unknown_field","method":"derby/room.list","params":{"unknown_field":true}}
+{"jsonrpc":"2.0","id":"room.list/extra-param/unknown_field","error":{"code":-32602,"message":"Unknown field","data":{"code":"unknown_field"}}}
+{"jsonrpc":"2.0","id":"room.create/extra-param/unknown_field","method":"derby/room.create","params":{"name":"Sprint room","working_dir":"/tmp/derby","heads":[{"name":"lead","harness":"poo","model":"poo-default","reasoning":"high","placement":"sandbox","role":"worker"},{"name":"reviewer","session_id":"01M9NEXGEXKA2SC84PDD627SKZ"}],"max_depth":2,"max_auto":6,"parallel_fanout":true,"unknown_field":true}}
+{"jsonrpc":"2.0","id":"room.create/extra-param/unknown_field","error":{"code":-32602,"message":"Unknown field","data":{"code":"unknown_field"}}}
+{"jsonrpc":"2.0","id":"room.get/extra-param/unknown_field","method":"derby/room.get","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","after_seq":0,"limit":50,"watch":true,"unknown_field":true}}
+{"jsonrpc":"2.0","id":"room.get/extra-param/unknown_field","error":{"code":-32602,"message":"Unknown field","data":{"code":"unknown_field"}}}
+{"jsonrpc":"2.0","id":"room.add_head/extra-param/unknown_field","method":"derby/room.add_head","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","head":{"name":"reviewer","harness":"agy"},"unknown_field":true}}
+{"jsonrpc":"2.0","id":"room.add_head/extra-param/unknown_field","error":{"code":-32602,"message":"Unknown field","data":{"code":"unknown_field"}}}
+{"jsonrpc":"2.0","id":"room.send/extra-param/unknown_field","method":"derby/room.send","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","text":"Start","targets":["lead"],"unknown_field":true}}
+{"jsonrpc":"2.0","id":"room.send/extra-param/unknown_field","error":{"code":-32602,"message":"Unknown field","data":{"code":"unknown_field"}}}
+{"jsonrpc":"2.0","id":"room.abort/extra-param/unknown_field","method":"derby/room.abort","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","unknown_field":true}}
+{"jsonrpc":"2.0","id":"room.abort/extra-param/unknown_field","error":{"code":-32602,"message":"Unknown field","data":{"code":"unknown_field"}}}
+{"jsonrpc":"2.0","id":"room.answer_permission/extra-param/unknown_field","method":"derby/room.answer_permission","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","head":"lead","ask_id":"ask-1","decision":"allow","unknown_field":true}}
+{"jsonrpc":"2.0","id":"room.answer_permission/extra-param/unknown_field","error":{"code":-32602,"message":"Unknown field","data":{"code":"unknown_field"}}}
+{"jsonrpc":"2.0","id":"room.delete/extra-param/unknown_field","method":"derby/room.delete","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","unknown_field":true}}
+{"jsonrpc":"2.0","id":"room.delete/extra-param/unknown_field","error":{"code":-32602,"message":"Unknown field","data":{"code":"unknown_field"}}}
+{"jsonrpc":"2.0","method":"derby/room.event","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","event":{"id":"ev_1","seq":1,"at":"2026-12-24T12:00:00Z","author":"human","kind":"human_input","body":"Start","targets":["lead"],"depth":0},"unknown_field":true}}
+{"jsonrpc":"2.0","method":"derby/room.stream","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","head":"lead","phase":"start","unknown_field":true}}
+{"jsonrpc":"2.0","method":"derby/room.state","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","heads":[{"name":"lead","session_id":"01M9NEXGEXKA2SC84PDD627SKZ","harness":"poo","status":"idle"}],"turn_active":false,"active_heads":[],"pending_asks":[],"unknown_field":true}}

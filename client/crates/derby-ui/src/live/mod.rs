@@ -2,6 +2,7 @@
 mod composer;
 mod journal;
 pub(crate) mod overview;
+mod room;
 pub(crate) mod run;
 pub(crate) mod settings;
 mod sidebar;
@@ -143,6 +144,12 @@ pub(crate) struct Snapshot {
     pub node: Option<derby_wire::NodeCapability>,
     /// The `derby.harness` capability this connection advertised.
     pub harness: Option<derby_wire::HarnessCapability>,
+    /// The `derby.room` capability this connection advertised.
+    pub room: Option<derby_wire::RoomCapability>,
+    /// The room list catalog for this host.
+    pub room_catalog: derby_state::RoomCatalogState,
+    /// The room currently watched on this host.
+    pub watched_room: Option<derby_state::WatchedRoom>,
     /// The selected session's capabilities.
     pub caps: Option<derby_wire::derby::SessionCapsResult>,
     /// The node-info state for this host.
@@ -173,6 +180,7 @@ enum Input {
     RefreshNode,
     RefreshHarnessModels(bool),
     RefreshHarnessUsage(bool),
+    Room(room::Request),
     AutoTitle(String, String),
     Visible(bool),
     #[cfg(not(target_arch = "wasm32"))]
@@ -436,6 +444,7 @@ fn pump<L: Link, T: Transfer>(
         if previous != status && status == Status::Connected {
             metadata.clear();
             sidebar.connect();
+            room::connect(&mut driver);
             active_runs.clear();
             refresh_due = visible.then(|| start.elapsed() + refresh_every);
             if models_refresh.is_none() {
@@ -553,6 +562,12 @@ fn pump<L: Link, T: Transfer>(
                     }
                 }
                 Input::RefreshHarnessUsage(_) => {}
+                Input::Room(request) if status == Status::Connected => {
+                    if room::submit(&mut driver, request).is_err() {
+                        sidebar.notice = Some("Could not update rooms.".into());
+                    }
+                }
+                Input::Room(_) => sidebar.notice = Some("Not connected".into()),
                 Input::AutoTitle(id, title) if status == Status::Connected => {
                     sidebar.auto_title(id, title)
                 }
@@ -640,6 +655,9 @@ fn pump<L: Link, T: Transfer>(
             avenor: driver.store().avenor(),
             node: driver.store().node_capability(),
             harness: driver.store().harness(),
+            room: driver.store().room_capability(),
+            room_catalog: driver.store().room_catalog().clone(),
+            watched_room: driver.store().watched_room().cloned(),
             caps,
             node_info: driver.store().node_info_state().cloned(),
             harness_models: driver.store().harness_models_state().cloned(),

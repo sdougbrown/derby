@@ -86,6 +86,12 @@ pub struct NodeCapability {
     pub version: i64,
 }
 
+/// The extension's optional `derby.room` capability.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+pub struct RoomCapability {
+    pub version: i64,
+}
+
 /// The extension's optional `derby.harness` capability.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct HarnessCapability {
@@ -99,7 +105,7 @@ pub struct HarnessCapability {
 }
 
 /// The initialize reply with the extension capabilities read from the raw frame.
-/// A malformed or absent extension object leaves `avenor`, `node` or `harness` empty; it
+/// A malformed or absent extension object leaves `avenor`, `node`, `harness` or `room` empty; it
 /// never fails the handshake.
 #[derive(Clone, Debug)]
 pub struct InitializeResult {
@@ -107,6 +113,7 @@ pub struct InitializeResult {
     pub avenor: Option<AvenorCapability>,
     pub node: Option<NodeCapability>,
     pub harness: Option<HarnessCapability>,
+    pub room: Option<RoomCapability>,
 }
 
 impl std::ops::Deref for InitializeResult {
@@ -129,12 +136,16 @@ impl<'de> Deserialize<'de> for InitializeResult {
         let harness = value
             .pointer("/capabilities/derby.harness")
             .and_then(|raw| serde_json::from_value(raw.clone()).ok());
+        let room = value
+            .pointer("/capabilities/derby.room")
+            .and_then(|raw| serde_json::from_value(raw.clone()).ok());
         let poo = serde_json::from_value(value).map_err(serde::de::Error::custom)?;
         Ok(Self {
             poo,
             avenor,
             node,
             harness,
+            room,
         })
     }
 }
@@ -209,6 +220,14 @@ methods! {
     "derby/harness.models" => HarnessModels(Box<derby::HarnessModelsResult>),
     "derby/harness.usage" => HarnessUsage(Box<derby::HarnessUsageResult>),
     "derby/session.caps" => SessionCaps(derby::SessionCapsResult),
+    "derby/room.list" => RoomList(derby::RoomListResult),
+    "derby/room.create" => RoomCreate(Box<derby::RoomCreateResult>),
+    "derby/room.get" => RoomGet(Box<derby::RoomGetResult>),
+    "derby/room.add_head" => RoomAddHead(Box<derby::RoomAddHeadResult>),
+    "derby/room.send" => RoomSend(derby::RoomSendResult),
+    "derby/room.abort" => RoomAbort(derby::RoomAbortResult),
+    "derby/room.answer_permission" => RoomAnswerPermission(derby::RoomAnswerPermissionResult),
+    "derby/room.delete" => RoomDelete(derby::RoomDeleteResult),
 }
 
 impl Method {
@@ -444,6 +463,30 @@ mod tests {
             }
             let value: InitializeResult = serde_json::from_value(result).unwrap();
             value.node
+        };
+        assert_eq!(decode(Some(json!({"version": 1}))).unwrap().version, 1);
+        assert!(decode(None).is_none());
+        assert!(decode(Some(Value::Null)).is_none());
+        assert!(decode(Some(json!({"version": "one"}))).is_none());
+    }
+
+    #[test]
+    fn reads_the_room_capability_beside_derby() {
+        let decode = |room: Option<Value>| {
+            let mut result = json!({
+                "protocol_version": 1,
+                "build": {"name": "derbyd", "version": "1", "poo_version": "v0.27.3"},
+                "capabilities": {
+                    "compaction": false, "decider": false, "feeds": false,
+                    "history_origin": false, "jobs": false, "derby": {"version": 1},
+                },
+                "models": {},
+            });
+            if let Some(room) = room {
+                result["capabilities"]["derby.room"] = room;
+            }
+            let value: InitializeResult = serde_json::from_value(result).unwrap();
+            value.room
         };
         assert_eq!(decode(Some(json!({"version": 1}))).unwrap().version, 1);
         assert!(decode(None).is_none());

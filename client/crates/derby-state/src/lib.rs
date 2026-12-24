@@ -7,6 +7,7 @@
 pub mod actions;
 mod go_quote;
 mod live;
+mod room;
 pub mod settings;
 pub mod submission;
 mod tail;
@@ -16,7 +17,7 @@ use settings::{OwnedView, Settings, ViewOperation};
 
 use derby_wire::{
     AvenorCapability, CallResult, Event, HarnessCapability, Incoming, Method, NodeCapability,
-    Notification, Reply, ReplyError, RequestId, ServerRequest,
+    Notification, Reply, ReplyError, RequestId, RoomCapability, ServerRequest,
     derby::{
         AvenorRunsResultSupervisor, HarnessModelsResult, HarnessUsageResult, NodeInfo,
         SessionCapsResult,
@@ -25,6 +26,7 @@ use derby_wire::{
 };
 use live::Refresh;
 pub use live::{AvenorStatus, Live, Runs};
+pub use room::{RoomCatalogState, RoomHeadStream, WatchedRoom};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 pub use transcript::{AttachmentMetadata, Entry, MetadataStatus};
@@ -520,12 +522,16 @@ pub struct Store {
     node: Option<NodeCapability>,
     /// The extension's `derby.harness` capability, when this connection advertised one.
     harness: Option<HarnessCapability>,
+    /// The extension's `derby.room` capability, when this connection advertised one.
+    room: Option<RoomCapability>,
     /// The node snapshot state for this host connection.
     node_info: Option<NodeInfoState>,
     /// The harness model catalog state for this host connection.
     harness_models: Option<HarnessModelsState>,
     /// The harness quota usage state for this host connection.
     harness_usage: Option<HarnessUsageState>,
+    /// The room catalog and watched room state for this host connection.
+    rooms: room::Rooms,
     /// The session whose run tree the view last asked about.
     runs_focus: Option<String>,
     operations: HashMap<RequestId, Operation>,
@@ -612,6 +618,7 @@ enum OperationKind {
     HarnessModels,
     HarnessUsage,
     Caps,
+    Room(room::RoomOperation),
 }
 
 impl Operation {
@@ -670,6 +677,10 @@ fn runs_request(id: &str, watch: bool) -> Command {
         Method::AvenorRuns,
         json!({"session_id": id, "watch": watch}),
     )
+}
+
+fn room_id_param(params: &Value) -> String {
+    params["room_id"].as_str().unwrap_or_default().to_owned()
 }
 
 impl Store {
@@ -933,6 +944,16 @@ impl Store {
             self.node_info = Some(NodeInfoState::Loading);
             commands.push(node_info_request(false));
         }
+        if self.supports_rooms() && self.rooms.watched.is_some() {
+            let (room_id, after_seq) = {
+                let watched = self.rooms.watched.as_mut().unwrap();
+                watched.streams.clear();
+                watched.sending = false;
+                (watched.detail.room_id.to_string(), watched.next_seq)
+            };
+            commands.push(self.request_room_list());
+            commands.push(self.request_room_get(&room_id, Some(after_seq), true));
+        }
         commands.extend(self.drive_view());
         commands
     }
@@ -1080,6 +1101,29 @@ impl Store {
             Method::NodeInfo => OperationKind::NodeInfo,
             Method::HarnessModels => OperationKind::HarnessModels,
             Method::HarnessUsage => OperationKind::HarnessUsage,
+            Method::RoomList => OperationKind::Room(room::RoomOperation::List),
+            Method::RoomCreate => OperationKind::Room(room::RoomOperation::Create),
+            Method::RoomGet => OperationKind::Room(room::RoomOperation::Get {
+                room_id: room_id_param(params),
+                after_seq: params["after_seq"].as_i64(),
+            }),
+            Method::RoomAddHead => OperationKind::Room(room::RoomOperation::AddHead {
+                room_id: room_id_param(params),
+            }),
+            Method::RoomSend => OperationKind::Room(room::RoomOperation::Send {
+                room_id: room_id_param(params),
+            }),
+            Method::RoomAbort => OperationKind::Room(room::RoomOperation::Abort {
+                room_id: room_id_param(params),
+            }),
+            Method::RoomAnswerPermission => {
+                OperationKind::Room(room::RoomOperation::AnswerPermission {
+                    room_id: room_id_param(params),
+                })
+            }
+            Method::RoomDelete => OperationKind::Room(room::RoomOperation::Delete {
+                room_id: room_id_param(params),
+            }),
             Method::RunPrompt | Method::RunMessage | Method::SessionSubmission if emitted => {
                 let (Some(command), Some(session), Some(submission_id)) =
                     (submission, session, params["submission_id"].as_str())
@@ -1341,6 +1385,15 @@ impl Store {
                     s.asks.remove(&resolved.ask_id);
                 }
             }
+            Incoming::Notification(Notification::RoomEvent(event)) => {
+                self.rooms.apply_event(&event);
+            }
+            Incoming::Notification(Notification::RoomStream(stream)) => {
+                self.rooms.apply_stream(&stream);
+            }
+            Incoming::Notification(Notification::RoomState(state)) => {
+                self.rooms.apply_state(&state);
+            }
             Incoming::Notification(Notification::Unknown { method, params })
                 if self.avenor.is_some() && method == "derby/avenor.changed" =>
             {
@@ -1492,8 +1545,12 @@ impl Store {
                 self.avenor = result.avenor.filter(|capability| capability.version == 1);
                 self.node = result.node.filter(|capability| capability.version == 1);
                 self.harness = result.harness.filter(|capability| capability.version == 1);
+                self.room = result.room.filter(|capability| capability.version == 1);
                 if self.node.is_none() {
                     self.node_info = None;
+                }
+                if self.room.is_none() {
+                    self.rooms = room::Rooms::default();
                 }
                 self.sync_harness_catalog();
                 self.initialized(connection, result.poo.capabilities)
@@ -1529,6 +1586,7 @@ impl Store {
                 });
                 vec![]
             }
+            (OperationKind::Room(operation), outcome) => self.room_reply(operation, outcome),
             (OperationKind::List(observed), Ok(CallResult::SessionList(result))) => {
                 for row in result.sessions.into_iter().flatten() {
                     let id = row.session_id;

@@ -23,6 +23,7 @@ pub struct Session {
     pub project_id: Option<String>,
     pub harness: Option<HarnessName>,
     pub placement: Option<String>,
+    pub room_id: Option<String>,
     pub can_fork: bool,
     pub working_dir: String,
     pub untitled: bool,
@@ -222,6 +223,9 @@ pub struct Model {
     pub(crate) avenor: Option<derby_wire::AvenorCapability>,
     pub(crate) node: Option<derby_wire::NodeCapability>,
     pub(crate) harness: Option<derby_wire::HarnessCapability>,
+    pub(crate) room: Option<derby_wire::RoomCapability>,
+    pub(crate) room_catalog: derby_state::RoomCatalogState,
+    pub(crate) watched_room: Option<derby_state::WatchedRoom>,
     pub(crate) new_harness: String,
     pub(crate) new_placement: String,
     pub(crate) new_model: rune::TextEdit,
@@ -410,6 +414,9 @@ impl Model {
         let avenor = next.avenor;
         let node = next.node;
         let harness = next.harness.clone();
+        let room = next.room;
+        let room_catalog = next.room_catalog.clone();
+        let watched_room = next.watched_room.clone();
         let caps = next.caps;
         let node_info = next.node_info.clone();
         let harness_models = next.harness_models.clone();
@@ -430,6 +437,9 @@ impl Model {
             self.harness = harness;
             self.reset_harness();
         }
+        self.room = room;
+        self.room_catalog = room_catalog;
+        self.watched_room = watched_room;
         self.caps = caps;
         self.node_info = node_info;
         self.harness_models = harness_models;
@@ -482,6 +492,9 @@ impl Model {
             avenor: None,
             node: None,
             harness: None,
+            room: None,
+            room_catalog: Default::default(),
+            watched_room: None,
             new_harness: "poo".into(),
             new_placement: String::new(),
             new_model: rune::TextEdit::default(),
@@ -614,6 +627,99 @@ impl Model {
     pub fn refresh_harness_usage(&mut self, refresh: bool) {
         if let Some(live) = &self.live {
             live.host().refresh_harness_usage(refresh);
+        }
+    }
+
+    /// The advertised `derby.room` capability, when the host supports rooms.
+    pub fn room_capability(&self) -> Option<derby_wire::RoomCapability> {
+        self.room
+    }
+
+    /// The room list catalog for this host.
+    pub fn room_catalog(&self) -> &derby_state::RoomCatalogState {
+        &self.room_catalog
+    }
+
+    /// The room currently watched on this host.
+    pub fn watched_room(&self) -> Option<&derby_state::WatchedRoom> {
+        self.watched_room.as_ref()
+    }
+
+    /// Fetch the room list from this host.
+    pub fn refresh_rooms(&mut self) {
+        if let Some(live) = &self.live {
+            live.host().room_list();
+        }
+    }
+
+    /// Watch one room and page its journal after `after_seq`.
+    pub fn open_room(&mut self, room_id: &str, after_seq: Option<i64>) {
+        if let Some(live) = &self.live {
+            live.host().open_room(room_id, after_seq);
+        }
+    }
+
+    /// Create a room with one or more head specs.
+    pub fn create_room(
+        &mut self,
+        name: &str,
+        working_dir: &str,
+        heads: Vec<derby_wire::derby::RoomHeadSpec>,
+        max_depth: Option<i64>,
+        max_auto: Option<i64>,
+        parallel_fanout: bool,
+    ) {
+        if let Some(live) = &self.live {
+            live.host().create_room(
+                name,
+                working_dir,
+                heads,
+                max_depth,
+                max_auto,
+                parallel_fanout,
+            );
+        }
+    }
+
+    /// Add one head to a room.
+    pub fn add_room_head(&mut self, room_id: &str, head: derby_wire::derby::RoomHeadSpec) {
+        if let Some(live) = &self.live {
+            live.host().add_room_head(room_id, head);
+        }
+    }
+
+    /// Send a message into a room, optionally targeting named heads.
+    pub fn send_room_message(&mut self, room_id: &str, text: &str, targets: Vec<String>) {
+        if let Some(live) = &self.live {
+            live.host().send_room_message(room_id, text, targets);
+        }
+    }
+
+    /// Abort the active turn in a room.
+    pub fn abort_room(&mut self, room_id: &str) {
+        if let Some(live) = &self.live {
+            live.host().abort_room(room_id);
+        }
+    }
+
+    /// Answer one head permission ask in a room.
+    pub fn answer_room_permission(
+        &mut self,
+        room_id: &str,
+        head: &str,
+        ask_id: &str,
+        decision: &str,
+    ) {
+        if let Some(live) = &self.live {
+            live.host()
+                .answer_room_permission(room_id, head, ask_id, decision);
+        }
+    }
+
+    /// Delete a room.
+    pub fn delete_room(&mut self, room_id: &str) {
+        if let Some(live) = &self.live {
+            live.host().delete_room(room_id);
         }
     }
 
@@ -1205,6 +1311,7 @@ impl Model {
                 project_id,
                 harness: None,
                 placement: None,
+                room_id: None,
                 can_fork: true,
                 working_dir: "-".into(),
                 untitled: false,
@@ -1786,6 +1893,7 @@ mod tests {
             project_id: None,
             harness: None,
             placement: None,
+            room_id: None,
             can_fork: false,
             working_dir: "-".into(),
             untitled: false,

@@ -53,6 +53,24 @@ fn routes_every_valid_derby_fixture_line() {
                     "valid:{number}"
                 );
             }
+            Incoming::Notification(Notification::RoomEvent(event)) => {
+                assert!(
+                    event.room_id.to_string().starts_with("rm-"),
+                    "valid:{number}"
+                );
+            }
+            Incoming::Notification(Notification::RoomStream(stream)) => {
+                assert!(
+                    stream.room_id.to_string().starts_with("rm-"),
+                    "valid:{number}"
+                );
+            }
+            Incoming::Notification(Notification::RoomState(state)) => {
+                assert!(
+                    state.room_id.to_string().starts_with("rm-"),
+                    "valid:{number}"
+                );
+            }
             other => panic!("valid:{number}: unrouted {other:?}"),
         }
     }
@@ -66,9 +84,15 @@ fn rejects_only_the_labelled_derby_frame() {
     while let Some(line) = lines.next() {
         let frame: Value = serde_json::from_str(line).unwrap();
         let Some(id) = frame["id"].as_str() else {
-            // The notification frame's unknown field is a schema rejection only: an
-            // unknown notification's params stay raw in the client.
-            assert!(Incoming::decode(line).is_ok(), "{line}");
+            // An unknown notification's params stay raw in the client; typed room
+            // notifications validate their closed notification schema.
+            let method = frame["method"].as_str().unwrap();
+            let decoded = Incoming::decode(line);
+            if method == "derby/avenor.changed" {
+                assert!(decoded.is_ok(), "{line}");
+            } else {
+                assert!(decoded.is_err(), "{line}: accepted invalid notification");
+            }
             continue;
         };
         let expected = id.rsplit('/').next().unwrap();

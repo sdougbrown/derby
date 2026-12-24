@@ -1,0 +1,344 @@
+use super::*;
+use derby_state::RoomCatalogState;
+use derby_wire::derby::RoomHeadStatus;
+
+const ROOM_ID: &str = "rm-01ARZ3NDEKTSV4RRFFQ69G5FA0";
+const SESSION_ID: &str = "01M9NEXGEXKA2SC84PDD627SKZ";
+
+fn head(status: &str) -> Value {
+    json!({
+        "name": "lead",
+        "session_id": SESSION_ID,
+        "harness": "poo",
+        "status": status,
+    })
+}
+
+fn ask() -> Value {
+    json!({
+        "head": "lead",
+        "session_id": SESSION_ID,
+        "ask_id": "ask-1",
+        "tool": "bash",
+        "summary": "Run command",
+    })
+}
+
+fn summary() -> Value {
+    json!({
+        "room_id": ROOM_ID,
+        "name": "Sprint room",
+        "project_id": "derby",
+        "working_dir": "/tmp/derby",
+        "head_count": 1,
+        "heads": [head("idle")],
+        "turn_active": false,
+        "pending_permissions": 0,
+        "created_at": "2026-12-24T12:00:00Z",
+        "updated_at": "2026-12-24T12:00:00Z",
+    })
+}
+
+fn detail(turn_active: bool, pending: Value) -> Value {
+    json!({
+        "room_id": ROOM_ID,
+        "name": "Sprint room",
+        "project_id": "derby",
+        "working_dir": "/tmp/derby",
+        "max_depth": 2,
+        "max_auto": 6,
+        "parallel_fanout": false,
+        "heads": [head(if turn_active { "working" } else { "idle" })],
+        "turn_active": turn_active,
+        "active_heads": if turn_active { json!(["lead"]) } else { json!([]) },
+        "pending_asks": pending,
+        "created_at": "2026-12-24T12:00:00Z",
+        "updated_at": "2026-12-24T12:00:00Z",
+    })
+}
+
+fn event(seq: i64, kind: &str, author: &str, body: &str) -> Value {
+    json!({
+        "id": format!("ev_{seq}"),
+        "seq": seq,
+        "at": "2026-12-24T12:00:00Z",
+        "author": author,
+        "kind": kind,
+        "body": body,
+        "depth": 0,
+    })
+}
+
+fn initialize_rooms(p: &Peer, ui: &mut Ui, rooms: Value) {
+    p.reply(
+        "poo/initialize",
+        json!({
+            "protocol_version": 1,
+            "build": {"name": "fake", "version": "1", "poo_version": "v0.34.1"},
+            "capabilities": {
+                "compaction": false,
+                "decider": false,
+                "feeds": false,
+                "history_origin": false,
+                "jobs": false,
+                "attach": true,
+                "input_submissions": true,
+                "attachment_refs": true,
+                "live_state": true,
+                "view": {"version": 1},
+                "derby": {"version": 1},
+                "derby.room": {"version": 1}
+            },
+            "models": {}
+        }),
+    );
+    let list = p.wait_for("derby/room.list");
+    assert_eq!(list["params"], json!({}));
+    p.answer(&list, json!({"rooms": rooms}));
+    let projects = p.wait_for("derby/projects.list");
+    p.answer(&projects, json!({"items": [], "page": {"page_size": 50}}));
+    let sessions = p.wait_for("session/list");
+    p.answer(&sessions, json!({"sessions": [], "has_more": false}));
+    p.until(ui, |m| {
+        matches!(m.room_catalog(), RoomCatalogState::Ready(_))
+    });
+}
+
+#[test]
+fn binding_room_id_propagates_and_connect_lists_rooms() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.reply(
+        "poo/initialize",
+        json!({
+            "protocol_version": 1,
+            "build": {"name": "fake", "version": "1", "poo_version": "v0.34.1"},
+            "capabilities": {
+                "compaction": false,
+                "decider": false,
+                "feeds": false,
+                "history_origin": false,
+                "jobs": false,
+                "attach": true,
+                "input_submissions": true,
+                "attachment_refs": true,
+                "live_state": true,
+                "view": {"version": 1},
+                "derby": {"version": 1},
+                "derby.room": {"version": 1}
+            },
+            "models": {}
+        }),
+    );
+    let list = p.wait_for("derby/room.list");
+    assert_eq!(list["params"], json!({}));
+    p.answer(&list, json!({"rooms": [summary()]}));
+    let projects = p.wait_for("derby/projects.list");
+    p.answer(&projects, json!({"items": [], "page": {"page_size": 50}}));
+    let sessions = p.wait_for("session/list");
+    p.answer(
+        &sessions,
+        json!({
+            "sessions": [session_row("s", "Selected", "-")],
+            "has_more": false
+        }),
+    );
+    let bindings = p.wait_for("derby/conversations.bindings");
+    p.answer(
+        &bindings,
+        json!({"bindings": [{"session_id": "s", "project_id": "derby", "room_id": ROOM_ID}]}),
+    );
+    p.until(&mut ui, |m| {
+        m.room_capability().is_some_and(|c| c.version == 1)
+            && matches!(m.room_catalog(), RoomCatalogState::Ready(rooms) if rooms.len() == 1)
+            && m.session("s")
+                .is_some_and(|s| s.room_id.as_deref() == Some(ROOM_ID))
+    });
+    assert_eq!(ui.state.model.room_capability().unwrap().version, 1);
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
+fn open_room_ingests_events_streams_and_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    initialize_rooms(&p, &mut ui, json!([summary()]));
+
+    ui.update(|s, _| s.model.open_room(ROOM_ID, None));
+    let get = p.wait_for("derby/room.get");
+    assert_eq!(get["params"], json!({"room_id": ROOM_ID, "watch": true}));
+    p.answer(
+        &get,
+        json!({
+            "room": detail(false, json!([])),
+            "events": [event(1, "human_input", "human", "Start")],
+            "next_seq": 1,
+            "has_more": false,
+        }),
+    );
+    p.until(&mut ui, |m| {
+        m.watched_room()
+            .is_some_and(|w| w.events.len() == 1 && w.next_seq == 1)
+    });
+
+    p.put(json!({
+        "jsonrpc": "2.0",
+        "method": "derby/room.stream",
+        "params": {"room_id": ROOM_ID, "head": "lead", "phase": "start"}
+    }));
+    p.put(json!({
+        "jsonrpc": "2.0",
+        "method": "derby/room.stream",
+        "params": {"room_id": ROOM_ID, "head": "lead", "phase": "delta", "text": "Hello "}
+    }));
+    p.put(json!({
+        "jsonrpc": "2.0",
+        "method": "derby/room.stream",
+        "params": {"room_id": ROOM_ID, "head": "lead", "phase": "tool", "tool": "bash", "tool_status": "running"}
+    }));
+    p.until(&mut ui, |m| {
+        m.watched_room().is_some_and(|w| {
+            w.stream("lead").is_some_and(|s| {
+                s.streaming
+                    && s.text == "Hello "
+                    && s.active_tool.as_deref() == Some("bash")
+                    && s.tool_status.as_deref() == Some("running")
+            })
+        })
+    });
+
+    p.put(json!({
+        "jsonrpc": "2.0",
+        "method": "derby/room.stream",
+        "params": {"room_id": ROOM_ID, "head": "lead", "phase": "end"}
+    }));
+    p.put(json!({
+        "jsonrpc": "2.0",
+        "method": "derby/room.event",
+        "params": {"room_id": ROOM_ID, "event": event(2, "head_output", "lead", "Hello ")}
+    }));
+    p.until(&mut ui, |m| {
+        m.watched_room().is_some_and(|w| {
+            w.events.len() == 2
+                && w.next_seq == 2
+                && w.stream("lead")
+                    .is_some_and(|s| !s.streaming && s.text.is_empty())
+        })
+    });
+
+    p.put(json!({
+        "jsonrpc": "2.0",
+        "method": "derby/room.state",
+        "params": {
+            "room_id": ROOM_ID,
+            "heads": [head("working")],
+            "turn_active": true,
+            "active_heads": ["lead"],
+            "pending_asks": [ask()]
+        }
+    }));
+    p.until(&mut ui, |m| {
+        let watched = m.watched_room().unwrap();
+        let RoomCatalogState::Ready(rooms) = m.room_catalog() else {
+            return false;
+        };
+        watched.detail.turn_active
+            && watched.detail.pending_asks.len() == 1
+            && watched.detail.heads[0].status == RoomHeadStatus::Working
+            && rooms[0].turn_active
+            && rooms[0].pending_permissions == 1
+            && rooms[0].heads[0].status == RoomHeadStatus::Working
+    });
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
+fn reconnect_catches_up_watched_room_after_seq() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, mut p) = Peer::start(&dir);
+    initialize_rooms(&p, &mut ui, json!([summary()]));
+
+    ui.update(|s, _| s.model.open_room(ROOM_ID, None));
+    let get = p.wait_for("derby/room.get");
+    p.answer(
+        &get,
+        json!({
+            "room": detail(true, json!([])),
+            "events": [event(1, "human_input", "human", "One"), event(2, "head_output", "lead", "Two")],
+            "next_seq": 2,
+            "has_more": false,
+        }),
+    );
+    p.until(&mut ui, |m| {
+        m.watched_room()
+            .is_some_and(|w| w.events.len() == 2 && w.next_seq == 2)
+    });
+    p.put(json!({
+        "jsonrpc": "2.0",
+        "method": "derby/room.stream",
+        "params": {"room_id": ROOM_ID, "head": "lead", "phase": "delta", "text": "stale"}
+    }));
+    p.until(&mut ui, |m| {
+        m.watched_room()
+            .is_some_and(|w| w.stream("lead").is_some_and(|s| s.text == "stale"))
+    });
+
+    p.inbox.fail(Failure::Transport("EOF".into()));
+    p.inbox = p.reconnections.recv_timeout(WAIT).unwrap();
+    p.until(&mut ui, |m| m.status.as_deref() == Some("Reconnecting"));
+    p.reply(
+        "poo/initialize",
+        json!({
+            "protocol_version": 1,
+            "build": {"name": "fake", "version": "1", "poo_version": "v0.34.1"},
+            "capabilities": {
+                "compaction": false,
+                "decider": false,
+                "feeds": false,
+                "history_origin": false,
+                "jobs": false,
+                "attach": true,
+                "input_submissions": true,
+                "attachment_refs": true,
+                "live_state": true,
+                "view": {"version": 1},
+                "derby": {"version": 1},
+                "derby.room": {"version": 1}
+            },
+            "models": {}
+        }),
+    );
+
+    let list = p.wait_for("derby/room.list");
+    assert_eq!(list["params"], json!({}));
+    p.answer(&list, json!({"rooms": [summary()]}));
+    let get = p.wait_for("derby/room.get");
+    assert_eq!(
+        get["params"],
+        json!({"room_id": ROOM_ID, "after_seq": 2, "watch": true})
+    );
+    p.answer(
+        &get,
+        json!({
+            "room": detail(false, json!([])),
+            "events": [event(2, "head_output", "lead", "Two"), event(3, "human_input", "human", "Three")],
+            "next_seq": 3,
+            "has_more": false,
+        }),
+    );
+    let projects = p.wait_for("derby/projects.list");
+    p.answer(&projects, json!({"items": [], "page": {"page_size": 50}}));
+    let sessions = p.wait_for("session/list");
+    p.answer(&sessions, json!({"sessions": [], "has_more": false}));
+    p.until(&mut ui, |m| {
+        m.watched_room().is_some_and(|w| {
+            w.streams.is_empty()
+                && w.events.iter().map(|e| e.seq.get()).collect::<Vec<_>>() == vec![1, 2, 3]
+                && w.next_seq == 3
+        })
+    });
+    drop(ui);
+    p.thread.join().unwrap();
+}

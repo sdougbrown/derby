@@ -319,3 +319,79 @@
 {"jsonrpc":"2.0","id":"harness.usage/unavailable","error":{"code":-32000,"message":"harness catalog is unavailable","data":{"code":"unavailable"}}}
 {"jsonrpc":"2.0","id":"harness.usage/invalid_params","method":"derby/harness.usage","params":{"harness":"agy"}}
 {"jsonrpc":"2.0","id":"harness.usage/invalid_params","error":{"code":-32602,"message":"Invalid params","data":{"code":"invalid_params"}}}
+{"jsonrpc":"2.0","id":"room.list","method":"derby/room.list","params":{}}
+{"jsonrpc":"2.0","id":"room.list","result":{"rooms":[{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","name":"Sprint room","project_id":"derby","working_dir":"/tmp/derby","head_count":1,"heads":[{"name":"lead","session_id":"01M9NEXGEXKA2SC84PDD627SKZ","harness":"poo","status":"idle"}],"turn_active":false,"pending_permissions":0,"created_at":"2026-12-24T12:00:00Z","updated_at":"2026-12-24T12:00:00Z"}]}}
+{"jsonrpc":"2.0","id":"room.list/unavailable","method":"derby/room.list","params":{}}
+{"jsonrpc":"2.0","id":"room.list/unavailable","error":{"code":-32000,"message":"rooms are unavailable","data":{"code":"unavailable"}}}
+{"jsonrpc":"2.0","id":"room.create","method":"derby/room.create","params":{"name":"Sprint room","working_dir":"/tmp/derby","heads":[{"name":"lead","harness":"poo","model":"poo-default","reasoning":"high","placement":"sandbox","role":"worker"},{"name":"reviewer","session_id":"01M9NEXGEXKA2SC84PDD627SKZ"}],"max_depth":2,"max_auto":6,"parallel_fanout":true}}
+{"jsonrpc":"2.0","id":"room.create","result":{"room":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","name":"Sprint room","project_id":"derby","working_dir":"/tmp/derby","max_depth":2,"max_auto":6,"parallel_fanout":false,"heads":[{"name":"lead","session_id":"01M9NEXGEXKA2SC84PDD627SKZ","harness":"poo","model":"poo-default","reasoning":"high","placement":"sandbox","role":"worker","status":"idle","active_tool":"bash"}],"turn_active":false,"active_heads":[],"pending_asks":[],"created_at":"2026-12-24T12:00:00Z","updated_at":"2026-12-24T12:00:00Z"}}}
+{"jsonrpc":"2.0","id":"room.create/not_found","method":"derby/room.create","params":{"name":"Sprint room","working_dir":"/tmp/derby","heads":[{"name":"lead","harness":"poo","model":"poo-default","reasoning":"high","placement":"sandbox","role":"worker"},{"name":"reviewer","session_id":"01M9NEXGEXKA2SC84PDD627SKZ"}],"max_depth":2,"max_auto":6,"parallel_fanout":true}}
+{"jsonrpc":"2.0","id":"room.create/not_found","error":{"code":-32000,"message":"room not found","data":{"code":"not_found"}}}
+{"jsonrpc":"2.0","id":"room.create/path_not_allowed","method":"derby/room.create","params":{"name":"Sprint room","working_dir":"/tmp/derby","heads":[{"name":"lead","harness":"poo","model":"poo-default","reasoning":"high","placement":"sandbox","role":"worker"},{"name":"reviewer","session_id":"01M9NEXGEXKA2SC84PDD627SKZ"}],"max_depth":2,"max_auto":6,"parallel_fanout":true}}
+{"jsonrpc":"2.0","id":"room.create/path_not_allowed","error":{"code":-32000,"message":"working_dir must be a registered project slug or -","data":{"code":"path_not_allowed"}}}
+{"jsonrpc":"2.0","id":"room.create/placement_stale","method":"derby/room.create","params":{"name":"Sprint room","working_dir":"/tmp/derby","heads":[{"name":"lead","harness":"poo","model":"poo-default","reasoning":"high","placement":"sandbox","role":"worker"},{"name":"reviewer","session_id":"01M9NEXGEXKA2SC84PDD627SKZ"}],"max_depth":2,"max_auto":6,"parallel_fanout":true}}
+{"jsonrpc":"2.0","id":"room.create/placement_stale","error":{"code":-32000,"message":"placement stale","data":{"code":"placement_stale"}}}
+{"jsonrpc":"2.0","id":"room.create/unavailable","method":"derby/room.create","params":{"name":"Sprint room","working_dir":"/tmp/derby","heads":[{"name":"lead","harness":"poo","model":"poo-default","reasoning":"high","placement":"sandbox","role":"worker"},{"name":"reviewer","session_id":"01M9NEXGEXKA2SC84PDD627SKZ"}],"max_depth":2,"max_auto":6,"parallel_fanout":true}}
+{"jsonrpc":"2.0","id":"room.create/unavailable","error":{"code":-32000,"message":"rooms are unavailable","data":{"code":"unavailable"}}}
+{"jsonrpc":"2.0","id":"room.create/service_unavailable","method":"derby/room.create","params":{"name":"Sprint room","working_dir":"/tmp/derby","heads":[{"name":"lead","harness":"poo","model":"poo-default","reasoning":"high","placement":"sandbox","role":"worker"},{"name":"reviewer","session_id":"01M9NEXGEXKA2SC84PDD627SKZ"}],"max_depth":2,"max_auto":6,"parallel_fanout":true}}
+{"jsonrpc":"2.0","id":"room.create/service_unavailable","error":{"code":-32000,"message":"room engine unavailable","data":{"code":"service_unavailable"}}}
+{"jsonrpc":"2.0","id":"room.get","method":"derby/room.get","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","after_seq":0,"limit":50,"watch":true}}
+{"jsonrpc":"2.0","id":"room.get","result":{"room":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","name":"Sprint room","project_id":"derby","working_dir":"/tmp/derby","max_depth":2,"max_auto":6,"parallel_fanout":false,"heads":[{"name":"lead","session_id":"01M9NEXGEXKA2SC84PDD627SKZ","harness":"poo","model":"poo-default","reasoning":"high","placement":"sandbox","role":"worker","status":"idle","active_tool":"bash"}],"turn_active":false,"active_heads":[],"pending_asks":[],"created_at":"2026-12-24T12:00:00Z","updated_at":"2026-12-24T12:00:00Z"},"events":[{"id":"ev_1","seq":1,"at":"2026-12-24T12:00:00Z","author":"human","kind":"human_input","body":"Start","targets":["lead"],"depth":0}],"next_seq":1,"has_more":false}}
+{"jsonrpc":"2.0","id":"room.get/not_found","method":"derby/room.get","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0"}}
+{"jsonrpc":"2.0","id":"room.get/not_found","error":{"code":-32000,"message":"room not found","data":{"code":"not_found"}}}
+{"jsonrpc":"2.0","id":"room.get/unavailable","method":"derby/room.get","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0"}}
+{"jsonrpc":"2.0","id":"room.get/unavailable","error":{"code":-32000,"message":"rooms are unavailable","data":{"code":"unavailable"}}}
+{"jsonrpc":"2.0","id":"room.get/service_unavailable","method":"derby/room.get","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0"}}
+{"jsonrpc":"2.0","id":"room.get/service_unavailable","error":{"code":-32000,"message":"room engine unavailable","data":{"code":"service_unavailable"}}}
+{"jsonrpc":"2.0","id":"room.add_head","method":"derby/room.add_head","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","head":{"name":"reviewer","harness":"agy"}}}
+{"jsonrpc":"2.0","id":"room.add_head","result":{"room":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","name":"Sprint room","project_id":"derby","working_dir":"/tmp/derby","max_depth":2,"max_auto":6,"parallel_fanout":false,"heads":[{"name":"lead","session_id":"01M9NEXGEXKA2SC84PDD627SKZ","harness":"poo","model":"poo-default","reasoning":"high","placement":"sandbox","role":"worker","status":"idle","active_tool":"bash"}],"turn_active":false,"active_heads":[],"pending_asks":[],"created_at":"2026-12-24T12:00:00Z","updated_at":"2026-12-24T12:00:00Z"},"head":{"name":"lead","session_id":"01M9NEXGEXKA2SC84PDD627SKZ","harness":"poo","status":"idle"}}}
+{"jsonrpc":"2.0","id":"room.add_head/not_found","method":"derby/room.add_head","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","head":{"name":"reviewer","harness":"agy"}}}
+{"jsonrpc":"2.0","id":"room.add_head/not_found","error":{"code":-32000,"message":"room not found","data":{"code":"not_found"}}}
+{"jsonrpc":"2.0","id":"room.add_head/busy","method":"derby/room.add_head","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","head":{"name":"reviewer","harness":"agy"}}}
+{"jsonrpc":"2.0","id":"room.add_head/busy","error":{"code":-32000,"message":"room has an active turn","data":{"code":"busy"}}}
+{"jsonrpc":"2.0","id":"room.add_head/placement_stale","method":"derby/room.add_head","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","head":{"name":"reviewer","harness":"agy"}}}
+{"jsonrpc":"2.0","id":"room.add_head/placement_stale","error":{"code":-32000,"message":"placement stale","data":{"code":"placement_stale"}}}
+{"jsonrpc":"2.0","id":"room.add_head/unavailable","method":"derby/room.add_head","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","head":{"name":"reviewer","harness":"agy"}}}
+{"jsonrpc":"2.0","id":"room.add_head/unavailable","error":{"code":-32000,"message":"rooms are unavailable","data":{"code":"unavailable"}}}
+{"jsonrpc":"2.0","id":"room.add_head/service_unavailable","method":"derby/room.add_head","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","head":{"name":"reviewer","harness":"agy"}}}
+{"jsonrpc":"2.0","id":"room.add_head/service_unavailable","error":{"code":-32000,"message":"room engine unavailable","data":{"code":"service_unavailable"}}}
+{"jsonrpc":"2.0","id":"room.send","method":"derby/room.send","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","text":"Start","targets":["lead"]}}
+{"jsonrpc":"2.0","id":"room.send","result":{"event":{"id":"ev_1","seq":1,"at":"2026-12-24T12:00:00Z","author":"human","kind":"human_input","body":"Start","targets":["lead"],"depth":0}}}
+{"jsonrpc":"2.0","id":"room.send/not_found","method":"derby/room.send","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","text":"Start"}}
+{"jsonrpc":"2.0","id":"room.send/not_found","error":{"code":-32000,"message":"room not found","data":{"code":"not_found"}}}
+{"jsonrpc":"2.0","id":"room.send/busy","method":"derby/room.send","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","text":"Start"}}
+{"jsonrpc":"2.0","id":"room.send/busy","error":{"code":-32000,"message":"room has an active turn","data":{"code":"busy"}}}
+{"jsonrpc":"2.0","id":"room.send/unavailable","method":"derby/room.send","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","text":"Start"}}
+{"jsonrpc":"2.0","id":"room.send/unavailable","error":{"code":-32000,"message":"rooms are unavailable","data":{"code":"unavailable"}}}
+{"jsonrpc":"2.0","id":"room.send/service_unavailable","method":"derby/room.send","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","text":"Start"}}
+{"jsonrpc":"2.0","id":"room.send/service_unavailable","error":{"code":-32000,"message":"room engine unavailable","data":{"code":"service_unavailable"}}}
+{"jsonrpc":"2.0","id":"room.abort","method":"derby/room.abort","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0"}}
+{"jsonrpc":"2.0","id":"room.abort","result":{"aborted":true}}
+{"jsonrpc":"2.0","id":"room.abort/not_found","method":"derby/room.abort","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0"}}
+{"jsonrpc":"2.0","id":"room.abort/not_found","error":{"code":-32000,"message":"room not found","data":{"code":"not_found"}}}
+{"jsonrpc":"2.0","id":"room.abort/unavailable","method":"derby/room.abort","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0"}}
+{"jsonrpc":"2.0","id":"room.abort/unavailable","error":{"code":-32000,"message":"rooms are unavailable","data":{"code":"unavailable"}}}
+{"jsonrpc":"2.0","id":"room.abort/service_unavailable","method":"derby/room.abort","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0"}}
+{"jsonrpc":"2.0","id":"room.abort/service_unavailable","error":{"code":-32000,"message":"room engine unavailable","data":{"code":"service_unavailable"}}}
+{"jsonrpc":"2.0","id":"room.answer_permission","method":"derby/room.answer_permission","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","head":"lead","ask_id":"ask-1","decision":"allow"}}
+{"jsonrpc":"2.0","id":"room.answer_permission","result":{"resolved":true}}
+{"jsonrpc":"2.0","id":"room.answer_permission/not_found","method":"derby/room.answer_permission","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","head":"lead","ask_id":"ask-1","decision":"allow"}}
+{"jsonrpc":"2.0","id":"room.answer_permission/not_found","error":{"code":-32000,"message":"room not found","data":{"code":"not_found"}}}
+{"jsonrpc":"2.0","id":"room.answer_permission/unavailable","method":"derby/room.answer_permission","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","head":"lead","ask_id":"ask-1","decision":"allow"}}
+{"jsonrpc":"2.0","id":"room.answer_permission/unavailable","error":{"code":-32000,"message":"rooms are unavailable","data":{"code":"unavailable"}}}
+{"jsonrpc":"2.0","id":"room.answer_permission/service_unavailable","method":"derby/room.answer_permission","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","head":"lead","ask_id":"ask-1","decision":"allow"}}
+{"jsonrpc":"2.0","id":"room.answer_permission/service_unavailable","error":{"code":-32000,"message":"room engine unavailable","data":{"code":"service_unavailable"}}}
+{"jsonrpc":"2.0","id":"room.delete","method":"derby/room.delete","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0"}}
+{"jsonrpc":"2.0","id":"room.delete","result":{}}
+{"jsonrpc":"2.0","id":"room.delete/not_found","method":"derby/room.delete","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0"}}
+{"jsonrpc":"2.0","id":"room.delete/not_found","error":{"code":-32000,"message":"room not found","data":{"code":"not_found"}}}
+{"jsonrpc":"2.0","id":"room.delete/unavailable","method":"derby/room.delete","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0"}}
+{"jsonrpc":"2.0","id":"room.delete/unavailable","error":{"code":-32000,"message":"rooms are unavailable","data":{"code":"unavailable"}}}
+{"jsonrpc":"2.0","id":"room.delete/service_unavailable","method":"derby/room.delete","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0"}}
+{"jsonrpc":"2.0","id":"room.delete/service_unavailable","error":{"code":-32000,"message":"room engine unavailable","data":{"code":"service_unavailable"}}}
+{"jsonrpc":"2.0","method":"derby/room.event","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","event":{"id":"ev_2","seq":2,"at":"2026-12-24T12:00:00Z","author":"lead","kind":"head_output","body":"Done","parents":["ev_1"],"depth":1,"mode":"answer","stop_reason":"end_turn"}}}
+{"jsonrpc":"2.0","method":"derby/room.stream","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","head":"lead","phase":"start"}}
+{"jsonrpc":"2.0","method":"derby/room.stream","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","head":"lead","phase":"delta","text":"Work"}}
+{"jsonrpc":"2.0","method":"derby/room.stream","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","head":"lead","phase":"tool","tool":"bash","tool_status":"running"}}
+{"jsonrpc":"2.0","method":"derby/room.stream","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","head":"lead","phase":"end"}}
+{"jsonrpc":"2.0","method":"derby/room.state","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","heads":[{"name":"lead","session_id":"01M9NEXGEXKA2SC84PDD627SKZ","harness":"poo","status":"working"}],"turn_active":true,"active_heads":["lead"],"pending_asks":[{"head":"lead","session_id":"01M9NEXGEXKA2SC84PDD627SKZ","ask_id":"ask-1","tool":"bash","summary":"Run command"}]}}

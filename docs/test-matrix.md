@@ -78,6 +78,17 @@ The validator checks valid and malformed exchanges for each method, including al
 - `derby/projects.list_tasks`
 - `derby/projects.register`
 - `derby/projects.status`
+- `derby/room.abort`
+- `derby/room.add_head`
+- `derby/room.answer_permission`
+- `derby/room.create`
+- `derby/room.delete`
+- `derby/room.event`
+- `derby/room.get`
+- `derby/room.list`
+- `derby/room.send`
+- `derby/room.state`
+- `derby/room.stream`
 - `derby/session.caps`
 - `derby/source.list`
 - `derby/source.patch`

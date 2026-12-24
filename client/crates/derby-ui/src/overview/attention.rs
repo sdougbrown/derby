@@ -611,6 +611,7 @@ mod tests {
             project_id: None,
             harness: Some(derby_wire::derby::HarnessName::Agy),
             placement: None,
+            room_id: None,
             can_fork: false,
             working_dir: "-".into(),
             untitled: false,

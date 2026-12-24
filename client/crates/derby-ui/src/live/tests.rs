@@ -1,4 +1,5 @@
 mod overview;
+mod room;
 mod work;
 use super::*;
 use crate::{

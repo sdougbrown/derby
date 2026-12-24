@@ -448,6 +448,7 @@ impl Sidebar {
                                 b.project_id.map(|p| p.to_string()),
                                 b.harness,
                                 b.placement.map(|p| p.to_string()),
+                                b.room_id.map(|r| r.to_string()),
                             ),
                         )
                     })
@@ -457,13 +458,18 @@ impl Sidebar {
                     if j.saved().hidden.contains(&id) {
                         continue;
                     }
-                    let (project_id, harness, placement, terminal) = match visible.get(&id) {
-                        Some((project_id, harness, placement)) => {
-                            (project_id.clone(), *harness, placement.clone(), false)
-                        }
+                    let (project_id, harness, placement, room_id, terminal) = match visible.get(&id)
+                    {
+                        Some((project_id, harness, placement, room_id)) => (
+                            project_id.clone(),
+                            *harness,
+                            placement.clone(),
+                            room_id.clone(),
+                            false,
+                        ),
                         None => match matching_project(&self.building.projects, &row.working_dir) {
-                            Some(project_id) => (Some(project_id), None, None, false),
-                            None => (None, None, None, true),
+                            Some(project_id) => (Some(project_id), None, None, None, false),
+                            None => (None, None, None, None, true),
                         },
                     };
                     let can_fork = row.mode == "logged"
@@ -477,6 +483,7 @@ impl Sidebar {
                             project_id,
                             harness,
                             placement,
+                            room_id,
                             can_fork,
                             working_dir: row.working_dir,
                             untitled: name.is_none(),

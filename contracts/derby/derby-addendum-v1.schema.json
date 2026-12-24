@@ -1652,6 +1652,9 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 128
+        },
+        "room_id": {
+          "$ref": "#/$defs/RoomId"
         }
       }
     },
@@ -1787,6 +1790,15 @@
       "oneOf": [
         {
           "$ref": "#/$defs/AvenorChangedNotification"
+        },
+        {
+          "$ref": "#/$defs/RoomEventNotification"
+        },
+        {
+          "$ref": "#/$defs/RoomStreamNotification"
+        },
+        {
+          "$ref": "#/$defs/RoomStateNotification"
         }
       ]
     },
@@ -1899,6 +1911,30 @@
         },
         {
           "$ref": "#/$defs/HarnessUsageRequest"
+        },
+        {
+          "$ref": "#/$defs/RoomListRequest"
+        },
+        {
+          "$ref": "#/$defs/RoomCreateRequest"
+        },
+        {
+          "$ref": "#/$defs/RoomGetRequest"
+        },
+        {
+          "$ref": "#/$defs/RoomAddHeadRequest"
+        },
+        {
+          "$ref": "#/$defs/RoomSendRequest"
+        },
+        {
+          "$ref": "#/$defs/RoomAbortRequest"
+        },
+        {
+          "$ref": "#/$defs/RoomAnswerPermissionRequest"
+        },
+        {
+          "$ref": "#/$defs/RoomDeleteRequest"
         }
       ]
     },
@@ -2053,6 +2089,7 @@
                 "properties": {
                   "code": {
                     "enum": [
+                      "busy",
                       "capability_unavailable",
                       "conflict",
                       "content_too_large",
@@ -2091,6 +2128,7 @@
     "ErrorCode": {
       "type": "string",
       "enum": [
+        "busy",
         "capability_unavailable",
         "conflict",
         "content_too_large",
@@ -3768,6 +3806,30 @@
             },
             {
               "$ref": "#/$defs/HarnessUsageResult"
+            },
+            {
+              "$ref": "#/$defs/RoomListResult"
+            },
+            {
+              "$ref": "#/$defs/RoomCreateResult"
+            },
+            {
+              "$ref": "#/$defs/RoomGetResult"
+            },
+            {
+              "$ref": "#/$defs/RoomAddHeadResult"
+            },
+            {
+              "$ref": "#/$defs/RoomSendResult"
+            },
+            {
+              "$ref": "#/$defs/RoomAbortResult"
+            },
+            {
+              "$ref": "#/$defs/RoomAnswerPermissionResult"
+            },
+            {
+              "$ref": "#/$defs/RoomDeleteResult"
             }
           ]
         }
@@ -4020,6 +4082,1016 @@
         },
         "version": {
           "type": "string"
+        }
+      }
+    },
+    "RoomAbortErrorCode": {
+      "type": "string",
+      "enum": [
+        "not_found",
+        "unavailable",
+        "service_unavailable"
+      ]
+    },
+    "RoomAbortParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "room_id"
+      ],
+      "properties": {
+        "room_id": {
+          "$ref": "#/$defs/RoomId"
+        }
+      }
+    },
+    "RoomAbortRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/room.abort"
+        },
+        "params": {
+          "$ref": "#/$defs/RoomAbortParams"
+        }
+      }
+    },
+    "RoomAbortResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "aborted"
+      ],
+      "properties": {
+        "aborted": {
+          "type": "boolean"
+        }
+      }
+    },
+    "RoomAddHeadErrorCode": {
+      "type": "string",
+      "enum": [
+        "not_found",
+        "busy",
+        "placement_stale",
+        "unavailable",
+        "service_unavailable"
+      ]
+    },
+    "RoomAddHeadParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "room_id",
+        "head"
+      ],
+      "properties": {
+        "room_id": {
+          "$ref": "#/$defs/RoomId"
+        },
+        "head": {
+          "$ref": "#/$defs/RoomHeadSpec"
+        }
+      }
+    },
+    "RoomAddHeadRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/room.add_head"
+        },
+        "params": {
+          "$ref": "#/$defs/RoomAddHeadParams"
+        }
+      }
+    },
+    "RoomAddHeadResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "room",
+        "head"
+      ],
+      "properties": {
+        "room": {
+          "$ref": "#/$defs/RoomDetail"
+        },
+        "head": {
+          "$ref": "#/$defs/RoomHead"
+        }
+      }
+    },
+    "RoomAnswerDecision": {
+      "type": "string",
+      "enum": [
+        "allow",
+        "deny"
+      ]
+    },
+    "RoomAnswerPermissionErrorCode": {
+      "type": "string",
+      "enum": [
+        "not_found",
+        "unavailable",
+        "service_unavailable"
+      ]
+    },
+    "RoomAnswerPermissionParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "room_id",
+        "head",
+        "ask_id",
+        "decision"
+      ],
+      "properties": {
+        "room_id": {
+          "$ref": "#/$defs/RoomId"
+        },
+        "head": {
+          "$ref": "#/$defs/RoomHeadName"
+        },
+        "ask_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "decision": {
+          "$ref": "#/$defs/RoomAnswerDecision"
+        }
+      }
+    },
+    "RoomAnswerPermissionRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/room.answer_permission"
+        },
+        "params": {
+          "$ref": "#/$defs/RoomAnswerPermissionParams"
+        }
+      }
+    },
+    "RoomAnswerPermissionResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "resolved"
+      ],
+      "properties": {
+        "resolved": {
+          "type": "boolean"
+        }
+      }
+    },
+    "RoomCapability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version"
+      ],
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        }
+      },
+      "description": "The derby.room capability in poo/initialize: Derby answers derby/room.* methods on this host."
+    },
+    "RoomCreateErrorCode": {
+      "type": "string",
+      "enum": [
+        "not_found",
+        "path_not_allowed",
+        "placement_stale",
+        "unavailable",
+        "service_unavailable"
+      ]
+    },
+    "RoomCreateParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "working_dir",
+        "heads"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "working_dir": {
+          "type": "string",
+          "minLength": 1
+        },
+        "heads": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RoomHeadSpec"
+          },
+          "minItems": 1,
+          "maxItems": 32
+        },
+        "max_depth": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_auto": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "parallel_fanout": {
+          "type": "boolean"
+        }
+      }
+    },
+    "RoomCreateRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/room.create"
+        },
+        "params": {
+          "$ref": "#/$defs/RoomCreateParams"
+        }
+      }
+    },
+    "RoomCreateResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "room"
+      ],
+      "properties": {
+        "room": {
+          "$ref": "#/$defs/RoomDetail"
+        }
+      }
+    },
+    "RoomDeleteErrorCode": {
+      "type": "string",
+      "enum": [
+        "not_found",
+        "unavailable",
+        "service_unavailable"
+      ]
+    },
+    "RoomDeleteParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "room_id"
+      ],
+      "properties": {
+        "room_id": {
+          "$ref": "#/$defs/RoomId"
+        }
+      }
+    },
+    "RoomDeleteRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/room.delete"
+        },
+        "params": {
+          "$ref": "#/$defs/RoomDeleteParams"
+        }
+      }
+    },
+    "RoomDeleteResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {}
+    },
+    "RoomDetail": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "room_id",
+        "name",
+        "working_dir",
+        "max_depth",
+        "max_auto",
+        "parallel_fanout",
+        "heads",
+        "turn_active",
+        "active_heads",
+        "pending_asks",
+        "created_at",
+        "updated_at"
+      ],
+      "properties": {
+        "room_id": {
+          "$ref": "#/$defs/RoomId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "project_id": {
+          "$ref": "#/$defs/ProjectId"
+        },
+        "working_dir": {
+          "type": "string"
+        },
+        "max_depth": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_auto": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "parallel_fanout": {
+          "type": "boolean"
+        },
+        "heads": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RoomHead"
+          }
+        },
+        "turn_active": {
+          "type": "boolean"
+        },
+        "active_heads": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "pending_asks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RoomPendingAsk"
+          }
+        },
+        "created_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "updated_at": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      }
+    },
+    "RoomEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "seq",
+        "at",
+        "author",
+        "kind",
+        "body",
+        "depth"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "author": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/RoomEventKind"
+        },
+        "body": {
+          "type": "string"
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "parents": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "depth": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "mode": {
+          "$ref": "#/$defs/RoomEventMode"
+        },
+        "stop_reason": {
+          "type": "string"
+        }
+      }
+    },
+    "RoomEventKind": {
+      "type": "string",
+      "enum": [
+        "human_input",
+        "head_output",
+        "governor",
+        "system"
+      ]
+    },
+    "RoomEventMode": {
+      "type": "string",
+      "enum": [
+        "answer",
+        "react"
+      ]
+    },
+    "RoomEventNotification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/room.event"
+        },
+        "params": {
+          "$ref": "#/$defs/RoomEventParams"
+        }
+      }
+    },
+    "RoomEventParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "room_id",
+        "event"
+      ],
+      "properties": {
+        "room_id": {
+          "$ref": "#/$defs/RoomId"
+        },
+        "event": {
+          "$ref": "#/$defs/RoomEvent"
+        }
+      }
+    },
+    "RoomGetErrorCode": {
+      "type": "string",
+      "enum": [
+        "not_found",
+        "unavailable",
+        "service_unavailable"
+      ]
+    },
+    "RoomGetParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "room_id"
+      ],
+      "properties": {
+        "room_id": {
+          "$ref": "#/$defs/RoomId"
+        },
+        "after_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "watch": {
+          "type": "boolean"
+        }
+      }
+    },
+    "RoomGetRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/room.get"
+        },
+        "params": {
+          "$ref": "#/$defs/RoomGetParams"
+        }
+      }
+    },
+    "RoomGetResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "room",
+        "events",
+        "next_seq",
+        "has_more"
+      ],
+      "properties": {
+        "room": {
+          "$ref": "#/$defs/RoomDetail"
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RoomEvent"
+          }
+        },
+        "next_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "has_more": {
+          "type": "boolean"
+        }
+      }
+    },
+    "RoomHead": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "session_id",
+        "harness",
+        "status"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/RoomHeadName"
+        },
+        "session_id": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "harness": {
+          "$ref": "#/$defs/HarnessName"
+        },
+        "model": {
+          "type": "string"
+        },
+        "reasoning": {
+          "type": "string"
+        },
+        "placement": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/RoomHeadStatus"
+        },
+        "active_tool": {
+          "type": "string"
+        }
+      }
+    },
+    "RoomHeadName": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$"
+    },
+    "RoomHeadSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/RoomHeadName"
+        },
+        "harness": {
+          "$ref": "#/$defs/HarnessName"
+        },
+        "model": {
+          "type": "string"
+        },
+        "reasoning": {
+          "type": "string"
+        },
+        "placement": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "description": "Harness is required when session_id is omitted; with session_id it may be omitted or must match the session harness."
+    },
+    "RoomHeadStatus": {
+      "type": "string",
+      "enum": [
+        "idle",
+        "working",
+        "waiting",
+        "errored"
+      ]
+    },
+    "RoomId": {
+      "type": "string",
+      "pattern": "^rm-[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "RoomListErrorCode": {
+      "type": "string",
+      "enum": [
+        "unavailable"
+      ]
+    },
+    "RoomListParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {}
+    },
+    "RoomListRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/room.list"
+        },
+        "params": {
+          "$ref": "#/$defs/RoomListParams"
+        }
+      }
+    },
+    "RoomListResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rooms"
+      ],
+      "properties": {
+        "rooms": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RoomSummary"
+          }
+        }
+      }
+    },
+    "RoomPendingAsk": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "head",
+        "session_id",
+        "ask_id",
+        "tool",
+        "summary"
+      ],
+      "properties": {
+        "head": {
+          "$ref": "#/$defs/RoomHeadName"
+        },
+        "session_id": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "ask_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tool": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        }
+      }
+    },
+    "RoomSendErrorCode": {
+      "type": "string",
+      "enum": [
+        "not_found",
+        "busy",
+        "unavailable",
+        "service_unavailable"
+      ]
+    },
+    "RoomSendParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "room_id",
+        "text"
+      ],
+      "properties": {
+        "room_id": {
+          "$ref": "#/$defs/RoomId"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "RoomSendRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/room.send"
+        },
+        "params": {
+          "$ref": "#/$defs/RoomSendParams"
+        }
+      }
+    },
+    "RoomSendResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event"
+      ],
+      "properties": {
+        "event": {
+          "$ref": "#/$defs/RoomEvent"
+        }
+      }
+    },
+    "RoomStateNotification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/room.state"
+        },
+        "params": {
+          "$ref": "#/$defs/RoomStateParams"
+        }
+      }
+    },
+    "RoomStateParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "room_id",
+        "heads",
+        "turn_active",
+        "active_heads",
+        "pending_asks"
+      ],
+      "properties": {
+        "room_id": {
+          "$ref": "#/$defs/RoomId"
+        },
+        "heads": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RoomHead"
+          }
+        },
+        "turn_active": {
+          "type": "boolean"
+        },
+        "active_heads": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "pending_asks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RoomPendingAsk"
+          }
+        }
+      }
+    },
+    "RoomStreamNotification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/room.stream"
+        },
+        "params": {
+          "$ref": "#/$defs/RoomStreamParams"
+        }
+      }
+    },
+    "RoomStreamParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "room_id",
+        "head",
+        "phase"
+      ],
+      "properties": {
+        "room_id": {
+          "$ref": "#/$defs/RoomId"
+        },
+        "head": {
+          "$ref": "#/$defs/RoomHeadName"
+        },
+        "phase": {
+          "$ref": "#/$defs/RoomStreamPhase"
+        },
+        "text": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "tool_status": {
+          "type": "string"
+        }
+      }
+    },
+    "RoomStreamPhase": {
+      "type": "string",
+      "enum": [
+        "start",
+        "delta",
+        "tool",
+        "end"
+      ]
+    },
+    "RoomSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "room_id",
+        "name",
+        "working_dir",
+        "head_count",
+        "heads",
+        "turn_active",
+        "pending_permissions",
+        "created_at",
+        "updated_at"
+      ],
+      "properties": {
+        "room_id": {
+          "$ref": "#/$defs/RoomId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "project_id": {
+          "$ref": "#/$defs/ProjectId"
+        },
+        "working_dir": {
+          "type": "string"
+        },
+        "head_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "heads": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RoomHead"
+          }
+        },
+        "turn_active": {
+          "type": "boolean"
+        },
+        "pending_permissions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "created_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "updated_at": {
+          "$ref": "#/$defs/Timestamp"
         }
       }
     },
@@ -4460,6 +5532,120 @@
         },
         "error_code": {
           "$ref": "#/$defs/HarnessUsageErrorCode"
+        }
+      },
+      "derby/room.list": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/RoomListParams"
+        },
+        "result": {
+          "$ref": "#/$defs/RoomListResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/RoomListErrorCode"
+        }
+      },
+      "derby/room.create": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/RoomCreateParams"
+        },
+        "result": {
+          "$ref": "#/$defs/RoomCreateResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/RoomCreateErrorCode"
+        }
+      },
+      "derby/room.get": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/RoomGetParams"
+        },
+        "result": {
+          "$ref": "#/$defs/RoomGetResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/RoomGetErrorCode"
+        }
+      },
+      "derby/room.add_head": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/RoomAddHeadParams"
+        },
+        "result": {
+          "$ref": "#/$defs/RoomAddHeadResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/RoomAddHeadErrorCode"
+        }
+      },
+      "derby/room.send": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/RoomSendParams"
+        },
+        "result": {
+          "$ref": "#/$defs/RoomSendResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/RoomSendErrorCode"
+        }
+      },
+      "derby/room.abort": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/RoomAbortParams"
+        },
+        "result": {
+          "$ref": "#/$defs/RoomAbortResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/RoomAbortErrorCode"
+        }
+      },
+      "derby/room.answer_permission": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/RoomAnswerPermissionParams"
+        },
+        "result": {
+          "$ref": "#/$defs/RoomAnswerPermissionResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/RoomAnswerPermissionErrorCode"
+        }
+      },
+      "derby/room.delete": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/RoomDeleteParams"
+        },
+        "result": {
+          "$ref": "#/$defs/RoomDeleteResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/RoomDeleteErrorCode"
+        }
+      },
+      "derby/room.event": {
+        "direction": "server_to_client",
+        "params": {
+          "$ref": "#/$defs/RoomEventParams"
+        }
+      },
+      "derby/room.stream": {
+        "direction": "server_to_client",
+        "params": {
+          "$ref": "#/$defs/RoomStreamParams"
+        }
+      },
+      "derby/room.state": {
+        "direction": "server_to_client",
+        "params": {
+          "$ref": "#/$defs/RoomStateParams"
         }
       }
     },

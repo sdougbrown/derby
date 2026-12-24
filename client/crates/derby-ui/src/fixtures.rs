@@ -17,6 +17,7 @@ fn session(id: &str, title: &str, project: Option<&str>) -> Session {
         project_id: project.map(String::from),
         harness: None,
         placement: None,
+        room_id: None,
         can_fork: true,
         working_dir: project.map_or_else(|| "-".into(), |name| format!("~/Code/{name}")),
         untitled: false,
