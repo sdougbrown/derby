@@ -216,7 +216,7 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 			bindings:       bindings,
 			requests:       requests,
 			catalog:        opened,
-			gate:           gate,
+			sessionDir:     gate.KnownDir,
 			avenor:         newAvenorSurface(options.avenor),
 			node:           newNodeSurface(nodeOptionsWithPolicy(cfg, version, policyPath, policyExplicit, recordedPolicy)),
 			engine:         engine,

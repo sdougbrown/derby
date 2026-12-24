@@ -46,8 +46,16 @@ type sessionGate struct {
 	hiddenMu       sync.Mutex
 	hidden         map[string]struct{}
 	dirsMu         sync.Mutex
-	dirs           map[string]string
+	dirs           map[string]knownDirEntry
+	dirsSeq        uint64
 	engine         *harness.Manager
+}
+
+const maxKnownDirs = 4096
+
+type knownDirEntry struct {
+	dir string
+	seq uint64
 }
 
 func newSessionGate(bindings gateBindings, listProjects func() ([]projects.ProjectRecord, error), root, profile string, requests *admissions) (*sessionGate, error) {
@@ -62,7 +70,7 @@ func newSessionGate(bindings gateBindings, listProjects func() ([]projects.Proje
 		profile:    profile,
 		requests:   requests,
 		hidden:     map[string]struct{}{},
-		dirs:       map[string]string{},
+		dirs:       map[string]knownDirEntry{},
 	}, nil
 }
 
@@ -146,6 +154,7 @@ func (g *sessionGate) markHidden(id string) {
 	g.hiddenMu.Lock()
 	g.hidden[id] = struct{}{}
 	g.hiddenMu.Unlock()
+	g.forgetDir(id)
 }
 
 func (g *sessionGate) clearHidden(id string) {
@@ -187,23 +196,69 @@ func (g *sessionGate) hiddenSession(id string) bool {
 	return ok && row.Deleted
 }
 
-func (g *sessionGate) rememberDir(row json.RawMessage) {
+func rowSessionDir(row json.RawMessage) (string, string) {
 	var fields struct {
 		SessionID  string `json:"session_id"`
 		WorkingDir string `json:"working_dir"`
 	}
 	if err := json.Unmarshal(row, &fields); err != nil || fields.SessionID == "" || fields.WorkingDir == "" {
+		return "", ""
+	}
+	return fields.SessionID, fields.WorkingDir
+}
+
+func (g *sessionGate) forgetDir(sessionID string) {
+	g.dirsMu.Lock()
+	delete(g.dirs, sessionID)
+	g.dirsMu.Unlock()
+}
+
+func (g *sessionGate) replaceDirs(seen map[string]string) {
+	g.dirsMu.Lock()
+	defer g.dirsMu.Unlock()
+	next := make(map[string]knownDirEntry, len(seen))
+	for id, dir := range seen {
+		g.dirsSeq++
+		next[id] = knownDirEntry{dir: dir, seq: g.dirsSeq}
+	}
+	g.dirs = next
+	g.trimDirsLocked()
+}
+
+func (g *sessionGate) mergeDirs(seen map[string]string) {
+	if len(seen) == 0 {
 		return
 	}
 	g.dirsMu.Lock()
-	g.dirs[fields.SessionID] = fields.WorkingDir
-	g.dirsMu.Unlock()
+	defer g.dirsMu.Unlock()
+	for id, dir := range seen {
+		g.dirsSeq++
+		g.dirs[id] = knownDirEntry{dir: dir, seq: g.dirsSeq}
+	}
+	g.trimDirsLocked()
+}
+
+func (g *sessionGate) trimDirsLocked() {
+	for len(g.dirs) > maxKnownDirs {
+		oldestID := ""
+		var oldestSeq uint64
+		for id, entry := range g.dirs {
+			if oldestID == "" || entry.seq < oldestSeq {
+				oldestID = id
+				oldestSeq = entry.seq
+			}
+		}
+		if oldestID == "" {
+			break
+		}
+		delete(g.dirs, oldestID)
+	}
 }
 
 func (g *sessionGate) KnownDir(sessionID string) string {
 	g.dirsMu.Lock()
 	defer g.dirsMu.Unlock()
-	return g.dirs[sessionID]
+	return g.dirs[sessionID].dir
 }
 
 func (g *sessionGate) begin() (func(), *rpcError) {
@@ -529,7 +584,8 @@ func (g *sessionGate) handleList(c *proxyConn, id json.RawMessage, raw json.RawM
 		c.gateError(id, rpcErr)
 		return
 	}
-	if _, _, rpcErr := gateBoolParam(params, "live_only"); rpcErr != nil {
+	liveOnly, _, rpcErr := gateBoolParam(params, "live_only")
+	if rpcErr != nil {
 		c.gateError(id, rpcErr)
 		return
 	}
@@ -543,6 +599,8 @@ func (g *sessionGate) handleList(c *proxyConn, id json.RawMessage, raw json.RawM
 	hidden := g.hiddenIDs()
 	lookup := g.bindings.View()
 	collected := make([]json.RawMessage, 0, limit)
+	seenDirs := map[string]string{}
+	exhausted := false
 	currentBefore := before
 	first := true
 	for len(collected) <= limit {
@@ -590,7 +648,9 @@ func (g *sessionGate) handleList(c *proxyConn, id json.RawMessage, raw json.RawM
 			return
 		}
 		for _, row := range page.rows {
-			g.rememberDir(row)
+			if sid, dir := rowSessionDir(row); sid != "" {
+				seenDirs[sid] = dir
+			}
 			rowID := rowSessionID(row)
 			if strings.HasPrefix(rowID, "av-") || slices.Contains(hidden, rowID) {
 				continue
@@ -607,6 +667,7 @@ func (g *sessionGate) handleList(c *proxyConn, id json.RawMessage, raw json.RawM
 			break
 		}
 		if len(page.rows) == 0 || !page.hasMore {
+			exhausted = true
 			break
 		}
 		lastID := rowSessionID(page.rows[len(page.rows)-1])
@@ -615,7 +676,11 @@ func (g *sessionGate) handleList(c *proxyConn, id json.RawMessage, raw json.RawM
 		}
 		currentBefore = lastID
 	}
-	liveOnly, _, _ := gateBoolParam(params, "live_only")
+	if before == "" && !liveOnly && exhausted {
+		g.replaceDirs(seenDirs)
+	} else {
+		g.mergeDirs(seenDirs)
+	}
 	engineRows := g.engineListRows(limit, before, liveOnly, hidden, lookup)
 	merged := make([]json.RawMessage, 0, len(collected)+len(engineRows))
 	merged = append(merged, collected...)

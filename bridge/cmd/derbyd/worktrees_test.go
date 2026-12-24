@@ -198,26 +198,17 @@ func TestBindingsEnrichWorktreeSessionsAndMarkGone(t *testing.T) {
 	mustReadFixture(t, err)
 	mustReadFixture(t, bindings.Publish("bound-wt", "derby", linked))
 	mustReadFixture(t, bindings.Publish("bound-gone", "derby", gone))
-	gate := testGate(t, bindings, func() ([]projects.ProjectRecord, error) { return nil, nil }, root, "")
-
-	conn, ws := startGateProxy(t, gate)
-	row := func(id, dir string) fakeListRow {
-		raw, err := json.Marshal(map[string]any{"session_id": id, "working_dir": dir, "mode": "logged", "created_at": "t", "open": false})
-		mustReadFixture(t, err)
-		return fakeListRow{id: id, raw: string(raw)}
+	knownDirs := map[string]string{
+		"external":      linked,
+		"external-gone": gone,
 	}
-	serveFakeListPages(t, conn, []fakeListRow{row("external", linked), row("external-gone", gone)}, 2)
-	request, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": "l1", "method": "session/list", "params": map[string]any{"limit": 5}})
-	mustReadFixture(t, err)
-	writeWSFrame(t, ws, string(request))
-	if reply := decodeTestFrame(t, readWSFrame(t, ws)); reply.Error != nil {
-		t.Fatalf("session/list: %+v", reply.Error)
+	ext := derbyExtension{
+		bindings: bindings,
+		catalog:  catalog,
+		sessionDir: func(id string) string {
+			return knownDirs[id]
+		},
 	}
-	if gate.KnownDir("external") != linked || gate.KnownDir("external-gone") != gone {
-		t.Fatalf("known dirs=%q,%q", gate.KnownDir("external"), gate.KnownDir("external-gone"))
-	}
-
-	ext := derbyExtension{bindings: bindings, catalog: catalog, gate: gate}
 	type rowView struct {
 		SessionID    string `json:"session_id"`
 		ProjectID    string `json:"project_id"`
@@ -276,5 +267,96 @@ func TestBindingsEnrichWorktreeSessionsAndMarkGone(t *testing.T) {
 	}
 	if _, ok := bindingsFor("external-gone")["external-gone"]; ok {
 		t.Fatal("unbound external session with unknown directory was returned")
+	}
+}
+
+func TestSessionGateRebuildsKnownDirsOnFullListSweep(t *testing.T) {
+	bindings, err := store.OpenBindings(filepath.Join(t.TempDir(), "bindings.json"))
+	mustReadFixture(t, err)
+	gate := testGate(t, bindings, func() ([]projects.ProjectRecord, error) { return nil, nil }, t.TempDir(), "")
+	row := func(id, dir string) fakeListRow {
+		raw, err := json.Marshal(map[string]any{"session_id": id, "working_dir": dir, "mode": "logged", "created_at": "t", "open": false})
+		mustReadFixture(t, err)
+		return fakeListRow{id: id, raw: string(raw)}
+	}
+
+	conn1, ws1 := startGateProxy(t, gate)
+	serveFakeListPages(t, conn1, []fakeListRow{row("s-old", "/tmp/old"), row("s-keep", "/tmp/keep")}, 5)
+	req1, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": "l1", "method": "session/list", "params": map[string]any{"limit": 5}})
+	mustReadFixture(t, err)
+	writeWSFrame(t, ws1, string(req1))
+	if reply := decodeTestFrame(t, readWSFrame(t, ws1)); reply.Error != nil {
+		t.Fatalf("session/list 1: %+v", reply.Error)
+	}
+	if gate.KnownDir("s-old") != "/tmp/old" || gate.KnownDir("s-keep") != "/tmp/keep" {
+		t.Fatalf("after sweep 1: old=%q keep=%q", gate.KnownDir("s-old"), gate.KnownDir("s-keep"))
+	}
+
+	conn2, ws2 := startGateProxy(t, gate)
+	serveFakeListPages(t, conn2, []fakeListRow{row("s-keep", "/tmp/keep")}, 5)
+	req2, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": "l2", "method": "session/list", "params": map[string]any{"limit": 5}})
+	mustReadFixture(t, err)
+	writeWSFrame(t, ws2, string(req2))
+	if reply := decodeTestFrame(t, readWSFrame(t, ws2)); reply.Error != nil {
+		t.Fatalf("session/list 2: %+v", reply.Error)
+	}
+	if gate.KnownDir("s-old") != "" {
+		t.Fatalf("expected s-old evicted after full sweep, got %q", gate.KnownDir("s-old"))
+	}
+	if gate.KnownDir("s-keep") != "/tmp/keep" {
+		t.Fatalf("expected s-keep retained, got %q", gate.KnownDir("s-keep"))
+	}
+}
+
+func TestSourcePatchMainWorktreeNormalizesIdempotencyKey(t *testing.T) {
+	root, _ := readFixtureCheckout(t)
+	cfg := readFixtureConfig(t, root)
+	ext := derbyExtension{catalog: seedReadCatalog(t, cfg, root)}
+
+	readResp, rpcErr := dispatchWorktreeRPC(t, ext, "derby/source.read", map[string]any{
+		"project_id": "derby",
+		"path":       "README.md",
+	})
+	if rpcErr != nil {
+		t.Fatalf("source.read: %+v", rpcErr)
+	}
+	var readView struct {
+		SHA256 string `json:"sha256"`
+	}
+	mustReadFixture(t, json.Unmarshal(writeFixtureJSON(t, readResp), &readView))
+
+	first, rpcErr := dispatchWorktreeRPC(t, ext, "derby/source.patch", map[string]any{
+		"project_id":      "derby",
+		"idempotency_key": "patch-main-alias-1",
+		"path":            "README.md",
+		"original_sha256": readView.SHA256,
+		"new_text":        "updated main\n",
+	})
+	if rpcErr != nil {
+		t.Fatalf("source.patch omitted worktree_id: %+v", rpcErr)
+	}
+	replay, rpcErr := dispatchWorktreeRPC(t, ext, "derby/source.patch", map[string]any{
+		"project_id":      "derby",
+		"worktree_id":     "main",
+		"idempotency_key": "patch-main-alias-1",
+		"path":            "README.md",
+		"original_sha256": readView.SHA256,
+		"new_text":        "updated main\n",
+	})
+	if rpcErr != nil {
+		t.Fatalf("source.patch worktree_id=main retry should replay, got: %+v", rpcErr)
+	}
+	var firstView, replayView struct {
+		AuditRecordID       string `json:"audit_record_id"`
+		IdempotencyReplayed bool   `json:"idempotency_replayed"`
+		SHA256              string `json:"sha256"`
+	}
+	mustReadFixture(t, json.Unmarshal(writeFixtureJSON(t, first), &firstView))
+	mustReadFixture(t, json.Unmarshal(writeFixtureJSON(t, replay), &replayView))
+	if firstView.IdempotencyReplayed || !replayView.IdempotencyReplayed {
+		t.Fatalf("expected replay=true on main alias retry: first=%+v replay=%+v", firstView, replayView)
+	}
+	if firstView.AuditRecordID != replayView.AuditRecordID || firstView.SHA256 != replayView.SHA256 {
+		t.Fatalf("replay payload mismatch: first=%+v replay=%+v", firstView, replayView)
 	}
 }

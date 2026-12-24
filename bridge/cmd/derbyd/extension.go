@@ -185,7 +185,7 @@ type derbyExtension struct {
 	room             *roomSurface
 	catalogSurface   *harnessCatalogSurface
 	node             *nodeSurface
-	gate             *sessionGate
+	sessionDir       func(string) string
 	sessionExists    func(context.Context, string) (bool, error)
 	harnessAvailable func() bool
 }
@@ -390,8 +390,8 @@ func (d derbyExtension) Dispatch(method string, raw json.RawMessage, notify noti
 			if bound {
 				dir = row.Dir
 			}
-			if dir == "" && d.gate != nil {
-				dir = d.gate.KnownDir(id)
+			if dir == "" && d.sessionDir != nil {
+				dir = d.sessionDir(id)
 			}
 			if !bound && dir == "" {
 				continue

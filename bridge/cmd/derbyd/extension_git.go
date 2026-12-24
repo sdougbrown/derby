@@ -12,7 +12,7 @@ type gitWorktreeParams struct {
 }
 
 func worktreeID(value *string) string {
-	if value == nil {
+	if value == nil || *value == "main" {
 		return ""
 	}
 	return *value

@@ -54,6 +54,9 @@ func (s *CatalogService) PatchSource(ctx context.Context, projectID, key string,
 	if apiErr := validatePatchSourceRequest(request); apiErr != nil {
 		return MutationReply{}, apiErr
 	}
+	if request.WorktreeID == "main" {
+		request.WorktreeID = ""
+	}
 	canonicalHash, err := canonicalRequestHash("patchSourceFile", projectID, request)
 	if err != nil {
 		return MutationReply{}, serviceUnavailableError(err)
@@ -81,7 +84,7 @@ func (s *CatalogService) PatchSource(ctx context.Context, projectID, key string,
 			return MutationReply{records[index], true}, nil
 		}
 	}
-	_, root, _, apiErr := s.resolveProjectRoot(ctx, snapshot, projectID, request.WorktreeID)
+	_, root, apiErr := s.resolveProjectRoot(ctx, snapshot, projectID, request.WorktreeID)
 	if apiErr != nil {
 		if replay {
 			return MutationReply{}, executionUncertain(apiErr)
