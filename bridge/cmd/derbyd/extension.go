@@ -325,6 +325,14 @@ func projectWorktree(projects []api.ProjectWorktrees, projectID, canonicalDir st
 	return "", nil
 }
 
+func worktreeDirGone(worktree *derbygit.Worktree, dir string) bool {
+	if worktree != nil && worktree.Prunable {
+		return true
+	}
+	_, err := os.Stat(dir)
+	return err != nil && os.IsNotExist(err)
+}
+
 func worktreeLabel(worktree derbygit.Worktree) string {
 	label := worktree.Branch
 	if label == "" {
@@ -403,7 +411,7 @@ func (d derbyExtension) Dispatch(method string, raw json.RawMessage, notify noti
 						if worktree != nil {
 							view.WorktreeID = worktree.ID
 							view.WorktreeName = worktreeLabel(*worktree)
-							view.WorktreeGone = worktree.Prunable
+							view.WorktreeGone = worktreeDirGone(worktree, dir)
 						}
 					}
 				} else {
@@ -411,7 +419,7 @@ func (d derbyExtension) Dispatch(method string, raw json.RawMessage, notify noti
 					if worktree != nil {
 						view.WorktreeID = worktree.ID
 						view.WorktreeName = worktreeLabel(*worktree)
-						view.WorktreeGone = worktree.Prunable
+						view.WorktreeGone = worktreeDirGone(worktree, dir)
 					} else if bound && root != "" && root != canonicalDir {
 						if _, err := os.Stat(dir); err != nil && os.IsNotExist(err) {
 							view.WorktreeGone = true

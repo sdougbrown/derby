@@ -486,11 +486,60 @@ func (s *CatalogService) GitWorktrees(ctx context.Context, id string) (gitWorktr
 	return gitWorktreeListView{Items: items}, nil
 }
 
+const worktreeIndexTTL = 5 * time.Second
+
+func cloneProjectWorktrees(in []ProjectWorktrees) []ProjectWorktrees {
+	out := make([]ProjectWorktrees, len(in))
+	for i := range in {
+		out[i] = ProjectWorktrees{
+			ProjectID: in[i].ProjectID,
+			RootPath:  in[i].RootPath,
+			Items:     append([]derbygit.Worktree(nil), in[i].Items...),
+		}
+	}
+	return out
+}
+
+// InvalidateWorktrees drops the short-lived worktree index cache so the next
+// bindings enrichment observes newly registered projects or worktree changes.
+func (s *CatalogService) InvalidateWorktrees() {
+	s.worktreeCacheMu.Lock()
+	s.worktreeCacheAt = time.Time{}
+	s.worktreeCacheSig = ""
+	s.worktreeCache = nil
+	s.worktreeCacheMu.Unlock()
+}
+
+func worktreeCacheSignature(records []projects.ProjectRecord) string {
+	var b strings.Builder
+	for _, project := range records {
+		b.WriteString(project.ProjectID)
+		b.WriteByte('=')
+		b.WriteString(project.RootPath)
+		if info, err := os.Stat(filepath.Join(project.RootPath, ".git", "worktrees")); err == nil {
+			b.WriteByte('@')
+			b.WriteString(strconv.FormatInt(info.ModTime().UnixNano(), 10))
+		}
+		b.WriteByte(';')
+	}
+	return b.String()
+}
+
 func (s *CatalogService) RegisteredWorktrees(ctx context.Context) ([]ProjectWorktrees, *APIError) {
 	snapshot, apiErr := s.readSnapshot(ctx)
 	if apiErr != nil {
 		return nil, apiErr
 	}
+	sig := worktreeCacheSignature(snapshot.Projects.Projects)
+	now := s.now()
+	s.worktreeCacheMu.Lock()
+	if !s.worktreeCacheAt.IsZero() && s.worktreeCacheSig == sig && now.Sub(s.worktreeCacheAt) < worktreeIndexTTL {
+		cached := cloneProjectWorktrees(s.worktreeCache)
+		s.worktreeCacheMu.Unlock()
+		return cached, nil
+	}
+	s.worktreeCacheMu.Unlock()
+
 	runner, err := derbygit.NewReadRunner(s.config.Validation.Project.ForbiddenPathSegments, s.config.Validation.Project.ForbiddenPathPrefixes)
 	if err != nil {
 		return nil, notFoundError("Git data not found")
@@ -506,6 +555,11 @@ func (s *CatalogService) RegisteredWorktrees(ctx context.Context) ([]ProjectWork
 		}
 		projects = append(projects, entry)
 	}
+	s.worktreeCacheMu.Lock()
+	s.worktreeCacheAt = s.now()
+	s.worktreeCacheSig = sig
+	s.worktreeCache = cloneProjectWorktrees(projects)
+	s.worktreeCacheMu.Unlock()
 	return projects, nil
 }
 
