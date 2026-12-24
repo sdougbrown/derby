@@ -560,10 +560,11 @@ fn composer(
             busy: watched.sending,
             turn_active: detail.turn_active,
             allow_stop: true,
+            read_only: false,
             max_rows,
         },
         ComposerHandlers {
-            on_edit: Box::new(|s| &mut s.model.room_view.composer),
+            on_edit_opt: Box::new(|s| Some(&mut s.model.room_view.composer)),
             toggle_target: Box::new(|s, name| {
                 s.model.dispatch(Action::ToggleRoomTarget(name.to_owned()));
             }),

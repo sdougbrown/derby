@@ -1310,10 +1310,11 @@ fn room_composer(s: &State, frame: Frame) -> El {
             busy: draft.creating,
             turn_active: false,
             allow_stop: false,
+            read_only: false,
             max_rows,
         },
         ComposerHandlers {
-            on_edit: Box::new(|s| &mut s.model.new_draft.prompt),
+            on_edit_opt: Box::new(|s| Some(&mut s.model.new_draft.prompt)),
             toggle_target: Box::new(|s, name| {
                 s.model
                     .dispatch(Action::ToggleNewRoomTarget(name.to_owned()));

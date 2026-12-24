@@ -292,18 +292,20 @@ fn read_only_mode_disables_the_group_writes() {
     assert!(element(&ui, "group-close").disabled);
     // Pressing a disabled control queues nothing.
     click(&mut ui, "group-edit");
-    assert!(
-        ui.state
-            .model
-            .overview()
-            .unwrap()
-            .groups
-            .detail
-            .as_ref()
-            .unwrap()
-            .editing
-            .is_none()
-    );
+    click(&mut ui, "group-target-horse");
+    click(&mut ui, "group-notify-members");
+    let detail = ui
+        .state
+        .model
+        .overview()
+        .unwrap()
+        .groups
+        .detail
+        .as_ref()
+        .unwrap();
+    assert!(detail.editing.is_none());
+    assert!(detail.notify_targets.is_empty());
+    assert!(!detail.notify_members);
     assert!(!p.drain().iter().any(|msg| matches!(
         msg["method"].as_str(),
         Some("derby/avenor.group_update" | "derby/avenor.group_post" | "derby/avenor.group_close")
@@ -432,6 +434,98 @@ fn a_post_sends_notify_members_and_clears_the_composer() {
         })
     });
     // The write asks for what happened after it.
+    let after = p.wait_for("derby/avenor.group_read");
+    assert_eq!(
+        after["params"],
+        json!({"group":"derby-build","after_seq":4,"limit":50})
+    );
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
+fn a_post_targets_selected_members_without_notify_members() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    open_detail(&mut ui, &p, true);
+    click(&mut ui, "group-target-horse");
+    {
+        let detail = ui
+            .state
+            .model
+            .overview()
+            .unwrap()
+            .groups
+            .detail
+            .as_ref()
+            .unwrap();
+        assert!(detail.notify_targets.contains("horse"));
+        assert!(!detail.notify_members);
+    }
+    click(&mut ui, "group-notify-members");
+    {
+        let detail = ui
+            .state
+            .model
+            .overview()
+            .unwrap()
+            .groups
+            .detail
+            .as_ref()
+            .unwrap();
+        assert!(detail.notify_members);
+        assert!(detail.notify_targets.is_empty());
+    }
+    click(&mut ui, "group-target-horse");
+    ui.update(|s, _| {
+        if let Some(detail) = s.model.group_detail_mut() {
+            detail.composer.text = "Horse, check the fixtures.".into();
+            detail.composer.focus = detail.composer.text.len();
+        }
+    });
+    ui.frame(1.);
+    click(&mut ui, "group-send");
+    let post = p.wait_for("derby/avenor.group_post");
+    assert_eq!(
+        post["params"],
+        json!({
+            "group": "derby-build",
+            "message": "Horse, check the fixtures.",
+            "notify": ["horse"],
+        })
+    );
+    assert!(post["params"].get("notify_members").is_none());
+    let mut reply = group_read();
+    reply["posts"] = json!([
+        {"seq": 4, "at": 1766350030, "from_label": "derby", "from_node": "rocky", "body": "Horse, check the fixtures."}
+    ]);
+    reply["latest_seq"] = json!(4);
+    p.answer(
+        &post,
+        json!({
+            "group": reply,
+            "post": {"seq": 4, "at": 1766350030, "from_label": "derby", "from_node": "rocky", "body": "Horse, check the fixtures."},
+        }),
+    );
+    ui.frame(2.);
+    p.until(&mut ui, |m| {
+        m.overview().is_some_and(|o| {
+            o.groups
+                .detail
+                .as_ref()
+                .is_some_and(|detail| detail.composer.text.is_empty() && detail.latest == 4)
+        })
+    });
+    let detail = ui
+        .state
+        .model
+        .overview()
+        .unwrap()
+        .groups
+        .detail
+        .as_ref()
+        .unwrap();
+    assert!(detail.notify_targets.is_empty());
     let after = p.wait_for("derby/avenor.group_read");
     assert_eq!(
         after["params"],

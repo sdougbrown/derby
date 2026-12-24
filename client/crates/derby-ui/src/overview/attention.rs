@@ -247,18 +247,18 @@ pub(super) fn view(s: &State, frame: Frame, attention: &Attention, style: WorkSt
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn host_with_session(s: &State, session: &str) -> Option<HostId> {
+pub(super) fn host_with_session(s: &State, session: &str) -> Option<HostId> {
     s.hosts()
         .find(|(_, model)| model.session(session).is_some())
         .map(|(host, _)| host.id.clone())
 }
 
 #[cfg(target_arch = "wasm32")]
-fn host_with_session(_: &State, _: &str) -> Option<HostId> {
+pub(super) fn host_with_session(_: &State, _: &str) -> Option<HostId> {
     None
 }
 
-fn has_session(s: &State, session: &str) -> bool {
+pub(super) fn has_session(s: &State, session: &str) -> bool {
     s.model.session(session).is_some() || host_with_session(s, session).is_some()
 }
 

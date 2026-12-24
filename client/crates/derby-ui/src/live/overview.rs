@@ -328,9 +328,13 @@ impl Write {
         match self {
             Self::Post {
                 message,
+                notify,
                 notify_members,
             } => {
                 let mut params = json!({"group": group, "message": message});
+                if !notify.is_empty() {
+                    params["notify"] = json!(notify);
+                }
                 if *notify_members {
                     params["notify_members"] = json!(true);
                 }
@@ -493,6 +497,7 @@ fn apply_write(detail: &mut GroupDetail, write: Write, reply: Result<CallResult,
             }
             merge(detail, result.group, false);
             detail.composer = TextEdit::default();
+            detail.notify_targets.clear();
         }
         (Write::Update { .. }, Ok(CallResult::AvenorGroupUpdate(read))) => {
             merge(detail, read, false);
@@ -517,6 +522,7 @@ fn apply_write(detail: &mut GroupDetail, write: Write, reply: Result<CallResult,
                     if let Some(read) = &mut detail.read {
                         read.summary_version = conflict.version;
                     }
+                    detail.summary_expanded = true;
                     detail.conflict = Some(conflict);
                 }
                 None => detail.notice = Some("Someone else changed the summary.".into()),

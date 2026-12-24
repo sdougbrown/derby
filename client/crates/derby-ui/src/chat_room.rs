@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 type NamedHandler = Box<dyn Fn(&mut State, &str)>;
 type StateHandler = Box<dyn Fn(&mut State)>;
-type EditHandler = Box<dyn for<'a> Fn(&'a mut State) -> &'a mut TextEdit>;
+type EditHandler = Box<dyn for<'a> Fn(&'a mut State) -> Option<&'a mut TextEdit>>;
 type SharedSelect = Rc<dyn Fn(&mut State, &str)>;
 type SharedNamed = Rc<NamedHandler>;
 type SharedState = Rc<StateHandler>;
@@ -574,12 +574,13 @@ pub struct ComposerProps<'a> {
     pub busy: bool,
     pub turn_active: bool,
     pub allow_stop: bool,
+    pub read_only: bool,
     pub max_rows: usize,
 }
 
 /// State callbacks the shared composer invokes.
 pub struct ComposerHandlers {
-    pub on_edit: EditHandler,
+    pub on_edit_opt: EditHandler,
     pub toggle_target: NamedHandler,
     pub insert_mention: NamedHandler,
     pub send: StateHandler,
@@ -598,17 +599,19 @@ fn target_chip(
     label: String,
     active: bool,
     accent: Color,
+    enabled: bool,
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
     let k = frame.k;
     let c = &k.c;
-    row()
+    let mut chip = row()
         .key(key)
         .role("button")
         .label(label.clone())
         .a11y_selected(active)
-        .focusable(true)
+        .focusable(enabled)
         .press_on_return()
+        .disabled(!enabled)
         .h(frame.layout.target(26.0))
         .px(8.0)
         .center_y()
@@ -619,8 +622,6 @@ fn target_chip(
         } else {
             Color::TRANSPARENT
         })
-        .hover_fill(c.hover)
-        .focus_ring(2.0, -1.0, c.bg_accent)
         .child(
             text(label)
                 .font(if active {
@@ -629,8 +630,14 @@ fn target_chip(
                     k.ty.small
                 })
                 .color(if active { accent } else { c.text_muted }),
-        )
-        .on_press(move |s: &mut State, _: &mut Tx| on_press(s))
+        );
+    if enabled {
+        chip = chip
+            .hover_fill(c.hover)
+            .focus_ring(2.0, -1.0, c.bg_accent)
+            .on_press(move |s: &mut State, _: &mut Tx| on_press(s));
+    }
+    chip
 }
 
 /// The shared target-chip composer with `@mention` suggestions and Stop.
@@ -638,12 +645,13 @@ pub fn composer(frame: Frame, props: ComposerProps<'_>, handlers: ComposerHandle
     let k = frame.k;
     let c = &k.c;
     let style = derby_theme::ComposerStyle::new(k, frame.touch);
-    let on_edit: SharedEdit = Rc::new(handlers.on_edit);
+    let on_edit: SharedEdit = Rc::new(handlers.on_edit_opt);
     let toggle_target: SharedNamed = Rc::new(handlers.toggle_target);
     let insert_mention: SharedNamed = Rc::new(handlers.insert_mention);
     let send: SharedState = Rc::new(handlers.send);
     let stop: Option<SharedState> = handlers.stop.map(Rc::new);
     let prefix = props.key_prefix;
+    let read_only = props.read_only;
 
     let mut targets = row()
         .key(format!("{prefix}-targets"))
@@ -662,6 +670,7 @@ pub fn composer(frame: Frame, props: ComposerProps<'_>, handlers: ComposerHandle
         "All".into(),
         props.selected_targets.is_empty(),
         c.bg_accent,
+        !read_only,
         move |s| all_toggle(s, ""),
     ));
     for participant in props.participants {
@@ -678,12 +687,14 @@ pub fn composer(frame: Frame, props: ComposerProps<'_>, handlers: ComposerHandle
             format!("@{name}"),
             active,
             accent,
+            !read_only,
             move |s| toggle(s, &name),
         ));
     }
 
     let mut suggestions: Option<El> = None;
-    if props.edit.focused
+    if !read_only
+        && props.edit.focused
         && let Some(query) = mention_query(&props.edit.text)
     {
         let query_lower = query.to_lowercase();
@@ -745,8 +756,9 @@ pub fn composer(frame: Frame, props: ComposerProps<'_>, handlers: ComposerHandle
         .plain()
         .label(props.label)
         .description(props.hint)
+        .read_only(read_only)
         .on_key_preview(move |s: &mut State, event, _| {
-            if !(event.mods.ctrl || event.mods.cmd) {
+            if read_only || !(event.mods.ctrl || event.mods.cmd) {
                 return false;
             }
             let j = match &event.key {
@@ -754,8 +766,8 @@ pub fn composer(frame: Frame, props: ComposerProps<'_>, handlers: ComposerHandle
                 Key::Text(t) => t.eq_ignore_ascii_case("j") || t == "\n",
                 _ => false,
             };
-            if j {
-                edit_for_key(s).insert("\n");
+            if j && let Some(edit) = edit_for_key(s) {
+                edit.insert("\n");
                 return true;
             }
             false
@@ -764,8 +776,12 @@ pub fn composer(frame: Frame, props: ComposerProps<'_>, handlers: ComposerHandle
         .width(None)
         .auto_grow(1, props.max_rows)
         .wrap_anywhere()
-        .on_edit(move |s: &mut State| edit_for_field(s))
-        .on_submit(move |s: &mut State, _| send_for_field(s))
+        .on_edit_opt(move |s: &mut State| edit_for_field(s))
+        .on_submit(move |s: &mut State, _| {
+            if !read_only {
+                send_for_field(s);
+            }
+        })
         .build(&field_kit)
         .min_h(style.target)
         .key(format!("{prefix}-input"));
@@ -822,7 +838,7 @@ pub fn composer(frame: Frame, props: ComposerProps<'_>, handlers: ComposerHandle
                     .build(k),
             )
     } else {
-        let enabled = props.send_enabled;
+        let enabled = props.send_enabled && !read_only;
         let send = Rc::clone(&send);
         let mut button = row()
             .key(format!("{prefix}-send"))
