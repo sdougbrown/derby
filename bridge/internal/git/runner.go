@@ -3,12 +3,15 @@ package git
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"math"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,6 +29,7 @@ var (
 	ErrOutputLimit           = errors.New("git output exceeds limit")
 	ErrCommand               = errors.New("git command failed")
 	ErrPathNotAllowed        = errors.New("git path not allowed")
+	ErrWorktreeNotFound      = errors.New("git worktree not found")
 )
 
 const (
@@ -60,6 +64,27 @@ type BranchList struct {
 	Items   []Branch
 }
 type LogEntry struct{ CommitSHA, AuthorName, CommittedAt, Subject string }
+type Worktree struct {
+	ID             string
+	Name           string
+	Path           string
+	Branch         string
+	HeadSHA        string
+	IsMain         bool
+	Dirty          bool
+	ModifiedCount  int
+	UntrackedCount int
+	Merged         bool
+	Prunable       bool
+}
+
+func WorktreeID(canonicalPath string, isMain bool) string {
+	if isMain {
+		return "main"
+	}
+	sum := sha256.Sum256([]byte(canonicalPath))
+	return "wt_" + hex.EncodeToString(sum[:])[:12]
+}
 
 type Runner struct {
 	executable string
@@ -286,6 +311,272 @@ func (r *Runner) Log(ctx context.Context, root string, skip, count int) ([]LogEn
 	return entries, more, err
 }
 
+func (r *Runner) ListWorktrees(ctx context.Context, root string) ([]Worktree, error) {
+	var items []Worktree
+	err := r.withProjectContext(ctx, root, func() error {
+		entries, err := r.readWorktreeEntries(ctx, root)
+		if err != nil {
+			return err
+		}
+		items = buildWorktrees(entries, root)
+		return nil
+	})
+	return items, err
+}
+
+func (r *Runner) Worktrees(ctx context.Context, root string) ([]Worktree, error) {
+	var items []Worktree
+	err := r.withProjectContext(ctx, root, func() error {
+		entries, err := r.readWorktreeEntries(ctx, root)
+		if err != nil {
+			return err
+		}
+		items = buildWorktrees(entries, root)
+		defaultRef := r.defaultBranchRef(ctx, root)
+		for i := range items {
+			wt := &items[i]
+			if wt.Prunable {
+				continue
+			}
+			if _, err := os.Stat(wt.Path); err != nil {
+				if os.IsNotExist(err) {
+					wt.Prunable = true
+					continue
+				}
+				return err
+			}
+			output, err := r.run(ctx, wt.Path, 5*time.Second, maxGitOutput, false, "status", "--porcelain=v2", "-z", "--untracked-files=normal", "--ignore-submodules=all")
+			if err != nil {
+				if _, statErr := os.Stat(wt.Path); statErr != nil && os.IsNotExist(statErr) {
+					wt.Prunable = true
+					continue
+				}
+				return err
+			}
+			dirty, modified, untracked, err := parseWorktreeStatusCounts(output.stdout)
+			if err != nil {
+				return err
+			}
+			wt.Dirty = dirty
+			wt.ModifiedCount = modified
+			wt.UntrackedCount = untracked
+			if !wt.IsMain && defaultRef != "" && len(wt.HeadSHA) == 40 {
+				wt.Merged = r.isAncestor(ctx, root, wt.HeadSHA, defaultRef)
+			}
+		}
+		return nil
+	})
+	return items, err
+}
+
+func (r *Runner) ResolveWorktree(ctx context.Context, root, worktreeID string) (Worktree, error) {
+	if worktreeID == "" || worktreeID == "main" {
+		canonical := canonicalWorktreePath(root)
+		return Worktree{ID: "main", Name: filepath.Base(canonical), Path: canonical, IsMain: true}, nil
+	}
+	var items []Worktree
+	err := r.withProjectContext(ctx, root, func() error {
+		entries, err := r.readWorktreeEntries(ctx, root)
+		if err != nil {
+			return err
+		}
+		items = buildWorktrees(entries, root)
+		return nil
+	})
+	if err != nil {
+		return Worktree{}, err
+	}
+	for _, item := range items {
+		if item.ID == worktreeID {
+			if item.Prunable {
+				return Worktree{}, ErrWorktreeNotFound
+			}
+			return item, nil
+		}
+	}
+	return Worktree{}, ErrWorktreeNotFound
+}
+
+func (r *Runner) readWorktreeEntries(ctx context.Context, root string) ([]worktreeEntry, error) {
+	output, err := r.run(ctx, root, 5*time.Second, maxGitOutput, false, "worktree", "list", "--porcelain")
+	if err != nil {
+		return nil, err
+	}
+	return parseWorktreePorcelain(output.stdout)
+}
+
+func (r *Runner) defaultBranchRef(ctx context.Context, root string) string {
+	if output, err := r.run(ctx, root, 5*time.Second, 512, false, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"); err == nil {
+		ref := strings.TrimSpace(string(output.stdout))
+		if validRefDisplay(ref) && strings.HasPrefix(ref, "refs/") {
+			return ref
+		}
+	}
+	for _, name := range []string{"refs/heads/main", "refs/heads/master"} {
+		if _, err := r.run(ctx, root, 5*time.Second, 128, false, "show-ref", "--verify", "--quiet", name); err == nil {
+			return name
+		}
+	}
+	return ""
+}
+
+func (r *Runner) isAncestor(ctx context.Context, root, ancestor, descendant string) bool {
+	code, err := r.runExit(ctx, root, 5*time.Second, 128, "merge-base", "--is-ancestor", ancestor, descendant)
+	return err == nil && code == 0
+}
+
+type worktreeEntry struct {
+	path     string
+	head     string
+	branch   string
+	detached bool
+	bare     bool
+	prunable bool
+}
+
+func parseWorktreePorcelain(output []byte) ([]worktreeEntry, error) {
+	lines := strings.Split(strings.TrimRight(string(output), "\r\n"), "\n")
+	entries := make([]worktreeEntry, 0)
+	var current *worktreeEntry
+	flush := func() error {
+		if current == nil {
+			return nil
+		}
+		if current.path == "" {
+			return ErrCommand
+		}
+		entries = append(entries, *current)
+		current = nil
+		return nil
+	}
+	for _, raw := range lines {
+		line := strings.TrimSuffix(raw, "\r")
+		if line == "" {
+			if err := flush(); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		switch {
+		case strings.HasPrefix(line, "worktree "):
+			if err := flush(); err != nil {
+				return nil, err
+			}
+			current = &worktreeEntry{path: strings.TrimPrefix(line, "worktree ")}
+		case current == nil:
+			return nil, ErrCommand
+		case strings.HasPrefix(line, "HEAD "):
+			current.head = strings.TrimPrefix(line, "HEAD ")
+		case strings.HasPrefix(line, "branch "):
+			current.branch = strings.TrimPrefix(strings.TrimPrefix(line, "branch "), "refs/heads/")
+		case line == "detached":
+			current.detached = true
+		case line == "bare":
+			current.bare = true
+		case line == "prunable" || strings.HasPrefix(line, "prunable "):
+			current.prunable = true
+		case strings.HasPrefix(line, "locked") || strings.HasPrefix(line, "lock-reason "):
+		default:
+			return nil, ErrCommand
+		}
+	}
+	if err := flush(); err != nil {
+		return nil, err
+	}
+	return entries, nil
+}
+
+func buildWorktrees(entries []worktreeEntry, root string) []Worktree {
+	canonicalRoot := canonicalWorktreePath(root)
+	items := make([]Worktree, 0, len(entries))
+	mainFound := false
+	for _, entry := range entries {
+		if entry.bare {
+			continue
+		}
+		path := canonicalWorktreePath(entry.path)
+		isMain := false
+		if !mainFound && path == canonicalRoot {
+			isMain = true
+			mainFound = true
+		}
+		branch := entry.branch
+		if entry.detached || !validRefDisplay(branch) {
+			branch = ""
+		}
+		prunable := entry.prunable
+		if _, err := os.Stat(path); err != nil && os.IsNotExist(err) {
+			prunable = true
+		}
+		items = append(items, Worktree{
+			ID:       WorktreeID(path, isMain),
+			Name:     filepath.Base(path),
+			Path:     path,
+			Branch:   branch,
+			HeadSHA:  normalizeWorktreeHead(entry.head),
+			IsMain:   isMain,
+			Prunable: prunable,
+		})
+	}
+	return items
+}
+
+func canonicalWorktreePath(value string) string {
+	if resolved, err := filepath.EvalSymlinks(value); err == nil {
+		value = resolved
+	}
+	if absolute, err := filepath.Abs(value); err == nil {
+		value = absolute
+	}
+	return filepath.Clean(value)
+}
+
+func normalizeWorktreeHead(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" || value == "HEAD" {
+		return value
+	}
+	if domain.ValidateHex40("head_sha", value) != nil || strings.Trim(value, "0") == "" {
+		return ""
+	}
+	return value
+}
+
+func parseWorktreeStatusCounts(output []byte) (bool, int, int, error) {
+	modified, untracked := 0, 0
+	records := bytes.Split(output, []byte{0})
+	for index := 0; index < len(records); index++ {
+		record := string(records[index])
+		if record == "" || strings.HasPrefix(record, "# ") {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(record, "1 "):
+			if len(strings.SplitN(record, " ", 9)) != 9 {
+				return false, 0, 0, ErrCommand
+			}
+			modified++
+		case strings.HasPrefix(record, "2 "):
+			if len(strings.SplitN(record, " ", 10)) != 10 || index+1 >= len(records) {
+				return false, 0, 0, ErrCommand
+			}
+			modified++
+			index++
+		case strings.HasPrefix(record, "u "):
+			if len(strings.SplitN(record, " ", 11)) != 11 {
+				return false, 0, 0, ErrCommand
+			}
+			modified++
+		case strings.HasPrefix(record, "? "):
+			untracked++
+		case strings.HasPrefix(record, "! "):
+		default:
+			return false, 0, 0, ErrCommand
+		}
+	}
+	return modified+untracked > 0, modified, untracked, nil
+}
+
 func (r *Runner) headSHA(ctx context.Context, root string) (string, error) {
 	output, err := r.run(ctx, root, 5*time.Second, 128, false, "rev-parse", "--verify", "HEAD")
 	if err != nil {
@@ -328,10 +619,19 @@ type commandOutput struct {
 }
 
 func (r *Runner) run(parent context.Context, root string, timeout time.Duration, stdoutLimit int, allowTruncate bool, args ...string) (commandOutput, error) {
-	return r.runAdvanced(parent, root, timeout, stdoutLimit, allowTruncate, nil, nil, args...)
+	output, _, err := r.runAdvanced(parent, root, timeout, stdoutLimit, allowTruncate, nil, nil, args...)
+	return output, err
 }
 
-func (r *Runner) runAdvanced(parent context.Context, root string, timeout time.Duration, stdoutLimit int, allowTruncate bool, stdin io.Reader, extraEnv []string, args ...string) (commandOutput, error) {
+func (r *Runner) runExit(parent context.Context, root string, timeout time.Duration, stdoutLimit int, args ...string) (int, error) {
+	_, code, err := r.runAdvanced(parent, root, timeout, stdoutLimit, false, nil, nil, args...)
+	if errors.Is(err, ErrCommand) && code > 0 {
+		return code, nil
+	}
+	return code, err
+}
+
+func (r *Runner) runAdvanced(parent context.Context, root string, timeout time.Duration, stdoutLimit int, allowTruncate bool, stdin io.Reader, extraEnv []string, args ...string) (commandOutput, int, error) {
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	common := []string{"--no-optional-locks", "--no-replace-objects", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "core.hooksPath=" + r.hooksPath, "-c", "core.pager=cat", "-c", "pager.status=false", "-c", "pager.diff=false", "-c", "pager.log=false", "-c", "pager.branch=false", "-c", "core.attributesFile=/dev/null", "-c", "core.excludesFile=/dev/null", "-c", "diff.external=", "-c", "interactive.diffFilter=", "-c", "core.quotePath=true", "-c", "submodule.recurse=false", "-c", "status.submoduleSummary=false", "-c", "diff.ignoreSubmodules=all", "-c", "color.ui=false", "-C", root}
@@ -343,19 +643,26 @@ func (r *Runner) runAdvanced(parent context.Context, root string, timeout time.D
 	stderr := &boundedBuffer{max: maxGitStderr}
 	command.Stdout, command.Stderr = stdout, stderr
 	err := command.Run()
+	exitCode := 0
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			exitCode = exitErr.ExitCode()
+		}
+	}
 	if ctx.Err() != nil {
-		return commandOutput{}, fmt.Errorf("%w: timeout", ErrCommand)
+		return commandOutput{}, exitCode, fmt.Errorf("%w: timeout", ErrCommand)
 	}
 	if stderr.exceeded {
-		return commandOutput{}, ErrOutputLimit
+		return commandOutput{}, exitCode, ErrOutputLimit
 	}
 	if err != nil {
-		return commandOutput{}, ErrCommand
+		return commandOutput{}, exitCode, ErrCommand
 	}
 	if stdout.exceeded && !allowTruncate {
-		return commandOutput{}, ErrOutputLimit
+		return commandOutput{}, exitCode, ErrOutputLimit
 	}
-	return commandOutput{stdout: append([]byte(nil), stdout.buf.Bytes()...), truncated: stdout.exceeded}, nil
+	return commandOutput{stdout: append([]byte(nil), stdout.buf.Bytes()...), truncated: stdout.exceeded}, exitCode, nil
 }
 
 func (r *Runner) parseStatus(output []byte, allowInitial bool) (Status, error) {

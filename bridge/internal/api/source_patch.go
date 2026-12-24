@@ -21,6 +21,7 @@ type PatchSourceFileRequest struct {
 	Path           string `json:"path"`
 	OriginalSHA256 string `json:"original_sha256"`
 	NewText        string `json:"new_text"`
+	WorktreeID     string `json:"worktree_id,omitempty"`
 }
 type sourceEditResultView struct {
 	Path          string `json:"path"`
@@ -80,8 +81,16 @@ func (s *CatalogService) PatchSource(ctx context.Context, projectID, key string,
 			return MutationReply{records[index], true}, nil
 		}
 	}
-	project, browser, apiErr := s.openProjectBrowser(snapshot, projectID)
+	_, root, _, apiErr := s.resolveProjectRoot(ctx, snapshot, projectID, request.WorktreeID)
 	if apiErr != nil {
+		if replay {
+			return MutationReply{}, executionUncertain(apiErr)
+		}
+		return MutationReply{}, apiErr
+	}
+	browser, err := source.Open(root, s.config.Validation.Project.ForbiddenPathSegments, s.config.Validation.Project.ForbiddenPathPrefixes, s.config.Limits.Source.MaxTextFileBytes)
+	if err != nil {
+		apiErr := mapSourceError(err)
 		if replay {
 			return MutationReply{}, executionUncertain(apiErr)
 		}
@@ -95,7 +104,7 @@ func (s *CatalogService) PatchSource(ctx context.Context, projectID, key string,
 	newSum := sha256.Sum256([]byte(request.NewText))
 	newSHA := hex.EncodeToString(newSum[:])
 	auditID := deterministicID("audit", "sourceEdit", key)
-	record := idempotencyRecord{Key: key, CanonicalHash: canonicalHash, Status: http.StatusOK, StoredAt: s.nowRFC3339(), PatchRoot: project.RootPath}
+	record := idempotencyRecord{Key: key, CanonicalHash: canonicalHash, Status: http.StatusOK, StoredAt: s.nowRFC3339(), PatchRoot: root}
 	if replay {
 		record = records[index]
 	} else {
@@ -109,10 +118,10 @@ func (s *CatalogService) PatchSource(ctx context.Context, projectID, key string,
 		return s.writeCatalogTransaction(transactionTarget{path: s.paths.Idempotency, value: snapshot.Idempotency})
 	}
 	var refusal *APIError
-	err = projectlock.WithContext(ctx, project.RootPath, func() error {
+	err = projectlock.WithContext(ctx, root, func() error {
 		current, err := browser.ReadText(request.Path, limit)
 		if replay {
-			if err != nil || current.SHA256 != newSHA || record.PatchRoot != project.RootPath {
+			if err != nil || current.SHA256 != newSHA || record.PatchRoot != root {
 				refusal = executionUncertain(err)
 				return nil
 			}

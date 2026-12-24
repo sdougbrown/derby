@@ -14,6 +14,10 @@
 {"jsonrpc":"2.0","id":"git.status/extra-param/unknown_field","error":{"code":-32602,"message":"Unknown field","data":{"code":"unknown_field"}}}
 {"jsonrpc":"2.0","id":"git.status/extra-result-field/invalid_reply","method":"derby/git.status","params":{"project_id":"derby"}}
 {"jsonrpc":"2.0","id":"git.status/extra-result-field/invalid_reply","result":{"head":{"branch":"main","commit_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dirty":true},"staged":[{"path":"README.md","status":"M"}],"unstaged":[],"untracked":["notes.txt"],"unknown_field":true}}
+{"jsonrpc":"2.0","id":"git.worktrees/extra-param/unknown_field","method":"derby/git.worktrees","params":{"project_id":"derby","unknown_field":true}}
+{"jsonrpc":"2.0","id":"git.worktrees/extra-param/unknown_field","error":{"code":-32602,"message":"Unknown field","data":{"code":"unknown_field"}}}
+{"jsonrpc":"2.0","id":"git.worktrees/extra-result-field/invalid_reply","method":"derby/git.worktrees","params":{"project_id":"derby"}}
+{"jsonrpc":"2.0","id":"git.worktrees/extra-result-field/invalid_reply","result":{"items":[{"id":"main","name":"derby","path_display":"~/Code/derby","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","is_main":true,"dirty":false,"modified_count":0,"untracked_count":0,"merged":false,"prunable":false}],"unknown_field":true}}
 {"jsonrpc":"2.0","id":"source.search/extra-param/unknown_field","method":"derby/source.search","params":{"project_id":"derby","mode":"literal","query":"Original","file_glob":"*.md","unknown_field":true}}
 {"jsonrpc":"2.0","id":"source.search/extra-param/unknown_field","error":{"code":-32602,"message":"Unknown field","data":{"code":"unknown_field"}}}
 {"jsonrpc":"2.0","id":"source.search/extra-result-field/invalid_reply","method":"derby/source.search","params":{"project_id":"derby","mode":"literal","query":"Original","file_glob":"*.md"}}

@@ -202,6 +202,7 @@ methods! {
     "derby/git.diff" => GitDiff(derby::GitDiffResult),
     "derby/git.branches" => GitBranches(derby::GitBranchesResult),
     "derby/git.log" => GitLog(derby::GitLogResult),
+    "derby/git.worktrees" => GitWorktrees(derby::GitWorktreesResult),
     "derby/avenor.status" => AvenorStatus(derby::AvenorStatusResult),
     "derby/avenor.runs" => AvenorRuns(derby::AvenorRunsResult),
     "derby/avenor.run_events" => AvenorRunEvents(derby::AvenorRunEventsResult),
@@ -418,6 +419,46 @@ mod tests {
             .collect();
         assert_eq!(Method::RESULTS.len(), actual.len(), "duplicate methods");
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn worktree_params_omit_or_carry_a_worktree_id_and_decode_worktree_rows() {
+        let params = crate::derby::GitStatusParams {
+            project_id: "derby".into(),
+            worktree_id: None,
+        };
+        assert_eq!(
+            serde_json::to_value(&params).unwrap(),
+            json!({"project_id": "derby"})
+        );
+        let params = crate::derby::GitStatusParams {
+            project_id: "derby".into(),
+            worktree_id: Some(
+                crate::derby::GitStatusParamsWorktreeId::try_from("wt_0123456789ab").unwrap(),
+            ),
+        };
+        assert_eq!(
+            serde_json::to_value(&params).unwrap(),
+            json!({"project_id": "derby", "worktree_id": "wt_0123456789ab"})
+        );
+        let result: crate::derby::GitWorktreesResult = serde_json::from_value(json!({
+            "items": [{
+                "id": "main",
+                "name": "derby",
+                "path_display": "~/Code/derby",
+                "head_sha": "",
+                "is_main": true,
+                "dirty": false,
+                "modified_count": 0,
+                "untracked_count": 0,
+                "merged": false,
+                "prunable": false
+            }]
+        }))
+        .unwrap();
+        assert_eq!(result.items[0].id.to_string(), "main");
+        assert!(result.items[0].branch.is_none());
+        assert_eq!(result.items[0].head_sha.to_string(), "");
     }
 
     #[test]

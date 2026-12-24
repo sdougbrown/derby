@@ -45,6 +45,8 @@ type sessionGate struct {
 	beforeListLock func()
 	hiddenMu       sync.Mutex
 	hidden         map[string]struct{}
+	dirsMu         sync.Mutex
+	dirs           map[string]string
 	engine         *harness.Manager
 }
 
@@ -60,6 +62,7 @@ func newSessionGate(bindings gateBindings, listProjects func() ([]projects.Proje
 		profile:    profile,
 		requests:   requests,
 		hidden:     map[string]struct{}{},
+		dirs:       map[string]string{},
 	}, nil
 }
 
@@ -182,6 +185,25 @@ func (g *sessionGate) hiddenSession(id string) bool {
 	}
 	row, ok := g.bindings.Lookup(id)
 	return ok && row.Deleted
+}
+
+func (g *sessionGate) rememberDir(row json.RawMessage) {
+	var fields struct {
+		SessionID  string `json:"session_id"`
+		WorkingDir string `json:"working_dir"`
+	}
+	if err := json.Unmarshal(row, &fields); err != nil || fields.SessionID == "" || fields.WorkingDir == "" {
+		return
+	}
+	g.dirsMu.Lock()
+	g.dirs[fields.SessionID] = fields.WorkingDir
+	g.dirsMu.Unlock()
+}
+
+func (g *sessionGate) KnownDir(sessionID string) string {
+	g.dirsMu.Lock()
+	defer g.dirsMu.Unlock()
+	return g.dirs[sessionID]
 }
 
 func (g *sessionGate) begin() (func(), *rpcError) {
@@ -568,6 +590,7 @@ func (g *sessionGate) handleList(c *proxyConn, id json.RawMessage, raw json.RawM
 			return
 		}
 		for _, row := range page.rows {
+			g.rememberDir(row)
 			rowID := rowSessionID(row)
 			if strings.HasPrefix(rowID, "av-") || slices.Contains(hidden, rowID) {
 				continue

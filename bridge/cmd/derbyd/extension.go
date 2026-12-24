@@ -6,12 +6,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/sdougbrown/derby/bridge/internal/api"
+	derbygit "github.com/sdougbrown/derby/bridge/internal/git"
 	"github.com/sdougbrown/derby/bridge/internal/harness"
+	"github.com/sdougbrown/derby/bridge/internal/ledger"
 	"github.com/sdougbrown/derby/bridge/internal/store"
 )
 
@@ -180,6 +185,7 @@ type derbyExtension struct {
 	room             *roomSurface
 	catalogSurface   *harnessCatalogSurface
 	node             *nodeSurface
+	gate             *sessionGate
 	sessionExists    func(context.Context, string) (bool, error)
 	harnessAvailable func() bool
 }
@@ -260,11 +266,75 @@ func (d derbyExtension) Capabilities() map[string]any {
 }
 
 type bindingView struct {
-	SessionID string `json:"session_id"`
-	ProjectID string `json:"project_id,omitempty"`
-	Harness   string `json:"harness,omitempty"`
-	Placement string `json:"placement,omitempty"`
-	RoomID    string `json:"room_id,omitempty"`
+	SessionID    string `json:"session_id"`
+	ProjectID    string `json:"project_id,omitempty"`
+	Harness      string `json:"harness,omitempty"`
+	Placement    string `json:"placement,omitempty"`
+	RoomID       string `json:"room_id,omitempty"`
+	WorktreeID   string `json:"worktree_id,omitempty"`
+	WorktreeName string `json:"worktree_name,omitempty"`
+	WorktreeGone bool   `json:"worktree_gone,omitempty"`
+}
+
+func canonicalBindingDir(value string) string {
+	if canonical, err := ledger.CanonicalRoot(value); err == nil {
+		return canonical
+	}
+	if absolute, err := filepath.Abs(value); err == nil {
+		return filepath.Clean(absolute)
+	}
+	return filepath.Clean(value)
+}
+
+func matchWorktreeCheckout(projects []api.ProjectWorktrees, canonicalDir string) (string, *derbygit.Worktree, bool) {
+	for i := range projects {
+		project := &projects[i]
+		if canonicalBindingDir(project.RootPath) == canonicalDir {
+			return project.ProjectID, nil, true
+		}
+	}
+	for i := range projects {
+		project := &projects[i]
+		for j := range project.Items {
+			worktree := &project.Items[j]
+			if worktree.IsMain || canonicalBindingDir(worktree.Path) != canonicalDir {
+				continue
+			}
+			return project.ProjectID, worktree, true
+		}
+	}
+	return "", nil, false
+}
+
+func projectWorktree(projects []api.ProjectWorktrees, projectID, canonicalDir string) (string, *derbygit.Worktree) {
+	for i := range projects {
+		project := &projects[i]
+		if project.ProjectID != projectID {
+			continue
+		}
+		root := canonicalBindingDir(project.RootPath)
+		for j := range project.Items {
+			worktree := &project.Items[j]
+			if worktree.IsMain || canonicalBindingDir(worktree.Path) != canonicalDir {
+				continue
+			}
+			return root, worktree
+		}
+		return root, nil
+	}
+	return "", nil
+}
+
+func worktreeLabel(worktree derbygit.Worktree) string {
+	label := worktree.Branch
+	if label == "" {
+		label = worktree.Name
+	}
+	runes := []rune(label)
+	if len(runes) > 128 {
+		return string(runes[:128])
+	}
+	return label
 }
 
 func (d derbyExtension) Dispatch(method string, raw json.RawMessage, notify notifier) (any, *rpcError) {
@@ -280,14 +350,80 @@ func (d derbyExtension) Dispatch(method string, raw json.RawMessage, notify noti
 			return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "session_ids must be an array of at most 500 IDs")
 		}
 		lookup := d.bindings.View()
+		var index []api.ProjectWorktrees
+		indexLoaded := false
+		worktrees := func() []api.ProjectWorktrees {
+			if indexLoaded {
+				return index
+			}
+			indexLoaded = true
+			if d.catalog == nil {
+				return nil
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			loaded, apiErr := d.catalog.RegisteredWorktrees(ctx)
+			if apiErr != nil {
+				return nil
+			}
+			index = loaded
+			return index
+		}
 		rows := make([]bindingView, 0, len(p.SessionIDs))
 		for _, id := range p.SessionIDs {
 			if id == "" {
 				return nil, rpcErrorf(codeServerError, "invalid_request", "session IDs must not be empty")
 			}
-			if row, ok := lookup(id); ok && !row.Deleted {
-				rows = append(rows, bindingView{SessionID: id, ProjectID: row.ProjectID, Harness: row.Harness, Placement: row.Placement, RoomID: row.RoomID})
+			row, bound := lookup(id)
+			if bound && row.Deleted {
+				continue
 			}
+			dir := ""
+			if bound {
+				dir = row.Dir
+			}
+			if dir == "" && d.gate != nil {
+				dir = d.gate.KnownDir(id)
+			}
+			if !bound && dir == "" {
+				continue
+			}
+			view := bindingView{SessionID: id}
+			if bound {
+				view.ProjectID = row.ProjectID
+				view.Harness = row.Harness
+				view.Placement = row.Placement
+				view.RoomID = row.RoomID
+			}
+			if dir != "" {
+				canonicalDir := canonicalBindingDir(dir)
+				if view.ProjectID == "" {
+					if projectID, worktree, ok := matchWorktreeCheckout(worktrees(), canonicalDir); ok {
+						view.ProjectID = projectID
+						if worktree != nil {
+							view.WorktreeID = worktree.ID
+							view.WorktreeName = worktreeLabel(*worktree)
+							view.WorktreeGone = worktree.Prunable
+						}
+					}
+				} else {
+					root, worktree := projectWorktree(worktrees(), view.ProjectID, canonicalDir)
+					if worktree != nil {
+						view.WorktreeID = worktree.ID
+						view.WorktreeName = worktreeLabel(*worktree)
+						view.WorktreeGone = worktree.Prunable
+					} else if bound && root != "" && root != canonicalDir {
+						if _, err := os.Stat(dir); err != nil && os.IsNotExist(err) {
+							view.WorktreeGone = true
+							view.WorktreeName = filepath.Base(canonicalDir)
+						}
+					}
+				}
+			}
+			if !bound && view.ProjectID == "" {
+				continue
+			}
+			rows = append(rows, view)
 		}
 		return struct {
 			Bindings []bindingView `json:"bindings"`

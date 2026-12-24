@@ -287,7 +287,7 @@ func TestCatalogGitLogCancelsWhileProjectIsLocked(t *testing.T) {
 	started := make(chan struct{}, 1)
 	done := make(chan *api.APIError, 1)
 	go func() {
-		_, err := catalog.GitLog(logWaitContext{request, started}, projectReadID, catalog.PublishedPage(nil, ""))
+		_, err := catalog.GitLog(logWaitContext{request, started}, projectReadID, "", catalog.PublishedPage(nil, ""))
 		done <- err
 	}()
 	select {
