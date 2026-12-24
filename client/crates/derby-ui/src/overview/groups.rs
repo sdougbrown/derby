@@ -1348,9 +1348,6 @@ mod tests {
                 terminal: false,
                 created_at: None,
                 last_activity: None,
-                worktree_id: None,
-                worktree_name: None,
-                worktree_gone: false,
             }]);
         state.model.avenor = Some(derby_wire::AvenorCapability {
             version: 1,

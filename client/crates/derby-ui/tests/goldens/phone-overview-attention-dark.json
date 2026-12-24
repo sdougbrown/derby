@@ -19,77 +19,89 @@
             0.0,
             0.0,
             390.0,
-            820.0
+            763.0
           ],
           "children": [
             {
-              "actions": [
-                "click",
-                "focus",
-                "expand"
-              ],
               "bounds": [
-                8.0,
-                4.0,
-                44.0,
-                44.0
+                0.0,
+                0.0,
+                390.0,
+                52.0
               ],
-              "key": "open-sessions",
-              "name": "Open sessions",
-              "role": "button",
-              "states": [
-                "collapsed"
-              ]
-            },
-            {
-              "actions": [
-                "click",
-                "focus"
+              "children": [
+                {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "expand"
+                  ],
+                  "bounds": [
+                    8.0,
+                    4.0,
+                    44.0,
+                    44.0
+                  ],
+                  "key": "open-sessions",
+                  "name": "Open sessions",
+                  "role": "button",
+                  "states": [
+                    "collapsed"
+                  ]
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus"
+                  ],
+                  "bounds": [
+                    56.0,
+                    4.0,
+                    84.3,
+                    44.0
+                  ],
+                  "key": "back-sessions",
+                  "name": "Back to sessions",
+                  "role": "button"
+                },
+                {
+                  "bounds": [
+                    144.3,
+                    16.0,
+                    5.1,
+                    20.0
+                  ],
+                  "name": "/",
+                  "role": "label"
+                },
+                {
+                  "bounds": [
+                    153.3,
+                    14.0,
+                    148.9,
+                    24.0
+                  ],
+                  "name": "Overview",
+                  "role": "label"
+                },
+                {
+                  "actions": [
+                    "click",
+                    "focus"
+                  ],
+                  "bounds": [
+                    306.3,
+                    4.0,
+                    75.8,
+                    44.0
+                  ],
+                  "key": "overview-refresh",
+                  "name": "Refresh",
+                  "role": "button"
+                }
               ],
-              "bounds": [
-                56.0,
-                4.0,
-                84.3,
-                44.0
-              ],
-              "key": "back-sessions",
-              "name": "Back to sessions",
-              "role": "button"
-            },
-            {
-              "bounds": [
-                144.3,
-                16.0,
-                5.1,
-                20.0
-              ],
-              "name": "/",
-              "role": "label"
-            },
-            {
-              "bounds": [
-                153.3,
-                14.0,
-                148.9,
-                24.0
-              ],
-              "name": "Overview",
-              "role": "label"
-            },
-            {
-              "actions": [
-                "click",
-                "focus"
-              ],
-              "bounds": [
-                306.3,
-                4.0,
-                75.8,
-                44.0
-              ],
-              "key": "overview-refresh",
-              "name": "Refresh",
-              "role": "button"
+              "key": "overview-header",
+              "role": "group"
             },
             {
               "actions": [
@@ -185,9 +197,19 @@
             {
               "bounds": [
                 0.0,
+                96.0,
+                390.0,
+                1.0
+              ],
+              "key": "overview-rule",
+              "role": "group"
+            },
+            {
+              "bounds": [
+                0.0,
                 97.0,
                 390.0,
-                723.0
+                666.0
               ],
               "children": [
                 {
@@ -200,7 +222,7 @@
                     0.0,
                     97.0,
                     390.0,
-                    723.0
+                    666.0
                   ],
                   "children": [
                     {
@@ -210,6 +232,95 @@
                       "bounds": [
                         16.0,
                         117.0,
+                        261.5,
+                        44.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            16.0,
+                            117.0,
+                            253.5,
+                            44.0
+                          ],
+                          "children": [
+                            {
+                              "actions": [
+                                "click",
+                                "focus",
+                                "set-value",
+                                "replace-selected-text",
+                                "set-text-selection",
+                                "scroll-into-view"
+                              ],
+                              "bounds": [
+                                24.0,
+                                129.0,
+                                245.5,
+                                20.0
+                              ],
+                              "key": "input",
+                              "name": "Filter conversations",
+                              "placeholder": "Filter conversations",
+                              "role": "text-input",
+                              "value": ""
+                            }
+                          ],
+                          "key": "value",
+                          "role": "group"
+                        }
+                      ],
+                      "key": "overview-attention-filter",
+                      "role": "group"
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        283.5,
+                        117.0,
+                        90.5,
+                        44.0
+                      ],
+                      "key": "overview-attention-active",
+                      "name": "Active only",
+                      "role": "button",
+                      "states": [
+                        "selected"
+                      ]
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        167.0,
+                        121.5,
+                        44.0
+                      ],
+                      "key": "overview-attention-ended",
+                      "name": "Show ended (0)",
+                      "role": "button",
+                      "states": [
+                        "unselected"
+                      ]
+                    },
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        16.0,
+                        221.0,
                         358.0,
                         20.0
                       ],
@@ -224,7 +335,7 @@
                       ],
                       "bounds": [
                         16.0,
-                        147.0,
+                        251.0,
                         358.0,
                         46.0
                       ],
@@ -234,9 +345,9 @@
                             "scroll-into-view"
                           ],
                           "bounds": [
-                            42.0,
-                            153.0,
-                            324.0,
+                            43.0,
+                            257.0,
+                            323.0,
                             20.0
                           ],
                           "name": "Status feed children",
@@ -248,11 +359,11 @@
                           ],
                           "bounds": [
                             28.0,
-                            175.0,
+                            279.0,
                             338.0,
                             12.0
                           ],
-                          "name": "poo · deepseek-v4.1-flash · waiting",
+                          "name": "poo \u00b7 deepseek-v4.1-flash \u00b7 waiting",
                           "role": "label"
                         }
                       ],
@@ -268,7 +379,7 @@
                       ],
                       "bounds": [
                         16.0,
-                        203.0,
+                        307.0,
                         358.0,
                         46.0
                       ],
@@ -278,9 +389,9 @@
                             "scroll-into-view"
                           ],
                           "bounds": [
-                            42.0,
-                            209.0,
-                            324.0,
+                            43.0,
+                            313.0,
+                            323.0,
                             20.0
                           ],
                           "name": "Route cache review",
@@ -292,11 +403,11 @@
                           ],
                           "bounds": [
                             28.0,
-                            231.0,
+                            335.0,
                             338.0,
                             12.0
                           ],
-                          "name": "poo · qwen3-coder · running",
+                          "name": "poo \u00b7 qwen3-coder \u00b7 running",
                           "role": "label"
                         }
                       ],
@@ -310,7 +421,7 @@
                       ],
                       "bounds": [
                         16.0,
-                        270.0,
+                        374.0,
                         358.0,
                         20.0
                       ],
@@ -323,7 +434,7 @@
                       ],
                       "bounds": [
                         16.0,
-                        306.0,
+                        412.0,
                         34.3,
                         20.0
                       ],
@@ -335,10 +446,10 @@
                         "scroll-into-view"
                       ],
                       "bounds": [
-                        58.3,
-                        306.0,
-                        315.7,
-                        20.0
+                        16.0,
+                        444.0,
+                        358.0,
+                        24.0
                       ],
                       "name": "~/Code/atlas",
                       "role": "label"
@@ -351,7 +462,7 @@
                       ],
                       "bounds": [
                         16.0,
-                        336.0,
+                        478.0,
                         358.0,
                         46.0
                       ],
@@ -361,9 +472,9 @@
                             "scroll-into-view"
                           ],
                           "bounds": [
-                            42.0,
-                            342.0,
-                            324.0,
+                            55.0,
+                            484.0,
+                            311.0,
                             20.0
                           ],
                           "name": "Route cache review",
@@ -374,12 +485,12 @@
                             "scroll-into-view"
                           ],
                           "bounds": [
-                            28.0,
-                            364.0,
-                            338.0,
+                            40.0,
+                            506.0,
+                            326.0,
                             12.0
                           ],
-                          "name": "poo · qwen3-coder · running",
+                          "name": "poo \u00b7 qwen3-coder \u00b7 running",
                           "role": "label"
                         }
                       ],
@@ -393,7 +504,7 @@
                       ],
                       "bounds": [
                         16.0,
-                        398.0,
+                        542.0,
                         40.8,
                         20.0
                       ],
@@ -405,10 +516,10 @@
                         "scroll-into-view"
                       ],
                       "bounds": [
-                        64.8,
-                        398.0,
-                        309.2,
-                        20.0
+                        16.0,
+                        574.0,
+                        358.0,
+                        24.0
                       ],
                       "name": "/srv/release",
                       "role": "label"
@@ -421,7 +532,7 @@
                       ],
                       "bounds": [
                         16.0,
-                        428.0,
+                        608.0,
                         358.0,
                         46.0
                       ],
@@ -431,9 +542,9 @@
                             "scroll-into-view"
                           ],
                           "bounds": [
-                            28.0,
-                            434.0,
-                            338.0,
+                            55.0,
+                            614.0,
+                            311.0,
                             20.0
                           ],
                           "name": "Release checklist",
@@ -444,12 +555,12 @@
                             "scroll-into-view"
                           ],
                           "bounds": [
-                            28.0,
-                            456.0,
-                            338.0,
+                            40.0,
+                            636.0,
+                            326.0,
                             12.0
                           ],
-                          "name": "claude-code · claude-sonnet-4.5 · idle",
+                          "name": "claude-code \u00b7 claude-sonnet-4.5 \u00b7 idle",
                           "role": "label"
                         }
                       ],
@@ -463,22 +574,9 @@
                       ],
                       "bounds": [
                         16.0,
-                        490.0,
-                        40.8,
-                        20.0
-                      ],
-                      "name": "rocky",
-                      "role": "label"
-                    },
-                    {
-                      "actions": [
-                        "scroll-into-view"
-                      ],
-                      "bounds": [
-                        64.8,
-                        490.0,
-                        309.2,
-                        20.0
+                        664.0,
+                        358.0,
+                        24.0
                       ],
                       "name": "~/Code/derby",
                       "role": "label"
@@ -491,7 +589,7 @@
                       ],
                       "bounds": [
                         16.0,
-                        520.0,
+                        698.0,
                         358.0,
                         46.0
                       ],
@@ -501,9 +599,9 @@
                             "scroll-into-view"
                           ],
                           "bounds": [
-                            28.0,
-                            526.0,
-                            338.0,
+                            55.0,
+                            704.0,
+                            311.0,
                             20.0
                           ],
                           "name": "Avenor surface",
@@ -514,12 +612,12 @@
                             "scroll-into-view"
                           ],
                           "bounds": [
-                            28.0,
-                            548.0,
-                            338.0,
+                            40.0,
+                            726.0,
+                            326.0,
                             12.0
                           ],
-                          "name": "poo · deepseek-v4.1-flash · running",
+                          "name": "poo \u00b7 deepseek-v4.1-flash \u00b7 running",
                           "role": "label"
                         }
                       ],
@@ -535,7 +633,7 @@
                       ],
                       "bounds": [
                         16.0,
-                        576.0,
+                        754.0,
                         358.0,
                         46.0
                       ],
@@ -545,9 +643,9 @@
                             "scroll-into-view"
                           ],
                           "bounds": [
-                            56.0,
-                            582.0,
-                            310.0,
+                            69.0,
+                            760.0,
+                            297.0,
                             20.0
                           ],
                           "name": "Status feed children",
@@ -558,12 +656,12 @@
                             "scroll-into-view"
                           ],
                           "bounds": [
-                            42.0,
-                            604.0,
-                            324.0,
+                            54.0,
+                            782.0,
+                            312.0,
                             12.0
                           ],
-                          "name": "poo · deepseek-v4.1-flash · waiting",
+                          "name": "poo \u00b7 deepseek-v4.1-flash \u00b7 waiting",
                           "role": "label"
                         }
                       ],
@@ -579,7 +677,7 @@
                       ],
                       "bounds": [
                         16.0,
-                        632.0,
+                        810.0,
                         358.0,
                         46.0
                       ],
@@ -589,9 +687,9 @@
                             "scroll-into-view"
                           ],
                           "bounds": [
-                            42.0,
-                            638.0,
-                            324.0,
+                            69.0,
+                            816.0,
+                            297.0,
                             20.0
                           ],
                           "name": "Group operator credential",
@@ -602,12 +700,12 @@
                             "scroll-into-view"
                           ],
                           "bounds": [
-                            42.0,
-                            660.0,
-                            324.0,
+                            54.0,
+                            838.0,
+                            312.0,
                             12.0
                           ],
-                          "name": "poo · deepseek-v4.1-flash · running",
+                          "name": "poo \u00b7 deepseek-v4.1-flash \u00b7 running",
                           "role": "label"
                         }
                       ],
@@ -621,7 +719,7 @@
                       ],
                       "bounds": [
                         16.0,
-                        694.0,
+                        874.0,
                         49.3,
                         20.0
                       ],
@@ -633,10 +731,10 @@
                         "scroll-into-view"
                       ],
                       "bounds": [
-                        73.3,
-                        694.0,
-                        300.7,
-                        20.0
+                        16.0,
+                        906.0,
+                        358.0,
+                        24.0
                       ],
                       "name": "~/Code/tide",
                       "role": "label"
@@ -649,7 +747,7 @@
                       ],
                       "bounds": [
                         16.0,
-                        724.0,
+                        940.0,
                         358.0,
                         46.0
                       ],
@@ -659,9 +757,9 @@
                             "scroll-into-view"
                           ],
                           "bounds": [
-                            28.0,
-                            730.0,
-                            338.0,
+                            55.0,
+                            946.0,
+                            311.0,
                             20.0
                           ],
                           "name": "Tide forecast review",
@@ -672,12 +770,12 @@
                             "scroll-into-view"
                           ],
                           "bounds": [
-                            28.0,
-                            752.0,
-                            338.0,
+                            40.0,
+                            968.0,
+                            326.0,
                             12.0
                           ],
-                          "name": "poo · claude-haiku-4.5 · running",
+                          "name": "poo \u00b7 claude-haiku-4.5 \u00b7 running",
                           "role": "label"
                         }
                       ],
@@ -691,7 +789,7 @@
                   "scroll": [
                     0.0,
                     0.0,
-                    0.0
+                    223.0
                   ],
                   "states": [
                     "clips"
@@ -710,7 +808,7 @@
         {
           "bounds": [
             0.0,
-            820.0,
+            764.0,
             390.0,
             24.0
           ],
@@ -718,7 +816,7 @@
             {
               "bounds": [
                 12.0,
-                822.0,
+                766.0,
                 257.2,
                 20.0
               ],
@@ -728,11 +826,11 @@
             {
               "bounds": [
                 291.2,
-                822.0,
+                766.0,
                 86.8,
                 20.0
               ],
-              "name": "Offline · local",
+              "name": "Offline \u00b7 local",
               "role": "label"
             }
           ],
@@ -741,6 +839,115 @@
           "states": [
             "live-polite"
           ]
+        },
+        {
+          "bounds": [
+            0.0,
+            788.0,
+            390.0,
+            56.0
+          ],
+          "children": [
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                0.0,
+                789.0,
+                78.0,
+                55.0
+              ],
+              "description": "Sessions across projects",
+              "key": "nav-sessions",
+              "name": "Sessions",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                78.0,
+                789.0,
+                78.0,
+                55.0
+              ],
+              "children": [
+                {
+                  "bounds": [
+                    96.4,
+                    804.5,
+                    7.0,
+                    7.0
+                  ],
+                  "key": "nav-overview-attention",
+                  "name": "Needs attention",
+                  "role": "status",
+                  "states": [
+                    "live-polite"
+                  ]
+                }
+              ],
+              "description": "Avenor conversations, groups and workflows",
+              "key": "nav-overview",
+              "name": "Overview",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                156.0,
+                789.0,
+                78.0,
+                55.0
+              ],
+              "description": "Project work",
+              "key": "nav-work",
+              "name": "Work",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                234.0,
+                789.0,
+                78.0,
+                55.0
+              ],
+              "description": "Nodes, places and appearance",
+              "key": "nav-nodes",
+              "name": "Nodes",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                312.0,
+                789.0,
+                78.0,
+                55.0
+              ],
+              "description": "Start a new session",
+              "key": "nav-new",
+              "name": "New session",
+              "role": "button"
+            }
+          ],
+          "key": "nav-bottom",
+          "name": "Main navigation",
+          "role": "navigation"
         }
       ],
       "key": "kit-root",

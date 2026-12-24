@@ -38,9 +38,6 @@ pub struct Session {
     pub terminal: bool,
     pub created_at: Option<i64>,
     pub last_activity: Option<i64>,
-    pub worktree_id: Option<String>,
-    pub worktree_name: Option<String>,
-    pub worktree_gone: bool,
 }
 
 impl Session {
@@ -489,6 +486,7 @@ pub struct Model {
     expanded_rooms: BTreeSet<String>,
     filter: String,
     session_filter: SessionFilter,
+    hidden_inactive_count: usize,
     now_secs: Option<i64>,
     selected: Option<String>,
     selected_room: Option<String>,
@@ -821,6 +819,7 @@ impl Model {
             expanded_rooms: BTreeSet::new(),
             filter: String::new(),
             session_filter: SessionFilter::default(),
+            hidden_inactive_count: 0,
             now_secs: None,
             selected: None,
             selected_room: None,
@@ -943,9 +942,6 @@ impl Model {
         if !quiet {
             return false;
         }
-        if session.worktree_gone {
-            return true;
-        }
         session
             .activity_ts()
             .is_some_and(|ts| now_secs.saturating_sub(ts) >= INACTIVE_AFTER_SECS)
@@ -953,31 +949,7 @@ impl Model {
 
     /// How many inactive sessions the default `Active` filter is currently hiding.
     pub fn hidden_inactive_count(&self) -> usize {
-        if self.session_filter != SessionFilter::Active {
-            return 0;
-        }
-        let now_secs = self.now_secs();
-        let rooms = self.room_ids();
-        self.sessions
-            .values()
-            .filter(|session| {
-                !session
-                    .room_id
-                    .as_deref()
-                    .is_some_and(|room_id| rooms.contains(room_id))
-                    && self.selected_id() != Some(session.id.as_str())
-                    && self.session_inactive(session, now_secs)
-            })
-            .count()
-    }
-
-    fn room_ids(&self) -> BTreeSet<String> {
-        match &self.room_catalog {
-            derby_state::RoomCatalogState::Ready(rooms) => {
-                rooms.iter().map(|room| room.room_id.to_string()).collect()
-            }
-            _ => BTreeSet::new(),
-        }
+        self.hidden_inactive_count
     }
 
     fn session_visible(&self, session: &Session, now_secs: i64) -> bool {
@@ -1019,13 +991,6 @@ impl Model {
             Some(HarnessName::Codex) => "codex",
         };
         if harness.contains(query) {
-            return true;
-        }
-        if session
-            .worktree_name
-            .as_deref()
-            .is_some_and(|name| name.to_lowercase().contains(query))
-        {
             return true;
         }
         let dir = session
@@ -1982,6 +1947,9 @@ impl Model {
         }
         self.selected = Some(id);
         self.mode = Mode::Browse;
+        if self.session_filter == SessionFilter::Active {
+            self.group();
+        }
     }
     pub fn selected_room_id(&self) -> Option<&str> {
         self.selected_room.as_deref()
@@ -2087,6 +2055,7 @@ impl Model {
             }
         }
         let mut sessions_by_section = BTreeMap::<Section, Vec<String>>::new();
+        let mut hidden_inactive = 0usize;
         for session in self.sessions.values() {
             if session
                 .room_id
@@ -2094,6 +2063,12 @@ impl Model {
                 .is_some_and(|room_id| room_ids.contains(room_id))
             {
                 continue;
+            }
+            if self.session_filter == SessionFilter::Active
+                && self.selected_id() != Some(session.id.as_str())
+                && self.session_inactive(session, now_secs)
+            {
+                hidden_inactive += 1;
             }
             if !self.session_visible(session, now_secs)
                 || !self.session_matches(session, &self.filter)
@@ -2105,6 +2080,7 @@ impl Model {
                 .or_default()
                 .push(session.id.clone());
         }
+        self.hidden_inactive_count = hidden_inactive;
         for ids in sessions_by_section.values_mut() {
             ids.sort_by_key(|id| {
                 let session = &self.sessions[id];
@@ -2237,9 +2213,6 @@ impl Model {
                 terminal: false,
                 created_at: None,
                 last_activity: None,
-                worktree_id: None,
-                worktree_name: None,
-                worktree_gone: false,
             },
         );
         self.select(id);
@@ -3250,9 +3223,6 @@ impl Model {
                         terminal: false,
                         created_at: None,
                         last_activity: None,
-                        worktree_id: None,
-                        worktree_name: None,
-                        worktree_gone: false,
                     },
                 );
                 id
@@ -3480,9 +3450,6 @@ impl Model {
                 terminal: false,
                 created_at: None,
                 last_activity: None,
-                worktree_id: None,
-                worktree_name: None,
-                worktree_gone: false,
             },
         );
         let Ok(session_id) = derby_wire::derby::SessionId::try_from(session_id) else {
@@ -3725,9 +3692,6 @@ mod tests {
             terminal: false,
             created_at: None,
             last_activity: None,
-            worktree_id: None,
-            worktree_name: None,
-            worktree_gone: false,
         }
     }
 
@@ -3909,10 +3873,9 @@ mod tests {
     }
 
     #[test]
-    fn idle_sessions_auto_hide_after_a_day_or_when_the_worktree_is_gone() {
+    fn idle_sessions_auto_hide_after_a_day() {
         let now = 10 * INACTIVE_AFTER_SECS;
         let old = now - INACTIVE_AFTER_SECS - 1;
-        let recent = now - 60;
         let mut model = Model::load(
             vec![],
             vec![
@@ -3923,11 +3886,6 @@ mod tests {
                 Session {
                     created_at: Some(old),
                     ..session("created_old")
-                },
-                Session {
-                    last_activity: Some(recent),
-                    worktree_gone: true,
-                    ..session("gone")
                 },
                 Session {
                     live: true,
@@ -3963,21 +3921,126 @@ mod tests {
             visible_ids(&model),
             vec!["waiting", "jobs", "running", "errored", "live", "fixture"]
         );
-        assert_eq!(model.hidden_inactive_count(), 3);
-
-        model.dispatch(Select("old".into()));
-        model.group();
-        assert!(visible_ids(&model).contains(&"old".into()));
         assert_eq!(model.hidden_inactive_count(), 2);
 
+        model.dispatch(Select("old".into()));
+        assert!(visible_ids(&model).contains(&"old".into()));
+        assert_eq!(model.hidden_inactive_count(), 1);
+
         model.dispatch(SetSessionFilter(SessionFilter::All));
-        assert_eq!(visible_ids(&model).len(), 9);
+        assert_eq!(visible_ids(&model).len(), 8);
         assert_eq!(model.hidden_inactive_count(), 0);
 
         model.dispatch(SetSessionFilter(SessionFilter::Active));
         assert!(visible_ids(&model).contains(&"old".into()));
         assert!(!visible_ids(&model).contains(&"created_old".into()));
-        assert_eq!(model.hidden_inactive_count(), 2);
+        assert_eq!(model.hidden_inactive_count(), 1);
+    }
+
+    #[test]
+    fn hidden_inactive_count_matches_grouped_rows_without_clock_drift() {
+        let start = 10 * INACTIVE_AFTER_SECS;
+        let mut model = Model::load(
+            vec![],
+            vec![Session {
+                last_activity: Some(start - INACTIVE_AFTER_SECS + 10),
+                ..session("borderline")
+            }],
+            BTreeSet::new(),
+        );
+        model.set_now_secs(Some(start));
+        assert_eq!(visible_ids(&model), vec!["borderline"]);
+        assert_eq!(model.hidden_inactive_count(), 0);
+
+        // Simulate wall clock advancing past the 24h threshold without a dispatch/re-group.
+        model.now_secs = Some(start + 20);
+        assert_eq!(visible_ids(&model), vec!["borderline"]);
+        assert_eq!(model.hidden_inactive_count(), 0);
+
+        model.group();
+        assert!(visible_ids(&model).is_empty());
+        assert_eq!(model.hidden_inactive_count(), 1);
+    }
+
+    #[test]
+    fn room_filter_visibility_and_member_exclusion_from_hidden_inactive_count() {
+        let now = 10 * INACTIVE_AFTER_SECS;
+        let old = now - INACTIVE_AFTER_SECS - 1;
+        let ts: derby_wire::derby::Timestamp =
+            chrono::DateTime::parse_from_rfc3339("2026-12-20T00:00:00Z")
+                .unwrap()
+                .with_timezone(&chrono::Utc)
+                .into();
+        let make_room = |id: &str, name: &str, pending_permissions: u64, turn_active: bool| {
+            derby_wire::derby::RoomSummary {
+                created_at: ts.clone(),
+                head_count: 0,
+                heads: vec![],
+                name: name.into(),
+                pending_permissions,
+                project_id: None,
+                room_id: derby_wire::derby::RoomId::try_from(id).unwrap(),
+                turn_active,
+                updated_at: ts.clone(),
+                working_dir: "-".into(),
+            }
+        };
+        let mut model = Model::load(
+            vec![],
+            vec![
+                Session {
+                    room_id: Some("rm-01ARZ3NDEKTSV4RRFFQ69G5FA1".into()),
+                    last_activity: Some(old),
+                    ..session("member_idle")
+                },
+                Session {
+                    room_id: Some("rm-01ARZ3NDEKTSV4RRFFQ69G5FA2".into()),
+                    last_activity: Some(old),
+                    ..session("member_running")
+                },
+                Session {
+                    last_activity: Some(old),
+                    ..session("standalone_old")
+                },
+                Session {
+                    last_activity: Some(now - 60),
+                    ..session("standalone_recent")
+                },
+            ],
+            BTreeSet::new(),
+        );
+        model.room_catalog = derby_state::RoomCatalogState::Ready(vec![
+            make_room("rm-01ARZ3NDEKTSV4RRFFQ69G5FA0", "Waiting room", 1, false),
+            make_room("rm-01ARZ3NDEKTSV4RRFFQ69G5FA1", "Idle room", 0, false),
+            make_room("rm-01ARZ3NDEKTSV4RRFFQ69G5FA2", "Running room", 0, true),
+        ]);
+        model.set_now_secs(Some(now));
+
+        let visible_rooms = |m: &Model| -> Vec<String> {
+            m.rows
+                .iter()
+                .filter_map(|row| match row {
+                    Row::Room(id) => Some(id.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        assert_eq!(visible_rooms(&model).len(), 3);
+        assert_eq!(visible_ids(&model), vec!["standalone_recent"]);
+        assert_eq!(model.hidden_inactive_count(), 1);
+
+        model.dispatch(SetSessionFilter(SessionFilter::Waiting));
+        assert_eq!(visible_rooms(&model), vec!["rm-01ARZ3NDEKTSV4RRFFQ69G5FA0"]);
+        assert_eq!(model.hidden_inactive_count(), 0);
+
+        model.dispatch(SetSessionFilter(SessionFilter::Running));
+        assert_eq!(visible_rooms(&model), vec!["rm-01ARZ3NDEKTSV4RRFFQ69G5FA2"]);
+        assert_eq!(model.hidden_inactive_count(), 0);
+
+        model.dispatch(SetSessionFilter(SessionFilter::Active));
+        assert_eq!(visible_rooms(&model).len(), 3);
+        assert_eq!(model.hidden_inactive_count(), 1);
     }
 
     #[test]
@@ -4033,7 +4096,7 @@ mod tests {
     }
 
     #[test]
-    fn text_filter_matches_title_project_harness_worktree_and_working_dir() {
+    fn text_filter_matches_title_project_harness_and_working_dir() {
         let project = Project {
             id: "atlas".into(),
             name: "Atlas Workspace".into(),
@@ -4048,11 +4111,6 @@ mod tests {
                 text_filter_session("claude", "Other", None, Some(HarnessName::Claude)),
                 text_filter_session("codex", "Other", None, Some(HarnessName::Codex)),
                 Session {
-                    title: "Tree".into(),
-                    worktree_name: Some("wt-derby-7".into()),
-                    ..session("tree")
-                },
-                Session {
                     title: "Dir".into(),
                     working_dir: "/srv/unique-dir-name".into(),
                     ..session("dir")
@@ -4066,7 +4124,6 @@ mod tests {
             ("workspace", vec!["project"]),
             ("claude", vec!["claude"]),
             ("codex", vec!["codex"]),
-            ("wt-derby", vec!["tree"]),
             ("unique-dir", vec!["dir"]),
         ] {
             model.dispatch(Filter(query.into()));

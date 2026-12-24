@@ -413,9 +413,6 @@ fn pasted_local_file_becomes_a_pill_and_lands_in_attachments() {
                 terminal: false,
                 created_at: None,
                 last_activity: None,
-                worktree_id: None,
-                worktree_name: None,
-                worktree_gone: false,
             }],
             Default::default(),
         );

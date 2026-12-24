@@ -18,16 +18,16 @@
           "bounds": [
             0.0,
             0.0,
-            1280.0,
-            776.0
+            1227.0,
+            775.0
           ],
           "children": [
             {
               "bounds": [
                 0.0,
                 0.0,
-                1280.0,
-                776.0
+                1227.0,
+                775.0
               ],
               "children": [
                 {
@@ -35,7 +35,7 @@
                     0.0,
                     0.0,
                     288.0,
-                    776.0
+                    775.0
                   ],
                   "children": [
                     {
@@ -43,7 +43,7 @@
                         0.0,
                         0.0,
                         288.0,
-                        776.0
+                        775.0
                       ],
                       "children": [
                         {
@@ -61,7 +61,7 @@
                             0.0,
                             48.0,
                             288.0,
-                            728.0
+                            727.0
                           ],
                           "children": [
                             {
@@ -69,7 +69,7 @@
                                 0.0,
                                 48.0,
                                 288.0,
-                                728.0
+                                727.0
                               ],
                               "children": [
                                 {
@@ -77,75 +77,50 @@
                                     0.0,
                                     48.0,
                                     288.0,
-                                    104.0
+                                    52.0
                                   ],
                                   "children": [
                                     {
                                       "bounds": [
-                                        16.0,
-                                        64.0,
-                                        190.3,
-                                        20.0
-                                      ],
-                                      "name": "workstation",
-                                      "role": "label"
-                                    },
-                                    {
-                                      "bounds": [
-                                        228.3,
-                                        64.0,
-                                        43.8,
-                                        20.0
-                                      ],
-                                      "name": "Offline",
-                                      "role": "label"
-                                    },
-                                    {
-                                      "bounds": [
                                         8.0,
-                                        96.0,
+                                        60.0,
                                         272.0,
-                                        12.0
-                                      ],
-                                      "name": "NEW SESSION",
-                                      "role": "label"
-                                    },
-                                    {
-                                      "actions": [
-                                        "click",
-                                        "focus"
-                                      ],
-                                      "bounds": [
-                                        8.0,
-                                        112.0,
-                                        32.0,
                                         32.0
                                       ],
-                                      "description": "Start a new session in the chosen location",
-                                      "key": "new",
-                                      "name": "New session",
-                                      "role": "button"
-                                    },
-                                    {
-                                      "actions": [
-                                        "click",
-                                        "focus",
-                                        "expand"
+                                      "children": [
+                                        {
+                                          "bounds": [
+                                            16.0,
+                                            66.0,
+                                            220.0,
+                                            20.0
+                                          ],
+                                          "name": "Sessions",
+                                          "role": "label"
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "expand"
+                                          ],
+                                          "bounds": [
+                                            240.0,
+                                            60.0,
+                                            32.0,
+                                            32.0
+                                          ],
+                                          "description": "Filter sessions",
+                                          "key": "open-filter",
+                                          "name": "Filter sessions",
+                                          "role": "button",
+                                          "states": [
+                                            "collapsed"
+                                          ]
+                                        }
                                       ],
-                                      "bounds": [
-                                        46.0,
-                                        112.0,
-                                        234.0,
-                                        32.0
-                                      ],
-                                      "description": "Choose where new sessions start",
-                                      "hasPopup": "menu",
-                                      "key": "new-location",
-                                      "name": "New session location: Isolated workspace",
-                                      "role": "button",
-                                      "states": [
-                                        "collapsed"
-                                      ]
+                                      "key": "sessions-header-bar",
+                                      "role": "group"
                                     }
                                   ],
                                   "key": "sidebar-header",
@@ -159,9 +134,9 @@
                                   ],
                                   "bounds": [
                                     0.0,
-                                    152.0,
+                                    100.0,
                                     288.0,
-                                    576.0
+                                    675.0
                                   ],
                                   "children": [
                                     {
@@ -170,7 +145,7 @@
                                       ],
                                       "bounds": [
                                         0.0,
-                                        152.0,
+                                        100.0,
                                         288.0,
                                         336.0
                                       ],
@@ -181,7 +156,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            152.0,
+                                            100.0,
                                             272.0,
                                             28.0
                                           ],
@@ -195,7 +170,7 @@
                                               ],
                                               "bounds": [
                                                 8.0,
-                                                152.0,
+                                                100.0,
                                                 28.0,
                                                 28.0
                                               ],
@@ -214,7 +189,7 @@
                                               ],
                                               "bounds": [
                                                 36.0,
-                                                152.0,
+                                                100.0,
                                                 212.0,
                                                 28.0
                                               ],
@@ -225,7 +200,7 @@
                                                   ],
                                                   "bounds": [
                                                     239.3,
-                                                    156.0,
+                                                    104.0,
                                                     8.7,
                                                     20.0
                                                   ],
@@ -246,7 +221,7 @@
                                               ],
                                               "bounds": [
                                                 248.0,
-                                                152.0,
+                                                100.0,
                                                 32.0,
                                                 28.0
                                               ],
@@ -271,7 +246,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            180.0,
+                                            128.0,
                                             272.0,
                                             28.0
                                           ],
@@ -292,7 +267,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            208.0,
+                                            156.0,
                                             272.0,
                                             28.0
                                           ],
@@ -313,7 +288,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            236.0,
+                                            184.0,
                                             272.0,
                                             28.0
                                           ],
@@ -331,7 +306,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            264.0,
+                                            212.0,
                                             272.0,
                                             28.0
                                           ],
@@ -345,7 +320,7 @@
                                               ],
                                               "bounds": [
                                                 8.0,
-                                                264.0,
+                                                212.0,
                                                 28.0,
                                                 28.0
                                               ],
@@ -364,7 +339,7 @@
                                               ],
                                               "bounds": [
                                                 36.0,
-                                                264.0,
+                                                212.0,
                                                 212.0,
                                                 28.0
                                               ],
@@ -375,7 +350,7 @@
                                                   ],
                                                   "bounds": [
                                                     239.5,
-                                                    268.0,
+                                                    216.0,
                                                     8.6,
                                                     20.0
                                                   ],
@@ -396,7 +371,7 @@
                                               ],
                                               "bounds": [
                                                 248.0,
-                                                264.0,
+                                                212.0,
                                                 32.0,
                                                 28.0
                                               ],
@@ -421,7 +396,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            292.0,
+                                            240.0,
                                             272.0,
                                             28.0
                                           ],
@@ -442,7 +417,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            320.0,
+                                            268.0,
                                             272.0,
                                             28.0
                                           ],
@@ -460,7 +435,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            348.0,
+                                            296.0,
                                             272.0,
                                             28.0
                                           ],
@@ -474,7 +449,7 @@
                                               ],
                                               "bounds": [
                                                 8.0,
-                                                348.0,
+                                                296.0,
                                                 28.0,
                                                 28.0
                                               ],
@@ -493,7 +468,7 @@
                                               ],
                                               "bounds": [
                                                 36.0,
-                                                348.0,
+                                                296.0,
                                                 212.0,
                                                 28.0
                                               ],
@@ -504,7 +479,7 @@
                                                   ],
                                                   "bounds": [
                                                     242.3,
-                                                    352.0,
+                                                    300.0,
                                                     5.7,
                                                     20.0
                                                   ],
@@ -525,7 +500,7 @@
                                               ],
                                               "bounds": [
                                                 248.0,
-                                                348.0,
+                                                296.0,
                                                 32.0,
                                                 28.0
                                               ],
@@ -550,7 +525,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            376.0,
+                                            324.0,
                                             272.0,
                                             28.0
                                           ],
@@ -571,7 +546,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            404.0,
+                                            352.0,
                                             272.0,
                                             28.0
                                           ],
@@ -591,7 +566,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            432.0,
+                                            380.0,
                                             272.0,
                                             28.0
                                           ],
@@ -612,7 +587,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            460.0,
+                                            408.0,
                                             272.0,
                                             28.0
                                           ],
@@ -641,55 +616,6 @@
                                   "states": [
                                     "clips"
                                   ]
-                                },
-                                {
-                                  "bounds": [
-                                    0.0,
-                                    728.0,
-                                    288.0,
-                                    48.0
-                                  ],
-                                  "children": [
-                                    {
-                                      "actions": [
-                                        "click",
-                                        "focus"
-                                      ],
-                                      "bounds": [
-                                        8.0,
-                                        736.0,
-                                        32.0,
-                                        32.0
-                                      ],
-                                      "description": "Appearance",
-                                      "hasPopup": "dialog",
-                                      "key": "appearance",
-                                      "name": "Appearance",
-                                      "role": "button"
-                                    },
-                                    {
-                                      "actions": [
-                                        "click",
-                                        "focus",
-                                        "expand"
-                                      ],
-                                      "bounds": [
-                                        44.0,
-                                        736.0,
-                                        32.0,
-                                        32.0
-                                      ],
-                                      "description": "Filter sessions",
-                                      "key": "open-filter",
-                                      "name": "Filter sessions",
-                                      "role": "button",
-                                      "states": [
-                                        "collapsed"
-                                      ]
-                                    }
-                                  ],
-                                  "key": "sidebar-footer",
-                                  "role": "group"
                                 }
                               ],
                               "key": "sidebar",
@@ -714,7 +640,7 @@
                         282.0,
                         0.0,
                         6.0,
-                        776.0
+                        775.0
                       ],
                       "key": "sidebar-grip",
                       "name": "Resize sessions",
@@ -735,15 +661,15 @@
                   "bounds": [
                     288.0,
                     0.0,
-                    992.0,
-                    776.0
+                    939.0,
+                    775.0
                   ],
                   "children": [
                     {
                       "bounds": [
                         288.0,
                         0.0,
-                        992.0,
+                        939.0,
                         48.0
                       ],
                       "children": [
@@ -751,13 +677,13 @@
                           "bounds": [
                             288.0,
                             0.0,
-                            992.0,
+                            939.0,
                             48.0
                           ],
                           "children": [
                             {
                               "bounds": [
-                                763.8,
+                                737.3,
                                 14.0,
                                 40.4,
                                 20.0
@@ -782,7 +708,7 @@
                         },
                         {
                           "bounds": [
-                            1268.0,
+                            1215.0,
                             24.0,
                             0.0,
                             0.0
@@ -799,75 +725,87 @@
                       "bounds": [
                         288.0,
                         48.0,
-                        992.0,
-                        728.0
+                        939.0,
+                        727.0
                       ],
                       "children": [
                         {
                           "bounds": [
                             288.0,
                             48.0,
-                            992.0,
-                            728.0
+                            939.0,
+                            727.0
                           ],
                           "children": [
                             {
                               "bounds": [
                                 288.0,
                                 48.0,
-                                992.0,
-                                728.0
+                                939.0,
+                                727.0
                               ],
                               "children": [
                                 {
-                                  "actions": [
-                                    "click",
-                                    "focus"
-                                  ],
                                   "bounds": [
-                                    300.0,
-                                    60.0,
-                                    84.3,
-                                    28.0
+                                    288.0,
+                                    48.0,
+                                    939.0,
+                                    52.0
                                   ],
-                                  "key": "back-sessions",
-                                  "name": "Back to sessions",
-                                  "role": "button"
-                                },
-                                {
-                                  "bounds": [
-                                    392.3,
-                                    64.0,
-                                    5.1,
-                                    20.0
+                                  "children": [
+                                    {
+                                      "actions": [
+                                        "click",
+                                        "focus"
+                                      ],
+                                      "bounds": [
+                                        300.0,
+                                        60.0,
+                                        84.3,
+                                        28.0
+                                      ],
+                                      "key": "back-sessions",
+                                      "name": "Back to sessions",
+                                      "role": "button"
+                                    },
+                                    {
+                                      "bounds": [
+                                        392.3,
+                                        64.0,
+                                        5.1,
+                                        20.0
+                                      ],
+                                      "name": "/",
+                                      "role": "label"
+                                    },
+                                    {
+                                      "bounds": [
+                                        405.3,
+                                        62.0,
+                                        725.9,
+                                        24.0
+                                      ],
+                                      "name": "Overview",
+                                      "role": "label"
+                                    },
+                                    {
+                                      "actions": [
+                                        "click",
+                                        "focus"
+                                      ],
+                                      "bounds": [
+                                        1139.3,
+                                        60.0,
+                                        75.8,
+                                        28.0
+                                      ],
+                                      "key": "overview-refresh",
+                                      "name": "Refresh",
+                                      "role": "button"
+                                    }
                                   ],
-                                  "name": "/",
-                                  "role": "label"
-                                },
-                                {
-                                  "bounds": [
-                                    405.3,
-                                    62.0,
-                                    778.9,
-                                    24.0
-                                  ],
-                                  "name": "Overview",
-                                  "role": "label"
-                                },
-                                {
-                                  "actions": [
-                                    "click",
-                                    "focus"
-                                  ],
-                                  "bounds": [
-                                    1192.3,
-                                    60.0,
-                                    75.8,
-                                    28.0
-                                  ],
-                                  "key": "overview-refresh",
-                                  "name": "Refresh",
-                                  "role": "button"
+                                  "key": "overview-header",
+                                  "role": "group"
                                 },
                                 {
                                   "actions": [
@@ -878,7 +816,7 @@
                                   "bounds": [
                                     288.0,
                                     100.0,
-                                    992.0,
+                                    939.0,
                                     36.0
                                   ],
                                   "children": [
@@ -963,9 +901,19 @@
                                 {
                                   "bounds": [
                                     288.0,
+                                    136.0,
+                                    939.0,
+                                    1.0
+                                  ],
+                                  "key": "overview-rule",
+                                  "role": "group"
+                                },
+                                {
+                                  "bounds": [
+                                    288.0,
                                     137.0,
-                                    992.0,
-                                    639.0
+                                    939.0,
+                                    638.0
                                   ],
                                   "children": [
                                     {
@@ -977,8 +925,8 @@
                                       "bounds": [
                                         288.0,
                                         137.0,
-                                        992.0,
-                                        639.0
+                                        939.0,
+                                        638.0
                                       ],
                                       "children": [
                                         {
@@ -986,8 +934,97 @@
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
-                                            416.0,
+                                            389.5,
                                             157.0,
+                                            512.0,
+                                            32.0
+                                          ],
+                                          "children": [
+                                            {
+                                              "actions": [
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                389.5,
+                                                157.0,
+                                                504.0,
+                                                32.0
+                                              ],
+                                              "children": [
+                                                {
+                                                  "actions": [
+                                                    "click",
+                                                    "focus",
+                                                    "set-value",
+                                                    "replace-selected-text",
+                                                    "set-text-selection",
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    397.5,
+                                                    163.0,
+                                                    496.0,
+                                                    20.0
+                                                  ],
+                                                  "key": "input",
+                                                  "name": "Filter conversations",
+                                                  "placeholder": "Filter conversations",
+                                                  "role": "text-input",
+                                                  "value": ""
+                                                }
+                                              ],
+                                              "key": "value",
+                                              "role": "group"
+                                            }
+                                          ],
+                                          "key": "overview-attention-filter",
+                                          "role": "group"
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            907.5,
+                                            160.0,
+                                            90.5,
+                                            26.0
+                                          ],
+                                          "key": "overview-attention-active",
+                                          "name": "Active only",
+                                          "role": "button",
+                                          "states": [
+                                            "selected"
+                                          ]
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            1004.0,
+                                            160.0,
+                                            121.5,
+                                            26.0
+                                          ],
+                                          "key": "overview-attention-ended",
+                                          "name": "Show ended (0)",
+                                          "role": "button",
+                                          "states": [
+                                            "unselected"
+                                          ]
+                                        },
+                                        {
+                                          "actions": [
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            389.5,
+                                            199.0,
                                             736.0,
                                             20.0
                                           ],
@@ -1001,8 +1038,8 @@
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
-                                            416.0,
-                                            187.0,
+                                            389.5,
+                                            229.0,
                                             736.0,
                                             32.0
                                           ],
@@ -1012,9 +1049,9 @@
                                                 "scroll-into-view"
                                               ],
                                               "bounds": [
-                                                442.0,
-                                                193.0,
-                                                375.0,
+                                                416.5,
+                                                235.0,
+                                                374.0,
                                                 20.0
                                               ],
                                               "name": "Status feed children",
@@ -1025,12 +1062,12 @@
                                                 "scroll-into-view"
                                               ],
                                               "bounds": [
-                                                825.0,
-                                                193.0,
+                                                798.5,
+                                                235.0,
                                                 214.4,
                                                 20.0
                                               ],
-                                              "name": "poo · deepseek-v4.1-flash · waiting",
+                                              "name": "poo \u00b7 deepseek-v4.1-flash \u00b7 waiting",
                                               "role": "label"
                                             }
                                           ],
@@ -1045,8 +1082,8 @@
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
-                                            416.0,
-                                            229.0,
+                                            389.5,
+                                            271.0,
                                             736.0,
                                             32.0
                                           ],
@@ -1056,9 +1093,9 @@
                                                 "scroll-into-view"
                                               ],
                                               "bounds": [
-                                                442.0,
-                                                235.0,
-                                                404.3,
+                                                416.5,
+                                                277.0,
+                                                403.3,
                                                 20.0
                                               ],
                                               "name": "Route cache review",
@@ -1069,12 +1106,12 @@
                                                 "scroll-into-view"
                                               ],
                                               "bounds": [
-                                                854.3,
-                                                235.0,
+                                                827.8,
+                                                277.0,
                                                 175.7,
                                                 20.0
                                               ],
-                                              "name": "poo · qwen3-coder · running",
+                                              "name": "poo \u00b7 qwen3-coder \u00b7 running",
                                               "role": "label"
                                             }
                                           ],
@@ -1087,8 +1124,8 @@
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
-                                            416.0,
-                                            282.0,
+                                            389.5,
+                                            324.0,
                                             736.0,
                                             20.0
                                           ],
@@ -1100,8 +1137,8 @@
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
-                                            416.0,
-                                            318.0,
+                                            389.5,
+                                            362.0,
                                             34.3,
                                             20.0
                                           ],
@@ -1113,10 +1150,10 @@
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
-                                            458.3,
-                                            318.0,
-                                            693.7,
-                                            20.0
+                                            389.5,
+                                            394.0,
+                                            736.0,
+                                            24.0
                                           ],
                                           "name": "~/Code/atlas",
                                           "role": "label"
@@ -1128,8 +1165,8 @@
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
-                                            416.0,
-                                            348.0,
+                                            389.5,
+                                            428.0,
                                             736.0,
                                             32.0
                                           ],
@@ -1139,9 +1176,9 @@
                                                 "scroll-into-view"
                                               ],
                                               "bounds": [
-                                                442.0,
-                                                354.0,
-                                                404.3,
+                                                428.5,
+                                                434.0,
+                                                391.3,
                                                 20.0
                                               ],
                                               "name": "Route cache review",
@@ -1152,12 +1189,12 @@
                                                 "scroll-into-view"
                                               ],
                                               "bounds": [
-                                                854.3,
-                                                354.0,
+                                                827.8,
+                                                434.0,
                                                 175.7,
                                                 20.0
                                               ],
-                                              "name": "poo · qwen3-coder · running",
+                                              "name": "poo \u00b7 qwen3-coder \u00b7 running",
                                               "role": "label"
                                             }
                                           ],
@@ -1170,8 +1207,8 @@
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
-                                            416.0,
-                                            396.0,
+                                            389.5,
+                                            478.0,
                                             40.8,
                                             20.0
                                           ],
@@ -1183,10 +1220,10 @@
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
-                                            464.8,
-                                            396.0,
-                                            687.2,
-                                            20.0
+                                            389.5,
+                                            510.0,
+                                            736.0,
+                                            24.0
                                           ],
                                           "name": "/srv/release",
                                           "role": "label"
@@ -1198,8 +1235,8 @@
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
-                                            416.0,
-                                            426.0,
+                                            389.5,
+                                            544.0,
                                             736.0,
                                             32.0
                                           ],
@@ -1209,9 +1246,9 @@
                                                 "scroll-into-view"
                                               ],
                                               "bounds": [
-                                                428.0,
-                                                432.0,
-                                                365.2,
+                                                428.5,
+                                                550.0,
+                                                338.2,
                                                 20.0
                                               ],
                                               "name": "Release checklist",
@@ -1222,12 +1259,12 @@
                                                 "scroll-into-view"
                                               ],
                                               "bounds": [
-                                                801.2,
-                                                432.0,
+                                                774.7,
+                                                550.0,
                                                 235.7,
                                                 20.0
                                               ],
-                                              "name": "claude-code · claude-sonnet-4.5 · idle",
+                                              "name": "claude-code \u00b7 claude-sonnet-4.5 \u00b7 idle",
                                               "role": "label"
                                             }
                                           ],
@@ -1240,23 +1277,10 @@
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
-                                            416.0,
-                                            474.0,
-                                            40.8,
-                                            20.0
-                                          ],
-                                          "name": "rocky",
-                                          "role": "label"
-                                        },
-                                        {
-                                          "actions": [
-                                            "scroll-into-view"
-                                          ],
-                                          "bounds": [
-                                            464.8,
-                                            474.0,
-                                            687.2,
-                                            20.0
+                                            389.5,
+                                            586.0,
+                                            736.0,
+                                            24.0
                                           ],
                                           "name": "~/Code/derby",
                                           "role": "label"
@@ -1268,8 +1292,8 @@
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
-                                            416.0,
-                                            504.0,
+                                            389.5,
+                                            620.0,
                                             736.0,
                                             32.0
                                           ],
@@ -1279,9 +1303,9 @@
                                                 "scroll-into-view"
                                               ],
                                               "bounds": [
-                                                428.0,
-                                                510.0,
-                                                291.4,
+                                                428.5,
+                                                626.0,
+                                                264.4,
                                                 20.0
                                               ],
                                               "name": "Avenor surface",
@@ -1292,12 +1316,12 @@
                                                 "scroll-into-view"
                                               ],
                                               "bounds": [
-                                                727.4,
-                                                510.0,
+                                                700.9,
+                                                626.0,
                                                 217.0,
                                                 20.0
                                               ],
-                                              "name": "poo · deepseek-v4.1-flash · running",
+                                              "name": "poo \u00b7 deepseek-v4.1-flash \u00b7 running",
                                               "role": "label"
                                             }
                                           ],
@@ -1312,8 +1336,8 @@
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
-                                            416.0,
-                                            546.0,
+                                            389.5,
+                                            662.0,
                                             736.0,
                                             32.0
                                           ],
@@ -1323,9 +1347,9 @@
                                                 "scroll-into-view"
                                               ],
                                               "bounds": [
-                                                456.0,
-                                                552.0,
-                                                361.0,
+                                                442.5,
+                                                668.0,
+                                                348.0,
                                                 20.0
                                               ],
                                               "name": "Status feed children",
@@ -1336,12 +1360,12 @@
                                                 "scroll-into-view"
                                               ],
                                               "bounds": [
-                                                825.0,
-                                                552.0,
+                                                798.5,
+                                                668.0,
                                                 214.4,
                                                 20.0
                                               ],
-                                              "name": "poo · deepseek-v4.1-flash · waiting",
+                                              "name": "poo \u00b7 deepseek-v4.1-flash \u00b7 waiting",
                                               "role": "label"
                                             }
                                           ],
@@ -1356,8 +1380,8 @@
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
-                                            416.0,
-                                            588.0,
+                                            389.5,
+                                            704.0,
                                             736.0,
                                             32.0
                                           ],
@@ -1367,9 +1391,9 @@
                                                 "scroll-into-view"
                                               ],
                                               "bounds": [
-                                                442.0,
-                                                594.0,
-                                                333.5,
+                                                442.5,
+                                                710.0,
+                                                306.5,
                                                 20.0
                                               ],
                                               "name": "Group operator credential",
@@ -1380,12 +1404,12 @@
                                                 "scroll-into-view"
                                               ],
                                               "bounds": [
-                                                783.5,
-                                                594.0,
+                                                757.0,
+                                                710.0,
                                                 217.0,
                                                 20.0
                                               ],
-                                              "name": "poo · deepseek-v4.1-flash · running",
+                                              "name": "poo \u00b7 deepseek-v4.1-flash \u00b7 running",
                                               "role": "label"
                                             }
                                           ],
@@ -1398,8 +1422,8 @@
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
-                                            416.0,
-                                            636.0,
+                                            389.5,
+                                            754.0,
                                             49.3,
                                             20.0
                                           ],
@@ -1411,10 +1435,10 @@
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
-                                            473.3,
-                                            636.0,
-                                            678.7,
-                                            20.0
+                                            389.5,
+                                            786.0,
+                                            736.0,
+                                            24.0
                                           ],
                                           "name": "~/Code/tide",
                                           "role": "label"
@@ -1426,8 +1450,8 @@
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
-                                            416.0,
-                                            666.0,
+                                            389.5,
+                                            820.0,
                                             736.0,
                                             32.0
                                           ],
@@ -1437,9 +1461,9 @@
                                                 "scroll-into-view"
                                               ],
                                               "bounds": [
-                                                428.0,
-                                                672.0,
-                                                395.5,
+                                                428.5,
+                                                826.0,
+                                                368.5,
                                                 20.0
                                               ],
                                               "name": "Tide forecast review",
@@ -1450,12 +1474,12 @@
                                                 "scroll-into-view"
                                               ],
                                               "bounds": [
-                                                831.5,
-                                                672.0,
+                                                805.0,
+                                                826.0,
                                                 197.2,
                                                 20.0
                                               ],
-                                              "name": "poo · claude-haiku-4.5 · running",
+                                              "name": "poo \u00b7 claude-haiku-4.5 \u00b7 running",
                                               "role": "label"
                                             }
                                           ],
@@ -1469,7 +1493,7 @@
                                       "scroll": [
                                         0.0,
                                         0.0,
-                                        0.0
+                                        77.0
                                       ],
                                       "states": [
                                         "clips"
@@ -1528,6 +1552,115 @@
         },
         {
           "bounds": [
+            1228.0,
+            0.0,
+            52.0,
+            775.0
+          ],
+          "children": [
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                1234.0,
+                8.0,
+                40.0,
+                40.0
+              ],
+              "description": "Sessions across projects",
+              "key": "nav-sessions",
+              "name": "Sessions",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                1234.0,
+                52.0,
+                40.0,
+                40.0
+              ],
+              "children": [
+                {
+                  "bounds": [
+                    1259.0,
+                    60.0,
+                    7.0,
+                    7.0
+                  ],
+                  "key": "nav-overview-attention",
+                  "name": "Needs attention",
+                  "role": "status",
+                  "states": [
+                    "live-polite"
+                  ]
+                }
+              ],
+              "description": "Avenor conversations, groups and workflows",
+              "key": "nav-overview",
+              "name": "Overview",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                1234.0,
+                96.0,
+                40.0,
+                40.0
+              ],
+              "description": "Project work",
+              "key": "nav-work",
+              "name": "Work",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                1234.0,
+                140.0,
+                40.0,
+                40.0
+              ],
+              "description": "Nodes, places and appearance",
+              "key": "nav-nodes",
+              "name": "Nodes",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                1234.0,
+                727.0,
+                40.0,
+                40.0
+              ],
+              "description": "Start a new session",
+              "key": "nav-new",
+              "name": "New session",
+              "role": "button"
+            }
+          ],
+          "key": "nav-rail",
+          "name": "Main navigation",
+          "role": "navigation"
+        },
+        {
+          "bounds": [
             0.0,
             776.0,
             1280.0,
@@ -1551,7 +1684,7 @@
                 86.8,
                 20.0
               ],
-              "name": "Offline · local",
+              "name": "Offline \u00b7 local",
               "role": "label"
             }
           ],

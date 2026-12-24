@@ -28,9 +28,6 @@ fn session(id: &str, title: &str, project: Option<&str>) -> Session {
         terminal: false,
         created_at: None,
         last_activity: None,
-        worktree_id: None,
-        worktree_name: None,
-        worktree_gone: false,
     }
 }
 

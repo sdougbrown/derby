@@ -511,9 +511,6 @@ impl Sidebar {
                             terminal,
                             created_at,
                             last_activity,
-                            worktree_id: None,
-                            worktree_name: None,
-                            worktree_gone: false,
                         },
                     );
                 }
