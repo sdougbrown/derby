@@ -447,6 +447,7 @@ fn run_row(
         }),
         current_tool: current_tool.map(String::from),
         depth,
+        inspectable: true,
     }
 }
 
@@ -795,14 +796,39 @@ pub const SCENES: &[Scene] = &[
     ("overview-workflow-detail", overview::workflow_detail),
     ("transcript-children", |s| {
         let t = transcript(s, "Check storage and routing in parallel.");
-        for (label, backend, status, waiting) in [
-            ("Storage audit", "local", "Reading files", false),
-            ("Route comparison", "remote", "Waiting for permission", true),
+        for (runtime_id, label, agent, backend, model, status, phase, state, waiting) in [
+            (
+                "rt_1",
+                "Storage audit",
+                "horse",
+                "poo",
+                "deepseek-v4.1-flash",
+                "Reading files",
+                "working",
+                RunState::Working,
+                false,
+            ),
+            (
+                "rt_2",
+                "Route comparison",
+                "mule",
+                "poo",
+                "qwen",
+                "Waiting for permission",
+                "waiting",
+                RunState::Permission,
+                true,
+            ),
         ] {
             t.entries.push(Entry::Child {
+                runtime_id: runtime_id.into(),
                 label: label.into(),
+                agent: agent.into(),
                 backend: backend.into(),
+                model: model.into(),
                 status: status.into(),
+                phase: phase.into(),
+                state,
                 waiting,
             });
         }

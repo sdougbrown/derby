@@ -49,9 +49,14 @@ pub enum Entry {
         resolution: Resolution,
     },
     Child {
+        runtime_id: String,
         label: String,
+        agent: String,
         backend: String,
+        model: String,
         status: String,
+        phase: String,
+        state: RunState,
         waiting: bool,
     },
     Counts {
@@ -124,6 +129,18 @@ pub struct RunRow {
     pub usage: Option<RunUsage>,
     pub current_tool: Option<String>,
     pub depth: usize,
+    /// True when backed by a supervisor run tree that can open the run inspector.
+    pub inspectable: bool,
+}
+
+/// Format compact `agent · model` (or fallback `backend`) without dangling separators.
+pub(crate) fn format_run_detail(agent: &str, model: &str, backend: &str) -> String {
+    match (agent.is_empty(), model.is_empty()) {
+        (false, false) => format!("{agent} · {model}"),
+        (false, true) => agent.to_owned(),
+        (true, false) => model.to_owned(),
+        (true, true) => backend.to_owned(),
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -298,13 +315,43 @@ impl Transcript {
     }
 
     /// Every Avenor runtime row in this transcript, in order, including
-    /// finished rows folded into a run group.
+    /// finished rows folded into a run group and feed-backed status children.
     pub fn sub_runs(&self) -> Vec<RunRow> {
         let mut rows = Vec::new();
         for entry in &self.entries {
             match entry {
                 Entry::Run(run) => rows.push(run.clone()),
                 Entry::RunGroup { rows: group, .. } => rows.extend(group.iter().cloned()),
+                Entry::Child {
+                    runtime_id,
+                    label,
+                    agent,
+                    backend,
+                    model,
+                    phase,
+                    state,
+                    ..
+                } => rows.push(RunRow {
+                    runtime_id: if runtime_id.is_empty() {
+                        format!("child-{}", rows.len())
+                    } else {
+                        runtime_id.clone()
+                    },
+                    label: label.clone(),
+                    agent: if agent.is_empty() {
+                        backend.clone()
+                    } else {
+                        agent.clone()
+                    },
+                    model: model.clone(),
+                    state: *state,
+                    latest_seq: 0,
+                    usage: None,
+                    current_tool: (!phase.is_empty() && !phase.eq_ignore_ascii_case(state.label()))
+                        .then(|| phase.clone()),
+                    depth: 0,
+                    inspectable: false,
+                }),
                 _ => {}
             }
         }

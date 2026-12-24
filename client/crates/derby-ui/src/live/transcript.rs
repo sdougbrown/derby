@@ -411,36 +411,100 @@ fn run_rows(
     children(p, feed);
 }
 
+fn feed_counts(feed: &derby_state::AvenorStatus) -> (usize, usize) {
+    let nested = feed.value["nested_total"].as_u64().unwrap_or_default();
+    let running = match feed.value.get("runs") {
+        Some(runs) if runs.is_object() => runs["running"]
+            .as_u64()
+            .unwrap_or_default()
+            .saturating_add(nested),
+        _ => nested,
+    };
+    let waiting = feed
+        .value
+        .pointer("/runs/blocked")
+        .and_then(Value::as_u64)
+        .unwrap_or_else(|| {
+            feed.value["pending_permission"]
+                .as_u64()
+                .unwrap_or_default()
+        });
+    (running as usize, waiting as usize)
+}
+
+fn classify_run_state(pending_permission: bool, status: &str, phase: &str) -> RunState {
+    use RunState::*;
+    if pending_permission {
+        return Permission;
+    }
+    match status {
+        "done" | "ended" => Done,
+        "failed" | "timeout" | "blocked" | "unavailable" => Failed,
+        "killed" | "cancelled" => Cancelled,
+        "waiting" => Waiting,
+        _ if phase == "waiting" => Waiting,
+        _ if phase == "done" => Done,
+        _ => Working,
+    }
+}
+
 fn avenor_activity(p: &mut Projection, feed: &derby_state::AvenorStatus) {
-    if let Some(children) = &feed.children {
-        for child in children.values() {
+    if let Some(children) = feed.ordered_children() {
+        for child in children {
             let value = |key: &str| child[key].as_str().unwrap_or_default().to_owned();
+            let runtime_id = value("runtime_id");
+            let agent = value("agent");
+            let backend = value("backend");
+            let model = short_model(&value("model"));
+            let status = value("status");
+            let phase = value("phase");
+            let waiting = child["pending_permission"].as_bool() == Some(true);
+            let state = classify_run_state(waiting, &status, &phase);
+            let raw_label = value("label");
+            let label = if !raw_label.is_empty() {
+                raw_label
+            } else if !agent.is_empty() {
+                agent.clone()
+            } else {
+                runtime_id
+            };
+            let identity = format_run_detail(&agent, &model, &backend);
+            let stage = if waiting {
+                "needs permission"
+            } else if !phase.is_empty() {
+                phase.as_str()
+            } else if !status.is_empty() {
+                status.as_str()
+            } else {
+                state.label()
+            };
+            let detail = if identity.is_empty() {
+                stage.to_owned()
+            } else if stage.is_empty() {
+                identity
+            } else {
+                format!("{identity} · {stage}")
+            };
             p.activity.push(Activity {
                 kind: ActivityKind::Avenor,
-                label: value("label"),
-                detail: format!("{} · {}", value("backend"), value("status")),
-                waiting: child["pending_permission"].as_bool() == Some(true),
+                label,
+                detail,
+                waiting,
             });
         }
     } else {
-        let running = feed.value["nested_total"].as_u64().unwrap_or_default();
-        if running > 0 {
+        let (running, waiting) = feed_counts(feed);
+        if running > 0 || waiting > 0 {
+            let total = running.max(waiting);
             p.activity.push(Activity {
                 kind: ActivityKind::Avenor,
-                label: format!("{running} avenor runs"),
-                detail: if feed.value["pending_permission"]
-                    .as_u64()
-                    .unwrap_or_default()
-                    > 0
-                {
+                label: format!("{total} avenor runs"),
+                detail: if waiting > 0 {
                     "waiting for permission".into()
                 } else {
                     "active".into()
                 },
-                waiting: feed.value["pending_permission"]
-                    .as_u64()
-                    .unwrap_or_default()
-                    > 0,
+                waiting: waiting > 0,
             });
         }
     }
@@ -452,19 +516,11 @@ fn subtree_finished(run: &derby::AvenorRun) -> bool {
 }
 
 fn run_state(run: &derby::AvenorRun) -> RunState {
-    use RunState::*;
-    if run.pending_permission {
-        return Permission;
-    }
-    match run.status.as_str() {
-        "done" | "ended" => Done,
-        "failed" | "timeout" | "blocked" => Failed,
-        "killed" | "cancelled" => Cancelled,
-        "waiting" => Waiting,
-        _ if run.phase == "waiting" => Waiting,
-        _ if run.phase == "done" => Done,
-        _ => Working,
-    }
+    classify_run_state(
+        run.pending_permission,
+        run.status.as_str(),
+        run.phase.as_str(),
+    )
 }
 
 fn short_model(model: &str) -> String {
@@ -493,6 +549,7 @@ fn run_row(run: &derby::AvenorRun, depth: usize) -> RunRow {
             .as_ref()
             .map(|tool| tool.as_str().to_owned()),
         depth,
+        inspectable: true,
     }
 }
 
@@ -524,24 +581,45 @@ fn fold(run: &derby::AvenorRun, depth: usize, out: &mut Vec<RunRow>) {
 }
 
 fn children(p: &mut Projection, feed: &derby_state::AvenorStatus) {
-    if let Some(children) = &feed.children {
-        for child in children.values() {
+    if let Some(children) = feed.ordered_children() {
+        for child in children {
             let value = |key: &str| child[key].as_str().unwrap_or_default().to_owned();
+            let runtime_id = value("runtime_id");
+            let agent = value("agent");
+            let backend = value("backend");
+            let model = short_model(&value("model"));
+            let status = value("status");
+            let phase = value("phase");
+            let waiting = child["pending_permission"].as_bool() == Some(true);
+            let raw_label = value("label");
+            let label = if !raw_label.is_empty() {
+                raw_label
+            } else if !agent.is_empty() {
+                agent.clone()
+            } else {
+                runtime_id.clone()
+            };
+            let state = classify_run_state(waiting, &status, &phase);
             p.entries.push(Entry::Child {
-                label: value("label"),
-                backend: value("backend"),
-                status: value("status"),
-                waiting: child["pending_permission"].as_bool() == Some(true),
+                runtime_id,
+                label,
+                agent,
+                backend,
+                model,
+                status,
+                phase,
+                state,
+                waiting,
             });
         }
     }
-    if feed.children.is_none() || feed.value["truncated"] == true {
-        p.entries.push(Entry::Counts {
-            running: feed.value["nested_total"].as_u64().unwrap_or_default() as usize,
-            waiting: feed.value["pending_permission"]
-                .as_u64()
-                .unwrap_or_default() as usize,
-        });
+    let truncated = feed.value["truncated"] == true;
+    if truncated {
+        p.runs_truncated = true;
+    }
+    if feed.children.is_none() || truncated {
+        let (running, waiting) = feed_counts(feed);
+        p.entries.push(Entry::Counts { running, waiting });
     }
 }
 
@@ -596,6 +674,7 @@ fn history_is_inert_and_child_details_replace_totals() {
     let mut feed = derby_state::AvenorStatus {
         value: json!({"nested_total":3}),
         children: None,
+        children_order: vec![],
     };
     children(&mut p, &feed);
     assert!(matches!(
@@ -653,6 +732,7 @@ fn the_run_tree_replaces_the_feed_rows() {
     let feed = derby_state::AvenorStatus {
         value: serde_json::json!({"nested_total": 1, "pending_permission": 0}),
         children: None,
+        children_order: vec![],
     };
     let tree = tree(vec![run(
         "rt-1",
@@ -675,6 +755,7 @@ fn the_feed_rows_stand_in_without_a_tree() {
     let feed = derby_state::AvenorStatus {
         value: serde_json::json!({"nested_total": 1, "pending_permission": 0}),
         children: None,
+        children_order: vec![],
     };
     let mut p = Projection::default();
     run_rows(&mut p, Some(&feed), None);
@@ -701,6 +782,7 @@ fn a_finished_group_counts_every_folded_run() {
     let feed = derby_state::AvenorStatus {
         value: Value::Null,
         children: None,
+        children_order: vec![],
     };
     let mut p = Projection::default();
     run_rows(&mut p, Some(&feed), Some(&tree));
@@ -728,6 +810,99 @@ fn a_truncated_run_tree_is_flagged() {
 }
 
 #[test]
+fn status_feed_v060_children_preserve_order_metadata_counts_and_sub_runs() {
+    use serde_json::json;
+    let feed = derby_state::AvenorStatus {
+        value: json!({
+            "runs": {"running": 2, "blocked": 1, "unavailable": 0},
+            "nested_total": 1,
+            "truncated": true,
+            "children": [
+                {
+                    "runtime_id": "rt_2",
+                    "label": "build-ui",
+                    "agent": "horse",
+                    "backend": "poo",
+                    "model": "ollama-cloud/deepseek-v4.1-flash:1214",
+                    "status": "running",
+                    "phase": "working",
+                    "pending_permission": false
+                },
+                {
+                    "runtime_id": "rt_10",
+                    "label": "review-diff",
+                    "agent": "advisor",
+                    "backend": "poo",
+                    "model": "openai-codex/gpt-6.3-astra",
+                    "status": "running",
+                    "phase": "waiting",
+                    "pending_permission": true
+                }
+            ]
+        }),
+        children: Some(
+            [
+                (
+                    "rt_10".into(),
+                    json!({
+                        "runtime_id": "rt_10",
+                        "label": "review-diff",
+                        "agent": "advisor",
+                        "backend": "poo",
+                        "model": "openai-codex/gpt-6.3-astra",
+                        "status": "running",
+                        "phase": "waiting",
+                        "pending_permission": true
+                    }),
+                ),
+                (
+                    "rt_2".into(),
+                    json!({
+                        "runtime_id": "rt_2",
+                        "label": "build-ui",
+                        "agent": "horse",
+                        "backend": "poo",
+                        "model": "ollama-cloud/deepseek-v4.1-flash:1214",
+                        "status": "running",
+                        "phase": "working",
+                        "pending_permission": false
+                    }),
+                ),
+            ]
+            .into(),
+        ),
+        children_order: vec!["rt_2".into(), "rt_10".into()],
+    };
+    let mut p = Projection::default();
+    run_rows(&mut p, Some(&feed), None);
+    assert!(p.runs_truncated);
+    assert!(matches!(
+        &p.entries[..],
+        [
+            Entry::Child { runtime_id: id1, agent: a1, model: m1, state: RunState::Working, .. },
+            Entry::Child { runtime_id: id2, agent: a2, model: m2, state: RunState::Permission, waiting: true, .. },
+            Entry::Counts { running: 3, waiting: 1 }
+        ] if id1 == "rt_2" && a1 == "horse" && m1 == "deepseek-v4.1-flash:1214"
+            && id2 == "rt_10" && a2 == "advisor" && m2 == "gpt-6.3-astra"
+    ));
+    let mut t = Transcript::default();
+    p.apply(&mut t);
+    let sub_runs = t.sub_runs();
+    assert_eq!(sub_runs.len(), 2);
+    assert_eq!(sub_runs[0].runtime_id, "rt_2");
+    assert_eq!(sub_runs[1].runtime_id, "rt_10");
+    assert!(!sub_runs[0].inspectable);
+    assert_eq!(t.activity.len(), 2);
+    assert_eq!(t.activity[0].label, "build-ui");
+    assert!(
+        t.activity[0]
+            .detail
+            .contains("horse · deepseek-v4.1-flash:1214")
+    );
+    assert!(t.activity[1].waiting);
+}
+
+#[test]
 fn a_live_child_keeps_its_finished_parent_visible() {
     let tree = tree(vec![run(
         "rt-1",
@@ -738,6 +913,7 @@ fn a_live_child_keeps_its_finished_parent_visible() {
     let feed = derby_state::AvenorStatus {
         value: Value::Null,
         children: None,
+        children_order: vec![],
     };
     let mut p = Projection::default();
     run_rows(&mut p, Some(&feed), Some(&tree));

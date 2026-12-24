@@ -387,36 +387,66 @@ impl Card<'_> {
             }
             Entry::Child {
                 label,
+                agent,
                 backend,
-                status: state,
-                waiting,
+                model,
+                status: raw_status,
+                phase,
+                state,
+                ..
             } => {
                 let name = text(label).font(k.ty.ui_medium).color(c.text_base);
-                let marker = status(
-                    k,
-                    state,
-                    if *waiting { c.warning.fg } else { c.text_muted },
-                    *waiting,
-                );
-                let detail = quiet(backend.clone());
-                let body = if self.style.layout == Layout::Compact {
-                    col().gap(4.0).child(name.wrap_anywhere()).child(
+                let identity = format_run_detail(agent, model, backend);
+                let pill = run_pill(k, *state);
+                let descriptive_status = (!raw_status.is_empty()
+                    && !matches!(
+                        raw_status.as_str(),
+                        "running"
+                            | "working"
+                            | "waiting"
+                            | "done"
+                            | "ended"
+                            | "failed"
+                            | "killed"
+                            | "cancelled"
+                            | "blocked"
+                            | "unavailable"
+                    ))
+                .then_some(raw_status.as_str());
+                let subline = descriptive_status.or_else(|| {
+                    (!phase.is_empty() && !phase.eq_ignore_ascii_case(state.label()))
+                        .then_some(phase.as_str())
+                });
+                let top = if self.style.layout == Layout::Compact {
+                    col().w_full().gap(4.0).child(name.wrap_anywhere()).child(
                         row()
+                            .w_full()
                             .center_y()
                             .gap(8.0)
-                            .child(detail.grow(1.0).shrink())
-                            .child(marker),
+                            .child(quiet(identity).grow(1.0).min_w(0.0).shrink())
+                            .child(pill),
                     )
                 } else {
                     row()
-                        .gap(12.0)
+                        .w_full()
+                        .gap(8.0)
                         .center_y()
-                        .child(name.grow(1.0).truncate())
-                        .child(detail)
-                        .child(marker)
+                        .child(name.grow(1.0).min_w(0.0).truncate())
+                        .children((!identity.is_empty()).then(|| {
+                            text(identity)
+                                .font(k.ty.small)
+                                .color(c.text_muted)
+                                .shrink()
+                                .truncate()
+                        }))
+                        .child(pill)
                 };
+                let mut body = col().w_full().gap(3.0).child(top);
+                if let Some(detail) = subline {
+                    body = body.child(text(detail).font(k.ty.small).color(c.text_muted).truncate());
+                }
                 self.panel(self.style.tool)
-                    .child(body.w_full().px(12.0).py(self.style.gap))
+                    .child(body.px(12.0).py(self.style.gap))
             }
             Entry::Counts { running, waiting } => {
                 quiet(format!("Children · {running} running · {waiting} waiting"))

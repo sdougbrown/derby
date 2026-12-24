@@ -171,7 +171,12 @@ pub(crate) enum SessionStatus {
 
 fn session_status(model: &crate::Model, session: &crate::model::Session) -> SessionStatus {
     let transcript = model.transcript(&session.id);
-    if transcript.is_some_and(|t| t.ask().is_some() && t.answer().is_none()) {
+    if transcript.is_some_and(|t| {
+        (t.ask().is_some() && t.answer().is_none())
+            || t.sub_runs()
+                .iter()
+                .any(|run| run.state == crate::transcript::RunState::Permission)
+    }) {
         return SessionStatus::Waiting;
     }
     if session.running || transcript.is_some_and(|t| t.streaming()) {
@@ -574,6 +579,7 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
             let owner_press = owner.clone();
             let target = session_id.clone();
             let runtime = run.runtime_id.clone();
+            let inspectable = run.inspectable;
             let color = match run.state {
                 crate::transcript::RunState::Working => c.bg_accent,
                 crate::transcript::RunState::Permission | crate::transcript::RunState::Waiting => {
@@ -596,18 +602,22 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                     .role("status")
                     .label(run.state.label())
             };
-            let label = format!(
-                "{}, {}, {}, {}",
-                run.label,
-                run.agent,
-                run.model,
-                run.state.label()
-            );
+            let meta = crate::transcript::format_run_detail(&run.agent, &run.model, "");
+            let label = if meta.is_empty() {
+                format!("{}, {}", run.label, run.state.label())
+            } else {
+                format!("{}, {}, {}", run.label, meta, run.state.label())
+            };
+            let description = run
+                .current_tool
+                .as_deref()
+                .filter(|tool| !tool.is_empty())
+                .unwrap_or_else(|| run.state.label());
             let selected = current && model.selected_id() == Some(session_id.as_str());
             row()
                 .role("button")
                 .label(&label)
-                .description(run.state.label())
+                .description(description)
                 .focusable(true)
                 .press_on_return()
                 .focus_ring(1.0, -1.0, c.bg_accent)
@@ -632,16 +642,19 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                         .min_w(0.0)
                         .truncate(),
                 )
-                .child(
-                    text(format!("{} · {}", run.agent, run.model))
+                .children((!meta.is_empty()).then(|| {
+                    text(meta)
                         .font(k.ty.small)
                         .color(c.text_muted)
-                        .shrink(),
-                )
+                        .shrink()
+                        .truncate()
+                }))
                 .on_press(move |s: &mut State, tx: &mut Tx| {
                     if s.activate_host(owner_press.as_ref()) {
                         s.perform(frame, Action::Select(target.clone()), tx);
-                        s.perform(frame, Action::OpenRun(target.clone(), runtime.clone()), tx);
+                        if inspectable {
+                            s.perform(frame, Action::OpenRun(target.clone(), runtime.clone()), tx);
+                        }
                     }
                 })
         }

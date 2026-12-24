@@ -78,6 +78,34 @@ pub struct AvenorStatus {
     pub value: Value,
     /// `None` means no child list was supplied; consumers can still show totals.
     pub children: Option<BTreeMap<String, Value>>,
+    /// Wire order of `children` runtime IDs (preserving Avenor's natural sort).
+    pub children_order: Vec<String>,
+}
+
+impl AvenorStatus {
+    /// Children in the order Avenor published them (falling back to map order
+    /// when constructed without `children_order`).
+    pub fn ordered_children(&self) -> Option<Vec<&Value>> {
+        let children = self.children.as_ref()?;
+        if self.children_order.is_empty() {
+            return Some(children.values().collect());
+        }
+        let mut out = Vec::with_capacity(children.len());
+        let mut seen = std::collections::BTreeSet::new();
+        for id in &self.children_order {
+            if seen.insert(id.as_str())
+                && let Some(child) = children.get(id)
+            {
+                out.push(child);
+            }
+        }
+        for (id, child) in children {
+            if seen.insert(id.as_str()) {
+                out.push(child);
+            }
+        }
+        Some(out)
+    }
 }
 
 impl Live {
@@ -124,14 +152,21 @@ impl Live {
                     .max_by_key(|(rev, _)| *rev)?
                     .1
                     .clone();
+                let mut children_order = Vec::new();
                 let children = value.get("children").and_then(Value::as_array).map(|list| {
                     list.iter()
                         .filter_map(|child| {
-                            Some((child.get("runtime_id")?.as_str()?.into(), child.clone()))
+                            let id: String = child.get("runtime_id")?.as_str()?.into();
+                            children_order.push(id.clone());
+                            Some((id, child.clone()))
                         })
                         .collect()
                 });
-                Some(AvenorStatus { value, children })
+                Some(AvenorStatus {
+                    value,
+                    children,
+                    children_order,
+                })
             }),
             _ => None,
         };
@@ -212,5 +247,45 @@ mod tests {
         runs.reconnect();
         assert!(!runs.watching);
         assert!(!runs.fresh());
+    }
+
+    #[test]
+    fn avenor_status_preserves_wire_child_order() {
+        let state: LiveState = serde_json::from_value(serde_json::json!({
+            "rev": 2,
+            "admission": "idle",
+            "session": {"id": "s", "mode": "logged", "records_dir": "logs", "working_dir": "work"},
+            "model": {"chat": "m", "context_limit": 100},
+            "context": {"limit": 100},
+            "usage": {"cache_read": 0, "input": 0, "output": 0},
+            "feeds": {
+                "f1": {
+                    "name": "avenor-status",
+                    "kind": "state",
+                    "status": "running",
+                    "attempt": 1,
+                    "value_rev": 2,
+                    "value": {
+                        "runs": {"running": 2, "blocked": 1, "unavailable": 0},
+                        "nested_total": 0,
+                        "children": [
+                            {"runtime_id": "rt_2", "label": "second"},
+                            {"runtime_id": "rt_10", "label": "tenth"}
+                        ]
+                    }
+                }
+            }
+        }))
+        .unwrap();
+        let mut live = Live::default();
+        live.replace(state);
+        let avenor = live.avenor().unwrap();
+        let ids: Vec<&str> = avenor
+            .ordered_children()
+            .unwrap()
+            .into_iter()
+            .map(|c| c["runtime_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, vec!["rt_2", "rt_10"]);
     }
 }

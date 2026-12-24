@@ -118,6 +118,32 @@ func threeDigits(n int) string {
 	return string([]byte{byte('0' + n/100), byte('0' + (n/10)%10), byte('0' + n%10)})
 }
 
+func TestRunsFallsBackToEffectiveIdentity(t *testing.T) {
+	ctx := context.Background()
+	dir := shortSocketsDir(t)
+	root := avenortest.NewAt(t, SupervisorSocket(dir, "poo", "roster-session"))
+	root.SetRows(
+		runRow(
+			"rt_1",
+			"label", "roster-horse",
+			"effective_agent", "horse",
+			"effective_backend", "poo",
+			"effective_model", "ollama-cloud/deepseek-v4.1-flash:1214",
+			"status", "running",
+			"phase", "working",
+		),
+	)
+
+	res := Runs(ctx, dir, "roster-session")
+	if res.Supervisor != "available" || len(res.Runs) != 1 {
+		t.Fatalf("Runs = %+v", res)
+	}
+	got := res.Runs[0]
+	if got.Agent != "horse" || got.Backend != "poo" || got.Model != "ollama-cloud/deepseek-v4.1-flash:1214" {
+		t.Fatalf("effective identity fallback = agent:%q backend:%q model:%q", got.Agent, got.Backend, got.Model)
+	}
+}
+
 func TestRunsMissingSupervisorIsNone(t *testing.T) {
 	res := Runs(context.Background(), shortSocketsDir(t), "missing-session")
 	if res.Supervisor != "none" || res.Error != "" || res.Truncated {

@@ -212,13 +212,21 @@ func nodeFromRow(row map[string]any) *runNode {
 	if runBackend == "" {
 		runBackend = effectiveBackend
 	}
+	agent := stringField(row, "agent")
+	if agent == "" {
+		agent = stringField(row, "effective_agent")
+	}
+	model := stringField(row, "model")
+	if model == "" {
+		model = stringField(row, "effective_model")
+	}
 	sessionID := stringField(row, "session_id")
 	run := Run{
 		RuntimeID:         stringField(row, "runtime_id"),
 		Label:             stringField(row, "label"),
-		Agent:             stringField(row, "agent"),
+		Agent:             agent,
 		Backend:           runBackend,
-		Model:             stringField(row, "model"),
+		Model:             model,
 		Status:            stringField(row, "status"),
 		Phase:             stringField(row, "phase"),
 		PhaseLabel:        stringField(row, "phase_label"),
