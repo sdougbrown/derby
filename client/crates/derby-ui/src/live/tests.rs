@@ -833,6 +833,175 @@ fn node_refresh_requests_refresh_true() {
 }
 
 #[test]
+fn harness_catalog_requests_cache_and_refresh() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.reply(
+        "poo/initialize",
+        json!({
+            "protocol_version": 1,
+            "build": {"name": "fake", "version": "1", "poo_version": "v0.34.1"},
+            "capabilities": {
+                "compaction": false,
+                "decider": false,
+                "feeds": false,
+                "history_origin": false,
+                "jobs": false,
+                "attach": true,
+                "input_submissions": true,
+                "attachment_refs": true,
+                "live_state": true,
+                "view": {"version": 1},
+                "derby": {"version": 1},
+                "derby.harness": {
+                    "version": 1,
+                    "harnesses": ["agy"],
+                    "models": true,
+                    "usage": true
+                }
+            },
+            "models": {}
+        }),
+    );
+    p.wait_reply(
+        "derby/projects.list",
+        json!({"items": [], "page": {"page_size": 50}}),
+    );
+    p.wait_reply("session/list", json!({"sessions": [], "has_more": false}));
+    p.until(&mut ui, |m| {
+        m.harness_models() == Some(&derby_state::HarnessModelsState::Idle)
+            && m.harness_usage() == Some(&derby_state::HarnessUsageState::Idle)
+    });
+    let capability = ui.state.model.harness.as_ref().expect("capability");
+    assert!(capability.models && capability.usage);
+
+    ui.update(|s, _| s.model.refresh_harness_models(false));
+    let models = p.wait_pump(&mut ui, "derby/harness.models");
+    assert_eq!(models["params"], json!({"harness": "agy"}));
+    p.answer(
+        &models,
+        json!({
+            "harness": "agy",
+            "models": [{"id": "gemini-4-neon-high", "label": "Gemini Neon (High)"}],
+            "probed_at": "2026-12-22T12:00:00Z"
+        }),
+    );
+    p.until(&mut ui, |m| {
+        matches!(
+            m.harness_models(),
+            Some(derby_state::HarnessModelsState::Ready(_))
+        )
+    });
+    let derby_state::HarnessModelsState::Ready(result) = ui.state.model.harness_models().unwrap()
+    else {
+        unreachable!()
+    };
+    assert_eq!(result.models[0].id.as_str(), "gemini-4-neon-high");
+
+    while p.wake.try_recv().is_ok() {}
+    ui.update(|s, _| s.model.refresh_harness_models(false));
+    p.wake.recv_timeout(WAIT).expect("host loop settled");
+    ui.frame(2.);
+    assert!(
+        p.drain()
+            .iter()
+            .all(|msg| msg["method"] != "derby/harness.models"),
+        "cached harness models issued another request"
+    );
+
+    ui.update(|s, _| s.model.refresh_harness_models(true));
+    let refreshed = p.wait_pump(&mut ui, "derby/harness.models");
+    assert_eq!(
+        refreshed["params"],
+        json!({"harness": "agy", "refresh": true})
+    );
+    p.answer(
+        &refreshed,
+        json!({
+            "harness": "agy",
+            "models": [{"id": "claude-opus-5-5-high", "label": "Claude Opus 5.5 (High)"}],
+            "probed_at": "2026-12-22T12:01:00Z"
+        }),
+    );
+    p.until(&mut ui, |m| {
+        matches!(
+            m.harness_models(),
+            Some(derby_state::HarnessModelsState::Ready(result))
+            if result.models[0].id.as_str() == "claude-opus-5-5-high"
+        )
+    });
+
+    ui.update(|s, _| s.model.refresh_harness_usage(false));
+    let usage = p.wait_pump(&mut ui, "derby/harness.usage");
+    assert_eq!(usage["params"], json!({"harness": "agy"}));
+    p.answer(
+        &usage,
+        json!({
+            "harness": "agy",
+            "groups": [{
+                "name": "Gemini Models",
+                "buckets": [{
+                    "id": "gemini-weekly",
+                    "name": "Weekly Limit Remaining",
+                    "window": "weekly",
+                    "remaining_fraction": 0.3441203534603119,
+                    "reset_time": "2026-12-25T05:18:40Z"
+                }]
+            }],
+            "probed_at": "2026-12-22T12:00:00Z"
+        }),
+    );
+    p.until(&mut ui, |m| {
+        matches!(
+            m.harness_usage(),
+            Some(derby_state::HarnessUsageState::Ready(_))
+        )
+    });
+    let derby_state::HarnessUsageState::Ready(result) = ui.state.model.harness_usage().unwrap()
+    else {
+        unreachable!()
+    };
+    assert_eq!(result.groups[0].name.as_str(), "Gemini Models");
+    assert_eq!(result.groups[0].buckets[0].id.as_str(), "gemini-weekly");
+
+    while p.wake.try_recv().is_ok() {}
+    ui.update(|s, _| s.model.refresh_harness_usage(false));
+    p.wake.recv_timeout(WAIT).expect("host loop settled");
+    ui.frame(2.);
+    assert!(
+        p.drain()
+            .iter()
+            .all(|msg| msg["method"] != "derby/harness.usage"),
+        "cached harness usage issued another request"
+    );
+
+    ui.update(|s, _| s.model.refresh_harness_usage(true));
+    let refreshed_usage = p.wait_pump(&mut ui, "derby/harness.usage");
+    assert_eq!(
+        refreshed_usage["params"],
+        json!({"harness": "agy", "refresh": true})
+    );
+    p.answer(
+        &refreshed_usage,
+        json!({
+            "harness": "agy",
+            "groups": [],
+            "probed_at": "2026-12-22T12:01:00Z",
+            "error": "agy usage requires login"
+        }),
+    );
+    p.until(&mut ui, |m| {
+        matches!(
+            m.harness_usage(),
+            Some(derby_state::HarnessUsageState::Ready(result))
+            if result.error.as_ref().is_some_and(|error| error.as_str() == "agy usage requires login")
+        )
+    });
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
 fn desktop_refusal_is_terminal_and_idle_poll_returns() {
     let dir = tempfile::tempdir().unwrap();
     let (mut ui, p) = Peer::start(&dir);

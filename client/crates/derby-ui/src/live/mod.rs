@@ -147,6 +147,10 @@ pub(crate) struct Snapshot {
     pub caps: Option<derby_wire::derby::SessionCapsResult>,
     /// The node-info state for this host.
     pub node_info: Option<derby_state::NodeInfoState>,
+    /// The harness model catalog state for this host.
+    pub harness_models: Option<derby_state::HarnessModelsState>,
+    /// The harness quota usage state for this host.
+    pub harness_usage: Option<derby_state::HarnessUsageState>,
 }
 enum Input {
     Request(work::Request),
@@ -161,6 +165,8 @@ enum Input {
     Action(Action),
     RefreshModels,
     RefreshNode,
+    RefreshHarnessModels(bool),
+    RefreshHarnessUsage(bool),
     AutoTitle(String, String),
     Visible(bool),
     #[cfg(not(target_arch = "wasm32"))]
@@ -278,6 +284,12 @@ impl LiveHost {
     }
     pub(crate) fn refresh_node(&self) {
         self.send(Input::RefreshNode)
+    }
+    pub(crate) fn refresh_harness_models(&self, refresh: bool) {
+        self.send(Input::RefreshHarnessModels(refresh))
+    }
+    pub(crate) fn refresh_harness_usage(&self, refresh: bool) {
+        self.send(Input::RefreshHarnessUsage(refresh))
     }
     pub(crate) fn edit(&self, id: String, text: String, pills: Vec<crate::draft::SavedPill>) {
         self.send(Input::Edit(id, text, pills))
@@ -496,6 +508,30 @@ fn pump<L: Link, T: Transfer>(
                     }
                 }
                 Input::RefreshNode => {}
+                Input::RefreshHarnessModels(refresh) if status == Status::Connected => {
+                    if driver
+                        .dispatch(|s, _| {
+                            let command = s.request_harness_models(refresh);
+                            ((), command.into_iter().collect())
+                        })
+                        .is_err()
+                    {
+                        sidebar.notice = Some("Could not refresh harness models.".into());
+                    }
+                }
+                Input::RefreshHarnessModels(_) => {}
+                Input::RefreshHarnessUsage(refresh) if status == Status::Connected => {
+                    if driver
+                        .dispatch(|s, _| {
+                            let command = s.request_harness_usage(refresh);
+                            ((), command.into_iter().collect())
+                        })
+                        .is_err()
+                    {
+                        sidebar.notice = Some("Could not refresh harness usage.".into());
+                    }
+                }
+                Input::RefreshHarnessUsage(_) => {}
                 Input::AutoTitle(id, title) if status == Status::Connected => {
                     sidebar.auto_title(id, title)
                 }
@@ -585,6 +621,8 @@ fn pump<L: Link, T: Transfer>(
             harness: driver.store().harness(),
             caps,
             node_info: driver.store().node_info_state().cloned(),
+            harness_models: driver.store().harness_models_state().cloned(),
+            harness_usage: driver.store().harness_usage_state().cloned(),
             form: selected
                 .as_ref()
                 .map(|id| settings::project(driver.store(), id, &composer.actions))

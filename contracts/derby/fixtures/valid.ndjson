@@ -299,3 +299,23 @@
 {"jsonrpc":"2.0","id":"session.caps/session_not_found","error":{"code":-32000,"message":"there is no session","data":{"code":"session_not_found"}}}
 {"jsonrpc":"2.0","id":"session.caps/unavailable","method":"derby/session.caps","params":{"session_id":"av-01ARZ3NDEKTSV4RRFFQ69G5FA0"}}
 {"jsonrpc":"2.0","id":"session.caps/unavailable","error":{"code":-32000,"message":"avenor session engine is unavailable","data":{"code":"unavailable"}}}
+{"jsonrpc":"2.0","id":"harness.models","method":"derby/harness.models","params":{"harness":"agy"}}
+{"jsonrpc":"2.0","id":"harness.models","result":{"harness":"agy","models":[{"id":"gemini-4-neon-high","label":"Gemini Neon (High)"},{"id":"claude-opus-5-5-high","label":"Claude Opus 5.5 (High)"}],"probed_at":"2026-12-22T12:00:00Z"}}
+{"jsonrpc":"2.0","id":"harness.models/refresh","method":"derby/harness.models","params":{"harness":"agy","refresh":true}}
+{"jsonrpc":"2.0","id":"harness.models/refresh","result":{"harness":"agy","models":[],"probed_at":"2026-12-22T12:01:00Z","error":"agy models timed out"}}
+{"jsonrpc":"2.0","id":"harness.models/unsupported","method":"derby/harness.models","params":{"harness":"poo"}}
+{"jsonrpc":"2.0","id":"harness.models/unsupported","error":{"code":-32000,"message":"harness \"poo\" does not report models","data":{"code":"unsupported"}}}
+{"jsonrpc":"2.0","id":"harness.models/unavailable","method":"derby/harness.models","params":{"harness":"agy"}}
+{"jsonrpc":"2.0","id":"harness.models/unavailable","error":{"code":-32000,"message":"harness catalog is unavailable","data":{"code":"unavailable"}}}
+{"jsonrpc":"2.0","id":"harness.models/invalid_params","method":"derby/harness.models","params":{"harness":"agy"}}
+{"jsonrpc":"2.0","id":"harness.models/invalid_params","error":{"code":-32602,"message":"Invalid params","data":{"code":"invalid_params"}}}
+{"jsonrpc":"2.0","id":"harness.usage","method":"derby/harness.usage","params":{"harness":"agy"}}
+{"jsonrpc":"2.0","id":"harness.usage","result":{"harness":"agy","groups":[{"name":"Gemini Models","description":"Models within this group: Gemini Neon","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.3441203534603119,"reset_time":"2026-12-25T05:18:40Z","description":"You have used some of your weekly limit."}]}],"probed_at":"2026-12-22T12:00:00Z"}}
+{"jsonrpc":"2.0","id":"harness.usage/error","method":"derby/harness.usage","params":{"harness":"agy"}}
+{"jsonrpc":"2.0","id":"harness.usage/error","result":{"harness":"agy","groups":[],"probed_at":"2026-12-22T12:01:00Z","error":"agy usage requires login"}}
+{"jsonrpc":"2.0","id":"harness.usage/unsupported","method":"derby/harness.usage","params":{"harness":"poo"}}
+{"jsonrpc":"2.0","id":"harness.usage/unsupported","error":{"code":-32000,"message":"harness \"poo\" does not report usage","data":{"code":"unsupported"}}}
+{"jsonrpc":"2.0","id":"harness.usage/unavailable","method":"derby/harness.usage","params":{"harness":"agy"}}
+{"jsonrpc":"2.0","id":"harness.usage/unavailable","error":{"code":-32000,"message":"harness catalog is unavailable","data":{"code":"unavailable"}}}
+{"jsonrpc":"2.0","id":"harness.usage/invalid_params","method":"derby/harness.usage","params":{"harness":"agy"}}
+{"jsonrpc":"2.0","id":"harness.usage/invalid_params","error":{"code":-32602,"message":"Invalid params","data":{"code":"invalid_params"}}}

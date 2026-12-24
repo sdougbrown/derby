@@ -70,6 +70,56 @@ func (p launchPolicy) pruneSnapshots(dir string) error {
 	return nil
 }
 
+// SanitizedEnv builds the minimal environment for a child process owned by
+// derbyd: PATH, HOME and XDG_RUNTIME_DIR, then fixed base entries, then sorted
+// ExtraEnv entries whose names are not reserved by derbyd.
+func SanitizedEnv(env map[string]string, base []string, extra map[string]string) ([]string, error) {
+	value := func(key string) string {
+		if env != nil {
+			if override, ok := env[key]; ok {
+				return override
+			}
+		}
+		return os.Getenv(key)
+	}
+	result := []string{
+		"PATH=" + value("PATH"),
+		"HOME=" + value("HOME"),
+		"XDG_RUNTIME_DIR=" + value("XDG_RUNTIME_DIR"),
+	}
+	result = append(result, base...)
+	for _, name := range extraEnvNames(extra) {
+		if !allowedChildEnvName(name) {
+			continue
+		}
+		result = append(result, name+"="+extra[name])
+	}
+	for _, entry := range result {
+		if strings.ContainsAny(entry, "\x00\n") {
+			return nil, errors.New("invalid supervisor environment line")
+		}
+	}
+	return result, nil
+}
+
+func allowedChildEnvName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		isLetter := c == '_' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z'
+		isDigit := c >= '0' && c <= '9'
+		if !isLetter && !(i > 0 && isDigit) {
+			return false
+		}
+	}
+	if name == "PATH" || name == "HOME" || name == "XDG_RUNTIME_DIR" || strings.HasPrefix(name, "AVENOR_") {
+		return false
+	}
+	return true
+}
+
 func extraEnvNames(extra map[string]string) []string {
 	names := make([]string, 0, len(extra))
 	for name := range extra {

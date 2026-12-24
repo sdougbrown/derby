@@ -1893,6 +1893,12 @@
         },
         {
           "$ref": "#/$defs/SessionCapsRequest"
+        },
+        {
+          "$ref": "#/$defs/HarnessModelsRequest"
+        },
+        {
+          "$ref": "#/$defs/HarnessUsageRequest"
         }
       ]
     },
@@ -2064,6 +2070,7 @@
                       "session_not_found",
                       "stale_content",
                       "unavailable",
+                      "unsupported",
                       "version_conflict"
                     ]
                   }
@@ -2106,6 +2113,7 @@
         "stale_content",
         "unavailable",
         "unknown_field",
+        "unsupported",
         "version_conflict"
       ]
     },
@@ -3754,6 +3762,12 @@
             },
             {
               "$ref": "#/$defs/SessionCapsResult"
+            },
+            {
+              "$ref": "#/$defs/HarnessModelsResult"
+            },
+            {
+              "$ref": "#/$defs/HarnessUsageResult"
             }
           ]
         }
@@ -4423,6 +4437,30 @@
         "error_code": {
           "$ref": "#/$defs/SessionCapsErrorCode"
         }
+      },
+      "derby/harness.models": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/HarnessModelsParams"
+        },
+        "result": {
+          "$ref": "#/$defs/HarnessModelsResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/HarnessModelsErrorCode"
+        }
+      },
+      "derby/harness.usage": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/HarnessUsageParams"
+        },
+        "result": {
+          "$ref": "#/$defs/HarnessUsageResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/HarnessUsageErrorCode"
+        }
       }
     },
     "ProjectsRegisterErrorCode": {
@@ -4694,6 +4732,242 @@
       "type": "string",
       "enum": [
         "session_not_found",
+        "unavailable"
+      ]
+    },
+    "HarnessModel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "label"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      }
+    },
+    "HarnessModelsParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "harness"
+      ],
+      "properties": {
+        "harness": {
+          "$ref": "#/$defs/HarnessName"
+        },
+        "refresh": {
+          "type": "boolean"
+        }
+      }
+    },
+    "HarnessModelsRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/harness.models"
+        },
+        "params": {
+          "$ref": "#/$defs/HarnessModelsParams"
+        }
+      },
+      "description": "Read the harness model catalog; refresh bypasses the five-minute cache."
+    },
+    "HarnessModelsResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "harness",
+        "models",
+        "probed_at"
+      ],
+      "properties": {
+        "harness": {
+          "$ref": "#/$defs/HarnessName"
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HarnessModel"
+          }
+        },
+        "probed_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "error": {
+          "type": "string",
+          "maxLength": 512
+        }
+      },
+      "description": "The harness model catalog. A failed probe still returns this shape with an empty models array and a bounded error message."
+    },
+    "HarnessModelsErrorCode": {
+      "type": "string",
+      "enum": [
+        "invalid_params",
+        "unsupported",
+        "unavailable"
+      ]
+    },
+    "HarnessUsageBucket": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "window",
+        "remaining_fraction"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "window": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "remaining_fraction": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "reset_time": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 512
+        }
+      }
+    },
+    "HarnessUsageGroup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "buckets"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "buckets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HarnessUsageBucket"
+          }
+        }
+      }
+    },
+    "HarnessUsageParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "harness"
+      ],
+      "properties": {
+        "harness": {
+          "$ref": "#/$defs/HarnessName"
+        },
+        "refresh": {
+          "type": "boolean"
+        }
+      }
+    },
+    "HarnessUsageRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/harness.usage"
+        },
+        "params": {
+          "$ref": "#/$defs/HarnessUsageParams"
+        }
+      },
+      "description": "Read the harness quota usage; refresh bypasses the 60-second cache."
+    },
+    "HarnessUsageResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "harness",
+        "groups",
+        "probed_at"
+      ],
+      "properties": {
+        "harness": {
+          "$ref": "#/$defs/HarnessName"
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HarnessUsageGroup"
+          }
+        },
+        "probed_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "error": {
+          "type": "string",
+          "maxLength": 512
+        }
+      },
+      "description": "The harness quota usage. A failed probe still returns this shape with an empty groups array and a bounded error message."
+    },
+    "HarnessUsageErrorCode": {
+      "type": "string",
+      "enum": [
+        "invalid_params",
+        "unsupported",
         "unavailable"
       ]
     }

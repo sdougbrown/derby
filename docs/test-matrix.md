@@ -67,6 +67,8 @@ The validator checks valid and malformed exchanges for each method, including al
 - `derby/git.log`
 - `derby/git.status`
 - `derby/harness.create`
+- `derby/harness.models`
+- `derby/harness.usage`
 - `derby/node.info`
 - `derby/projects.get`
 - `derby/projects.get_ledger`

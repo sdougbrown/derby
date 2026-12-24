@@ -67,6 +67,8 @@ fn new_session_harness(s: &mut State) {
     s.model.harness = Some(derby_wire::HarnessCapability {
         version: 1,
         harnesses: vec!["agy".into()],
+        models: true,
+        usage: true,
     });
     s.model.new_harness = "agy".into();
 }

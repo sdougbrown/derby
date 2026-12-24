@@ -564,8 +564,194 @@ func TestHarnessCapabilityAdvertisement(t *testing.T) {
 		t.Fatal("derby.harness missing with agy and avenor on PATH")
 	}
 	data, _ := json.Marshal(capability)
-	if string(data) != `{"harnesses":["agy"],"version":1}` {
+	if string(data) != `{"harnesses":["agy"],"models":true,"usage":true,"version":1}` {
 		t.Fatalf("derby.harness capability = %s", data)
+	}
+}
+
+func newCatalogProxy(t *testing.T, surface *harnessCatalogSurface) (*websocket.Conn, *fakeUpstreamConn) {
+	t.Helper()
+	up := newFakeUpstream()
+	p := newProxy(up, derbyExtension{catalogSurface: surface}, "test-version")
+	ws, _ := startTestProxy(t, p)
+	conn := awaitFakeConn(t, up)
+	initializeWS(t, ws, conn, "")
+	return ws, conn
+}
+
+func TestHarnessCatalogProxyModelsUsageAndUnsupported(t *testing.T) {
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	var mu sync.Mutex
+	var commands []harness.CatalogCommand
+	surface := &harnessCatalogSurface{
+		prober: harness.NewCatalogProber(),
+		options: harness.CatalogOptions{
+			Env: map[string]string{
+				"PATH":            "/opt/bin",
+				"HOME":            "/home/me",
+				"XDG_RUNTIME_DIR": "/run/user/1000",
+			},
+			ExtraEnv: map[string]string{
+				"SSH_CONNECTION": "derby 0 derby 0",
+				"HOME":           "/ignored",
+				"AVENOR_CLIENT":  "ignored",
+			},
+			Now: func() time.Time { return now },
+			Runner: func(_ context.Context, spec harness.CatalogCommand) ([]byte, error) {
+				mu.Lock()
+				commands = append(commands, spec)
+				mu.Unlock()
+				switch strings.Join(spec.Args, " ") {
+				case "models":
+					return []byte("\r⠋ Fetching available models...\n\r⠙ Fetching available models...\ngemini-4-neon-high            Gemini Neon (High)\n"), nil
+				case "usage --json":
+					return []byte(`{"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini Models","description":"Models within this group","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.3441203534603119,"reset_time":"2026-12-25T05:18:40Z"}]}]}}}`), nil
+				default:
+					return nil, errors.New("unexpected command")
+				}
+			},
+		},
+	}
+	ws, conn := newCatalogProxy(t, surface)
+	beforeWrites := len(conn.written())
+
+	modelsReply := wsRequest(t, ws, "models", "derby/harness.models", map[string]any{"harness": "agy"})
+	if modelsReply.Error != nil {
+		t.Fatalf("harness.models: %+v", modelsReply.Error)
+	}
+	var models struct {
+		Harness  string                 `json:"harness"`
+		Models   []harness.HarnessModel `json:"models"`
+		ProbedAt string                 `json:"probed_at"`
+	}
+	if err := json.Unmarshal(modelsReply.Result, &models); err != nil {
+		t.Fatal(err)
+	}
+	if models.Harness != "agy" || models.ProbedAt != "2026-12-22T12:00:00Z" || len(models.Models) != 1 ||
+		models.Models[0].ID != "gemini-4-neon-high" || models.Models[0].Label != "Gemini Neon (High)" {
+		t.Fatalf("models result = %+v", models)
+	}
+	mu.Lock()
+	if len(commands) != 1 {
+		mu.Unlock()
+		t.Fatalf("commands = %+v, want 1", commands)
+	}
+	first := commands[0]
+	mu.Unlock()
+	if first.Name != "agy" || strings.Join(first.Args, " ") != "models" {
+		t.Fatalf("models command = %+v", first)
+	}
+	wantEnv := "PATH=/opt/bin\nHOME=/home/me\nXDG_RUNTIME_DIR=/run/user/1000\nSSH_CONNECTION=derby 0 derby 0"
+	if strings.Join(first.Env, "\n") != wantEnv {
+		t.Fatalf("models env = %q, want %q", first.Env, wantEnv)
+	}
+
+	// A second call inside the cache window reuses the first result.
+	wsRequest(t, ws, "models-cached", "derby/harness.models", map[string]any{"harness": "agy"})
+	mu.Lock()
+	if len(commands) != 1 {
+		mu.Unlock()
+		t.Fatalf("cached models re-ran command: %+v", commands)
+	}
+	mu.Unlock()
+	refreshed := wsRequest(t, ws, "models-refresh", "derby/harness.models", map[string]any{"harness": "agy", "refresh": true})
+	if refreshed.Error != nil {
+		t.Fatalf("harness.models refresh: %+v", refreshed.Error)
+	}
+
+	usageReply := wsRequest(t, ws, "usage", "derby/harness.usage", map[string]any{"harness": "agy"})
+	if usageReply.Error != nil {
+		t.Fatalf("harness.usage: %+v", usageReply.Error)
+	}
+	var usage struct {
+		Harness  string                      `json:"harness"`
+		Groups   []harness.HarnessUsageGroup `json:"groups"`
+		ProbedAt string                      `json:"probed_at"`
+	}
+	if err := json.Unmarshal(usageReply.Result, &usage); err != nil {
+		t.Fatal(err)
+	}
+	if usage.Harness != "agy" || len(usage.Groups) != 1 || usage.Groups[0].Name != "Gemini Models" ||
+		len(usage.Groups[0].Buckets) != 1 || usage.Groups[0].Buckets[0].ID != "gemini-weekly" ||
+		usage.Groups[0].Buckets[0].RemainingFraction != 0.3441203534603119 ||
+		usage.Groups[0].Buckets[0].ResetTime != "2026-12-25T05:18:40Z" {
+		t.Fatalf("usage result = %+v", usage)
+	}
+	mu.Lock()
+	if len(commands) != 3 {
+		mu.Unlock()
+		t.Fatalf("commands after refresh+usage = %d, want 3", len(commands))
+	}
+	mu.Unlock()
+
+	for _, tc := range []struct {
+		method string
+		params any
+		code   string
+		rpc    int
+	}{
+		{"derby/harness.models", map[string]any{"harness": "poo"}, "unsupported", codeServerError},
+		{"derby/harness.usage", map[string]any{"harness": "poo"}, "unsupported", codeServerError},
+		{"derby/harness.models", map[string]any{"harness": "bogus"}, "invalid_params", codeInvalidParams},
+		{"derby/harness.usage", map[string]any{}, "invalid_params", codeInvalidParams},
+	} {
+		reply := wsRequest(t, ws, tc.method+"/error", tc.method, tc.params)
+		if reply.Error == nil || reply.Error.Code != tc.rpc || rpcDataCode(reply.Error.Data) != tc.code {
+			t.Fatalf("%s %v error = %+v, want %s", tc.method, tc.params, reply.Error, tc.code)
+		}
+	}
+	if writes := conn.written(); len(writes) != beforeWrites {
+		t.Fatalf("catalog calls reached upstream: %q", writes[beforeWrites:])
+	}
+}
+
+func TestHarnessCatalogProxyCLIFailureIsResultError(t *testing.T) {
+	surface := &harnessCatalogSurface{
+		prober: harness.NewCatalogProber(),
+		options: harness.CatalogOptions{
+			Now: func() time.Time { return time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC) },
+			Runner: func(context.Context, harness.CatalogCommand) ([]byte, error) {
+				return nil, errors.New("exit status 1: auth required\nplease login again")
+			},
+		},
+	}
+	ws, _ := newCatalogProxy(t, surface)
+	for _, tc := range []struct {
+		method string
+		field  string
+	}{
+		{"derby/harness.models", "models"},
+		{"derby/harness.usage", "groups"},
+	} {
+		reply := wsRequest(t, ws, tc.field, tc.method, map[string]any{"harness": "agy"})
+		if reply.Error != nil {
+			t.Fatalf("%s returned RPC error: %+v", tc.method, reply.Error)
+		}
+		var result map[string]json.RawMessage
+		if err := json.Unmarshal(reply.Result, &result); err != nil {
+			t.Fatal(err)
+		}
+		var list []json.RawMessage
+		if err := json.Unmarshal(result[tc.field], &list); err != nil || len(list) != 0 {
+			t.Fatalf("%s %s = %s (%v), want []", tc.method, tc.field, result[tc.field], err)
+		}
+		var message string
+		if err := json.Unmarshal(result["error"], &message); err != nil || message == "" || len(message) > 512 {
+			t.Fatalf("%s error field = %s (%v)", tc.method, result["error"], err)
+		}
+		if strings.ContainsAny(message, "\r\n") {
+			t.Fatalf("%s error not sanitized: %q", tc.method, message)
+		}
+	}
+}
+
+func TestHarnessCatalogProxyUnavailableWithoutProber(t *testing.T) {
+	ws, _ := newCatalogProxy(t, nil)
+	for _, method := range []string{"derby/harness.models", "derby/harness.usage"} {
+		reply := wsRequest(t, ws, method, method, map[string]any{"harness": "agy"})
+		if reply.Error == nil || rpcDataCode(reply.Error.Data) != "unavailable" {
+			t.Fatalf("%s without prober = %+v, want unavailable", method, reply.Error)
+		}
 	}
 }
 

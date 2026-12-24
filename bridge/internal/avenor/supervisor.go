@@ -496,15 +496,6 @@ func (s *Supervisor) stopForRelaunch(ctx context.Context, stateRoot, socketPath 
 	}
 }
 
-func (s *Supervisor) envValue(key string) string {
-	if s.Env != nil {
-		if value, ok := s.Env[key]; ok {
-			return value
-		}
-	}
-	return os.Getenv(key)
-}
-
 func (s *Supervisor) avenorPath() (string, error) {
 	bin := strings.TrimSpace(s.AvenorBinary)
 	if bin == "" || (!filepath.IsAbs(bin) && !strings.ContainsRune(bin, os.PathSeparator)) {
@@ -537,19 +528,11 @@ func (s *Supervisor) launchArgv(stateRoot, socketPath, snapshotPath string) ([]s
 			return nil, err
 		}
 	}
-	env := []string{
-		"PATH=" + s.envValue("PATH"),
-		"HOME=" + s.envValue("HOME"),
-		"XDG_RUNTIME_DIR=" + s.envValue("XDG_RUNTIME_DIR"),
+	env, err := SanitizedEnv(s.Env, []string{
 		"AVENOR_CLIENT_CONFIG=" + filepath.Join(stateRoot, "avenor", "client.absent"),
-	}
-	for _, name := range extraEnvNames(s.ExtraEnv) {
-		env = append(env, name+"="+s.ExtraEnv[name])
-	}
-	for _, entry := range env {
-		if strings.ContainsAny(entry, "\x00\n") {
-			return nil, errors.New("invalid supervisor environment line")
-		}
+	}, s.ExtraEnv)
+	if err != nil {
+		return nil, err
 	}
 	dir := filepath.Join(stateRoot, "avenor")
 	const file = "supervisor.env"

@@ -177,6 +177,7 @@ type derbyExtension struct {
 	catalog          *api.CatalogService
 	avenor           *avenorSurface
 	engine           *harness.Manager
+	catalogSurface   *harnessCatalogSurface
 	node             *nodeSurface
 	sessionExists    func(context.Context, string) (bool, error)
 	harnessAvailable func() bool
@@ -211,7 +212,10 @@ func (d derbyExtension) Methods() []string {
 	if d.node != nil {
 		methods = append(methods, nodeInfoMethod)
 	}
-	if d.catalog != nil || d.avenor != nil || d.node != nil {
+	if d.catalogSurface != nil || d.engine != nil {
+		methods = append(methods, harnessModelsMethod, harnessUsageMethod)
+	}
+	if d.catalog != nil || d.avenor != nil || d.node != nil || d.catalogSurface != nil || d.engine != nil {
 		slices.Sort(methods)
 	}
 	return methods
@@ -234,6 +238,8 @@ func (d derbyExtension) Capabilities() map[string]any {
 		capabilities["derby.harness"] = map[string]any{
 			"version":   1,
 			"harnesses": []string{harness.HarnessAgy},
+			"models":    true,
+			"usage":     true,
 		}
 	}
 	return capabilities
@@ -306,6 +312,14 @@ func (d derbyExtension) Dispatch(method string, raw json.RawMessage, notify noti
 			}
 		}
 		return struct{}{}, nil
+	case harnessModelsMethod:
+		ctx, cancel := context.WithTimeout(context.Background(), harnessCatalogCallTimeout)
+		defer cancel()
+		return dispatchHarnessModels(ctx, d.catalogSurface, raw)
+	case harnessUsageMethod:
+		ctx, cancel := context.WithTimeout(context.Background(), harnessCatalogCallTimeout)
+		defer cancel()
+		return dispatchHarnessUsage(ctx, d.catalogSurface, raw)
 	default:
 		if d.catalog != nil {
 			if write := catalogWrites[method]; write != nil {

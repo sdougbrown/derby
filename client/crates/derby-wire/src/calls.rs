@@ -92,6 +92,10 @@ pub struct HarnessCapability {
     pub version: i64,
     #[serde(default)]
     pub harnesses: Vec<String>,
+    #[serde(default)]
+    pub models: bool,
+    #[serde(default)]
+    pub usage: bool,
 }
 
 /// The initialize reply with the extension capabilities read from the raw frame.
@@ -202,6 +206,8 @@ methods! {
     "derby/avenor.workflow_events" => AvenorWorkflowEvents(derby::AvenorWorkflowEventsResult),
     "derby/node.info" => NodeInfo(Box<derby::NodeInfo>),
     "derby/harness.create" => HarnessCreate(derby::HarnessCreateResult),
+    "derby/harness.models" => HarnessModels(Box<derby::HarnessModelsResult>),
+    "derby/harness.usage" => HarnessUsage(Box<derby::HarnessUsageResult>),
     "derby/session.caps" => SessionCaps(derby::SessionCapsResult),
 }
 

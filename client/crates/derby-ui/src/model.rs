@@ -174,6 +174,8 @@ pub struct Model {
     pub(crate) new_model: rune::TextEdit,
     pub(crate) caps: Option<derby_wire::derby::SessionCapsResult>,
     pub(crate) node_info: Option<derby_state::NodeInfoState>,
+    pub(crate) harness_models: Option<derby_state::HarnessModelsState>,
+    pub(crate) harness_usage: Option<derby_state::HarnessUsageState>,
     pub(crate) overview: Option<crate::overview::Overview>,
     mode: Mode,
     pub(crate) runs: crate::live::run::Inspector,
@@ -354,6 +356,8 @@ impl Model {
         let harness = next.harness.clone();
         let caps = next.caps;
         let node_info = next.node_info.clone();
+        let harness_models = next.harness_models.clone();
+        let harness_usage = next.harness_usage.clone();
         live.current = next;
         if self.avenor != avenor {
             self.avenor = avenor;
@@ -369,6 +373,8 @@ impl Model {
         }
         self.caps = caps;
         self.node_info = node_info;
+        self.harness_models = harness_models;
+        self.harness_usage = harness_usage;
         self.reset_placement();
         if (selection_changed || changed) && self.selected != selected {
             self.selected = None;
@@ -413,6 +419,8 @@ impl Model {
             new_model: rune::TextEdit::default(),
             caps: None,
             node_info: None,
+            harness_models: None,
+            harness_usage: None,
             overview: None,
             mode: Mode::Browse,
             runs: Default::default(),
@@ -465,10 +473,34 @@ impl Model {
         self.node_info.as_ref()
     }
 
+    /// The harness model catalog state this host reported.
+    pub fn harness_models(&self) -> Option<&derby_state::HarnessModelsState> {
+        self.harness_models.as_ref()
+    }
+
+    /// The harness quota usage state this host reported.
+    pub fn harness_usage(&self) -> Option<&derby_state::HarnessUsageState> {
+        self.harness_usage.as_ref()
+    }
+
     /// Ask this host for a fresh node snapshot.
     pub(crate) fn refresh_node(&mut self) {
         if let Some(live) = &self.live {
             live.host().refresh_node();
+        }
+    }
+
+    /// Request the harness model catalog; `refresh` bypasses the host cache.
+    pub fn refresh_harness_models(&mut self, refresh: bool) {
+        if let Some(live) = &self.live {
+            live.host().refresh_harness_models(refresh);
+        }
+    }
+
+    /// Request the harness quota usage; `refresh` bypasses the host cache.
+    pub fn refresh_harness_usage(&mut self, refresh: bool) {
+        if let Some(live) = &self.live {
+            live.host().refresh_harness_usage(refresh);
         }
     }
 

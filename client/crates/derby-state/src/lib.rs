@@ -17,7 +17,10 @@ use settings::{OwnedView, Settings, ViewOperation};
 use derby_wire::{
     AvenorCapability, CallResult, Event, HarnessCapability, Incoming, Method, NodeCapability,
     Notification, Reply, ReplyError, RequestId, ServerRequest,
-    derby::{AvenorRunsResultSupervisor, NodeInfo, SessionCapsResult},
+    derby::{
+        AvenorRunsResultSupervisor, HarnessModelsResult, HarnessUsageResult, NodeInfo,
+        SessionCapsResult,
+    },
     poo,
 };
 use live::Refresh;
@@ -86,6 +89,24 @@ pub enum Fault {
 pub enum NodeInfoState {
     Loading,
     Ready(Box<NodeInfo>),
+    Failed(String),
+}
+
+/// The harness model catalog state for one host connection.
+#[derive(Clone, Debug, PartialEq)]
+pub enum HarnessModelsState {
+    Idle,
+    Loading,
+    Ready(Box<HarnessModelsResult>),
+    Failed(String),
+}
+
+/// The harness quota usage state for one host connection.
+#[derive(Clone, Debug, PartialEq)]
+pub enum HarnessUsageState {
+    Idle,
+    Loading,
+    Ready(Box<HarnessUsageResult>),
     Failed(String),
 }
 
@@ -442,6 +463,28 @@ fn node_info_request(refresh: bool) -> Command {
     }
 }
 
+fn harness_models_request(refresh: bool) -> Command {
+    if refresh {
+        request(
+            Method::HarnessModels,
+            json!({"harness": "agy", "refresh": true}),
+        )
+    } else {
+        request(Method::HarnessModels, json!({"harness": "agy"}))
+    }
+}
+
+fn harness_usage_request(refresh: bool) -> Command {
+    if refresh {
+        request(
+            Method::HarnessUsage,
+            json!({"harness": "agy", "refresh": true}),
+        )
+    } else {
+        request(Method::HarnessUsage, json!({"harness": "agy"}))
+    }
+}
+
 /// Native poo sessions keep every control enabled.
 pub fn native_caps() -> SessionCapsResult {
     SessionCapsResult {
@@ -479,6 +522,10 @@ pub struct Store {
     harness: Option<HarnessCapability>,
     /// The node snapshot state for this host connection.
     node_info: Option<NodeInfoState>,
+    /// The harness model catalog state for this host connection.
+    harness_models: Option<HarnessModelsState>,
+    /// The harness quota usage state for this host connection.
+    harness_usage: Option<HarnessUsageState>,
     /// The session whose run tree the view last asked about.
     runs_focus: Option<String>,
     operations: HashMap<RequestId, Operation>,
@@ -562,6 +609,8 @@ enum OperationKind {
     View(ViewOperation),
     Runs,
     NodeInfo,
+    HarnessModels,
+    HarnessUsage,
     Caps,
 }
 
@@ -659,6 +708,85 @@ impl Store {
         }
     }
 
+    /// The harness model catalog state, if the host advertised `derby.harness.models`.
+    pub fn harness_models_state(&self) -> Option<&HarnessModelsState> {
+        self.harness_models.as_ref()
+    }
+
+    /// The most recent harness model catalog, once it has loaded.
+    pub fn harness_models(&self) -> Option<&HarnessModelsResult> {
+        match self.harness_models.as_ref()? {
+            HarnessModelsState::Ready(models) => Some(models.as_ref()),
+            _ => None,
+        }
+    }
+
+    /// The harness quota usage state, if the host advertised `derby.harness.usage`.
+    pub fn harness_usage_state(&self) -> Option<&HarnessUsageState> {
+        self.harness_usage.as_ref()
+    }
+
+    /// The most recent harness quota usage, once it has loaded.
+    pub fn harness_usage(&self) -> Option<&HarnessUsageResult> {
+        match self.harness_usage.as_ref()? {
+            HarnessUsageState::Ready(usage) => Some(usage.as_ref()),
+            _ => None,
+        }
+    }
+
+    /// Request the harness model catalog, reusing a ready or in-flight read
+    /// unless `refresh` is true.
+    pub fn request_harness_models(&mut self, refresh: bool) -> Option<Command> {
+        let state = self.harness_models.as_ref()?;
+        if !refresh
+            && matches!(
+                state,
+                HarnessModelsState::Loading | HarnessModelsState::Ready(_)
+            )
+        {
+            return None;
+        }
+        self.harness_models = Some(HarnessModelsState::Loading);
+        Some(harness_models_request(refresh))
+    }
+
+    /// Request the harness quota usage, reusing a ready or in-flight read
+    /// unless `refresh` is true.
+    pub fn request_harness_usage(&mut self, refresh: bool) -> Option<Command> {
+        let state = self.harness_usage.as_ref()?;
+        if !refresh
+            && matches!(
+                state,
+                HarnessUsageState::Loading | HarnessUsageState::Ready(_)
+            )
+        {
+            return None;
+        }
+        self.harness_usage = Some(HarnessUsageState::Loading);
+        Some(harness_usage_request(refresh))
+    }
+
+    fn sync_harness_catalog(&mut self) {
+        let models = self
+            .harness
+            .as_ref()
+            .is_some_and(|capability| capability.models);
+        let usage = self
+            .harness
+            .as_ref()
+            .is_some_and(|capability| capability.usage);
+        if !models {
+            self.harness_models = None;
+        } else if self.harness_models.is_none() {
+            self.harness_models = Some(HarnessModelsState::Idle);
+        }
+        if !usage {
+            self.harness_usage = None;
+        } else if self.harness_usage.is_none() {
+            self.harness_usage = Some(HarnessUsageState::Idle);
+        }
+    }
+
     pub fn session(&self, id: &str) -> Option<&Session> {
         self.sessions.get(id)
     }
@@ -708,6 +836,11 @@ impl Store {
         self.connection = None;
         self.view = None;
         self.view_fault = None;
+        self.harness_models = self
+            .harness_models
+            .as_ref()
+            .map(|_| HarnessModelsState::Idle);
+        self.harness_usage = self.harness_usage.as_ref().map(|_| HarnessUsageState::Idle);
         for (request, op) in self.operations.drain() {
             let Some(s) = op
                 .target
@@ -945,6 +1078,8 @@ impl Store {
             // The run inspector owns these tickets; the store only routes them.
             Method::AvenorRunEvents | Method::AvenorRunResult => OperationKind::Other,
             Method::NodeInfo => OperationKind::NodeInfo,
+            Method::HarnessModels => OperationKind::HarnessModels,
+            Method::HarnessUsage => OperationKind::HarnessUsage,
             Method::RunPrompt | Method::RunMessage | Method::SessionSubmission if emitted => {
                 let (Some(command), Some(session), Some(submission_id)) =
                     (submission, session, params["submission_id"].as_str())
@@ -1360,6 +1495,7 @@ impl Store {
                 if self.node.is_none() {
                     self.node_info = None;
                 }
+                self.sync_harness_catalog();
                 self.initialized(connection, result.poo.capabilities)
             }
             (OperationKind::NodeInfo, outcome) => {
@@ -1368,6 +1504,28 @@ impl Store {
                     Ok(_) => NodeInfoState::Failed("unexpected node info reply".into()),
                     Err(ReplyError::Server(error)) => NodeInfoState::Failed(error.message.clone()),
                     Err(ReplyError::Decode(error)) => NodeInfoState::Failed(error.to_string()),
+                });
+                vec![]
+            }
+            (OperationKind::HarnessModels, outcome) => {
+                self.harness_models = Some(match outcome {
+                    Ok(CallResult::HarnessModels(models)) => HarnessModelsState::Ready(models),
+                    Ok(_) => HarnessModelsState::Failed("unexpected harness models reply".into()),
+                    Err(ReplyError::Server(error)) => {
+                        HarnessModelsState::Failed(error.message.clone())
+                    }
+                    Err(ReplyError::Decode(error)) => HarnessModelsState::Failed(error.to_string()),
+                });
+                vec![]
+            }
+            (OperationKind::HarnessUsage, outcome) => {
+                self.harness_usage = Some(match outcome {
+                    Ok(CallResult::HarnessUsage(usage)) => HarnessUsageState::Ready(usage),
+                    Ok(_) => HarnessUsageState::Failed("unexpected harness usage reply".into()),
+                    Err(ReplyError::Server(error)) => {
+                        HarnessUsageState::Failed(error.message.clone())
+                    }
+                    Err(ReplyError::Decode(error)) => HarnessUsageState::Failed(error.to_string()),
                 });
                 vec![]
             }

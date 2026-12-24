@@ -1,7 +1,130 @@
-use derby_wire::poo;
+use derby_wire::{
+    CallResult, Incoming, InitializeResult, Method, PendingCalls, derby::HarnessName, poo,
+};
+use serde_json::{Value, json};
 
 const FIXTURE: &str =
     include_str!("../../../../bridge/internal/harness/testdata/agy/translated.json");
+
+fn harness_capability(capability: Value) -> Option<derby_wire::HarnessCapability> {
+    let frame = json!({
+        "protocol_version": 1,
+        "build": {"name": "derbyd", "version": "1", "poo_version": "v0.34.1"},
+        "capabilities": {
+            "compaction": false,
+            "decider": false,
+            "feeds": false,
+            "history_origin": false,
+            "jobs": false,
+            "derby": {"version": 1},
+            "derby.harness": capability,
+        },
+        "models": {},
+    });
+    serde_json::from_value::<InitializeResult>(frame)
+        .unwrap()
+        .harness
+}
+
+fn decode_result(method: Method, result: Value) -> CallResult {
+    let mut calls = PendingCalls::default();
+    let id = calls.register(method);
+    let frame = json!({"jsonrpc": "2.0", "id": id, "result": result});
+    let Incoming::Response(response) = Incoming::decode(&frame.to_string()).unwrap() else {
+        panic!("expected response");
+    };
+    let reply = calls.resolve(response).unwrap();
+    reply.outcome.unwrap_or_else(|error| panic!("{error:?}"))
+}
+
+#[test]
+fn harness_capability_decodes_catalog_flags() {
+    let capability = harness_capability(json!({
+        "version": 1,
+        "harnesses": ["agy"],
+        "models": true,
+        "usage": true,
+    }))
+    .expect("capability present");
+    assert_eq!(capability.version, 1);
+    assert!(capability.models && capability.usage);
+
+    let legacy = harness_capability(json!({"version": 1, "harnesses": ["agy"]}))
+        .expect("legacy capability present");
+    assert!(!legacy.models && !legacy.usage);
+}
+
+#[test]
+fn harness_models_and_usage_results_decode() {
+    let models = decode_result(
+        Method::HarnessModels,
+        json!({
+            "harness": "agy",
+            "models": [
+                {"id": "gemini-4-neon-high", "label": "Gemini Neon (High)"},
+                {"id": "claude-opus-5-5-high", "label": "Claude Opus 5.5 (High)"}
+            ],
+            "probed_at": "2026-12-22T12:00:00Z"
+        }),
+    );
+    let CallResult::HarnessModels(models) = models else {
+        panic!("expected harness models result");
+    };
+    assert_eq!(models.harness, HarnessName::Agy);
+    assert_eq!(models.models.len(), 2);
+    assert_eq!(models.models[0].id.as_str(), "gemini-4-neon-high");
+    assert_eq!(models.models[0].label.as_str(), "Gemini Neon (High)");
+    assert!(models.error.is_none());
+
+    let failed = decode_result(
+        Method::HarnessModels,
+        json!({
+            "harness": "agy",
+            "models": [],
+            "probed_at": "2026-12-22T12:01:00Z",
+            "error": "agy models timed out"
+        }),
+    );
+    let CallResult::HarnessModels(failed) = failed else {
+        panic!("expected harness models result");
+    };
+    assert!(failed.models.is_empty());
+    assert_eq!(
+        failed.error.as_ref().map(|error| error.as_str()),
+        Some("agy models timed out")
+    );
+
+    let usage = decode_result(
+        Method::HarnessUsage,
+        json!({
+            "harness": "agy",
+            "groups": [{
+                "name": "Gemini Models",
+                "description": "Models within this group",
+                "buckets": [{
+                    "id": "gemini-weekly",
+                    "name": "Weekly Limit Remaining",
+                    "window": "weekly",
+                    "remaining_fraction": 0.3441203534603119,
+                    "reset_time": "2026-12-25T05:18:40Z",
+                    "description": "You have used some of your weekly limit."
+                }]
+            }],
+            "probed_at": "2026-12-22T12:00:00Z"
+        }),
+    );
+    let CallResult::HarnessUsage(usage) = usage else {
+        panic!("expected harness usage result");
+    };
+    assert_eq!(usage.harness, HarnessName::Agy);
+    assert_eq!(usage.groups.len(), 1);
+    let bucket = &usage.groups[0].buckets[0];
+    assert_eq!(usage.groups[0].name.as_str(), "Gemini Models");
+    assert_eq!(bucket.id.as_str(), "gemini-weekly");
+    assert_eq!(bucket.window.as_str(), "weekly");
+    assert!((bucket.remaining_fraction - 0.3441203534603119).abs() < 1e-12);
+    assert!(bucket.reset_time.is_some());
+}
 
 #[test]
 fn agy_translated_fixture_decodes() {

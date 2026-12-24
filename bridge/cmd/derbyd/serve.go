@@ -195,13 +195,14 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 			return node.PolicyRecord{Path: binding.Path, SHA256: binding.SHA256}, ok
 		}
 		p := newProxy(unixUpstream{path: socket}, derbyExtension{
-			bindings:      bindings,
-			requests:      requests,
-			catalog:       opened,
-			avenor:        newAvenorSurface(options.avenor),
-			node:          newNodeSurface(nodeOptionsWithPolicy(cfg, version, policyPath, policyExplicit, recordedPolicy)),
-			engine:        engine,
-			sessionExists: pooSessionExistsLookup(socket, version),
+			bindings:       bindings,
+			requests:       requests,
+			catalog:        opened,
+			avenor:         newAvenorSurface(options.avenor),
+			node:           newNodeSurface(nodeOptionsWithPolicy(cfg, version, policyPath, policyExplicit, recordedPolicy)),
+			engine:         engine,
+			catalogSurface: newHarnessCatalogSurface(cfg.Avenor.SupervisorEnv),
+			sessionExists:  pooSessionExistsLookup(socket, version),
 		}, version)
 		p.gate = gate
 		p.avenor = &avenorRouter{engine: engine, gate: gate, bindings: bindings, requests: requests}

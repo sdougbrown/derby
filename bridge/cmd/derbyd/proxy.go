@@ -226,6 +226,8 @@ func route(method string, params json.RawMessage) routeKind {
 	switch method {
 	case "derby/harness.create", "derby/session.caps":
 		return routeAvenor
+	case "derby/harness.models", "derby/harness.usage":
+		return routeLocal
 	}
 	if strings.HasPrefix(method, "derby/") {
 		return routeLocal
