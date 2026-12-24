@@ -683,6 +683,7 @@ fn permission_outranks_send_and_new_is_only_primary_without_a_selection() {
     let mut rt = scene("composer-idle", 1280.0);
     assert_eq!(rt.state.model.primary(), Some(Primary::New));
     assert!(element(&rt, "send").disabled);
+    click(&mut rt, "nav-new");
     click(&mut rt, "new");
     assert_eq!(rt.state.model.primary(), None);
     let mut rt = scene("transcript-permission-ask", 1280.0);

@@ -8,7 +8,7 @@ use crate::{
 };
 pub use data::*;
 use derby_theme::{PROJECT, WorkStyle};
-use rune::{El, col, el, row, text};
+use rune::{El, Tx, col, el, row, text};
 use rune_kit_core::headless::{TabItem, Tabs};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -44,6 +44,69 @@ impl Tab {
     pub(crate) fn key(self) -> String {
         format!("tab-{}", self.label().to_lowercase())
     }
+}
+
+pub fn empty(s: &State, frame: Frame) -> El {
+    let k = frame.k;
+    let header = if frame.compact() {
+        crate::sidebar::compact_header(s, frame)
+    } else {
+        row().h(52.0).w_full().center_y().px(12.0).gap(8.0)
+    };
+    let header = header.key("work-header").child(
+        text("Work")
+            .font(k.text(PROJECT))
+            .color(k.c.text_base)
+            .grow(1.0)
+            .min_w(0.0)
+            .truncate(),
+    );
+    let add = row()
+        .key("add-folder")
+        .role("button")
+        .label("Add folder…")
+        .focusable(true)
+        .press_on_return()
+        .focus_ring(2.0, -1.0, k.c.bg_accent)
+        .center()
+        .h(frame.layout.target(derby_theme::TOUCH).max(40.0))
+        .px(16.0)
+        .radius(k.radius.md)
+        .fill(derby_theme::yellow())
+        .hover(k.c.hover)
+        .press(k.c.pressed)
+        .child(
+            text("Add folder…")
+                .font(k.ty.ui_medium)
+                .color(derby_theme::on_yellow()),
+        )
+        .on_press(|_s: &mut State, tx: &mut Tx| crate::menu::pick_folder(tx));
+    col()
+        .key("main")
+        .label("Work")
+        .w_full()
+        .h_full()
+        .fill(k.c.bg_base)
+        .child(header)
+        .child(
+            col()
+                .grow(1.0)
+                .w_full()
+                .center()
+                .px(frame.layout.gutter())
+                .gap(12.0)
+                .child(
+                    text("No projects yet")
+                        .font(k.text(PROJECT))
+                        .color(k.c.text_base),
+                )
+                .child(
+                    text("Add a folder to shape work for a project.")
+                        .font(k.ty.ui)
+                        .color(k.c.text_muted),
+                )
+                .child(add),
+        )
 }
 
 pub(crate) fn view(s: &State, frame: Frame, project: &Project) -> El {
@@ -134,6 +197,6 @@ pub(crate) fn view(s: &State, frame: Frame, project: &Project) -> El {
         .fill(style.surface)
         .child(header)
         .child(list)
-        .child(el().w_full().h(1.0).fill(style.rule))
+        .child(el().key("work-rule").w_full().h(1.0).fill(style.rule))
         .children(panel)
 }

@@ -83,7 +83,7 @@ fn element(ui: &Ui, key: &str) -> rune::ElementInfo {
 fn open_overview(ui: &mut Ui, p: &Peer, operator: bool, workflows: bool) {
     open_avenor_with(ui, p, operator, workflows);
     ui.frame(1.);
-    click(ui, "overview");
+    click(ui, "nav-overview");
     assert!(
         ui.state
             .model

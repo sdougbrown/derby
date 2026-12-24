@@ -260,7 +260,6 @@ pub(crate) fn popover(s: &State, frame: Frame) -> Option<El> {
     if s.model.mode() != crate::model::Mode::Browse
         || s.menu_anchor.is_some()
         || s.drawer
-        || s.silks.is_open()
         || s.model
             .settings()
             .is_some_and(crate::settings::Settings::picker_open)

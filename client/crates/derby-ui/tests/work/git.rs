@@ -132,15 +132,14 @@ fn diff_pans_inside_phone_and_reflows_with_silks() {
     swipe(&mut rt, "git-diff");
     assert!(rt.scroll_offset_f64("git-diff").unwrap().0 > 0.0);
     assert_eq!(rect(&rt, "main")[2], PHONE.0);
-    tap(&mut rt, "open-sessions");
-    tap(&mut rt, "appearance");
+    tap(&mut rt, "nav-nodes");
     let [x, y, w, h] = rect(&rt, "Font size");
     tap_at(&mut rt, x + w * 0.84, y + h * 0.5);
-    tap(&mut rt, "done");
     assert_eq!(
         rt.state.appearance().font_size,
         derby_theme::FontSize::Large
     );
+    tap(&mut rt, "nav-work");
     assert!(rect(&rt, "line-1")[3] > before);
     assert_eq!(rect(&rt, "main")[2], PHONE.0);
 }
@@ -221,7 +220,15 @@ fn git_accessibility_exposes_only_read_controls() {
             assert!(
                 matches!(
                     key,
-                    "open-sessions" | "back-sessions" | "back-status" | "load-more"
+                    "open-sessions"
+                        | "back-sessions"
+                        | "back-status"
+                        | "load-more"
+                        | "nav-sessions"
+                        | "nav-overview"
+                        | "nav-work"
+                        | "nav-nodes"
+                        | "nav-new"
                 ) || key.starts_with("diff-")
                     || key.starts_with("log-"),
                 "{node}"

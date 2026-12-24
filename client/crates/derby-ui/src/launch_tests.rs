@@ -94,10 +94,14 @@ fn local_boot_ensures_the_active_place_without_waiting_for_a_click() {
         assert!(s.model.status.is_none());
         wait(&wake);
         assert!(poll(&mut s));
-        let rt = ui(s);
+        let mut rt = ui(s);
         assert_eq!(rx.recv().unwrap(), Task::Ensure);
-        assert_eq!(rt.find("host-trigger").is_some(), running);
-        assert_eq!(rt.find("local-action").is_some(), !running);
+        if running {
+            click(&mut rt, "nav-nodes");
+            assert!(rt.find("host-trigger").is_some());
+        } else {
+            assert!(rt.find("local-action").is_some());
+        }
         assert_eq!(rt.state.model.status.is_some(), running);
     }
 }
@@ -153,6 +157,7 @@ fn local_host_menu_opens_the_derby_config_file() {
         wait(&wake);
         assert!(poll(&mut s));
         let mut rt = ui(s);
+        click(&mut rt, "nav-nodes");
         click(&mut rt, "host-trigger");
         assert!(rt.find("host-config").is_some());
         click(&mut rt, "host-config");
@@ -217,6 +222,7 @@ fn first_launch_auto_ensures_local_daemon_and_connects_only_on_success() {
         store(tmp.path()).load().unwrap().active(),
         Some(&HostId::local())
     );
+    click(&mut rt, "nav-nodes");
     assert!(rt.find("host-trigger").is_some());
 }
 
@@ -249,6 +255,7 @@ fn running_local_with_a_newer_binary_connects_and_offers_restart() {
     assert!(poll(&mut s));
     let mut rt = ui(s);
     assert_eq!(rx.recv().unwrap(), Task::Ensure);
+    click(&mut rt, "nav-nodes");
     assert!(rt.find("host-trigger").is_some());
     click(&mut rt, "host-trigger");
     assert!(rt.find("host-restart").is_some());
@@ -289,6 +296,7 @@ fn running_local_without_an_update_offers_a_plain_restart() {
     wait(&wake);
     assert!(poll(&mut s));
     let mut rt = ui(s);
+    click(&mut rt, "nav-nodes");
     click(&mut rt, "host-trigger");
     click(&mut rt, "host-places");
     wait(&wake);
@@ -369,6 +377,7 @@ fn saved_switch_resets_transients_keeps_appearance_and_confirms_active_removal()
     s.filter.text = "old filter".into();
     s.rename.text = "old title".into();
     let mut rt = ui(s);
+    click(&mut rt, "nav-nodes");
     click(&mut rt, "host-trigger");
     click(&mut rt, &format!("switch-{}", b.id));
     assert_eq!(rt.state.active_host(), Some(&b.id));
@@ -543,19 +552,17 @@ fn shared_filter_independent_collapse_and_navigation_across_hosts() {
 }
 
 #[test]
-fn new_session_prompts_only_without_a_session_or_work_context() {
+fn new_session_starts_on_the_chosen_host_and_in_project_context() {
     for host in ["studio", "oak"] {
         let mut rt = ui(pair(true));
-        click(&mut rt, "new");
-        assert_eq!(rt.presented_focus_key(), Some("new-on-studio"));
-        key(&mut rt, Key::Escape);
-        assert_eq!(rt.presented_focus_key(), Some("new"));
-        key(&mut rt, Key::Enter);
-        if host == "oak" {
-            key(&mut rt, Key::Down);
+        assert_eq!(rt.state.model.view(), crate::model::ActiveView::NewSession);
+        for key in ["new-host-studio", "new-host-oak", "new"] {
+            assert!(rt.find(key).is_some(), "missing {key}");
         }
-        key(&mut rt, Key::Enter);
+        click(&mut rt, &format!("new-host-{host}"));
         assert_eq!(rt.state.active_host().unwrap().as_str(), host);
+        assert_eq!(rt.state.model.view(), crate::model::ActiveView::NewSession);
+        click(&mut rt, "new");
         assert_eq!(rt.state.model.selected().unwrap().title, "New session");
         let other = rt
             .state
@@ -570,28 +577,27 @@ fn new_session_prompts_only_without_a_session_or_work_context() {
         );
     }
     let mut rt = ui(pair(false));
-    for (host, action) in [
-        ("oak", "new"),
-        ("studio", "host-studio:work-atlas"),
-        ("oak", "host-oak:project-actions-atlas"),
-    ] {
-        click(&mut rt, action);
-        if action != "new" {
-            click(
-                &mut rt,
-                if host == "studio" {
-                    "new"
-                } else {
-                    "new-in-project"
-                },
-            );
-        }
-        assert_eq!(rt.state.active_host().unwrap().as_str(), host);
-        let session = rt.state.model.selected().unwrap();
-        assert_eq!(session.title, "New session");
-        assert_eq!(session.project_id.as_deref(), Some("atlas"));
-    }
+    click(&mut rt, "nav-new");
+    click(&mut rt, "new");
+    assert_eq!(rt.state.active_host().unwrap().as_str(), "oak");
+    let session = rt.state.model.selected().unwrap();
+    assert_eq!(session.title, "New session");
+    assert_eq!(session.project_id.as_deref(), Some("atlas"));
+    click(&mut rt, "host-studio:work-atlas");
+    click(&mut rt, "nav-new");
+    click(&mut rt, "new");
+    assert_eq!(rt.state.active_host().unwrap().as_str(), "studio");
+    let session = rt.state.model.selected().unwrap();
+    assert_eq!(session.title, "New session");
+    assert_eq!(session.project_id.as_deref(), Some("atlas"));
+    click(&mut rt, "host-oak:project-actions-atlas");
+    click(&mut rt, "new-in-project");
+    assert_eq!(rt.state.active_host().unwrap().as_str(), "oak");
+    let session = rt.state.model.selected().unwrap();
+    assert_eq!(session.title, "New session");
+    assert_eq!(session.project_id.as_deref(), Some("atlas"));
     let mut rt = ui(State::default());
+    click(&mut rt, "nav-new");
     click(&mut rt, "new");
     assert_eq!(rt.state.model.selected().unwrap().title, "New session");
 }
@@ -655,8 +661,10 @@ fn switching_preserves_dirty_source_settings_and_uncertain_drafts() {
         crate::draft::Recovery::Discard,
     ));
     assert!(rt.state.model.draft().unwrap().confirming);
+    click(&mut rt, "nav-nodes");
     click(&mut rt, "host-trigger");
     click(&mut rt, "switch-oak");
+    click(&mut rt, "nav-work");
     let source = &rt.state.model.work_project().unwrap().work.source;
     assert_eq!(source.editor.as_ref().unwrap().draft.text, text);
     assert!(source.editor.as_ref().unwrap().dirty());
@@ -677,6 +685,7 @@ fn offline_rows_are_local_and_cannot_steal_composer_requests() {
         .dispatch(Action::Attachment("b".into(), AttachmentAction::Add));
     s.model.dispatch(Action::Send("b".into()));
     let mut rt = ui(s);
+    click(&mut rt, "nav-nodes");
     for status in ["Offline", "Reconnecting", "Refused · Owner access required"] {
         rt.state.host_model_mut(Some(&studio)).unwrap().status = Some(status.into());
         click(&mut rt, "host-trigger");

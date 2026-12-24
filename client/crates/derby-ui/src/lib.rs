@@ -16,6 +16,9 @@ pub mod live;
 mod mention;
 mod menu;
 pub mod model;
+mod nav;
+mod new_session;
+mod nodes;
 mod overview;
 #[cfg(not(target_arch = "wasm32"))]
 mod paste_file;
@@ -36,10 +39,10 @@ pub const ICON: &[u8] = include_bytes!("../assets/AppIcon-macOS.png");
 pub const ICON: &[u8] =
     include_bytes!("../../../../ios/DerbyApp/Assets.xcassets/AppIcon.appiconset/AppIcon.png");
 use frame::Frame;
-use model::{Action, Mode, Model};
+use model::{Action, ActiveView, Mode, Model};
 use rune::{App, AppSpec, Cx, El, TextEdit, Tx, col, icon, row, text};
 use rune_kit_core::glyphs;
-use rune_kit_core::{Button, ButtonVariant, Dialog, SheetState, shell::PaneState};
+use rune_kit_core::{Button, ButtonVariant, Dialog, shell::PaneState};
 #[cfg(not(target_arch = "wasm32"))]
 pub use store::AppearanceStore;
 
@@ -86,7 +89,6 @@ pub struct State {
     menu_anchor: Option<String>,
     #[cfg(target_os = "ios")]
     pub(crate) attach_picker: Option<String>,
-    silks: SheetState,
     appearance: Appearance,
     #[cfg(not(target_arch = "wasm32"))]
     store: Option<AppearanceStore>,
@@ -119,7 +121,6 @@ impl State {
             menu_anchor: None,
             #[cfg(target_os = "ios")]
             attach_picker: None,
-            silks: silks::state(),
             appearance: Appearance::default(),
             #[cfg(not(target_arch = "wasm32"))]
             store: None,
@@ -154,7 +155,19 @@ impl State {
     }
 
     fn perform(&mut self, frame: Frame, action: Action, tx: &mut Tx) {
-        if work::source::guard(self, work::source::Confirm::Leave(action.clone()), tx) {
+        // Top-level tab switches keep the work editor mounted, so they never
+        // prompt to discard its draft.
+        let keeps_work = matches!(
+            action,
+            Action::OpenNodes
+                | Action::ShowNewSession
+                | Action::OpenOverview
+                | Action::ShowWork
+                | Action::ShowSessions
+        );
+        if !keeps_work
+            && work::source::guard(self, work::source::Confirm::Leave(action.clone()), tx)
+        {
             return;
         }
         let reveal = matches!(
@@ -176,6 +189,11 @@ impl State {
                 let id = id.clone();
                 self.model.dispatch(Action::SetNewProject(Some(id.clone())));
                 self.model.dispatch(Action::OpenWork(id));
+            }
+            Action::OpenNodes => {
+                #[cfg(not(target_arch = "wasm32"))]
+                crate::launch::check_local(self);
+                self.model.dispatch(Action::OpenNodes);
             }
             Action::ToggleReasoning => {
                 self.show_reasoning = !self.show_reasoning;
@@ -343,11 +361,17 @@ fn overlay(s: &State, frame: Frame, layer: &mut Vec<El>) {
 }
 
 fn main_pane(s: &State, frame: Frame) -> El {
-    if s.model.overview().is_some() {
-        return overview::view(s, frame);
-    }
-    if let Some(project) = s.model.work_project() {
-        return work::view(s, frame, project);
+    match s.model.view() {
+        ActiveView::Overview => return overview::view(s, frame),
+        ActiveView::Work => {
+            return match s.model.work_project() {
+                Some(project) => work::view(s, frame, project),
+                None => work::empty(s, frame),
+            };
+        }
+        ActiveView::Nodes => return nodes::view(s, frame),
+        ActiveView::NewSession => return new_session::view(s, frame),
+        ActiveView::Session => {}
     }
     let k = frame.k;
     let gutter = frame.layout.gutter();
@@ -496,7 +520,6 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     layer.extend(settings::popover(s, frame));
     layer.extend(completion::popover(s, frame));
     work::source::confirmation(s, frame, &mut layer);
-    silks::sheet(s, frame, cx, &mut layer);
     frame.build(s, main_pane(s, frame), layer)
 }
 

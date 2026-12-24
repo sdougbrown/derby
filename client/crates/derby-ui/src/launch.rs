@@ -1,7 +1,7 @@
 //! Native launch flow. Places own the descriptors; only a successful save can switch or remove a host.
 #[path = "launch_menu.rs"]
 mod menu;
-pub(crate) use menu::{choose_host, menu, trigger};
+pub(crate) use menu::{menu, trigger};
 #[path = "launch_remote.rs"]
 mod remote;
 #[path = "launch_service.rs"]
@@ -25,7 +25,7 @@ use std::{
     sync::{Arc, mpsc},
     thread,
 };
-pub(crate) use view::screen;
+pub(crate) use view::{places, screen};
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
 type Worker = Arc<dyn Fn(Task, Option<PathBuf>) -> Local + Send + Sync>;
@@ -36,7 +36,6 @@ enum Page {
     Remote,
     Remove(HostId),
     Menu,
-    NewSession,
     Sessions,
 }
 
@@ -428,11 +427,15 @@ impl State {
         if target == l.current {
             return;
         }
+        let view = self.model.view();
         let mut next = match &target {
             Some(id) => l.inactive.remove(id).expect("connected host"),
             None => Model::load(vec![], vec![], Default::default()),
         };
         std::mem::swap(&mut self.model, &mut next);
+        if target.is_some() {
+            self.model.set_view(view);
+        }
         if let Some(old) = std::mem::replace(&mut l.current, target) {
             next.dispatch(crate::Action::Cancel);
             l.inactive.insert(old, next);
@@ -464,6 +467,17 @@ fn remove(s: &mut State, id: &HostId) -> Result<(), String> {
     }
     launch(s).inactive.remove(id);
     Ok(())
+}
+
+/// Kick off a non-blocking local daemon check when Nodes opens and no status
+/// has been observed yet.
+pub(crate) fn check_local(s: &mut State) {
+    let Some(l) = s.launch.as_deref_mut() else {
+        return;
+    };
+    if l.local.is_none() && l.pending.is_none() {
+        l.begin(Task::Check, None);
+    }
 }
 
 pub(crate) fn set_visible(s: &State, visible: bool) {
@@ -654,9 +668,8 @@ pub(crate) fn hosts_scene(s: &mut State, choice: bool) {
     studio.status = Some(if choice { "Connected" } else { "Offline" }.into());
     let l = launch(s);
     l.inactive.insert(HostId::new("studio").unwrap(), studio);
-    l.page = if choice {
-        Page::NewSession
-    } else {
-        Page::Sessions
-    };
+    l.page = Page::Sessions;
+    if choice {
+        s.model.dispatch(Action::ShowNewSession);
+    }
 }

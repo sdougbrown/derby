@@ -67,9 +67,19 @@ pub enum Mode {
 #[derive(Clone, Debug)]
 pub enum Action {
     OpenWork(String),
+    /// Open Work for the remembered or most relevant project, even when none exist yet.
+    ShowWork,
     /// Open the Avenor overview for this host.
     OpenOverview,
+    /// Switch to the last selected session without clearing its project context.
+    ShowSessions,
     BackToSessions,
+    /// Open the dedicated new-session setup view.
+    ShowNewSession,
+    /// Open the Nodes and Appearance view.
+    OpenNodes,
+    /// Expand or collapse one session's nested Avenor runs.
+    ToggleThread(String),
     NewIn(String),
     /// Live-only create request carrying the chosen new-session harness and model.
     CreateIn {
@@ -116,15 +126,27 @@ pub enum Primary {
     Send,
 }
 
+/// The top-level pane the window is showing. The nav rail drives this.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ActiveView {
+    #[default]
+    Session,
+    NewSession,
+    Overview,
+    Work,
+    Nodes,
+}
+
 pub(crate) enum Row {
     Heading {
         section: Section,
         count: usize,
     },
-    /// The Avenor overview entry, present only when the host advertises
-    /// `derby.avenor`. It sits above the project list.
-    Overview,
     Session(String),
+    SubRun {
+        session_id: String,
+        run: crate::transcript::RunRow,
+    },
 }
 
 impl Row {
@@ -142,8 +164,10 @@ impl Row {
                 section: Section::Terminal,
                 ..
             } => "terminal".into(),
-            Self::Overview => "overview".into(),
             Self::Session(id) => format!("session-{id}"),
+            Self::SubRun { session_id, run } => {
+                format!("subrun-{session_id}-{}", run.runtime_id)
+            }
         }
     }
 }
@@ -163,9 +187,11 @@ pub struct Model {
     pub requests: Vec<(String, Request)>,
     hidden: BTreeSet<String>,
     collapsed: BTreeSet<Section>,
+    expanded_threads: BTreeSet<String>,
     filter: String,
     selected: Option<String>,
     work_id: Option<String>,
+    view: ActiveView,
     pub(crate) avenor: Option<derby_wire::AvenorCapability>,
     pub(crate) node: Option<derby_wire::NodeCapability>,
     pub(crate) harness: Option<derby_wire::HarnessCapability>,
@@ -408,9 +434,11 @@ impl Model {
             requests: vec![],
             hidden,
             collapsed: BTreeSet::new(),
+            expanded_threads: BTreeSet::new(),
             filter: String::new(),
             selected: None,
             work_id: None,
+            view: ActiveView::Session,
             avenor: None,
             node: None,
             harness: None,
@@ -450,7 +478,49 @@ impl Model {
         self.projects.get(id?)
     }
     pub fn work_project(&self) -> Option<&Project> {
-        self.project(self.work_id.as_deref())
+        (self.view == ActiveView::Work)
+            .then(|| self.project(self.work_id.as_deref()))
+            .flatten()
+    }
+    /// The top-level view the window currently shows.
+    pub fn view(&self) -> ActiveView {
+        self.view
+    }
+    pub(crate) fn set_view(&mut self, view: ActiveView) {
+        self.view = view;
+    }
+    /// The project Work should open for: the remembered one, then the selected
+    /// session's project, then the new-session location, then the first project.
+    fn work_target(&self) -> Option<String> {
+        self.work_id
+            .clone()
+            .or_else(|| {
+                self.selected
+                    .as_deref()
+                    .and_then(|id| self.sessions.get(id))
+                    .and_then(|session| session.project_id.clone())
+            })
+            .or_else(|| self.new_project.clone())
+            .or_else(|| self.projects.keys().next().cloned())
+    }
+    /// Whether any known conversation or session is waiting for a decision.
+    pub(crate) fn attention_waiting(&self) -> bool {
+        let conversation = self.overview.as_ref().is_some_and(|overview| {
+            overview
+                .attention
+                .rows
+                .iter()
+                .any(|row| row.pending_permission)
+        });
+        let ask = self.sessions.keys().any(|id| {
+            self.transcripts.get(id).is_some_and(|transcript| {
+                transcript.ask().is_some() && transcript.answer().is_none()
+            })
+        });
+        conversation || ask
+    }
+    pub(crate) fn thread_expanded(&self, id: &str) -> bool {
+        self.expanded_threads.contains(id)
     }
     /// The Avenor overview screen, when it is open.
     pub fn overview(&self) -> Option<&crate::overview::Overview> {
@@ -621,10 +691,13 @@ impl Model {
         Some(&mut self.projects.get_mut(self.work_id.as_ref()?)?.work)
     }
     pub fn selected(&self) -> Option<&Session> {
-        if self.work_id.is_some() || self.overview.is_some() {
+        if self.view != ActiveView::Session {
             return None;
         }
         self.session(self.selected.as_deref()?)
+    }
+    pub(crate) fn selected_id(&self) -> Option<&str> {
+        self.selected.as_deref()
     }
     pub fn transcript(&self, id: &str) -> Option<&Transcript> {
         self.transcripts.get(id)
@@ -782,6 +855,7 @@ impl Model {
         }
         self.work_id = None;
         self.overview = None;
+        self.view = ActiveView::Session;
         self.drafts.entry(id.clone()).or_default();
         if self.status.is_none() {
             self.settings
@@ -838,9 +912,6 @@ impl Model {
             }
         }
         self.rows.clear();
-        if self.avenor.is_some() {
-            self.rows.push(Row::Overview);
-        }
         for (section, ids) in groups.iter() {
             let collapsed = self.collapsed(section);
             self.rows.push(Row::Heading {
@@ -848,8 +919,19 @@ impl Model {
                 count: ids.len(),
             });
             if !collapsed {
-                self.rows
-                    .extend(ids.iter().map(|id| Row::Session((*id).clone())));
+                for id in ids.iter() {
+                    self.rows.push(Row::Session((*id).clone()));
+                    if self.expanded_threads.contains(*id)
+                        && let Some(transcript) = self.transcripts.get(*id)
+                    {
+                        for run in transcript.sub_runs() {
+                            self.rows.push(Row::SubRun {
+                                session_id: (*id).clone(),
+                                run,
+                            });
+                        }
+                    }
+                }
             }
         }
     }
@@ -900,6 +982,9 @@ impl Model {
                 NewIn(id) => {
                     let action = self.create_action(id.clone());
                     live.host().action(action);
+                    self.view = ActiveView::Session;
+                    self.overview = None;
+                    self.work_id = None;
                     self.filter.clear();
                     self.group();
                     return;
@@ -908,6 +993,9 @@ impl Model {
                     let action =
                         self.create_action(self.new_project.clone().unwrap_or_else(|| "-".into()));
                     live.host().action(action);
+                    self.view = ActiveView::Session;
+                    self.overview = None;
+                    self.work_id = None;
                     self.filter.clear();
                     self.group();
                     return;
@@ -955,30 +1043,70 @@ impl Model {
             }
         }
         match action {
-            OpenOverview if self.avenor.is_some() => {
+            ShowSessions => {
                 self.mode = Mode::Browse;
                 self.work_id = None;
-                self.overview = Some(crate::overview::Overview::default());
+                self.overview = None;
+                self.view = ActiveView::Session;
+                return;
+            }
+            ShowNewSession => {
+                self.mode = Mode::Browse;
+                self.overview = None;
+                self.view = ActiveView::NewSession;
+                return;
+            }
+            OpenNodes => {
+                self.mode = Mode::Browse;
+                self.overview = None;
+                self.view = ActiveView::Nodes;
+                return;
+            }
+            ShowWork => {
+                self.mode = Mode::Browse;
+                self.overview = None;
+                self.work_id = self.work_target();
+                self.view = ActiveView::Work;
+                return;
+            }
+            OpenOverview => {
+                self.mode = Mode::Browse;
+                self.work_id = None;
+                self.view = ActiveView::Overview;
+                self.overview = self
+                    .avenor
+                    .is_some()
+                    .then(crate::overview::Overview::default);
                 return;
             }
             OpenWork(id) if self.projects.contains_key(&id) => {
                 self.mode = Mode::Browse;
                 self.overview = None;
                 self.work_id = Some(id);
+                self.view = ActiveView::Work;
                 return;
             }
-            BackToSessions if self.overview.is_some() => {
+            BackToSessions if self.overview.is_some() || self.view == ActiveView::Overview => {
                 self.overview = None;
+                self.view = ActiveView::Session;
             }
-            BackToSessions if self.work_id.is_some() => {
+            BackToSessions if self.work_id.is_some() || self.view == ActiveView::Work => {
                 let project = self.work_id.take();
                 if let Some(id) = &project {
                     self.collapsed.remove(&Section::Project(id.clone()));
                 }
                 self.filter.clear();
-                if !self.selected().is_some_and(|s| s.project_id == project) {
+                self.view = ActiveView::Session;
+                if let Some(project) = &project
+                    && !self
+                        .selected()
+                        .is_some_and(|s| s.project_id.as_deref() == Some(project.as_str()))
+                {
                     self.selected = None;
-                    if let Some(session) = self.sessions.values().find(|s| s.project_id == project)
+                    if let Some(session) = self
+                        .sessions
+                        .values()
+                        .find(|s| s.project_id.as_deref() == Some(project.as_str()))
                     {
                         let id = session.id.clone();
                         if let Some(live) = &self.live {
@@ -987,6 +1115,9 @@ impl Model {
                         self.select(id);
                     }
                 }
+            }
+            BackToSessions if self.view != ActiveView::Session => {
+                self.view = ActiveView::Session;
             }
             Answer(answer) if self.active(&answer.session_id, Mode::Browse) => {
                 if let Some(t) = self.transcripts.get_mut(&answer.session_id) {
@@ -1092,13 +1223,25 @@ impl Model {
                     self.new_project
                         .clone()
                         .or_else(|| self.work_id.clone())
-                        .or_else(|| self.selected().and_then(|s| s.project_id.clone())),
+                        .or_else(|| {
+                            self.selected
+                                .as_deref()
+                                .and_then(|id| self.sessions.get(id))
+                                .and_then(|session| session.project_id.clone())
+                        }),
                 );
             }
             Toggle(id) => {
                 if !self.collapsed.remove(&id) {
                     self.collapsed.insert(id);
                 }
+            }
+            ToggleThread(id) => {
+                if !self.expanded_threads.remove(&id) {
+                    self.expanded_threads.insert(id);
+                }
+                self.group();
+                return;
             }
             OpenRun(session, runtime_id) => {
                 let Some(row) = run_row(&self.transcripts, &session, &runtime_id) else {

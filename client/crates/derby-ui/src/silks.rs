@@ -1,37 +1,7 @@
 use crate::{State, horse};
 use derby_theme::{Accent, Appearance, Density, FontSize, Scheme};
-use rune::{Cx, El, HasPopup, col, el, icon, row, text};
-use rune_kit_core::{Button, Kit, SegmentedControl, Sheet, SheetConfig, SheetDetent, SheetState};
-
-pub fn state() -> SheetState {
-    SheetState::with_config(
-        SheetConfig::default()
-            .desktop_breakpoint(derby_theme::MEDIUM)
-            .detents(&[SheetDetent::Large]),
-    )
-}
-
-pub fn trigger(k: &Kit, size: f32) -> El {
-    row()
-        .key("appearance")
-        .role("button")
-        .label("Appearance")
-        .description("Appearance")
-        .has_popup(HasPopup::Dialog)
-        .focusable(true)
-        .press_on_return()
-        .size(size, size)
-        .center()
-        .radius(k.radius.md)
-        .focus_ring(2.0, -1.0, k.c.bg_accent)
-        .hover(k.c.hover)
-        .press(k.c.pressed)
-        .child(icon(&crate::icons::PALETTE, 18.0).color(k.c.text_muted))
-        .on_press(|s: &mut State| {
-            s.drawer = false;
-            drop(s.silks.open())
-        })
-}
+use rune::{El, col, el, icon, row, text};
+use rune_kit_core::{Kit, SegmentedControl};
 
 fn choices<T: Copy + Eq + 'static, const N: usize>(
     names: [&str; N],
@@ -53,11 +23,8 @@ fn choices<T: Copy + Eq + 'static, const N: usize>(
         })
 }
 
-pub fn sheet(s: &State, frame: crate::Frame, cx: &Cx<State>, layer: &mut Vec<El>) {
-    if !s.silks.is_open() {
-        return;
-    }
-    let k = frame.k;
+pub fn section(s: &State, frame: crate::Frame) -> El {
+    let k: &Kit = frame.k;
     let compact = frame.compact();
     let a = s.appearance;
     let scheme = choices(
@@ -101,8 +68,20 @@ pub fn sheet(s: &State, frame: crate::Frame, cx: &Cx<State>, layer: &mut Vec<El>
         |a, v| a.font_size = v,
     );
     let mut body = col()
+        .key("appearance")
         .w_full()
-        .gap(16.0)
+        .gap(12.0)
+        .child(
+            row()
+                .center_y()
+                .gap(6.0)
+                .child(icon(&crate::icons::PALETTE, 16.0).color(k.c.text_muted))
+                .child(
+                    text("Appearance")
+                        .font(k.text(derby_theme::HEADING))
+                        .color(k.c.text_base),
+                ),
+        )
         .child(row().w_full().center().child(horse::preview(k, compact)));
     for (label, control) in [
         ("Color scheme", scheme),
@@ -121,30 +100,12 @@ pub fn sheet(s: &State, frame: crate::Frame, cx: &Cx<State>, layer: &mut Vec<El>
     if s.save_failed {
         body = body.child(
             text("Could not save appearance. Check folder permissions.")
+                .key("silks-error")
                 .role("alert")
                 .font(k.ty.ui)
                 .color(k.c.danger.fg)
                 .wrap(),
         );
     }
-    let done = Button::new("Done")
-        .on_press(|s: &mut State| drop(s.silks.close()))
-        .build(k)
-        .key("done")
-        .press_on_return();
-    Sheet::new("silks", &s.silks)
-        .title("Silks")
-        .description("Appearance")
-        .dialog_width(544.0)
-        .close_button(compact)
-        .grabber(!compact)
-        .focus_return(if compact {
-            "open-sessions"
-        } else {
-            "appearance"
-        })
-        .child(body)
-        .footer(row().child(el().grow(1.0)).child(done))
-        .bind(|s: &mut State| &mut s.silks)
-        .build(k, cx, layer);
+    body
 }

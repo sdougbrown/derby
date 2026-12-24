@@ -198,7 +198,7 @@ fn work_tabs_pan_independently_on_narrow_phones() {
 #[test]
 fn drawer_traps_focus_and_returns_it_on_every_dismissal() {
     let mut rt = scene("sidebar-selected", PHONE);
-    for exit in ["escape", "scrim", "close-sessions", "session-c", "new"] {
+    for exit in ["escape", "scrim", "close-sessions", "session-c"] {
         tap(&mut rt, "open-sessions");
         assert_eq!(focus(&rt), "close-sessions");
         for _ in 0..8 {
@@ -222,7 +222,6 @@ fn drawer_traps_focus_and_returns_it_on_every_dismissal() {
             assert_eq!(rt.state.model.selected().unwrap().id, "c");
         }
     }
-    assert_eq!(rt.state.model.selected().unwrap().title, "New session");
 }
 #[test]
 fn group_state_and_row_actions_work_by_touch() {
@@ -231,7 +230,7 @@ fn group_state_and_row_actions_work_by_touch() {
         if size == PHONE {
             tap(&mut rt, "open-sessions");
         }
-        for control in ["appearance", "open-filter", "new", "session-b", "actions-b"] {
+        for control in ["open-filter", "session-b", "actions-b"] {
             target(&rt, control);
         }
         tap(&mut rt, "project-atlas");
@@ -480,12 +479,10 @@ fn touch_tray_pan_remove_and_send() {
 }
 
 #[test]
-fn silks_updates_live_and_survives_resize() {
+fn silks_updates_live_in_nodes_and_survives_resize() {
     let mut rt = scene("sidebar-selected", PHONE);
-    tap(&mut rt, "open-sessions");
-    tap(&mut rt, "appearance");
-    target(&rt, "close");
-    target(&rt, "done");
+    tap(&mut rt, "nav-nodes");
+    assert!(rt.find("Color scheme").is_some());
     for segment in rt
         .elements()
         .into_iter()
@@ -494,16 +491,16 @@ fn silks_updates_live_and_survives_resize() {
         assert!(segment.rect[2] >= 44.0 && segment.rect[3] >= 44.0);
     }
     let [x, y, w, h] = rect(&rt, "Accent");
-    tap_at(&mut rt, x + w * 0.625, y + h / 2.0);
-    assert_eq!(rt.state.appearance().accent, derby_theme::Accent::Cobalt);
+    tap_at(&mut rt, x + w * 0.375, y + h / 2.0);
+    assert_eq!(rt.state.appearance().accent, derby_theme::Accent::RaceGreen);
     for width in [820.0, 1024.0, 390.0] {
         rt.set_viewport((width, 844.0), 1.0);
         rt.frame(0.3);
-        assert!(rt.find("done").is_some());
+        assert!(rt.find("Color scheme").is_some());
+        assert!(rt.find("nav-nodes").is_some());
     }
-    tap(&mut rt, "close");
-    assert!(rt.find("done").is_none());
-    assert_eq!(focus(&rt), "open-sessions");
+    tap(&mut rt, "nav-sessions");
+    assert!(rt.find("message").is_some());
 }
 
 #[test]
@@ -529,7 +526,8 @@ fn real_insets_keep_composer_and_status_inside_safe_bounds() {
                 x >= left && y >= top && x + w <= size.0 - right && y + h <= strip[1],
                 "{size:?} {inset}: {x} {y} {w} {h} {strip:?}"
             );
-            assert_eq!(strip[1] + strip[3], size.1 - bottom.max(inset));
+            let bar = if size.0 < 720.0 { 56.0 } else { 0.0 };
+            assert_eq!(strip[1] + strip[3], size.1 - bottom.max(inset) - bar);
             assert!(rect(&rt, "session-actions")[1] >= top);
             for key in [
                 "attach",

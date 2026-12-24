@@ -362,19 +362,12 @@ fn effort_keyboard_and_touch_share_the_current_level() {
 fn silks_and_insets_keep_pickers_anchored_at_touch_size() {
     let mut rt = scene("sidebar-selected", DESKTOP);
     let width = rect(&rt, EFFORT)[2];
-    click(&mut rt, "appearance");
-    for k in [
-        Key::End,
-        Key::Tab,
-        Key::Right,
-        Key::Tab,
-        Key::Right,
-        Key::Tab,
-        Key::Right,
-        Key::Escape,
-    ] {
-        key(&mut rt, k);
-    }
+    click(&mut rt, "nav-nodes");
+    let [x, y, w, h] = rect(&rt, "Font size");
+    rt.pointer_down(x + w * 0.84, y + h / 2.0);
+    rt.pointer_up(x + w * 0.84, y + h / 2.0);
+    rt.frame(0.3);
+    click(&mut rt, "nav-sessions");
     assert!(rect(&rt, EFFORT)[2] > width);
     for size in [PHONE, (820.0, 1180.0)] {
         rt.set_viewport(size, 1.0);

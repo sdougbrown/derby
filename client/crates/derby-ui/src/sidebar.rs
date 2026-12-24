@@ -4,7 +4,7 @@ use crate::{
 };
 use derby_hosts::{HostDescriptor, HostId};
 use derby_theme::{HEADING, Layout, TOUCH};
-use rune::{El, HasPopup, Key, KeyEvent, Tx, col, el, icon, row, text};
+use rune::{El, Key, KeyEvent, Tx, col, el, icon, row, text};
 use rune_kit_core::{
     Spinner, TextInput, glyphs,
     shell::{Sidebar, SidebarRow},
@@ -42,10 +42,10 @@ impl State {
     pub(crate) fn activate_host(&mut self, id: Option<&HostId>) -> bool {
         id.is_none()
     }
-    fn host_model_mut(&mut self, id: Option<&HostId>) -> Option<&mut crate::Model> {
+    pub(crate) fn host_model_mut(&mut self, id: Option<&HostId>) -> Option<&mut crate::Model> {
         id.is_none().then_some(&mut self.model)
     }
-    fn multi_host(&self) -> bool {
+    pub(crate) fn multi_host(&self) -> bool {
         false
     }
 }
@@ -130,8 +130,7 @@ impl State {
     fn navigate(&mut self, frame: Frame, ev: &KeyEvent, tx: &mut Tx) -> bool {
         let current = self.selection_index();
         let len: usize = self.groups().map(|g| g.model.rows.len()).sum();
-        let mut items =
-            (0..len).filter(|&i| matches!(self.row_at(i).1, Row::Session(_) | Row::Overview));
+        let mut items = (0..len).filter(|&i| matches!(self.row_at(i).1, Row::Session(_)));
         let target = match ev.key {
             Key::Down => items.find(|i| current.is_none_or(|c| *i > c)),
             Key::Up => items.rfind(|i| current.is_none_or(|c| *i < c)),
@@ -143,8 +142,7 @@ impl State {
             let (group, row) = self.row_at(i);
             let action = match row {
                 Row::Session(id) => Action::Select(id.clone()),
-                Row::Overview => Action::OpenOverview,
-                Row::Heading { .. } => unreachable!(),
+                Row::SubRun { .. } | Row::Heading { .. } => unreachable!(),
             };
             let host = group.id().cloned();
             if matches!(ev.key, Key::Home | Key::End) {
@@ -162,6 +160,81 @@ impl State {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SessionStatus {
+    Waiting,
+    Running,
+    Errored,
+    LiveIdle,
+    Idle,
+}
+
+fn session_status(model: &crate::Model, session: &crate::model::Session) -> SessionStatus {
+    let transcript = model.transcript(&session.id);
+    if transcript.is_some_and(|t| t.ask().is_some() && t.answer().is_none()) {
+        return SessionStatus::Waiting;
+    }
+    if session.running || transcript.is_some_and(|t| t.streaming()) {
+        return SessionStatus::Running;
+    }
+    let blocked = model.blocked.is_some() && model.selected_id() == Some(session.id.as_str());
+    if blocked || transcript.is_some_and(|t| t.errored()) {
+        return SessionStatus::Errored;
+    }
+    if session.live {
+        return SessionStatus::LiveIdle;
+    }
+    SessionStatus::Idle
+}
+
+fn status_marker(
+    k: &rune_kit_core::Kit,
+    layout: Layout,
+    id: &str,
+    status: SessionStatus,
+) -> Option<El> {
+    let c = &k.c;
+    let key = format!("status-{id}");
+    match status {
+        SessionStatus::Waiting => {
+            let glyph = icon(&crate::icons::PAUSE_CIRCLE, 14.0).color(c.warning.fg);
+            let glyph = if layout == Layout::Wide {
+                glyph.a11y_hidden()
+            } else {
+                glyph.role("status").label("Waiting")
+            };
+            let mut marker = row().key(key).center_y().gap(4.0).child(glyph);
+            if layout == Layout::Wide {
+                marker = marker.child(text("Waiting").font(k.ty.ui).color(c.warning.fg));
+            }
+            Some(marker)
+        }
+        SessionStatus::Running => Some(
+            Spinner::new()
+                .size(14.0)
+                .color(c.bg_accent)
+                .build(k)
+                .key(key)
+                .label("Working"),
+        ),
+        SessionStatus::Errored => Some(
+            icon(&crate::icons::ERROR_OUTLINE, 14.0)
+                .color(c.danger.fg)
+                .key(key)
+                .role("status")
+                .label("Errored"),
+        ),
+        SessionStatus::LiveIdle => Some(
+            icon(&crate::icons::CHECK_CIRCLE, 14.0)
+                .color(c.success.fg)
+                .key(key)
+                .role("status")
+                .label("Live"),
+        ),
+        SessionStatus::Idle => None,
+    }
+}
+
 fn item(s: &State, frame: crate::Frame, i: usize) -> El {
     let k = frame.k;
     let c = &k.c;
@@ -172,42 +245,6 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
     let key = group.key(item.key());
     let height = frame.layout.target(s.appearance.density.row_height());
     match item {
-        Row::Overview => {
-            let active = current && model.overview().is_some();
-            row()
-                .key(key.clone())
-                .role("button")
-                .label("Overview")
-                .description("Avenor conversations, groups and workflows")
-                .focusable(true)
-                .press_on_return()
-                .w_full()
-                .h(height)
-                .center_y()
-                .gap(4.0)
-                .px(8.0)
-                .radius(k.radius.md)
-                .focus_ring(1.0, -1.0, c.bg_accent)
-                .hover_fill(c.hover)
-                .child(icon(&glyphs::EYE, 14.0).color(if active {
-                    c.bg_accent
-                } else {
-                    c.icon_muted
-                }))
-                .child(
-                    text("Overview")
-                        .font(k.ty.ui_medium)
-                        .color(if active { c.bg_accent } else { c.text_muted })
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .truncate(),
-                )
-                .on_press(move |s: &mut State, tx: &mut Tx| {
-                    if s.activate_host(owner.as_ref()) {
-                        s.perform(frame, Action::OpenOverview, tx)
-                    }
-                })
-        }
         Row::Heading { section, count } => {
             let project_id = match section {
                 Section::Project(id) => Some(id.as_str()),
@@ -352,7 +389,7 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
         }
         Row::Session(id) => {
             let session = model.session(id).unwrap();
-            let selected = current && model.selected().is_some_and(|v| v.id == *id);
+            let selected = current && model.selected_id() == Some(id.as_str());
             let select_host = owner.clone();
             let target = id.clone();
             let mut r = SidebarRow::new(&session.title)
@@ -366,29 +403,63 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                 });
             let target = id.clone();
             let editing = !frame.compact() && selected && s.model.mode() == Mode::Rename;
-            let mut marker = None;
-            let transcript = model.transcript(id);
-            if transcript.is_some_and(|t| t.ask().is_some()) {
-                marker = Some(if frame.layout == Layout::Medium {
-                    el().size(8.0, 8.0)
-                        .radius(4.0)
-                        .fill(c.warning.fg)
-                        .role("status")
-                        .label("Waiting")
-                } else {
-                    text("Waiting").font(k.ty.ui).color(c.warning.fg)
-                });
-            } else if session.running || transcript.is_some_and(|t| t.streaming()) {
-                marker = Some(
-                    Spinner::new()
-                        .size(14.0)
-                        .color(c.text_muted)
-                        .build(k)
-                        .label("Working"),
-                );
-            } else if let Some(label) = activity_label(session.active_jobs, session.active_feeds) {
-                marker = Some(text(&label).font(k.ty.small_medium).color(c.text_muted));
-            }
+            let status = session_status(model, session);
+            let marker = status_marker(k, frame.layout, id, status);
+            let activity = match status {
+                SessionStatus::Waiting | SessionStatus::Running | SessionStatus::Errored => None,
+                SessionStatus::LiveIdle | SessionStatus::Idle => {
+                    activity_label(session.active_jobs, session.active_feeds)
+                        .map(|label| text(&label).font(k.ty.small_medium).color(c.text_muted))
+                }
+            };
+            let sub_runs = model
+                .transcript(id)
+                .map(crate::transcript::Transcript::sub_runs)
+                .unwrap_or_default();
+            let expanded = model.thread_expanded(id);
+            let toggle = (!sub_runs.is_empty() && !editing).then(|| {
+                let toggle_host = owner.clone();
+                let toggle_id = id.clone();
+                let count = sub_runs.len();
+                row()
+                    .key(group.key(format!("toggle-thread-{id}")))
+                    .role("button")
+                    .label(if expanded {
+                        format!("Collapse {count} sub-threads")
+                    } else {
+                        format!("Expand {count} sub-threads")
+                    })
+                    .expanded(expanded)
+                    .focusable(true)
+                    .press_on_return()
+                    .center()
+                    .gap(2.0)
+                    .size(frame.layout.target(24.0).max(24.0), height)
+                    .radius(k.radius.md)
+                    .focus_ring(1.0, -1.0, c.bg_accent)
+                    .hover_fill(c.hover)
+                    .child(
+                        icon(
+                            if expanded {
+                                k.glyph.chevron_down
+                            } else {
+                                k.glyph.caret_right
+                            },
+                            12.0,
+                        )
+                        .color(c.icon_muted),
+                    )
+                    .child(
+                        text(count.to_string())
+                            .font(k.ty.small_medium)
+                            .color(c.text_muted),
+                    )
+                    .on_press(move |s: &mut State, _tx: &mut Tx| {
+                        if let Some(model) = s.host_model_mut(toggle_host.as_ref()) {
+                            model.dispatch(Action::ToggleThread(toggle_id.clone()));
+                        }
+                    })
+            });
             let harness_label = session
                 .harness
                 .as_ref()
@@ -411,13 +482,17 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                         .fill(c.layer_01)
                 });
             let has_label = harness_label.is_some();
-            let has_trailing = has_label || marker.is_some();
-            let mut trailing = row().center_y();
-            if has_label {
-                trailing = trailing.gap(4.0);
+            let has_trailing =
+                toggle.is_some() || has_label || activity.is_some() || marker.is_some();
+            let mut trailing = row().center_y().gap(4.0);
+            if let Some(toggle) = toggle {
+                trailing = trailing.child(toggle);
             }
             if let Some(label) = harness_label {
                 trailing = trailing.child(label);
+            }
+            if let Some(activity) = activity {
+                trailing = trailing.child(activity);
             }
             if let Some(marker) = marker {
                 trailing = trailing.child(marker);
@@ -494,6 +569,81 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                 );
             }
             built
+        }
+        Row::SubRun { session_id, run } => {
+            let owner_press = owner.clone();
+            let target = session_id.clone();
+            let runtime = run.runtime_id.clone();
+            let color = match run.state {
+                crate::transcript::RunState::Working => c.bg_accent,
+                crate::transcript::RunState::Permission | crate::transcript::RunState::Waiting => {
+                    c.warning.fg
+                }
+                crate::transcript::RunState::Failed => c.danger.fg,
+                crate::transcript::RunState::Done => c.success.fg,
+                crate::transcript::RunState::Cancelled => c.text_muted,
+            };
+            let dot = if run.state == crate::transcript::RunState::Working {
+                Spinner::new()
+                    .size(12.0)
+                    .color(color)
+                    .build(k)
+                    .label("Working")
+            } else {
+                el().size(7.0, 7.0)
+                    .radius(3.5)
+                    .fill(color)
+                    .role("status")
+                    .label(run.state.label())
+            };
+            let label = format!(
+                "{}, {}, {}, {}",
+                run.label,
+                run.agent,
+                run.model,
+                run.state.label()
+            );
+            let selected = current && model.selected_id() == Some(session_id.as_str());
+            row()
+                .role("button")
+                .label(&label)
+                .description(run.state.label())
+                .focusable(true)
+                .press_on_return()
+                .focus_ring(1.0, -1.0, c.bg_accent)
+                .hover_fill(c.hover)
+                .w_full()
+                .h(height)
+                .pl(24.0 + run.depth as f32 * 10.0)
+                .pr(8.0)
+                .gap(6.0)
+                .center_y()
+                .fill(if selected {
+                    c.pressed
+                } else {
+                    rune::Color::TRANSPARENT
+                })
+                .child(dot)
+                .child(
+                    text(&run.label)
+                        .font(k.ty.ui)
+                        .color(c.text_muted)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
+                )
+                .child(
+                    text(format!("{} · {}", run.agent, run.model))
+                        .font(k.ty.small)
+                        .color(c.text_muted)
+                        .shrink(),
+                )
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    if s.activate_host(owner_press.as_ref()) {
+                        s.perform(frame, Action::Select(target.clone()), tx);
+                        s.perform(frame, Action::OpenRun(target.clone(), runtime.clone()), tx);
+                    }
+                })
         }
     }
     .key(key.clone())
@@ -668,306 +818,10 @@ fn activity_block(s: &State, frame: Frame) -> Option<El> {
     Some(block)
 }
 
-fn location_control(s: &State, frame: Frame) -> El {
+fn sessions_header(s: &State, frame: Frame) -> El {
     let k = frame.k;
     let c = &k.c;
     let height = frame.layout.target(32.0);
-    let project = s
-        .model
-        .new_project
-        .as_deref()
-        .and_then(|id| s.model.project(Some(id)));
-    let label = project.map_or("Isolated workspace", |p| p.name.as_str());
-    let tint = project.map_or(c.icon_muted, |p| derby_theme::project_color(k, &p.id));
-    row()
-        .key("new-location")
-        .role("button")
-        .label(format!("New session location: {label}"))
-        .description("Choose where new sessions start")
-        .has_popup(HasPopup::Menu)
-        .expanded(s.menu_anchor.as_deref() == Some("new-location"))
-        .focusable(true)
-        .press_on_return()
-        .h(height)
-        .grow(1.0)
-        .min_w(0.0)
-        .shrink()
-        .gap(8.0)
-        .px(8.0)
-        .center_y()
-        .radius(k.radius.md)
-        .border(1.0, c.border_base)
-        .focus_ring(2.0, -1.0, c.bg_accent)
-        .hover_fill(c.hover)
-        .press_fill(c.pressed)
-        .child(icon(&glyphs::FOLDER, 14.0).color(tint))
-        .child(
-            text(label)
-                .font(k.ty.ui)
-                .color(c.text_muted)
-                .grow(1.0)
-                .min_w(0.0)
-                .truncate(),
-        )
-        .child(icon(k.glyph.chevron_down, 14.0).color(c.icon_muted))
-        .on_press(|s: &mut State, tx: &mut Tx| {
-            s.menu_anchor = Some("new-location".into());
-            tx.focus_when_shown("location-add", true);
-        })
-}
-
-fn harness_control(s: &State, frame: Frame) -> Option<El> {
-    let choices = s.model.harness_choices()?;
-    let k = frame.k;
-    let c = &k.c;
-    let height = frame.layout.target(28.0);
-    let mut choices_row = row()
-        .key("harness-choice")
-        .role("group")
-        .label("Harness")
-        .w_full()
-        .gap(4.0);
-    for choice in choices {
-        let active = s.model.new_harness() == choice;
-        let target = choice.clone();
-        let label = format!("Harness: {choice}");
-        let item = row()
-            .key(format!("harness-{choice}"))
-            .role("button")
-            .label(&label)
-            .focusable(true)
-            .press_on_return()
-            .h(height)
-            .px(8.0)
-            .center_y()
-            .radius(k.radius.md)
-            .border(1.0, if active { c.bg_accent } else { c.border_base })
-            .hover_fill(c.hover)
-            .a11y_selected(active)
-            .fill(if active {
-                c.layer_01
-            } else {
-                rune::Color::TRANSPARENT
-            })
-            .child(
-                text(&choice)
-                    .font(if active { k.ty.ui_medium } else { k.ty.ui })
-                    .color(if active { c.text_base } else { c.text_muted }),
-            )
-            .on_press(move |s: &mut State, _tx: &mut Tx| {
-                s.model.dispatch(Action::SetHarness(target.clone()));
-            });
-        choices_row = choices_row.child(item);
-    }
-    let mut section = col()
-        .w_full()
-        .gap(4.0)
-        .child(
-            text("HARNESS")
-                .font(k.ty.small_medium)
-                .color(c.text_muted)
-                .px(8.0),
-        )
-        .child(choices_row);
-    if s.model.new_harness() == "agy" {
-        let input = TextInput::new(s.model.new_model_edit())
-            .label("Model")
-            .placeholder("Model (agy default)")
-            .width(None)
-            .height(frame.layout.target(32.0))
-            .on_edit(|s: &mut State| s.model.new_model_edit_mut())
-            .build(k)
-            .key("harness-model");
-        section = section
-            .child(
-                text("MODEL")
-                    .font(k.ty.small_medium)
-                    .color(c.text_muted)
-                    .px(8.0),
-            )
-            .child(input);
-        if let Some((placements, stale)) = s.model.placement_options() {
-            let selected = s.model.new_placement().to_owned();
-            let mut options: Vec<(String, String, String, bool)> = vec![(
-                "placement-local".into(),
-                "On this machine".into(),
-                String::new(),
-                false,
-            )];
-            for placement in placements {
-                options.push((
-                    format!("placement-{}", placement.id.as_str()),
-                    placement.description.clone(),
-                    placement.id.as_str().to_owned(),
-                    placement.paddock,
-                ));
-            }
-            let height = frame.layout.target(28.0);
-            let mut choices = row()
-                .key("placement-choice")
-                .role("group")
-                .label("Placement")
-                .w_full()
-                .gap(4.0);
-            for (key, label, value, paddock) in options {
-                let active = selected == value;
-                let target = value.clone();
-                let accessibility = if paddock {
-                    format!("Placement: {label} (Paddock)")
-                } else {
-                    format!("Placement: {label}")
-                };
-                let mut item = row()
-                    .key(key)
-                    .role("button")
-                    .label(&accessibility)
-                    .focusable(!stale)
-                    .press_on_return()
-                    .disabled(stale)
-                    .h(height)
-                    .px(8.0)
-                    .center_y()
-                    .gap(4.0)
-                    .radius(k.radius.md)
-                    .border(
-                        1.0,
-                        if active && !stale {
-                            c.bg_accent
-                        } else {
-                            c.border_base
-                        },
-                    )
-                    .hover_fill(c.hover)
-                    .a11y_selected(active)
-                    .fill(if active && !stale {
-                        c.layer_01
-                    } else {
-                        rune::Color::TRANSPARENT
-                    })
-                    .child(
-                        text(&label)
-                            .font(if active && !stale {
-                                k.ty.ui_medium
-                            } else {
-                                k.ty.ui
-                            })
-                            .color(if active && !stale {
-                                c.text_base
-                            } else {
-                                c.text_muted
-                            }),
-                    );
-                if paddock {
-                    item = item.child(
-                        text("Paddock")
-                            .font(k.ty.small_medium)
-                            .color(c.text_muted)
-                            .px(6.0)
-                            .py(3.0)
-                            .radius(k.radius.md)
-                            .border(1.0, c.border_base),
-                    );
-                }
-                choices = choices.child(item.on_press(move |s: &mut State, _tx: &mut Tx| {
-                    s.model.dispatch(Action::SetPlacement(target.clone()));
-                }));
-            }
-            section = section
-                .child(
-                    text("PLACEMENT")
-                        .font(k.ty.small_medium)
-                        .color(c.text_muted)
-                        .px(8.0),
-                )
-                .child(choices);
-            if stale {
-                section = section.child(
-                    text(
-                        "Policy changed; placements are unavailable until the supervisor restarts.",
-                    )
-                    .key("placement-stale")
-                    .font(k.ty.ui)
-                    .color(c.text_muted)
-                    .px(8.0)
-                    .wrap(),
-                );
-            }
-        }
-    }
-    Some(section)
-}
-
-fn new_session_control(s: &State, frame: Frame) -> El {
-    let k = frame.k;
-    let c = &k.c;
-    let height = frame.layout.target(32.0);
-    let quiet = s.model.primary() != Some(crate::model::Primary::New);
-    let new = row()
-        .key("new")
-        .role("button")
-        .label("New session")
-        .description("Start a new session in the chosen location")
-        .focusable(true)
-        .press_on_return()
-        .size(height, height)
-        .center()
-        .radius(k.radius.md)
-        .focus_ring(2.0, -1.0, c.bg_accent)
-        .fill(if quiet {
-            c.layer_01
-        } else {
-            derby_theme::yellow()
-        })
-        .border(
-            1.0,
-            if quiet {
-                c.border_base
-            } else {
-                derby_theme::yellow()
-            },
-        )
-        .hover_fill(c.hover)
-        .press_fill(c.pressed)
-        .child(icon(&crate::icons::ADD, 18.0).color(if quiet {
-            c.text_base
-        } else {
-            derby_theme::on_yellow()
-        }))
-        .on_press(move |s: &mut State, tx: &mut Tx| {
-            #[cfg(not(target_arch = "wasm32"))]
-            if crate::launch::choose_host(s, tx) {
-                return;
-            }
-            s.perform(frame, Action::New, tx);
-        });
-    let mut section = col()
-        .w_full()
-        .gap(4.0)
-        .child(
-            text("NEW SESSION")
-                .font(k.ty.small_medium)
-                .color(c.text_muted)
-                .px(8.0),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap(6.0)
-                .center_y()
-                .child(new)
-                .child(location_control(s, frame)),
-        );
-    if let Some(harness) = harness_control(s, frame) {
-        section = section.child(harness);
-    }
-    section
-}
-
-fn footer_controls(s: &State, frame: Frame) -> El {
-    let k = frame.k;
-    let c = &k.c;
-    let height = frame.layout.target(32.0);
-    let mut foot = col().w_full().gap(8.0);
     let filter_button = row()
         .key("open-filter")
         .role("button")
@@ -984,8 +838,8 @@ fn footer_controls(s: &State, frame: Frame) -> El {
         .center()
         .radius(k.radius.md)
         .focus_ring(2.0, -1.0, c.bg_accent)
-        .hover(k.c.hover)
-        .press(k.c.pressed)
+        .hover(c.hover)
+        .press(c.pressed)
         .child(icon(&crate::icons::FILTER_LIST, 18.0).color(
             if s.filter_open || !s.filter.text.is_empty() {
                 c.bg_accent
@@ -1001,14 +855,36 @@ fn footer_controls(s: &State, frame: Frame) -> El {
                 tx.focus_when_shown("open-filter", true);
             }
         });
-    foot = foot.child(
-        row()
-            .w_full()
-            .gap(4.0)
-            .center_y()
-            .child(crate::silks::trigger(k, height))
-            .child(filter_button),
-    );
+    let mut bar = row()
+        .w_full()
+        .h(height)
+        .px(8.0)
+        .gap(4.0)
+        .center_y()
+        .child(
+            text("Sessions")
+                .font(k.text(derby_theme::HEADING))
+                .color(c.text_base)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
+        )
+        .child(filter_button);
+    if frame.compact() {
+        bar = bar.child(
+            row()
+                .key("close-sessions")
+                .role("button")
+                .label("Close sessions")
+                .size(TOUCH, TOUCH)
+                .center()
+                .focusable(true)
+                .press_on_return()
+                .child(icon(k.glyph.close, 18.0).color(c.text_base))
+                .on_press(|s: &mut State| s.drawer = false),
+        );
+    }
+    let mut header = col().w_full().gap(4.0).child(bar);
     if s.filter_open {
         let filter = TextInput::new(&s.filter)
             .label("Filter sessions")
@@ -1022,66 +898,20 @@ fn footer_controls(s: &State, frame: Frame) -> El {
             })
             .build(k)
             .key("filter");
-        foot = foot.child(filter);
+        header = header.child(filter);
     }
-    foot
+    header
 }
 
 pub fn view(s: &State, frame: Frame) -> El {
     let k = frame.k;
     let c = &k.c;
     let height = frame.layout.target(s.appearance.density.row_height());
-    let mut node = row()
-        .w_full()
-        .h(height)
-        .px(8.0)
-        .gap(8.0)
-        .center_y()
-        .child(
-            text(crate::local_host_name().unwrap_or_else(|| "local".into()))
-                .font(k.text(derby_theme::HEADING))
-                .color(c.text_base)
-                .grow(1.0)
-                .truncate(),
-        )
-        .child(
-            el().size(6.0, 6.0)
-                .radius(3.0)
-                .fill(crate::connection_color(
-                    k,
-                    s.model.status.as_deref().unwrap_or("Offline"),
-                )),
-        )
-        .child(
-            text(s.model.status.as_deref().unwrap_or("Offline"))
-                .font(k.ty.ui)
-                .color(c.text_muted),
-        );
-    #[cfg(not(target_arch = "wasm32"))]
-    if let Some(trigger) = crate::launch::trigger(s, frame) {
-        node = row().w_full().h(TOUCH).child(trigger);
-    }
-    if frame.compact() {
-        node = node.child(
-            row()
-                .key("close-sessions")
-                .role("button")
-                .label("Close sessions")
-                .size(TOUCH, TOUCH)
-                .center()
-                .focusable(true)
-                .press_on_return()
-                .child(icon(k.glyph.close, 18.0).color(c.text_base))
-                .on_press(|s: &mut State| s.drawer = false),
-        );
-    }
     let mut sidebar = Sidebar::new()
         .label("Sessions")
         .header_padding(12.0, 8.0)
         .header_gap(s.appearance.density.gap())
-        .header(node)
-        .header(new_session_control(s, frame))
-        .footer(footer_controls(s, frame));
+        .header(sessions_header(s, frame));
     let empty = s.groups().all(|g| g.model.is_empty());
     let len = s.groups().map(|g| g.model.rows.len()).sum();
     if empty {

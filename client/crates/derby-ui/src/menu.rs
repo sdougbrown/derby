@@ -183,6 +183,24 @@ fn item(frame: Frame, key: &str, label: &str, action: Action) -> El {
         })
 }
 
+pub(crate) fn pick_folder(tx: &mut Tx) {
+    tx.open_folder(
+        FileDialogOptions::default(),
+        move |s: &mut State, result, _| match result {
+            Ok(Some(path)) => match crate::model::folder_project(&path) {
+                Some((project_id, name)) => s.model.dispatch(Action::RegisterProject {
+                    project_id,
+                    root_path: path.to_string_lossy().into_owned(),
+                    name,
+                }),
+                None => s.model.notice = Some("Choose a folder with a usable name.".into()),
+            },
+            Err(_) => s.model.notice = Some("Cannot open folder picker".into()),
+            _ => {}
+        },
+    );
+}
+
 fn folder_item(frame: Frame) -> El {
     let k = frame.k;
     row()
@@ -204,21 +222,7 @@ fn folder_item(frame: Frame) -> El {
         .child(text("Add folder…").font(k.ty.ui).color(k.c.text_base))
         .on_press(move |s: &mut State, tx: &mut Tx| {
             s.menu_anchor = None;
-            tx.open_folder(
-                FileDialogOptions::default(),
-                move |s: &mut State, result, _| match result {
-                    Ok(Some(path)) => match crate::model::folder_project(&path) {
-                        Some((project_id, name)) => s.model.dispatch(Action::RegisterProject {
-                            project_id,
-                            root_path: path.to_string_lossy().into_owned(),
-                            name,
-                        }),
-                        None => s.model.notice = Some("Choose a folder with a usable name.".into()),
-                    },
-                    Err(_) => s.model.notice = Some("Cannot open folder picker".into()),
-                    _ => {}
-                },
-            );
+            pick_folder(tx);
         })
 }
 

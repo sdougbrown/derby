@@ -476,7 +476,7 @@ fn run_inspector(s: &mut State) {
 
 fn silks(s: &mut State) {
     selected(s);
-    drop(s.silks.open());
+    s.model.dispatch(Action::OpenNodes);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -509,6 +509,7 @@ pub const SCENES: &[Scene] = &[
     ("host-menu", |s| {
         selected(s);
         crate::launch::menu_scene(s);
+        s.model.dispatch(Action::OpenNodes);
     }),
     #[cfg(not(target_arch = "wasm32"))]
     ("tablet-launch-node", crate::launch::node_scene),
@@ -797,7 +798,7 @@ pub const SCENES: &[Scene] = &[
         s.appearance.accent = derby_theme::Accent::Cobalt;
         s.appearance.density = derby_theme::Density::Compact;
         s.appearance.font_size = derby_theme::FontSize::Large;
-        drop(s.silks.open());
+        s.model.dispatch(Action::OpenNodes);
     }),
     ("sidebar-renaming", |s| {
         selected(s);

@@ -295,6 +295,38 @@ impl Transcript {
         self.answer.as_ref()
     }
 
+    /// Every Avenor runtime row in this transcript, in order, including
+    /// finished rows folded into a run group.
+    pub fn sub_runs(&self) -> Vec<RunRow> {
+        let mut rows = Vec::new();
+        for entry in &self.entries {
+            match entry {
+                Entry::Run(run) => rows.push(run.clone()),
+                Entry::RunGroup { rows: group, .. } => rows.extend(group.iter().cloned()),
+                _ => {}
+            }
+        }
+        rows
+    }
+
+    /// Whether the transcript ends on a failed tool or holds a failed run.
+    pub fn errored(&self) -> bool {
+        let failed_run = self
+            .sub_runs()
+            .iter()
+            .any(|run| run.state == RunState::Failed);
+        let failed_tool = self
+            .entries
+            .iter()
+            .rev()
+            .find_map(|entry| match entry {
+                Entry::Tool(call) => call.result.as_ref().map(Result::is_err),
+                _ => None,
+            })
+            .unwrap_or(false);
+        failed_run || failed_tool
+    }
+
     pub(crate) fn dispatch(&mut self, answer: Answer) {
         if self.answer.is_none() && self.ask().is_some_and(|a| a.ask_id == answer.ask_id) {
             self.answer = Some(answer);

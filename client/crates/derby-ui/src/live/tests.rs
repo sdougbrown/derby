@@ -343,6 +343,7 @@ fn new_session_location_defaults_to_the_first_project_and_can_be_changed() {
     p.reply("session/list", json!({"sessions":[],"has_more":false}));
     p.until(&mut ui, |m| m.project(Some("atlas")).is_some());
     assert_eq!(ui.state.model.new_project.as_deref(), Some("atlas"));
+    click(&mut ui, "nav-new");
     click(&mut ui, "new-location");
     assert!(ui.find("location-atlas").is_some());
     click(&mut ui, "location-isolated");
@@ -1833,9 +1834,9 @@ fn live_badges_reflect_row_counts() {
     assert_eq!(jobs.active_jobs, 2);
     assert_eq!(ui.state.model.session("feed").unwrap().active_feeds, 1);
     assert_eq!(marker_names(&ui, "session-run"), vec!["Working"]);
-    assert_eq!(marker_names(&ui, "session-jobs"), vec!["2 jobs"]);
-    assert_eq!(marker_names(&ui, "session-feed"), vec!["feed"]);
-    assert!(marker_names(&ui, "session-idle").is_empty());
+    assert_eq!(marker_names(&ui, "session-jobs"), vec!["2 jobs", "Live"]);
+    assert_eq!(marker_names(&ui, "session-feed"), vec!["feed", "Live"]);
+    assert_eq!(marker_names(&ui, "session-idle"), vec!["Live"]);
     drop(ui);
     p.thread.join().unwrap();
 }
@@ -1975,6 +1976,7 @@ fn placement_choice_sends_placement() {
     p.until(&mut ui, |m| {
         m.node_info().is_some() && m.harness_choices().is_some()
     });
+    click(&mut ui, "nav-new");
     click(&mut ui, "harness-agy");
     assert_eq!(ui.state.model.new_harness(), "agy");
     assert!(ui.find("placement-choice").is_some());
@@ -2025,6 +2027,7 @@ fn agy_create_calls_harness_create_then_establishes() {
     );
     p.reply("session/list", json!({"sessions": [], "has_more": false}));
     p.until(&mut ui, |m| m.harness_choices().is_some());
+    click(&mut ui, "nav-new");
     assert!(ui.find("harness-choice").is_some());
     click(&mut ui, "harness-agy");
     assert_eq!(ui.state.model.new_harness(), "agy");
@@ -2148,6 +2151,7 @@ fn poo_create_unchanged() {
     p.reply("session/list", json!({"sessions": [], "has_more": false}));
     p.until(&mut ui, |m| m.harness_choices().is_some());
     assert_eq!(ui.state.model.new_harness(), "poo");
+    click(&mut ui, "nav-new");
     click(&mut ui, "new");
     let create = p.take();
     assert_eq!(create["method"], "session/create");

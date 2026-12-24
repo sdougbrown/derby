@@ -120,12 +120,13 @@ fn merged_drawer_keeps_touch_targets_and_restores_new_session_focus() {
             .contains("cache on Studio")
     );
     let mut rt = scene("hosts-new-choice", PHONE);
-    target(&rt, "new-on-studio");
-    target(&rt, "new-on-oak");
-    tap(&mut rt, "cancel-new");
-    assert_eq!(rt.presented_focus_key(), Some("new"));
+    target(&rt, "new-host-studio");
+    target(&rt, "new-host-oak");
+    for host in ["oak", "studio"] {
+        tap(&mut rt, &format!("new-host-{host}"));
+        assert!(rt.find("new").is_some());
+    }
     tap(&mut rt, "new");
-    tap(&mut rt, "new-on-studio");
     assert_eq!(rt.state.model.selected().unwrap().title, "New session");
     assert!(rt.find("drawer").is_none());
 }

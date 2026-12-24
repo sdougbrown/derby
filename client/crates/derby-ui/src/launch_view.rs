@@ -2,53 +2,13 @@
 use super::service;
 use super::{Launch, Page, Task, launch};
 use crate::{Frame, State, horse};
+use derby_hosts::HostId;
 #[cfg(not(target_os = "ios"))]
 use derby_hosts::LocalProbeReason;
-use derby_theme::{PROJECT, PROSE, TOUCH, on_yellow, yellow};
+use derby_theme::{PROJECT, PROSE, yellow};
 use rune::{El, TextStyle, Tx, col, el, row, text};
 
-pub(super) fn action(
-    f: Frame,
-    key: &str,
-    label: &str,
-    primary: bool,
-    press: impl Fn(&mut State, &mut Tx) + 'static,
-) -> El {
-    let k = f.k;
-    let button = row()
-        .key(key)
-        .role("button")
-        .label(label)
-        .focusable(true)
-        .press_on_return()
-        .focus_ring(2.0, 1.0, k.c.bg_accent)
-        .center()
-        .min_h(TOUCH)
-        .min_w(TOUCH)
-        .px(12.0)
-        .radius(k.radius.md)
-        .press_offset(0.0, 1.0)
-        .child(
-            text(label)
-                .font(k.ty.ui_medium)
-                .color(if primary { on_yellow() } else { k.c.text_base })
-                .wrap(),
-        )
-        .on_press(press);
-    if primary {
-        button.fill(yellow())
-    } else {
-        button.hover(k.c.hover).press(k.c.pressed)
-    }
-}
-
-pub(super) fn warning(f: Frame, message: &str) -> El {
-    text(message)
-        .role("alert")
-        .font(f.k.ty.ui)
-        .color(f.k.c.danger.fg)
-        .wrap()
-}
+pub(super) use crate::nodes::{action_button as action, warning};
 
 #[cfg(not(target_os = "ios"))]
 fn local(l: &Launch, f: Frame) -> El {
@@ -287,190 +247,99 @@ fn saved(l: &Launch, f: Frame) -> El {
     )
 }
 
-fn tool_line(name: &str, tool: &derby_wire::derby::NodeTool) -> (String, bool) {
-    if !tool.detected {
-        return (format!("{name} not detected"), false);
-    }
-    match &tool.version {
-        Some(version) => (format!("{name} {version}"), true),
-        None => (format!("{name} detected"), true),
-    }
+fn remove_view(l: &Launch, f: Frame, id: &HostId) -> Option<El> {
+    let host = l.places.get(id)?;
+    let id = id.clone();
+    Some(
+        col()
+            .w_full()
+            .gap(12.0)
+            .child(
+                text(format!("Remove {} from saved places?", host.name))
+                    .font(f.k.text(PROJECT))
+                    .color(f.k.c.text_base)
+                    .wrap(),
+            )
+            .child(
+                text("Your sessions and drafts will be kept.")
+                    .font(f.k.ty.ui)
+                    .color(f.k.c.text_muted),
+            )
+            .child(
+                action(
+                    f,
+                    "confirm-remove",
+                    "Remove",
+                    true,
+                    move |s, tx| match super::remove(s, &id) {
+                        Ok(()) => {
+                            let l = launch(s);
+                            l.message = None;
+                            l.page = Page::Chooser;
+                            tx.focus_when_shown("add-server", true);
+                        }
+                        Err(e) => launch(s).message = Some(e),
+                    },
+                )
+                .w_full(),
+            ),
+    )
 }
 
-fn node_section(s: &State, f: Frame) -> Option<El> {
-    s.model.node?;
-    let state = s.model.node_info()?;
+pub(crate) fn places(s: &State, f: Frame) -> Option<El> {
+    let l = s.launch.as_deref()?;
+    l.current.as_ref()?;
     let k = f.k;
-    let heading = row()
+    let mut body = col()
+        .key("places-panel")
         .w_full()
-        .center_y()
-        .gap(8.0)
-        .child(
-            text("This node")
-                .font(k.text(derby_theme::HEADING))
-                .color(k.c.text_base)
-                .grow(1.0),
-        )
-        .child(action(f, "node-refresh", "Refresh", false, |s, _| {
-            s.model.refresh_node();
-        }));
-    let mut list = col()
-        .key("node-info")
-        .w_full()
-        .gap(8.0)
+        .gap(12.0)
         .child(el().h(1.0).w_full().fill(k.c.border_base))
-        .child(heading);
-    let info = match state {
-        derby_state::NodeInfoState::Loading => {
-            return Some(
-                list.child(
-                    text("Loading node info…")
-                        .key("node-loading")
-                        .font(k.ty.ui)
-                        .color(k.c.text_muted)
-                        .wrap(),
-                ),
-            );
-        }
-        derby_state::NodeInfoState::Failed(message) => {
-            return Some(list.child(warning(f, message).key("node-error")));
-        }
-        derby_state::NodeInfoState::Ready(info) => info,
-    };
-    list = list
         .child(
-            text(format!(
-                "{} · {} {}",
-                info.node.hostname, info.node.os, info.node.arch
-            ))
-            .font(k.ty.ui)
-            .color(k.c.text_muted)
-            .wrap(),
-        )
-        .child(
-            text(format!("Derby {}", info.node.derbyd_version))
-                .font(k.ty.ui)
-                .color(k.c.text_muted)
-                .truncate(),
-        );
-    for harness in &info.harnesses {
-        let is_poo = harness.id.as_str() == "poo";
-        if !harness.supported && !harness.detected && !is_poo {
-            continue;
-        }
-        let mut label = harness.id.as_str().to_owned();
-        if let Some(version) = &harness.version {
-            label.push_str(" · ");
-            label.push_str(version);
-        }
-        if !harness.detected || !harness.supported {
-            let reason = harness
-                .reason
-                .as_ref()
-                .map(|reason| reason.as_str())
-                .unwrap_or(if harness.detected {
-                    "not yet supported"
-                } else {
-                    "not detected"
-                });
-            label.push_str(" · ");
-            label.push_str(reason);
-        }
-        list = list.child(
-            text(label)
-                .key(format!("node-harness-{}", harness.id.as_str()))
-                .font(if harness.supported {
-                    k.ty.ui_medium
-                } else {
-                    k.ty.ui
-                })
-                .color(if harness.supported && harness.detected {
-                    k.c.text_base
-                } else {
-                    k.c.text_muted
-                })
-                .truncate(),
-        );
-    }
-    let (avenor, avenor_on) = tool_line("Avenor", &info.avenor);
-    list = list.child(
-        text(avenor)
-            .key("node-avenor")
-            .font(k.ty.ui)
-            .color(if avenor_on {
-                k.c.text_base
-            } else {
-                k.c.text_muted
-            })
-            .truncate(),
-    );
-    let (paddock, paddock_on) = tool_line("Paddock", &info.paddock);
-    list = list.child(
-        text(paddock)
-            .key("node-paddock")
-            .font(k.ty.ui)
-            .color(if paddock_on {
-                k.c.text_base
-            } else {
-                k.c.text_muted
-            })
-            .truncate(),
-    );
-    if !info.placements.is_empty() {
-        list = list.child(
-            text("Placements")
-                .font(k.ty.small_medium)
-                .color(k.c.text_muted),
-        );
-        for placement in &info.placements {
-            let id = placement.id.as_str();
-            let label = if placement.description.is_empty() {
-                id.to_owned()
-            } else {
-                format!("{id} · {}", placement.description)
-            };
-            let placement_row = row()
-                .key(format!("node-placement-{id}"))
+            row()
                 .w_full()
-                .gap(8.0)
                 .center_y()
+                .gap(8.0)
                 .child(
-                    text(label)
-                        .font(k.ty.ui)
+                    text("Places")
+                        .font(k.text(derby_theme::HEADING))
                         .color(k.c.text_base)
-                        .grow(1.0)
-                        .truncate(),
-                );
-            list = list.child(if placement.paddock {
-                placement_row.child(
-                    text("Paddock")
-                        .font(k.ty.small_medium)
-                        .color(k.c.text_muted)
-                        .px(6.0)
-                        .py(3.0)
-                        .radius(k.radius.md)
-                        .border(1.0, k.c.border_base),
+                        .grow(1.0),
                 )
-            } else {
-                placement_row
-            });
-        }
-    }
-    if let Some(error) = &info.placements_error {
-        list = list.child(
-            text(error.as_str())
-                .key("node-placements-error")
-                .font(k.ty.ui)
-                .color(k.c.text_muted)
-                .wrap(),
+                .children(super::trigger(s, f)),
         );
+    if let Some(message) = &l.message {
+        body = body.child(warning(f, message).key("places-error"));
     }
-    Some(list)
+    body = match &l.page {
+        Page::Remote => body
+            .child(super::remote::view(l, f))
+            .on_escape(back)
+            .child(action(f, "launch-back", "Back", false, back).w_full()),
+        Page::Remove(id) => body
+            .child(remove_view(l, f, id)?)
+            .on_escape(back)
+            .child(action(f, "launch-back", "Back", false, back).w_full()),
+        Page::Chooser => {
+            #[cfg(not(target_os = "ios"))]
+            let body = body.child(local(l, f));
+            let close = move |s: &mut State, tx: &mut Tx| super::menu::dismiss(s, f, tx);
+            body.child(saved(l, f))
+                .on_escape(close)
+                .child(action(f, "return-host", "Back to sessions", false, close).w_full())
+        }
+        Page::Sessions | Page::Menu => {
+            #[cfg(not(target_os = "ios"))]
+            let body = body.child(local(l, f));
+            body.child(saved(l, f))
+        }
+    };
+    Some(body)
 }
 
 pub(crate) fn screen(s: &State, f: Frame) -> Option<El> {
     let l = s.launch.as_deref()?;
-    if matches!(l.page, Page::Sessions | Page::Menu | Page::NewSession) {
+    if l.current.is_some() || matches!(l.page, Page::Sessions | Page::Menu) {
         return None;
     }
     let k = f.k;
@@ -511,57 +380,20 @@ pub(crate) fn screen(s: &State, f: Frame) -> Option<El> {
             );
             #[cfg(not(target_os = "ios"))]
             let body = body.child(local(l, f));
-            let body = match node_section(s, f) {
+            let body = match crate::nodes::node_section(s, f) {
                 Some(section) => body.child(section),
                 None => body,
             };
             body.child(saved(l, f))
         }
         Page::Remote => body.child(super::remote::view(l, f)),
-        Page::Remove(id) => {
-            let host = l.places.get(id)?;
-            let id = id.clone();
-            body.child(
-                text(format!("Remove {} from saved places?", host.name))
-                    .font(k.text(PROJECT))
-                    .color(k.c.text_base)
-                    .wrap(),
-            )
-            .child(
-                text("Your sessions and drafts will be kept.")
-                    .font(k.ty.ui)
-                    .color(k.c.text_muted),
-            )
-            .child(
-                action(
-                    f,
-                    "confirm-remove",
-                    "Remove",
-                    true,
-                    move |s, tx| match super::remove(s, &id) {
-                        Ok(()) => {
-                            let l = launch(s);
-                            l.message = None;
-                            l.page = Page::Chooser;
-                            tx.focus_when_shown("add-server", true);
-                        }
-                        Err(e) => launch(s).message = Some(e),
-                    },
-                )
-                .w_full(),
-            )
-        }
-        Page::Sessions | Page::Menu | Page::NewSession => return None,
+        Page::Remove(id) => body.child(remove_view(l, f, id)?),
+        Page::Sessions | Page::Menu => return None,
     };
     if l.page != Page::Chooser {
         body = body
             .on_escape(back)
             .child(action(f, "launch-back", "Back", false, back).w_full());
-    } else if l.current.is_some() {
-        let close = move |s: &mut State, tx: &mut Tx| super::menu::dismiss(s, f, tx);
-        body = body
-            .on_escape(close)
-            .child(action(f, "return-host", "Back to sessions", false, close).w_full());
     }
     let card = col()
         .key("launch-card")

@@ -121,18 +121,30 @@ impl Frame {
             )
             .child(text(connection).font(k.ty.ui).color(k.c.text_muted));
         let [top, right, bottom, left] = self.insets;
-        rune_kit_core::root(
-            col()
-                .w_full()
-                .h_full()
-                .fill(k.c.bg_deep)
-                .pt(top)
-                .pr(right)
-                .pb(bottom)
-                .pl(left)
+        let mut root = col()
+            .w_full()
+            .h_full()
+            .fill(k.c.bg_deep)
+            .pt(top)
+            .pr(right)
+            .pb(bottom)
+            .pl(left);
+        if self.compact() {
+            root = root
                 .child(split.grow(1.0).min_h(0.0).shrink())
-                .child(status),
-            layer,
-        )
+                .child(status)
+                .child(crate::nav::bottom_bar(s, self));
+        } else {
+            let content = row()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .shrink()
+                .child(split.grow(1.0).min_w(0.0).min_h(0.0).shrink())
+                .child(el().w(1.0).h_full().fill(k.c.border_base))
+                .child(crate::nav::rail(s, self));
+            root = root.child(content).child(status);
+        }
+        rune_kit_core::root(root, layer)
     }
 }

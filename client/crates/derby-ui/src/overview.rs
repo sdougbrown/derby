@@ -83,9 +83,6 @@ impl Overview {
 pub(crate) fn view(s: &State, frame: Frame) -> El {
     let k = frame.k;
     let style = WorkStyle::new(k, s.appearance.density, frame.layout);
-    let Some(overview) = s.model.overview() else {
-        return col().key("overview");
-    };
     let header = if frame.compact() {
         crate::sidebar::compact_header(s, frame)
     } else {
@@ -104,19 +101,42 @@ pub(crate) fn view(s: &State, frame: Frame) -> El {
                 .grow(1.0)
                 .min_w(0.0)
                 .truncate(),
-        )
-        .child(
-            Button::new("Refresh")
-                .variant(ButtonVariant::Ghost)
-                .on_press(|s: &mut State| {
-                    if let Some(overview) = s.model.overview_mut() {
-                        overview.refresh();
-                    }
-                })
-                .build(k)
-                .key("overview-refresh")
-                .press_on_return(),
         );
+    let Some(overview) = s.model.overview().filter(|_| s.model.avenor().is_some()) else {
+        let message = if s.model.avenor().is_some() {
+            "Loading overview…"
+        } else {
+            "Avenor overview is unavailable on this host"
+        };
+        return col()
+            .key("main")
+            .label("Overview")
+            .w_full()
+            .h_full()
+            .fill(style.surface)
+            .child(header.key("overview-header"))
+            .child(
+                col()
+                    .key("overview-unavailable")
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .center()
+                    .px(frame.layout.gutter())
+                    .child(text(message).font(k.ty.ui).color(k.c.text_muted)),
+            );
+    };
+    let header = header.child(
+        Button::new("Refresh")
+            .variant(ButtonVariant::Ghost)
+            .on_press(|s: &mut State| {
+                if let Some(overview) = s.model.overview_mut() {
+                    overview.refresh();
+                }
+            })
+            .build(k)
+            .key("overview-refresh")
+            .press_on_return(),
+    );
     let current = overview.tab;
     let tabs = Tabs::new("overview")
         .label("Avenor overview")
@@ -166,9 +186,9 @@ pub(crate) fn view(s: &State, frame: Frame) -> El {
         .w_full()
         .h_full()
         .fill(style.surface)
-        .child(header)
+        .child(header.key("overview-header"))
         .child(list)
-        .child(el().w_full().h(1.0).fill(style.rule))
+        .child(el().key("overview-rule").w_full().h(1.0).fill(style.rule))
         .children(panel)
 }
 

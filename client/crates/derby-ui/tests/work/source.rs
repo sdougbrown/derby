@@ -272,7 +272,6 @@ fn refusal_and_dirty_navigation_keep_the_owners_text() {
         "back-sessions",
         "session-b",
         "work-tide",
-        "new",
         "tab-ledger",
     ] {
         click(&mut rt, key);
@@ -300,24 +299,31 @@ fn binary_and_truncated_files_never_expose_editor_or_save() {
     }
 }
 
+fn pick(rt: &mut Ui, key: &str, fraction: f32) {
+    let [x, y, w, h] = rt
+        .presented(key)
+        .unwrap_or_else(|| panic!("missing {key}"))
+        .0;
+    rt.pointer_down(x + w * fraction, y + h / 2.0);
+    rt.pointer_up(x + w * fraction, y + h / 2.0);
+    rt.frame(0.3);
+}
+
 #[test]
 fn silks_reflows_the_browser_and_preserves_the_editor() {
     let mut rt = scene("work-source", DESKTOP);
     let before = rect(&rt, "entry-src")[3];
-    click(&mut rt, "appearance");
-    key(&mut rt, Key::End);
-    for _ in 0..3 {
-        key(&mut rt, Key::Tab);
-        key(&mut rt, Key::Right);
-    }
-    key(&mut rt, Key::Escape);
+    click(&mut rt, "nav-nodes");
+    pick(&mut rt, "Density", 0.75);
+    pick(&mut rt, "Font size", 0.84);
+    click(&mut rt, "nav-work");
     assert!(rect(&rt, "entry-src")[3] < before);
     click(&mut rt, "entry-src");
     click(&mut rt, "entry-src/cache.rs");
     let draft = editor(&rt).draft.text.clone();
-    click(&mut rt, "appearance");
-    key(&mut rt, Key::Home);
-    key(&mut rt, Key::Escape);
+    click(&mut rt, "nav-nodes");
+    assert_eq!(rt.state.model.projects().count(), 3);
+    click(&mut rt, "nav-work");
     assert_eq!(editor(&rt).draft.text, draft);
 }
 

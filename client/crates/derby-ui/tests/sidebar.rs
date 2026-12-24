@@ -35,8 +35,19 @@ fn contains(rt: &Runtime<State>, needle: &str) -> bool {
     rt.accessibility_json().to_string().contains(needle)
 }
 
+fn pick_at(rt: &mut Runtime<State>, key: &str, fraction: f32) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("cannot find {key}"));
+    let [rx, ry, w, h] = rt.presented(key).unwrap().0;
+    let _ = (x, y);
+    let x = rx + w * fraction;
+    let y = ry + h * 0.5;
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.3);
+}
+
 #[test]
-fn silks_previews_and_keeps_changes_after_escape_and_restart() {
+fn silks_edits_in_the_nodes_view_and_persists_across_restart() {
     let dir = tempfile::tempdir().unwrap();
     let store = || AppearanceStore::new(dir.path().join("appearance.json"));
     let mut rt = app()
@@ -45,21 +56,19 @@ fn silks_previews_and_keeps_changes_after_escape_and_restart() {
     rt.frame(0.0);
     let before = rt.state.appearance().kit(true);
     let row_y = rt.find("session-b").unwrap().1;
-    click(&mut rt, "appearance");
-    focus(&rt, "segment0");
-    key(&mut rt, Key::End);
+    click(&mut rt, "nav-nodes");
+    assert!(rt.find("Color scheme").is_some());
+    assert!(rt.find("appearance").is_some());
+    pick_at(&mut rt, "Color scheme", 0.84);
     let light = rt.state.appearance().kit(true);
     assert!(!light.dark);
-    key(&mut rt, Key::Tab);
-    key(&mut rt, Key::Right);
+    pick_at(&mut rt, "Accent", 0.875);
     assert_ne!(
         rt.state.appearance().kit(true).c.bg_accent,
         light.c.bg_accent
     );
-    key(&mut rt, Key::Tab);
-    key(&mut rt, Key::Right);
-    key(&mut rt, Key::Tab);
-    key(&mut rt, Key::Right);
+    pick_at(&mut rt, "Density", 0.75);
+    pick_at(&mut rt, "Font size", 0.84);
     let chosen = Appearance {
         scheme: Scheme::Light,
         accent: Accent::Crimson,
@@ -68,13 +77,9 @@ fn silks_previews_and_keeps_changes_after_escape_and_restart() {
     };
     assert_eq!(rt.state.appearance(), chosen);
     assert!(chosen.kit(true).ty.body.size > before.ty.body.size);
-    key(&mut rt, Key::Escape);
-    focus(&rt, "appearance");
-    assert!(rt.find("session-b").unwrap().1 < row_y);
     assert_eq!(State::with_store(store()).appearance(), chosen);
-    click(&mut rt, "appearance");
-    click(&mut rt, "done");
-    focus(&rt, "appearance");
+    click(&mut rt, "nav-sessions");
+    assert!(rt.find("session-b").unwrap().1 < row_y);
     assert_eq!(rt.state.appearance(), chosen);
 }
 
@@ -265,19 +270,12 @@ fn work_tables_follow_silks() {
     click(&mut rt, "tab-tasks");
     let row_height = rt.presented("task-t0").unwrap().0[3];
     let title_width = rt.presented("tab-automations").unwrap().0[2];
-    click(&mut rt, "appearance");
-    for k in [
-        Key::End,
-        Key::Tab,
-        Key::Right,
-        Key::Tab,
-        Key::Right,
-        Key::Tab,
-        Key::Right,
-        Key::Escape,
-    ] {
-        key(&mut rt, k);
-    }
+    click(&mut rt, "nav-nodes");
+    pick_at(&mut rt, "Color scheme", 0.84);
+    pick_at(&mut rt, "Accent", 0.875);
+    pick_at(&mut rt, "Density", 0.75);
+    pick_at(&mut rt, "Font size", 0.84);
+    click(&mut rt, "nav-work");
     assert!(rt.presented("task-t0").unwrap().0[3] < row_height);
     assert!(rt.presented("tab-automations").unwrap().0[2] > title_width);
     assert_eq!(rt.state.appearance().scheme, Scheme::Light);
@@ -288,40 +286,45 @@ fn work_tables_follow_silks() {
 fn opening_a_project_selects_it_as_the_new_session_location() {
     let mut rt = runtime();
     click(&mut rt, "work-atlas");
+    click(&mut rt, "nav-new");
     click(&mut rt, "new");
     assert_eq!(
         rt.state.model.selected().unwrap().project_id.as_deref(),
         Some("atlas")
     );
     click(&mut rt, "work-quarry");
+    click(&mut rt, "nav-new");
     click(&mut rt, "new");
     assert_eq!(
         rt.state.model.selected().unwrap().project_id.as_deref(),
         Some("quarry")
     );
     click(&mut rt, "work-tide");
+    click(&mut rt, "nav-new");
     click(&mut rt, "new-location");
     click(&mut rt, "location-isolated");
     assert!(contains(&rt, "Isolated workspace"));
 }
 
 #[test]
-fn filter_pane_opens_above_the_footer_controls() {
+fn filter_pane_opens_under_the_sidebar_header() {
     let mut rt = runtime();
-    let closed = rt.presented("appearance").unwrap().0[1];
+    let closed = rt.presented("session-b").unwrap().0[1];
     click(&mut rt, "open-filter");
-    let open = rt.presented("appearance").unwrap().0[1];
-    assert!(open < closed, "{open} !< {closed}");
+    let open = rt.presented("session-b").unwrap().0[1];
+    assert!(open > closed, "{open} !> {closed}");
     let input = rt.presented("input").unwrap().0;
-    assert!(input[1] > open, "{input:?} not below {open}");
+    assert!(input[1] < open, "{input:?} not above {open}");
+    assert!(input[1] > 0.0);
     click(&mut rt, "open-filter");
     assert!(rt.find("input").is_none());
-    assert_eq!(rt.presented("appearance").unwrap().0[1], closed);
+    assert_eq!(rt.presented("session-b").unwrap().0[1], closed);
 }
 
 #[test]
 fn harness_choice_hidden_without_capability() {
-    let rt = runtime();
+    let mut rt = runtime();
+    click(&mut rt, "nav-new");
     assert!(rt.find("harness-choice").is_none());
     assert!(rt.find("harness-poo").is_none());
     assert!(rt.find("harness-agy").is_none());
@@ -366,6 +369,7 @@ fn placement_choice_hidden_without_placements() {
         .unwrap();
     rt.update(|s, _| load(s));
     rt.frame(0.3);
+    click(&mut rt, "nav-new");
     assert!(rt.find("placement-choice").is_none());
     assert!(rt.find("placement-local").is_none());
     let (_, load) = derby_ui::SCENES
@@ -386,6 +390,7 @@ fn stale_placements_disable_choice() {
         .unwrap();
     rt.update(|s, _| load(s));
     rt.frame(0.3);
+    click(&mut rt, "nav-new");
     assert!(rt.find("placement-choice").is_some());
     for key in ["placement-local", "placement-sandbox", "placement-plain"] {
         assert!(element_disabled(&rt, key), "{key} is enabled while stale");
