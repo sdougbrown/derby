@@ -59,15 +59,10 @@ pub enum Section {
 
 impl Git {
     pub(crate) fn clear(&mut self) {
-        self.status = None;
-        self.status_error = None;
-        self.selected = None;
-        self.diffs.clear();
-        self.diff_error = None;
-        self.branches = Branches::default();
-        self.branches_error = None;
-        self.log = super::Pages::default();
-        self.expanded = None;
+        *self = Self {
+            section: self.section,
+            ..Self::default()
+        };
     }
 }
 

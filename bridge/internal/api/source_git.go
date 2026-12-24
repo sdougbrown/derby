@@ -382,15 +382,20 @@ func (s *CatalogService) GitLog(ctx context.Context, id, worktreeID string, page
 }
 
 func (s *CatalogService) openProjectBrowser(ctx context.Context, snapshot stateSnapshot, id, worktreeID string) (*source.Browser, *APIError) {
+	browser, _, apiErr := s.openProjectBrowserWithRoot(ctx, snapshot, id, worktreeID)
+	return browser, apiErr
+}
+
+func (s *CatalogService) openProjectBrowserWithRoot(ctx context.Context, snapshot stateSnapshot, id, worktreeID string) (*source.Browser, string, *APIError) {
 	_, root, apiErr := s.resolveProjectRoot(ctx, snapshot, id, worktreeID)
 	if apiErr != nil {
-		return nil, apiErr
+		return nil, "", apiErr
 	}
 	browser, err := source.Open(root, s.config.Validation.Project.ForbiddenPathSegments, s.config.Validation.Project.ForbiddenPathPrefixes, s.config.Limits.Source.MaxTextFileBytes)
 	if err != nil {
-		return nil, mapSourceError(err)
+		return nil, "", mapSourceError(err)
 	}
-	return browser, nil
+	return browser, root, nil
 }
 
 func (s *CatalogService) resolveProjectRoot(ctx context.Context, snapshot stateSnapshot, id, worktreeID string) (projects.ProjectRecord, string, *APIError) {

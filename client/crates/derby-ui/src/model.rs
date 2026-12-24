@@ -2772,6 +2772,12 @@ impl Model {
                     && !session.worktree_gone
                     && let Some(worktree_id) = session.worktree_id.clone()
                     && let Some(project) = self.projects.get_mut(project_id)
+                    && !project
+                        .work
+                        .source
+                        .editor
+                        .as_ref()
+                        .is_some_and(|editor| editor.dirty() || editor.saving)
                 {
                     project.work.select_worktree(Some(worktree_id));
                 }

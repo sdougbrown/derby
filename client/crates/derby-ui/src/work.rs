@@ -150,7 +150,21 @@ fn worktree_switcher(frame: Frame, project: &Project) -> Option<El> {
         if selected {
             pill = pill.fill(k.c.layer_01);
         }
-        switcher = switcher.child(pill.on_press(move |s: &mut State, _tx: &mut Tx| {
+        switcher = switcher.child(pill.on_press(move |s: &mut State, tx: &mut Tx| {
+            let normalized = target.as_deref().filter(|value| *value != "main");
+            if s.model.work_project().is_some_and(|p| {
+                p.work.worktree_id.as_deref() == normalized
+                    || p.work.source.editor.as_ref().is_some_and(|e| e.saving)
+            }) {
+                return;
+            }
+            if source::guard(
+                s,
+                source::Confirm::Worktree(target.clone(), key.clone()),
+                tx,
+            ) {
+                return;
+            }
             if let Some(work) = s.model.work_mut() {
                 work.select_worktree(target.clone());
             }

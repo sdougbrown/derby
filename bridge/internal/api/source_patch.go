@@ -84,16 +84,8 @@ func (s *CatalogService) PatchSource(ctx context.Context, projectID, key string,
 			return MutationReply{records[index], true}, nil
 		}
 	}
-	_, root, apiErr := s.resolveProjectRoot(ctx, snapshot, projectID, request.WorktreeID)
+	browser, root, apiErr := s.openProjectBrowserWithRoot(ctx, snapshot, projectID, request.WorktreeID)
 	if apiErr != nil {
-		if replay {
-			return MutationReply{}, executionUncertain(apiErr)
-		}
-		return MutationReply{}, apiErr
-	}
-	browser, err := source.Open(root, s.config.Validation.Project.ForbiddenPathSegments, s.config.Validation.Project.ForbiddenPathPrefixes, s.config.Limits.Source.MaxTextFileBytes)
-	if err != nil {
-		apiErr := mapSourceError(err)
 		if replay {
 			return MutationReply{}, executionUncertain(apiErr)
 		}
