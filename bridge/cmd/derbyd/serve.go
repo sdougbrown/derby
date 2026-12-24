@@ -20,6 +20,7 @@ import (
 	"github.com/sdougbrown/derby/bridge/internal/harness"
 	"github.com/sdougbrown/derby/bridge/internal/node"
 	"github.com/sdougbrown/derby/bridge/internal/platform"
+	"github.com/sdougbrown/derby/bridge/internal/room"
 	"github.com/sdougbrown/derby/bridge/internal/store"
 )
 
@@ -130,6 +131,7 @@ type serveRuntime struct {
 	catalog    *api.CatalogService
 	requests   *admissions
 	bindings   *store.Bindings
+	room       *room.Manager
 	sessionDir func(context.Context, string) (string, error)
 }
 
@@ -155,6 +157,7 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 	var catalog *api.CatalogService
 	var runtime serveRuntime
 	var engine *harness.Manager
+	var roomManager *room.Manager
 	lock, err := openV2(cfg, func() error {
 		opened, err := openV2Catalog(cfg, true)
 		if err != nil {
@@ -190,6 +193,21 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 		} else {
 			gate.engine = engine
 		}
+		roomManager, err = room.NewManager(ctx, room.Options{
+			StateRoot: cfg.Roots.StateRoot,
+			Driver: newCompositeHeadDriver(
+				&pooHeadDriver{socket: socket, version: version, bindings: bindings},
+				&avenorHeadDriver{engine: engine, bindings: bindings},
+			),
+		})
+		if err != nil {
+			slog.Warn("room engine did not start", "error", err)
+			roomManager = nil
+		}
+		var roomSurfaceValue *roomSurface
+		if roomManager != nil {
+			roomSurfaceValue = newRoomSurface(roomManager, gate)
+		}
 		recordedPolicy := func() (node.PolicyRecord, bool) {
 			binding, ok := supervisor.RecordedPolicy()
 			return node.PolicyRecord{Path: binding.Path, SHA256: binding.SHA256}, ok
@@ -201,6 +219,7 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 			avenor:         newAvenorSurface(options.avenor),
 			node:           newNodeSurface(nodeOptionsWithPolicy(cfg, version, policyPath, policyExplicit, recordedPolicy)),
 			engine:         engine,
+			room:           roomSurfaceValue,
 			catalogSurface: newHarnessCatalogSurface(cfg.Avenor.SupervisorEnv),
 			sessionExists:  pooSessionExistsLookup(socket, version),
 		}, version)
@@ -209,16 +228,22 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 		p.uploads = opened
 		p.IdleTimeout = options.idleTimeout
 		catalog = opened
-		runtime = serveRuntime{proxy: p, catalog: opened, requests: requests, bindings: bindings, sessionDir: pooSessionDirectoryLookup(socket, version)}
+		runtime = serveRuntime{proxy: p, catalog: opened, requests: requests, bindings: bindings, room: roomManager, sessionDir: pooSessionDirectoryLookup(socket, version)}
 		return nil
 	})
 	if err != nil {
+		if roomManager != nil {
+			_ = roomManager.Close()
+		}
 		if engine != nil {
 			_ = engine.Close()
 		}
 		return err
 	}
 	defer func() {
+		if roomManager != nil {
+			err = errors.Join(err, roomManager.Close())
+		}
 		if engine != nil {
 			err = errors.Join(err, engine.Close())
 		}
@@ -378,10 +403,14 @@ func serveHTTP(ctx context.Context, opts serveOptions, stdout io.Writer, entry i
 		},
 		maintain: flush,
 		unlock: func() error {
-			if r := runtime.proxy.avenor; r != nil && r.engine != nil {
-				return errors.Join(r.engine.Close(), unlock())
+			var roomErr error
+			if runtime.room != nil {
+				roomErr = runtime.room.Close()
 			}
-			return unlock()
+			if r := runtime.proxy.avenor; r != nil && r.engine != nil {
+				return errors.Join(roomErr, r.engine.Close(), unlock())
+			}
+			return errors.Join(roomErr, unlock())
 		},
 	}
 	shutdownErr := shutdown.run()

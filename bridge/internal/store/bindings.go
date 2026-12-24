@@ -30,6 +30,7 @@ type Binding struct {
 	Harness   string `json:"harness,omitempty"`
 	Placement string `json:"placement,omitempty"`
 	Dir       string `json:"dir,omitempty"`
+	RoomID    string `json:"room_id,omitempty"`
 	Deleted   bool   `json:"deleted,omitempty"`
 }
 
@@ -97,6 +98,31 @@ func (b *Bindings) PublishWithHarnessPlacement(id, projectID, dir, harness, plac
 		return fmt.Errorf("session %s already has a binding", id)
 	}
 	return b.write(id, Binding{ProjectID: projectID, Harness: harness, Placement: placement, Dir: dir})
+}
+
+// PublishForRoom records a session binding created for a room head.
+func (b *Bindings) PublishForRoom(id, projectID, dir, harness, placement, roomID string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if _, ok := b.rows[id]; ok {
+		return fmt.Errorf("session %s already has a binding", id)
+	}
+	return b.write(id, Binding{ProjectID: projectID, Harness: harness, Placement: placement, Dir: dir, RoomID: roomID})
+}
+
+// SetRoom records the room that owns an existing standalone session.
+func (b *Bindings) SetRoom(id, roomID string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	row, ok := b.rows[id]
+	if !ok {
+		return fmt.Errorf("session %s has no binding", id)
+	}
+	if row.Deleted || row.RoomID == roomID {
+		return nil
+	}
+	row.RoomID = roomID
+	return b.write(id, row)
 }
 
 // BackfillDir records the directory for an existing binding whose Dir is empty.

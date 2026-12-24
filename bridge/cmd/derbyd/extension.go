@@ -177,6 +177,7 @@ type derbyExtension struct {
 	catalog          *api.CatalogService
 	avenor           *avenorSurface
 	engine           *harness.Manager
+	room             *roomSurface
 	catalogSurface   *harnessCatalogSurface
 	node             *nodeSurface
 	sessionExists    func(context.Context, string) (bool, error)
@@ -215,7 +216,15 @@ func (d derbyExtension) Methods() []string {
 	if d.catalogSurface != nil || d.engine != nil {
 		methods = append(methods, harnessModelsMethod, harnessUsageMethod)
 	}
-	if d.catalog != nil || d.avenor != nil || d.node != nil || d.catalogSurface != nil || d.engine != nil {
+	if d.room != nil {
+		for method := range roomReads {
+			methods = append(methods, method)
+		}
+		for method := range roomWrites {
+			methods = append(methods, method)
+		}
+	}
+	if d.catalog != nil || d.avenor != nil || d.node != nil || d.catalogSurface != nil || d.engine != nil || d.room != nil {
 		slices.Sort(methods)
 	}
 	return methods
@@ -242,6 +251,9 @@ func (d derbyExtension) Capabilities() map[string]any {
 			"usage":     true,
 		}
 	}
+	if d.room != nil {
+		capabilities["derby.room"] = map[string]any{"version": 1}
+	}
 	return capabilities
 }
 
@@ -250,6 +262,7 @@ type bindingView struct {
 	ProjectID string `json:"project_id,omitempty"`
 	Harness   string `json:"harness,omitempty"`
 	Placement string `json:"placement,omitempty"`
+	RoomID    string `json:"room_id,omitempty"`
 }
 
 func (d derbyExtension) Dispatch(method string, raw json.RawMessage, notify notifier) (any, *rpcError) {
@@ -271,7 +284,7 @@ func (d derbyExtension) Dispatch(method string, raw json.RawMessage, notify noti
 				return nil, rpcErrorf(codeServerError, "invalid_request", "session IDs must not be empty")
 			}
 			if row, ok := lookup(id); ok && !row.Deleted {
-				rows = append(rows, bindingView{SessionID: id, ProjectID: row.ProjectID, Harness: row.Harness, Placement: row.Placement})
+				rows = append(rows, bindingView{SessionID: id, ProjectID: row.ProjectID, Harness: row.Harness, Placement: row.Placement, RoomID: row.RoomID})
 			}
 		}
 		return struct {
@@ -321,6 +334,23 @@ func (d derbyExtension) Dispatch(method string, raw json.RawMessage, notify noti
 		defer cancel()
 		return dispatchHarnessUsage(ctx, d.catalogSurface, raw)
 	default:
+		if d.room != nil {
+			if read := roomReads[method]; read != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), roomReadTimeout)
+				defer cancel()
+				return read(ctx, d.room, raw, notify)
+			}
+			if write := roomWrites[method]; write != nil {
+				done, ok := d.requests.begin()
+				if !ok {
+					return nil, rpcErrorf(codeServerError, "service_unavailable", "%s", errDraining)
+				}
+				defer done()
+				ctx, cancel := context.WithTimeout(context.Background(), roomWriteTimeout)
+				defer cancel()
+				return write(ctx, d.room, raw, notify)
+			}
+		}
 		if d.catalog != nil {
 			if write := catalogWrites[method]; write != nil {
 				done, ok := d.requests.begin()

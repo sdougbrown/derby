@@ -689,6 +689,9 @@ func (d derbyExtension) closeConn(notify notifier) {
 	if d.avenor != nil {
 		d.avenor.unwatchAll(notify)
 	}
+	if d.room != nil {
+		d.room.unwatch(notify)
+	}
 }
 
 type avenorChangedParams struct {
