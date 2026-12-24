@@ -342,3 +342,106 @@ fn reconnect_catches_up_watched_room_after_seq() {
     drop(ui);
     p.thread.join().unwrap();
 }
+
+#[test]
+fn create_room_and_send_creates_watches_and_sends_the_first_prompt() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    initialize_rooms(&p, &mut ui, json!([]));
+    ui.update(|s, _| {
+        s.model.dispatch(crate::model::Action::ShowNewSession);
+        s.model.dispatch(crate::model::Action::SetNewSessionMode(
+            crate::model::NewSessionMode::Room,
+        ));
+        s.model.new_draft.prompt = rune::TextEdit::new("Plan the rollout");
+        s.model.send_new_session();
+    });
+    let create = p.wait_pump(&mut ui, "derby/room.create");
+    assert_eq!(create["params"]["name"], "Plan the rollout");
+    assert_eq!(create["params"]["working_dir"], "-");
+    assert_eq!(create["params"]["parallel_fanout"], false);
+    let heads = create["params"]["heads"].as_array().unwrap();
+    assert_eq!(heads.len(), 2);
+    assert_eq!(heads[0]["name"], "alpha");
+    assert_eq!(heads[0]["harness"], "poo");
+    assert_eq!(heads[1]["name"], "beta");
+    assert_eq!(heads[1]["harness"], "poo");
+    p.answer(&create, json!({"room": detail(false, json!([]))}));
+
+    let get = p.wait_pump(&mut ui, "derby/room.get");
+    assert_eq!(get["params"], json!({"room_id": ROOM_ID, "watch": true}));
+    let send = p.wait_pump(&mut ui, "derby/room.send");
+    assert_eq!(
+        send["params"],
+        json!({"room_id": ROOM_ID, "text": "Plan the rollout"})
+    );
+    p.answer(
+        &get,
+        json!({
+            "room": detail(false, json!([])),
+            "events": [],
+            "next_seq": 0,
+            "has_more": false,
+        }),
+    );
+    p.answer(
+        &send,
+        json!({"event": event(1, "human_input", "human", "Plan the rollout")}),
+    );
+    p.until(&mut ui, |m| {
+        m.view() == ActiveView::Room
+            && m.selected_room_id() == Some(ROOM_ID)
+            && m.watched_room().is_some_and(|watched| {
+                watched
+                    .events
+                    .iter()
+                    .any(|event| event.body == "Plan the rollout")
+            })
+            && !m.new_draft.creating
+    });
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
+fn create_room_refusal_clears_pending_and_surfaces_the_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    initialize_rooms(&p, &mut ui, json!([]));
+    ui.update(|s, _| {
+        s.model.dispatch(crate::model::Action::ShowNewSession);
+        s.model.dispatch(crate::model::Action::SetNewSessionMode(
+            crate::model::NewSessionMode::Room,
+        ));
+        s.model.new_draft.prompt = rune::TextEdit::new("Plan the rollout");
+        s.model.send_new_session();
+    });
+    let create = p.wait_pump(&mut ui, "derby/room.create");
+    p.put(json!({
+        "jsonrpc": "2.0",
+        "id": create["id"],
+        "error": {
+            "code": -32000,
+            "message": "heads must be unique",
+            "data": {"code": "unavailable"}
+        }
+    }));
+    p.until(&mut ui, |m| {
+        !m.new_draft.creating
+            && m.new_draft
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("heads must be unique"))
+            && m.view() == ActiveView::NewSession
+    });
+    let extra = p.drain();
+    assert!(
+        extra.iter().all(
+            |frame| frame["method"] != "derby/room.get" && frame["method"] != "derby/room.send"
+        ),
+        "{extra:?}"
+    );
+    assert!(ui.state.model.watched_room().is_none());
+    drop(ui);
+    p.thread.join().unwrap();
+}

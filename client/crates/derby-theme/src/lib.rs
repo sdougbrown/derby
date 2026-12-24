@@ -275,6 +275,43 @@ pub fn project_color(k: &Kit, id: &str) -> Color {
     }
 }
 
+/// The number of distinct participant accent colors.
+pub const PARTICIPANT_PALETTE: usize = 6;
+
+/// A participant accent color chosen by position from the six-color palette.
+/// Every entry meets WCAG AA on the base, layer and floating chat surfaces.
+pub fn participant_color_at(k: &Kit, index: usize) -> Color {
+    let dark = k.c.bg_base.luminance() < 0.2;
+    let palette = if dark {
+        [
+            Accent::Oxide.color(true),
+            Accent::RaceGreen.color(true),
+            Accent::Cobalt.color(true),
+            Accent::Crimson.color(true),
+            k.c.success.fg,
+            k.c.warning.fg,
+        ]
+    } else {
+        [
+            Accent::Oxide.color(false),
+            Accent::RaceGreen.color(false),
+            Accent::Cobalt.color(false),
+            Accent::Crimson.color(false),
+            k.c.success.fg,
+            k.c.warning.fg,
+        ]
+    };
+    palette[index % palette.len()]
+}
+
+/// A stable per-participant accent color.
+pub fn participant_color(k: &Kit, name: &str) -> Color {
+    let hash = name.bytes().fold(0usize, |hash, byte| {
+        hash.wrapping_mul(31).wrapping_add(usize::from(byte))
+    });
+    participant_color_at(k, hash % PARTICIPANT_PALETTE)
+}
+
 /// Derby yellow, the brand fill for the one primary action per view.
 pub const YELLOW: u32 = 0xf4c430;
 /// Ink text that sits on Derby yellow.
@@ -654,6 +691,45 @@ fn transcript_contrast_meets_aa_at_every_scale() {
                 Variable,
             ] {
                 check(syntax.color(kind), c.layer_01);
+            }
+        }
+    }
+}
+
+#[test]
+fn participant_palette_meets_aa_on_chat_surfaces() {
+    for dark in [true, false] {
+        for accent in Accent::ALL {
+            let k = Appearance {
+                accent,
+                ..Appearance::default()
+            }
+            .kit(dark);
+            for bg in [k.c.bg_base, k.c.layer_01, k.c.surface_float] {
+                for index in 0..PARTICIPANT_PALETTE {
+                    let fg = participant_color_at(k, index);
+                    let a = fg.luminance() + 0.05;
+                    let b = bg.luminance() + 0.05;
+                    let ratio = a.max(b) / a.min(b);
+                    assert!(
+                        ratio >= 4.5,
+                        "participant {index} {} on {}: {ratio}",
+                        fg.hex(),
+                        bg.hex()
+                    );
+                }
+                for name in ["alpha", "beta", "gamma", "delta", "reviewer", "room"] {
+                    let fg = participant_color(k, name);
+                    let a = fg.luminance() + 0.05;
+                    let b = bg.luminance() + 0.05;
+                    let ratio = a.max(b) / a.min(b);
+                    assert!(
+                        ratio >= 4.5,
+                        "participant {name} {} on {}: {ratio}",
+                        fg.hex(),
+                        bg.hex()
+                    );
+                }
             }
         }
     }

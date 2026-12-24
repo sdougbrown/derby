@@ -1,0 +1,248 @@
+use derby_ui::{State, app, model::ActiveView, room_scene};
+use rune::{Env, Key, KeyEvent, Runtime};
+
+type Ui = Runtime<State>;
+const ROOM_ID: &str = "rm-01ARZ3NDEKTSV4RRFFQ69G5FA0";
+
+fn room_rt() -> Ui {
+    let mut state = State::default();
+    room_scene(&mut state);
+    let mut rt = app()
+        .with_state(state)
+        .headless_runtime((1280.0, 800.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt
+}
+
+fn click(rt: &mut Ui, key: &str) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.3);
+}
+
+fn key(rt: &mut Ui, key: Key) {
+    rt.key(KeyEvent::from(key));
+    rt.frame(0.3);
+}
+
+fn contains(rt: &Ui, text: &str) -> bool {
+    rt.accessibility_json().to_string().contains(text)
+}
+
+fn node<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+    if value["key"].as_str() == Some(key) {
+        return Some(value);
+    }
+    value
+        .get("children")?
+        .as_array()?
+        .iter()
+        .find_map(|child| node(child, key))
+}
+
+fn selected(rt: &Ui, key: &str) -> bool {
+    node(&rt.accessibility_json(), key)
+        .and_then(|node| node["states"].as_array())
+        .is_some_and(|states| {
+            states
+                .iter()
+                .any(|state| state.as_str() == Some("selected"))
+        })
+}
+
+#[test]
+fn new_session_room_mode_builds_heads_and_creates_a_room_on_send() {
+    let mut rt = room_rt();
+    click(&mut rt, "nav-new");
+    assert_eq!(rt.state.model.view(), ActiveView::NewSession);
+    assert!(rt.find("new-mode-session").is_some());
+    assert!(rt.find("new-mode-room").is_some());
+    assert!(rt.find("new-room-name").is_none());
+
+    click(&mut rt, "new-mode-room");
+    assert!(rt.find("new-room-name").is_some());
+    assert!(rt.find("new-room-head-0-name").is_some());
+    assert!(rt.find("new-room-head-1-name").is_some());
+    assert!(selected(&rt, "new-mode-room"));
+    assert!(selected(&rt, "new-room-head-1-harness-agy"));
+
+    rt.update(|_, tx| tx.scroll_to_instant("new-session-scroll", 0.0, 1000.0));
+    rt.frame(0.3);
+    click(&mut rt, "new-room-add-head");
+    assert!(rt.find("new-room-head-2-name").is_some());
+    click(&mut rt, "new-room-head-2-remove");
+    assert!(rt.find("new-room-head-2-name").is_none());
+
+    click(&mut rt, "new-room-head-0-model");
+    assert!(rt.find("room-head-0-model-option-deepseek-v4").is_some());
+    click(&mut rt, "room-head-0-model-option-deepseek-v4");
+    assert!(rt.find("new-model-popover").is_none());
+
+    click(&mut rt, "new-session-input");
+    key(&mut rt, Key::Text("Plan the rollout".into()));
+    rt.frame(0.3);
+    assert!(
+        contains(&rt, "Plan the rollout"),
+        "prompt input did not receive the text"
+    );
+    click(&mut rt, "new-session-send");
+    rt.frame(0.3);
+
+    assert_eq!(
+        rt.state.model.view(),
+        ActiveView::Room,
+        "room create failed: {}",
+        rt.accessibility_json()
+    );
+    let room_id = rt
+        .state
+        .model
+        .selected_room_id()
+        .expect("selected room")
+        .to_owned();
+    let watched = rt.state.model.watched_room().expect("watched room");
+    assert_eq!(watched.detail.name, "Plan the rollout");
+    assert_eq!(watched.detail.heads.len(), 2);
+    assert_eq!(watched.detail.heads[0].name.to_string(), "alpha");
+    assert_eq!(
+        watched.detail.heads[0].model.as_deref(),
+        Some("deepseek-v4")
+    );
+    assert_eq!(watched.detail.heads[1].name.to_string(), "beta");
+    assert_eq!(
+        watched.detail.heads[1].harness,
+        derby_wire::derby::HarnessName::Agy
+    );
+    assert!(contains(&rt, "Plan the rollout"));
+    assert!(rt.find(&format!("room-{room_id}")).is_some());
+}
+
+#[test]
+fn sidebar_room_rows_expand_to_heads_and_jump_to_sessions_with_back_link() {
+    let mut rt = room_rt();
+    click(&mut rt, "nav-sessions");
+    assert_eq!(rt.state.model.view(), ActiveView::Session);
+    assert!(rt.find(&format!("room-{ROOM_ID}")).is_some());
+    assert!(rt.find("session-room-alpha").is_none());
+    assert!(rt.find("session-room-beta").is_none());
+    assert!(rt.find("session-a").is_some());
+    assert!(rt.find(&format!("room-{ROOM_ID}-head-alpha")).is_none());
+
+    click(&mut rt, &format!("room-expand-{ROOM_ID}"));
+    assert!(rt.find(&format!("room-{ROOM_ID}-head-alpha")).is_some());
+    assert!(rt.find(&format!("room-{ROOM_ID}-head-beta")).is_some());
+    assert!(contains(&rt, "deepseek-v4"));
+    click(&mut rt, &format!("room-expand-{ROOM_ID}"));
+    assert!(rt.find(&format!("room-{ROOM_ID}-head-alpha")).is_none());
+    click(&mut rt, &format!("room-expand-{ROOM_ID}"));
+
+    click(&mut rt, &format!("room-{ROOM_ID}"));
+    assert_eq!(rt.state.model.view(), ActiveView::Room);
+    assert_eq!(rt.state.model.selected_room_id(), Some(ROOM_ID));
+    assert!(rt.find("room-title").is_some());
+
+    click(&mut rt, &format!("room-{ROOM_ID}-head-alpha"));
+    assert_eq!(rt.state.model.view(), ActiveView::Session);
+    assert_eq!(
+        rt.state.model.selected().map(|session| session.id.as_str()),
+        Some("room-alpha")
+    );
+    assert!(rt.find("back-to-room").is_some());
+    assert!(contains(&rt, "← Room: Rollout room"));
+    click(&mut rt, "back-to-room");
+    assert_eq!(rt.state.model.view(), ActiveView::Room);
+    assert_eq!(rt.state.model.selected_room_id(), Some(ROOM_ID));
+
+    click(&mut rt, "roster-beta");
+    assert_eq!(rt.state.model.view(), ActiveView::Session);
+    assert_eq!(
+        rt.state.model.selected().map(|session| session.id.as_str()),
+        Some("room-beta")
+    );
+    click(&mut rt, "back-to-room");
+    assert_eq!(rt.state.model.view(), ActiveView::Room);
+}
+
+#[test]
+fn room_pane_renders_events_streams_permissions_and_drives_the_composer() {
+    let mut rt = room_rt();
+    assert_eq!(rt.state.model.view(), ActiveView::Room);
+    assert!(contains(&rt, "Rollout room"));
+    assert!(contains(&rt, "Plan the rollout for the new cache."));
+    assert!(contains(&rt, "I’ll inspect the build first."));
+    assert!(contains(&rt, "please review the plan."));
+    assert!(contains(&rt, "ask-peer"));
+    assert!(contains(&rt, "round 1 · react"));
+    assert!(contains(&rt, "@beta"));
+    assert!(
+        !rt.accessibility_json().to_string().contains("<|room:"),
+        "raw room tokens leaked"
+    );
+    assert!(rt.find("room-stream-alpha").is_some());
+    assert!(contains(&rt, "Running the test suite…"));
+    assert!(rt.find("room-stream-alpha-tool").is_some());
+    assert!(rt.find("room-permission-ask-1").is_some());
+    assert!(rt.find("room-permission-ask-1-allow").is_some());
+    assert!(rt.find("room-permission-ask-1-deny").is_some());
+
+    assert!(selected(&rt, "room-target-all"));
+    click(&mut rt, "room-target-alpha");
+    assert!(selected(&rt, "room-target-alpha"));
+    assert!(!selected(&rt, "room-target-all"));
+    click(&mut rt, "room-input");
+    key(&mut rt, Key::Text("Check the routes now".into()));
+    rt.frame(0.3);
+    click(&mut rt, "room-send");
+    rt.frame(0.3);
+    assert!(contains(&rt, "Check the routes now"));
+    assert!(
+        rt.accessibility_json().to_string().contains("@alpha"),
+        "targeted message did not render its target pill"
+    );
+
+    click(&mut rt, "room-input");
+    key(&mut rt, Key::Text("@be".into()));
+    rt.frame(0.3);
+    assert!(rt.find("room-mention-beta").is_some());
+    click(&mut rt, "room-mention-beta");
+    assert!(contains(&rt, "@beta"));
+
+    assert!(rt.find("room-stop").is_some());
+    click(&mut rt, "room-stop");
+    assert!(rt.find("room-stop").is_none());
+
+    click(&mut rt, "room-add-head");
+    assert!(rt.find("room-add-head-bar").is_some());
+    click(&mut rt, "room-add-head-name");
+    key(&mut rt, Key::Text("gamma".into()));
+    click(&mut rt, "room-add-head-submit");
+    rt.frame(0.3);
+    assert_eq!(rt.state.model.watched_room().unwrap().detail.heads.len(), 3);
+    assert!(contains(&rt, "gamma"));
+
+    click(&mut rt, "room-permission-ask-1-allow");
+    rt.frame(0.3);
+    assert!(rt.find("room-permission-ask-1").is_none());
+
+    click(&mut rt, "room-delete");
+    assert!(rt.find("room-delete-confirm").is_some());
+    click(&mut rt, "room-delete-cancel");
+    assert!(rt.find("room-delete-confirm").is_none());
+    click(&mut rt, "room-delete");
+    click(&mut rt, "room-delete-confirm");
+    rt.frame(0.3);
+    assert_eq!(rt.state.model.view(), ActiveView::Session);
+    assert!(rt.find(&format!("room-{ROOM_ID}")).is_none());
+    assert!(rt.find("session-room-alpha").is_some());
+    assert!(rt.find("session-room-beta").is_some());
+}
+
+#[test]
+fn room_permission_deny_answers_and_removes_the_card() {
+    let mut rt = room_rt();
+    assert!(rt.find("room-permission-ask-1-deny").is_some());
+    click(&mut rt, "room-permission-ask-1-deny");
+    assert!(rt.find("room-permission-ask-1").is_none());
+    assert!(contains(&rt, "Permission deny for beta: bash"));
+}

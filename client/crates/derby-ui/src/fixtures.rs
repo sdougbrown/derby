@@ -562,6 +562,161 @@ pub(crate) fn shared_projects() -> Model {
     )
 }
 
+/// A populated room fixture for headless UI tests and fixture browsing.
+pub fn room_scene(s: &mut State) {
+    const ROOM_ID: &str = "rm-01ARZ3NDEKTSV4RRFFQ69G5FA0";
+    let projects = projects().projects().cloned().collect::<Vec<_>>();
+    let mut alpha = session("room-alpha", "alpha", Some("atlas"));
+    alpha.room_id = Some(ROOM_ID.into());
+    let mut beta = session("room-beta", "beta", Some("atlas"));
+    beta.room_id = Some(ROOM_ID.into());
+    let sessions = vec![
+        session("a", "Index the route table", Some("atlas")),
+        session("b", "Review cache invalidation", Some("atlas")),
+        session("c", "Update the setup guide", Some("atlas")),
+        session("d", "Trace a flaky migration", Some("quarry")),
+        session("g", "Check shell startup time", None),
+        alpha,
+        beta,
+    ];
+    let mut model = Model::load(projects, sessions, Default::default());
+    model.room = Some(derby_wire::RoomCapability { version: 1 });
+    model.harness = Some(derby_wire::HarnessCapability {
+        version: 1,
+        harnesses: vec!["agy".into()],
+        models: true,
+        usage: true,
+    });
+    model.harness_models = Some(derby_state::HarnessModelsState::Ready(Box::new(
+        serde_json::from_value(serde_json::json!({
+            "harness": "agy",
+            "models": [{"id": "gemini-4-neon-high", "label": "Gemini 4 Neon (High)"}],
+            "probed_at": "2026-12-24T12:00:00Z"
+        }))
+        .expect("harness models fixture"),
+    )));
+    let heads = serde_json::json!([
+        {
+            "name": "alpha",
+            "session_id": "room-alpha",
+            "harness": "poo",
+            "model": "deepseek-v4",
+            "role": "implementer",
+            "status": "working",
+            "active_tool": "bash"
+        },
+        {
+            "name": "beta",
+            "session_id": "room-beta",
+            "harness": "agy",
+            "model": "gemini-4-neon-high",
+            "role": "reviewer",
+            "status": "waiting"
+        }
+    ]);
+    let detail: derby_wire::derby::RoomDetail = serde_json::from_value(serde_json::json!({
+        "room_id": ROOM_ID,
+        "name": "Rollout room",
+        "project_id": "atlas",
+        "working_dir": "~/Code/atlas",
+        "max_depth": 2,
+        "max_auto": 6,
+        "parallel_fanout": false,
+        "heads": heads,
+        "turn_active": true,
+        "active_heads": ["alpha"],
+        "pending_asks": [{
+            "head": "beta",
+            "session_id": "room-beta",
+            "ask_id": "ask-1",
+            "tool": "bash",
+            "summary": "Run the test suite"
+        }],
+        "created_at": "2026-12-24T12:00:00Z",
+        "updated_at": "2026-12-24T12:00:00Z"
+    }))
+    .expect("room detail fixture");
+    let summary: derby_wire::derby::RoomSummary = serde_json::from_value(serde_json::json!({
+        "room_id": ROOM_ID,
+        "name": "Rollout room",
+        "project_id": "atlas",
+        "working_dir": "~/Code/atlas",
+        "head_count": 2,
+        "heads": heads,
+        "turn_active": true,
+        "pending_permissions": 1,
+        "created_at": "2026-12-24T12:00:00Z",
+        "updated_at": "2026-12-24T12:00:00Z"
+    }))
+    .expect("room summary fixture");
+    let events = [
+        serde_json::json!({
+            "id": "ev_1",
+            "seq": 1,
+            "at": "2026-12-24T12:00:00Z",
+            "author": "human",
+            "kind": "human_input",
+            "body": "Plan the rollout for the new cache.",
+            "depth": 0
+        }),
+        serde_json::json!({
+            "id": "ev_2",
+            "seq": 2,
+            "at": "2026-12-24T12:01:00Z",
+            "author": "alpha",
+            "kind": "head_output",
+            "body": "I’ll inspect the build first.",
+            "depth": 0
+        }),
+        serde_json::json!({
+            "id": "ev_3",
+            "seq": 3,
+            "at": "2026-12-24T12:02:00Z",
+            "author": "room",
+            "kind": "governor",
+            "body": "Round 1: <|room: ask-peer|> @beta please review the plan.",
+            "depth": 1,
+            "mode": "react",
+            "targets": ["beta"]
+        }),
+        serde_json::json!({
+            "id": "ev_4",
+            "seq": 4,
+            "at": "2026-12-24T12:03:00Z",
+            "author": "room",
+            "kind": "system",
+            "body": "<|room: pass|>",
+            "depth": 1,
+            "mode": "answer"
+        }),
+    ]
+    .into_iter()
+    .map(|value| serde_json::from_value(value).expect("room event fixture"))
+    .collect::<Vec<derby_wire::derby::RoomEvent>>();
+    let mut streams = std::collections::BTreeMap::new();
+    streams.insert(
+        "alpha".into(),
+        derby_state::RoomHeadStream {
+            streaming: true,
+            text: "Running the test suite…".into(),
+            active_tool: Some("bash".into()),
+            tool_status: Some("running".into()),
+        },
+    );
+    model.room_catalog = derby_state::RoomCatalogState::Ready(vec![summary]);
+    model.watched_room = Some(derby_state::WatchedRoom {
+        detail,
+        events,
+        next_seq: 4,
+        has_more: false,
+        streams,
+        sending: false,
+        error: None,
+    });
+    model.open_fixture_room(ROOM_ID);
+    s.model = model;
+}
+
 pub type Scene = (&'static str, fn(&mut State));
 pub const SCENES: &[Scene] = &[
     #[cfg(not(target_arch = "wasm32"))]

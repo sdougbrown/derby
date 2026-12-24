@@ -1,6 +1,6 @@
 use crate::{
     Frame, State,
-    model::{Action, Mode, Row, Section},
+    model::{Action, ActiveView, Mode, Row, Section},
 };
 use derby_hosts::{HostDescriptor, HostId};
 use derby_theme::{HEADING, Layout, TOUCH};
@@ -114,6 +114,14 @@ impl State {
     }
 
     pub(super) fn focus_selection(&self, tx: &mut Tx) {
+        if self.model.view() == ActiveView::Room
+            && let Some(room) = self.model.selected_room_id()
+        {
+            let key = qualify(self.active_host(), format!("room-{room}"));
+            tx.focus_when_shown(key.clone(), true);
+            tx.scroll_into_view(key);
+            return;
+        }
         let Some(session) = self.model.selected() else {
             if self.filter_open {
                 tx.focus_when_shown("filter", true);
@@ -130,7 +138,12 @@ impl State {
     fn navigate(&mut self, frame: Frame, ev: &KeyEvent, tx: &mut Tx) -> bool {
         let current = self.selection_index();
         let len: usize = self.groups().map(|g| g.model.rows.len()).sum();
-        let mut items = (0..len).filter(|&i| matches!(self.row_at(i).1, Row::Session(_)));
+        let mut items = (0..len).filter(|&i| {
+            matches!(
+                self.row_at(i).1,
+                Row::Session(_) | Row::Room(_) | Row::RoomHead { .. }
+            )
+        });
         let target = match ev.key {
             Key::Down => items.find(|i| current.is_none_or(|c| *i > c)),
             Key::Up => items.rfind(|i| current.is_none_or(|c| *i < c)),
@@ -142,6 +155,8 @@ impl State {
             let (group, row) = self.row_at(i);
             let action = match row {
                 Row::Session(id) => Action::Select(id.clone()),
+                Row::Room(id) => Action::SelectRoom(id.clone()),
+                Row::RoomHead { head, .. } => Action::Select(head.session_id.to_string()),
                 Row::SubRun { .. } | Row::Heading { .. } => unreachable!(),
             };
             let host = group.id().cloned();
@@ -190,6 +205,23 @@ fn session_status(model: &crate::Model, session: &crate::model::Session) -> Sess
         return SessionStatus::LiveIdle;
     }
     SessionStatus::Idle
+}
+
+fn room_status(room: &derby_wire::derby::RoomSummary) -> SessionStatus {
+    if room.pending_permissions > 0 {
+        return SessionStatus::Waiting;
+    }
+    if room.turn_active {
+        return SessionStatus::Running;
+    }
+    if room
+        .heads
+        .iter()
+        .any(|head| head.status == derby_wire::derby::RoomHeadStatus::Errored)
+    {
+        return SessionStatus::Errored;
+    }
+    SessionStatus::LiveIdle
 }
 
 fn status_marker(
@@ -574,6 +606,220 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                 );
             }
             built
+        }
+        Row::Room(id) => {
+            let Some(room) = model.room_summary(id) else {
+                return row()
+                    .key(group.key(format!("room-{id}")))
+                    .child(text("Room").font(k.ty.ui).color(c.text_muted));
+            };
+            let selected = current
+                && model.view() == ActiveView::Room
+                && model.selected_room_id() == Some(id.as_str());
+            let expanded = model.room_expanded(id);
+            let toggle_host = owner.clone();
+            let toggle_id = id.clone();
+            let toggle = row()
+                .key(group.key(format!("room-expand-{id}")))
+                .role("button")
+                .label(if expanded {
+                    format!("Collapse {} heads", room.name)
+                } else {
+                    format!("Expand {} heads", room.name)
+                })
+                .expanded(expanded)
+                .focusable(true)
+                .press_on_return()
+                .center()
+                .size(frame.layout.target(24.0).max(24.0), height)
+                .radius(k.radius.md)
+                .focus_ring(1.0, -1.0, c.bg_accent)
+                .hover_fill(c.hover)
+                .child(
+                    icon(
+                        if expanded {
+                            k.glyph.chevron_down
+                        } else {
+                            k.glyph.caret_right
+                        },
+                        12.0,
+                    )
+                    .color(c.icon_muted),
+                )
+                .on_press(move |s: &mut State, _tx: &mut Tx| {
+                    if let Some(model) = s.host_model_mut(toggle_host.as_ref()) {
+                        model.dispatch(Action::ToggleRoom(toggle_id.clone()));
+                    }
+                });
+            let head_count = room.heads.len().max(room.head_count as usize);
+            let head_label = if head_count == 1 {
+                "1 head".to_owned()
+            } else {
+                format!("{head_count} heads")
+            };
+            let status = room_status(room);
+            let state_label = match status {
+                SessionStatus::Waiting => "Waiting",
+                SessionStatus::Running => "Running",
+                SessionStatus::Errored => "Errored",
+                SessionStatus::LiveIdle => "Live",
+                SessionStatus::Idle => "Idle",
+            };
+            let select_host = owner.clone();
+            let select_id = id.clone();
+            let accessible = format!(
+                "Room {}, {}, {}, {}",
+                room.name, head_label, state_label, room.working_dir
+            );
+            let select = row()
+                .key(group.key(format!("room-select-{id}")))
+                .role("button")
+                .label(&accessible)
+                .focusable(true)
+                .press_on_return()
+                .focus_ring(1.0, -1.0, c.bg_accent)
+                .grow(1.0)
+                .min_w(0.0)
+                .h(height)
+                .center_y()
+                .gap(6.0)
+                .radius(k.radius.md)
+                .hover_fill(c.hover)
+                .child(icon(&crate::icons::GROUPS, 14.0).color(c.bg_accent))
+                .child(
+                    text(&room.name)
+                        .font(k.ty.ui_medium)
+                        .color(c.text_base)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
+                )
+                .child(
+                    text(head_count.to_string())
+                        .font(k.ty.small_medium)
+                        .color(c.text_muted)
+                        .px(5.0)
+                        .py(1.0)
+                        .radius(k.radius.md)
+                        .fill(c.layer_01)
+                        .border(1.0, c.border_base),
+                )
+                .children(status_marker(
+                    k,
+                    frame.layout,
+                    &format!("room-{id}"),
+                    status,
+                ))
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    if s.activate_host(select_host.as_ref()) {
+                        s.perform(frame, Action::SelectRoom(select_id.clone()), tx)
+                    }
+                });
+            let mut built = row()
+                .focus_group()
+                .w_full()
+                .h(height)
+                .center_y()
+                .radius(k.radius.md)
+                .fill(if selected {
+                    c.pressed
+                } else {
+                    rune::Color::TRANSPARENT
+                })
+                .child(toggle)
+                .child(select);
+            if selected {
+                built = built.child(
+                    el().absolute(4.0, (height - 16.0) / 2.0)
+                        .size(2.0, 16.0)
+                        .fill(c.bg_accent),
+                );
+            }
+            built
+        }
+        Row::RoomHead { head, .. } => {
+            let session_id = head.session_id.to_string();
+            let selected = current
+                && model.view() == ActiveView::Session
+                && model.selected_id() == Some(session_id.as_str());
+            let color = derby_theme::participant_color(k, &head.name.to_string());
+            let meta = match head.model.as_deref().filter(|model| !model.is_empty()) {
+                Some(model) => format!("{} · {model}", head.harness),
+                None => head.harness.to_string(),
+            };
+            let model_label = head
+                .model
+                .as_deref()
+                .filter(|model| !model.is_empty())
+                .unwrap_or("default");
+            let accessible = format!(
+                "{} · {} · {} · {}",
+                head.name,
+                head.harness,
+                model_label,
+                match head.status {
+                    derby_wire::derby::RoomHeadStatus::Idle => "Idle",
+                    derby_wire::derby::RoomHeadStatus::Working => "Working",
+                    derby_wire::derby::RoomHeadStatus::Waiting => "Waiting",
+                    derby_wire::derby::RoomHeadStatus::Errored => "Errored",
+                }
+            );
+            let status = match head.status {
+                derby_wire::derby::RoomHeadStatus::Idle => {
+                    crate::chat_room::ParticipantStatus::Idle
+                }
+                derby_wire::derby::RoomHeadStatus::Working => {
+                    crate::chat_room::ParticipantStatus::Working
+                }
+                derby_wire::derby::RoomHeadStatus::Waiting => {
+                    crate::chat_room::ParticipantStatus::Waiting
+                }
+                derby_wire::derby::RoomHeadStatus::Errored => {
+                    crate::chat_room::ParticipantStatus::Errored
+                }
+            };
+            let select_host = owner.clone();
+            let target = session_id.clone();
+            row()
+                .role("button")
+                .label(&accessible)
+                .description(format!("Jump to {} session", head.name))
+                .focusable(true)
+                .press_on_return()
+                .focus_ring(1.0, -1.0, c.bg_accent)
+                .hover_fill(c.hover)
+                .w_full()
+                .h(height)
+                .pl(30.0)
+                .pr(8.0)
+                .gap(6.0)
+                .center_y()
+                .fill(if selected {
+                    c.pressed
+                } else {
+                    rune::Color::TRANSPARENT
+                })
+                .child(el().size(7.0, 7.0).radius(3.5).fill(color).a11y_hidden())
+                .child(
+                    text(head.name.to_string())
+                        .font(k.ty.ui)
+                        .color(c.text_base)
+                        .shrink(),
+                )
+                .child(
+                    text(&meta)
+                        .font(k.ty.small)
+                        .color(c.text_muted)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
+                )
+                .child(crate::chat_room::status_dot(frame, status))
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    if s.activate_host(select_host.as_ref()) {
+                        s.perform(frame, Action::Select(target.clone()), tx)
+                    }
+                })
         }
         Row::SubRun { session_id, run } => {
             let owner_press = owner.clone();

@@ -68,6 +68,92 @@ pub enum Mode {
 #[derive(Clone, Debug)]
 pub enum Action {
     OpenWork(String),
+    /// Select and watch one room in the room pane.
+    SelectRoom(String),
+    /// Expand or collapse one room's head rows in the sidebar.
+    ToggleRoom(String),
+    /// Create a room and send its first prompt, switching to the room pane.
+    CreateRoomAndSend {
+        name: String,
+        working_dir: String,
+        heads: Vec<derby_wire::derby::RoomHeadSpec>,
+        max_depth: Option<i64>,
+        max_auto: Option<i64>,
+        parallel_fanout: bool,
+        prompt: String,
+        targets: Vec<String>,
+    },
+    /// Send a message into the selected room.
+    SendRoomMessage {
+        room_id: String,
+        text: String,
+        targets: Vec<String>,
+    },
+    /// Abort the active turn in a room.
+    AbortRoom(String),
+    /// Answer one head permission ask in a room.
+    AnswerRoomPermission {
+        room_id: String,
+        head: String,
+        ask_id: String,
+        decision: String,
+    },
+    /// Add a head to a room from the inline form.
+    AddRoomHead {
+        room_id: String,
+        name: String,
+        harness: String,
+        model: Option<String>,
+        role: Option<String>,
+    },
+    /// Delete a room after confirmation.
+    DeleteRoom(String),
+    /// Open the inline delete confirmation for a room.
+    BeginDeleteRoom(String),
+    /// Close the inline room delete confirmation.
+    CancelDeleteRoom,
+    /// Toggle the inline add-head form in the room pane.
+    ToggleRoomAddHead,
+    /// Toggle one target chip in the room composer (`""` selects all).
+    ToggleRoomTarget(String),
+    /// Insert an `@name ` mention in the room composer.
+    InsertRoomMention(String),
+    /// Toggle one target chip in the new-room composer (`""` selects all).
+    ToggleNewRoomTarget(String),
+    /// Insert an `@name ` mention in the new-room composer.
+    InsertNewRoomMention(String),
+    /// Switch the new-session screen between session and room setup.
+    SetNewSessionMode(NewSessionMode),
+    /// Choose a room's dispatch mode.
+    SetRoomParallel(bool),
+    /// Choose the harness for the room pane's add-head form.
+    SetRoomAddHeadHarness(String),
+    /// Choose one room head's reasoning level.
+    SetRoomHeadReasoning {
+        index: usize,
+        level: Option<String>,
+    },
+    /// Choose one room head's harness.
+    SetRoomHeadHarness {
+        index: usize,
+        harness: String,
+    },
+    /// Choose one room head's placement.
+    SetRoomHeadPlacement {
+        index: usize,
+        placement: String,
+    },
+    /// Toggle a room head's attach-session selector.
+    ToggleRoomHeadAttach(usize),
+    /// Attach an existing session to one room head.
+    SetRoomHeadSession {
+        index: usize,
+        session_id: Option<String>,
+    },
+    /// Append a default room head draft.
+    AddRoomHeadDraft,
+    /// Remove one room head draft.
+    RemoveRoomHeadDraft(usize),
     /// Open Work for the remembered or most relevant project, even when none exist yet.
     ShowWork,
     /// Open the Avenor overview for this host.
@@ -138,6 +224,7 @@ pub enum Primary {
 pub enum ActiveView {
     #[default]
     Session,
+    Room,
     NewSession,
     Overview,
     Work,
@@ -150,6 +237,11 @@ pub(crate) enum Row {
         count: usize,
     },
     Session(String),
+    Room(String),
+    RoomHead {
+        room_id: String,
+        head: derby_wire::derby::RoomHead,
+    },
     SubRun {
         session_id: String,
         run: crate::transcript::RunRow,
@@ -172,6 +264,8 @@ impl Row {
                 ..
             } => "terminal".into(),
             Self::Session(id) => format!("session-{id}"),
+            Self::Room(id) => format!("room-{id}"),
+            Self::RoomHead { room_id, head } => format!("room-{room_id}-head-{}", head.name),
             Self::SubRun { session_id, run } => {
                 format!("subrun-{session_id}-{}", run.runtime_id)
             }
@@ -188,8 +282,99 @@ pub(crate) struct NewSessionDraft {
     pub picker_open: bool,
     pub picker_search: rune::TextEdit,
     pub picker_active: usize,
+    pub picker_target: Option<ModelPickerTarget>,
     pub creating: bool,
     pub error: Option<String>,
+    pub mode: NewSessionMode,
+    pub room: RoomDraft,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NewSessionMode {
+    #[default]
+    Session,
+    Room,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ModelPickerTarget {
+    Session,
+    RoomHead(usize),
+    RoomAddHead,
+}
+
+pub(crate) struct RoomHeadDraft {
+    pub name: rune::TextEdit,
+    pub harness: String,
+    pub model: Option<String>,
+    pub reasoning: Option<String>,
+    pub placement: String,
+    pub role: rune::TextEdit,
+    pub session_id: Option<String>,
+    pub attach_open: bool,
+}
+
+impl RoomHeadDraft {
+    fn new(name: &str, harness: &str) -> Self {
+        Self {
+            name: rune::TextEdit::new(name),
+            harness: harness.into(),
+            model: None,
+            reasoning: None,
+            placement: String::new(),
+            role: rune::TextEdit::default(),
+            session_id: None,
+            attach_open: false,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct RoomDraft {
+    pub name: rune::TextEdit,
+    pub parallel: bool,
+    pub heads: Vec<RoomHeadDraft>,
+    pub targets: BTreeSet<String>,
+    pub initialized: bool,
+}
+
+pub(crate) struct RoomView {
+    pub composer: rune::TextEdit,
+    pub targets: BTreeSet<String>,
+    pub add_open: bool,
+    pub add_name: rune::TextEdit,
+    pub add_harness: String,
+    pub add_model: Option<String>,
+    pub add_role: rune::TextEdit,
+    pub add_error: Option<String>,
+    pub delete_confirm: bool,
+    pub room_id: Option<String>,
+}
+
+impl Default for RoomView {
+    fn default() -> Self {
+        Self {
+            composer: rune::TextEdit::default(),
+            targets: BTreeSet::new(),
+            add_open: false,
+            add_name: rune::TextEdit::default(),
+            add_harness: "poo".into(),
+            add_model: None,
+            add_role: rune::TextEdit::default(),
+            add_error: None,
+            delete_confirm: false,
+            room_id: None,
+        }
+    }
+}
+
+impl RoomView {
+    fn reset(&mut self, room_id: Option<String>) {
+        *self = Self {
+            room_id,
+            ..Self::default()
+        };
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -216,8 +401,11 @@ pub struct Model {
     hidden: BTreeSet<String>,
     collapsed: BTreeSet<Section>,
     expanded_threads: BTreeSet<String>,
+    expanded_rooms: BTreeSet<String>,
     filter: String,
     selected: Option<String>,
+    selected_room: Option<String>,
+    pub(crate) room_view: RoomView,
     work_id: Option<String>,
     view: ActiveView,
     pub(crate) avenor: Option<derby_wire::AvenorCapability>,
@@ -424,6 +612,8 @@ impl Model {
         let poo_models = next.poo_models.clone();
         let creating_session = next.creating_session;
         let create_error = next.create_error.clone();
+        let creating_room = next.creating_room;
+        let room_create_error = next.room_create_error.clone();
         live.current = next;
         if self.avenor != avenor {
             self.avenor = avenor;
@@ -437,6 +627,7 @@ impl Model {
             self.harness = harness;
             self.reset_harness();
         }
+        let rooms_changed = self.room_catalog != room_catalog;
         self.room = room;
         self.room_catalog = room_catalog;
         self.watched_room = watched_room;
@@ -456,13 +647,45 @@ impl Model {
                 self.select(id);
             }
         }
+        let room_mode = self.new_draft.mode == NewSessionMode::Room;
+        let creating = if room_mode {
+            creating_room
+        } else {
+            creating_session
+        };
+        let create_error = if room_mode {
+            room_create_error
+        } else {
+            create_error
+        };
         let was_creating = self.new_draft.creating;
-        self.new_draft.creating = creating_session;
+        self.new_draft.creating = creating;
         self.new_draft.error = create_error.clone();
-        if was_creating && !creating_session && create_error.is_none() {
-            self.finish_new_session();
+        if was_creating && !creating && create_error.is_none() {
+            if room_mode {
+                if let Some(watched) = &self.watched_room {
+                    let room_id = watched.detail.room_id.to_string();
+                    self.select_room(room_id);
+                }
+                self.finish_new_room();
+            } else {
+                self.finish_new_session();
+            }
         }
-        if changed {
+        if let derby_state::RoomCatalogState::Ready(rooms) = &self.room_catalog
+            && let Some(id) = &self.selected_room
+            && !rooms.iter().any(|room| room.room_id.to_string() == *id)
+            && self
+                .watched_room
+                .as_ref()
+                .is_none_or(|watched| watched.detail.room_id.to_string() != *id)
+        {
+            self.selected_room = None;
+            if self.view == ActiveView::Room {
+                self.view = ActiveView::Session;
+            }
+        }
+        if changed || rooms_changed {
             self.group()
         }
         true
@@ -485,8 +708,11 @@ impl Model {
             hidden,
             collapsed: BTreeSet::new(),
             expanded_threads: BTreeSet::new(),
+            expanded_rooms: BTreeSet::new(),
             filter: String::new(),
             selected: None,
+            selected_room: None,
+            room_view: RoomView::default(),
             work_id: None,
             view: ActiveView::Session,
             avenor: None,
@@ -747,7 +973,14 @@ impl Model {
     /// recorded supervisor policy is stale. Hidden when agy is not selected or
     /// the node reports no placements.
     pub(crate) fn placement_options(&self) -> Option<(&[derby_wire::derby::NodePlacement], bool)> {
-        if self.new_harness != "agy" {
+        self.placement_options_for_harness(&self.new_harness)
+    }
+
+    pub(crate) fn placement_options_for_harness(
+        &self,
+        harness: &str,
+    ) -> Option<(&[derby_wire::derby::NodePlacement], bool)> {
+        if harness != "agy" {
             return None;
         }
         let derby_state::NodeInfoState::Ready(info) = self.node_info.as_ref()? else {
@@ -826,10 +1059,67 @@ impl Model {
             .unwrap_or(&[])
     }
 
+    /// The reasoning levels a harness/model pair declares.
+    pub(crate) fn reasoning_levels_for(&self, harness: &str, model: Option<&str>) -> Vec<String> {
+        if harness != "poo" {
+            return vec![];
+        }
+        let Some(name) = model else {
+            return vec![];
+        };
+        self.poo_models
+            .iter()
+            .find(|model| model.name == name)
+            .and_then(|model| model.reasoning_levels.clone())
+            .unwrap_or_default()
+    }
+
+    /// The available harness names for a room head or session setup.
+    pub(crate) fn room_harness_choices(&self) -> Vec<String> {
+        self.harness_choices().unwrap_or_else(|| vec!["poo".into()])
+    }
+
+    pub(crate) fn picker_harness(&self, target: ModelPickerTarget) -> String {
+        match target {
+            ModelPickerTarget::Session => self.new_harness.clone(),
+            ModelPickerTarget::RoomHead(index) => self
+                .new_draft
+                .room
+                .heads
+                .get(index)
+                .map(|head| head.harness.clone())
+                .unwrap_or_default(),
+            ModelPickerTarget::RoomAddHead => self.room_view.add_harness.clone(),
+        }
+    }
+
+    pub(crate) fn picker_model(&self, target: ModelPickerTarget) -> Option<String> {
+        match target {
+            ModelPickerTarget::Session => {
+                if self.new_harness == "poo" {
+                    self.new_draft.poo_model.clone()
+                } else {
+                    self.new_draft.agy_model.clone()
+                }
+            }
+            ModelPickerTarget::RoomHead(index) => self
+                .new_draft
+                .room
+                .heads
+                .get(index)
+                .and_then(|head| head.model.clone()),
+            ModelPickerTarget::RoomAddHead => self.room_view.add_model.clone(),
+        }
+    }
+
     /// Whether the model control is a searchable picker (true) or the agy
     /// free-text fallback (false).
     pub(crate) fn new_model_picker_available(&self) -> bool {
-        match self.new_harness.as_str() {
+        self.new_model_picker_available_for(ModelPickerTarget::Session)
+    }
+
+    pub(crate) fn new_model_picker_available_for(&self, target: ModelPickerTarget) -> bool {
+        match self.picker_harness(target).as_str() {
             "poo" => true,
             "agy" => match self.harness_models.as_ref() {
                 Some(
@@ -866,15 +1156,13 @@ impl Model {
     }
 
     /// The label on the new-session model trigger.
-    pub(crate) fn new_model_trigger_label(&self) -> String {
-        if self.new_harness == "poo" {
+    pub(crate) fn new_model_trigger_label_for(&self, target: ModelPickerTarget) -> String {
+        if self.picker_harness(target) == "poo" {
             return self
-                .new_draft
-                .poo_model
-                .clone()
+                .picker_model(target)
                 .unwrap_or_else(|| "Default model".into());
         }
-        if let Some(id) = &self.new_draft.agy_model {
+        if let Some(id) = &self.picker_model(target) {
             if let Some(derby_state::HarnessModelsState::Ready(result)) = &self.harness_models
                 && let Some(model) = result.models.iter().find(|model| model.id.as_str() == id)
             {
@@ -886,14 +1174,20 @@ impl Model {
     }
 
     /// The default and catalog choices for the new-session model picker.
-    pub(crate) fn new_model_choices(&self) -> Vec<ModelChoice> {
+    pub(crate) fn new_model_choices_for(&self, target: ModelPickerTarget) -> Vec<ModelChoice> {
+        let prefix = match target {
+            ModelPickerTarget::Session => "new-model-option".to_owned(),
+            ModelPickerTarget::RoomHead(index) => format!("room-head-{index}-model-option"),
+            ModelPickerTarget::RoomAddHead => "room-add-head-model-option".to_owned(),
+        };
+        let harness = self.picker_harness(target);
         let mut choices = vec![ModelChoice {
-            key: "new-model-option-default".into(),
+            key: format!("{prefix}-default"),
             value: None,
             label: "Default model".into(),
             detail: None,
         }];
-        if self.new_harness == "poo" {
+        if harness == "poo" {
             for model in &self.poo_models {
                 if !model
                     .ops
@@ -903,20 +1197,20 @@ impl Model {
                     continue;
                 }
                 choices.push(ModelChoice {
-                    key: format!("new-model-option-{}", model.name),
+                    key: format!("{prefix}-{}", model.name),
                     value: Some(model.name.clone()),
                     label: model.name.clone(),
                     detail: (model.model_id != model.name).then(|| model.model_id.clone()),
                 });
             }
-        } else if self.new_harness == "agy"
+        } else if harness == "agy"
             && let Some(derby_state::HarnessModelsState::Ready(result)) = &self.harness_models
             && result.error.is_none()
         {
             for model in &result.models {
                 let id = model.id.as_str().to_owned();
                 choices.push(ModelChoice {
-                    key: format!("new-model-option-{id}"),
+                    key: format!("{prefix}-{id}"),
                     value: Some(id.clone()),
                     label: model.label.to_string(),
                     detail: Some(id),
@@ -927,10 +1221,13 @@ impl Model {
     }
 
     /// The new-session model choices matching the picker search.
-    pub(crate) fn new_model_filtered_choices(&self) -> Vec<ModelChoice> {
+    pub(crate) fn new_model_filtered_choices_for(
+        &self,
+        target: ModelPickerTarget,
+    ) -> Vec<ModelChoice> {
         let query = self.new_draft.picker_search.text.trim().to_lowercase();
         let mut hits = self
-            .new_model_choices()
+            .new_model_choices_for(target)
             .into_iter()
             .filter_map(|choice| {
                 let rank = crate::settings::rank(&choice.label, &query).or_else(|| {
@@ -946,20 +1243,22 @@ impl Model {
         hits.into_iter().map(|(_, choice)| choice).collect()
     }
 
-    pub(crate) fn open_new_model_picker(&mut self) {
-        if !self.new_model_picker_available() {
+    pub(crate) fn open_model_picker(&mut self, target: ModelPickerTarget) {
+        if !self.new_model_picker_available_for(target) {
             return;
         }
         self.new_draft.picker_open = true;
+        self.new_draft.picker_target = Some(target);
         self.new_draft.picker_search = rune::TextEdit::default();
         self.new_draft.picker_active = 0;
-        if self.new_harness == "agy" {
+        if self.picker_harness(target) == "agy" {
             self.ensure_harness_catalog();
         }
     }
 
     pub(crate) fn close_new_model_picker(&mut self) {
         self.new_draft.picker_open = false;
+        self.new_draft.picker_target = None;
         self.new_draft.picker_search = rune::TextEdit::default();
         self.new_draft.picker_active = 0;
     }
@@ -983,10 +1282,192 @@ impl Model {
     fn finish_new_session(&mut self) {
         self.new_draft.prompt = rune::TextEdit::default();
         self.new_draft.picker_open = false;
+        self.new_draft.picker_target = None;
         self.new_draft.picker_search = rune::TextEdit::default();
         self.new_draft.picker_active = 0;
         self.new_draft.creating = false;
         self.new_draft.error = None;
+    }
+
+    fn finish_new_room(&mut self) {
+        self.finish_new_session();
+        self.new_draft.room = RoomDraft::default();
+    }
+
+    pub(crate) fn ensure_room_draft(&mut self) {
+        if self.new_draft.room.initialized {
+            return;
+        }
+        let beta_harness = if self
+            .room_harness_choices()
+            .iter()
+            .any(|choice| choice == "agy")
+        {
+            "agy"
+        } else {
+            "poo"
+        };
+        self.new_draft.room.heads = vec![
+            RoomHeadDraft::new("alpha", "poo"),
+            RoomHeadDraft::new("beta", beta_harness),
+        ];
+        self.new_draft.room.initialized = true;
+    }
+
+    fn next_head_name(&self) -> String {
+        const NAMES: [&str; 8] = [
+            "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta",
+        ];
+        let used = |name: &str| {
+            self.new_draft
+                .room
+                .heads
+                .iter()
+                .any(|head| head.name.text.trim().eq_ignore_ascii_case(name))
+        };
+        for name in NAMES {
+            if !used(name) {
+                return name.into();
+            }
+        }
+        let mut n = self.new_draft.room.heads.len() + 1;
+        while used(&format!("head-{n}")) {
+            n += 1;
+        }
+        format!("head-{n}")
+    }
+
+    fn room_head_specs(&self) -> Result<Vec<derby_wire::derby::RoomHeadSpec>, String> {
+        let heads = &self.new_draft.room.heads;
+        if heads.is_empty() {
+            return Err("Add at least one head.".into());
+        }
+        if heads.len() > 32 {
+            return Err("A room can have at most 32 heads.".into());
+        }
+        let mut names = BTreeSet::new();
+        let mut specs = Vec::with_capacity(heads.len());
+        for head in heads {
+            let raw = head.name.text.trim();
+            let name = derby_wire::derby::RoomHeadName::try_from(raw)
+                .map_err(|_| format!("Head name “{raw}” is not valid."))?;
+            if !names.insert(name.to_string().to_lowercase()) {
+                return Err(format!("Head name “{raw}” is used more than once."));
+            }
+            let role = head.role.text.trim();
+            let role = (!role.is_empty()).then(|| role.to_owned());
+            if let Some(session_id) = head
+                .session_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+            {
+                specs.push(derby_wire::derby::RoomHeadSpec {
+                    name,
+                    harness: None,
+                    model: None,
+                    reasoning: None,
+                    placement: None,
+                    role,
+                    session_id: Some(session_id.to_owned()),
+                });
+                continue;
+            }
+            let harness = derby_wire::derby::HarnessName::try_from(head.harness.as_str())
+                .map_err(|_| format!("Head “{raw}” has an unknown harness."))?;
+            let model = head
+                .model
+                .as_deref()
+                .map(str::trim)
+                .filter(|model| !model.is_empty())
+                .map(str::to_owned);
+            let reasoning = if harness == derby_wire::derby::HarnessName::Poo {
+                let levels = self.reasoning_levels_for("poo", model.as_deref());
+                head.reasoning
+                    .as_ref()
+                    .filter(|level| levels.iter().any(|declared| declared == *level))
+                    .cloned()
+            } else {
+                None
+            };
+            let placement = if harness == derby_wire::derby::HarnessName::Agy
+                && !head.placement.is_empty()
+                && self
+                    .placement_options_for_harness("agy")
+                    .is_some_and(|(placements, stale)| {
+                        !stale
+                            && placements
+                                .iter()
+                                .any(|entry| entry.id.as_str() == head.placement)
+                    }) {
+                Some(head.placement.clone())
+            } else {
+                None
+            };
+            specs.push(derby_wire::derby::RoomHeadSpec {
+                name,
+                harness: Some(harness),
+                model,
+                reasoning,
+                placement,
+                role,
+                session_id: None,
+            });
+        }
+        Ok(specs)
+    }
+
+    fn new_room_action(&mut self) -> Result<Action, String> {
+        let prompt = self.new_draft.prompt.text.clone();
+        if prompt.trim().is_empty() {
+            return Err("Type a message to start the room.".into());
+        }
+        let heads = self.room_head_specs()?;
+        let prompt_name = prompt
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .chars()
+            .take(48)
+            .collect::<String>();
+        let prompt_name = prompt_name.trim_end().to_owned();
+        let configured = self.new_draft.room.name.text.trim().to_owned();
+        let name = if configured.is_empty() {
+            if prompt_name.is_empty() {
+                "Room".into()
+            } else {
+                prompt_name
+            }
+        } else {
+            configured
+        };
+        let working_dir = self.new_project.clone().unwrap_or_else(|| "-".into());
+        let head_names: BTreeSet<&str> = self
+            .new_draft
+            .room
+            .heads
+            .iter()
+            .map(|head| head.name.text.trim())
+            .collect();
+        let targets = self
+            .new_draft
+            .room
+            .targets
+            .iter()
+            .filter(|target| head_names.contains(target.as_str()))
+            .cloned()
+            .collect();
+        Ok(Action::CreateRoomAndSend {
+            name,
+            working_dir,
+            heads,
+            max_depth: None,
+            max_auto: None,
+            parallel_fanout: self.new_draft.room.parallel,
+            prompt,
+            targets,
+        })
     }
 
     fn new_session_action(&self) -> Option<Action> {
@@ -1028,9 +1509,25 @@ impl Model {
         })
     }
 
-    /// Submit the new-session screen's composer, creating the session lazily.
+    /// The host's sessions offered for attaching to a room head.
+    pub(crate) fn session_choices(&self) -> Vec<(String, String)> {
+        self.sessions
+            .values()
+            .map(|session| (session.id.clone(), session.title.clone()))
+            .collect()
+    }
+
+    /// Submit the new-session screen's composer, creating the session or room lazily.
     pub(crate) fn send_new_session(&mut self) {
         if self.new_draft.creating || self.new_draft.prompt.text.trim().is_empty() {
+            return;
+        }
+        if self.new_draft.mode == NewSessionMode::Room {
+            self.ensure_room_draft();
+            match self.new_room_action() {
+                Ok(action) => self.dispatch(action),
+                Err(error) => self.new_draft.error = Some(error),
+            }
             return;
         }
         if let Some(action) = self.new_session_action() {
@@ -1215,7 +1712,62 @@ impl Model {
         self.selected = Some(id);
         self.mode = Mode::Browse;
     }
+    pub fn selected_room_id(&self) -> Option<&str> {
+        self.selected_room.as_deref()
+    }
+
+    pub(crate) fn room_expanded(&self, room_id: &str) -> bool {
+        self.expanded_rooms.contains(room_id)
+    }
+
+    pub(crate) fn open_fixture_room(&mut self, room_id: &str) {
+        self.selected_room = Some(room_id.to_owned());
+        self.room_view.room_id = Some(room_id.to_owned());
+        self.view = ActiveView::Room;
+        self.mode = Mode::Browse;
+        self.group();
+    }
+
+    pub(crate) fn room_summary(&self, room_id: &str) -> Option<&derby_wire::derby::RoomSummary> {
+        let derby_state::RoomCatalogState::Ready(rooms) = &self.room_catalog else {
+            return None;
+        };
+        rooms
+            .iter()
+            .find(|room| room.room_id.to_string() == room_id)
+    }
+
+    fn select_room(&mut self, room_id: String) {
+        if self.room_view.room_id.as_deref() != Some(room_id.as_str()) {
+            self.room_view.reset(Some(room_id.clone()));
+        }
+        self.selected_room = Some(room_id.clone());
+        self.view = ActiveView::Room;
+        self.mode = Mode::Browse;
+        self.work_id = None;
+        self.overview = None;
+        if self.live.is_some() {
+            self.open_room(&room_id, None);
+        } else if self
+            .watched_room
+            .as_ref()
+            .is_none_or(|watched| watched.detail.room_id.to_string() != room_id)
+        {
+            let summary = self.room_summary(&room_id).cloned();
+            if let Some(summary) = summary {
+                self.watched_room = Some(watched_from_summary(&summary));
+            }
+        }
+    }
+
     pub(crate) fn selected_row(&self) -> Option<usize> {
+        if self.view == ActiveView::Room {
+            let room = self.selected_room.as_deref()?;
+            return self
+                .rows
+                .iter()
+                .position(|row| matches!(row, Row::Room(id) if id == room));
+        }
         let selected = &self.selected()?.id;
         self.rows
             .iter()
@@ -1241,45 +1793,107 @@ impl Model {
     }
     pub fn is_empty(&self) -> bool {
         self.sessions.is_empty()
+            && !matches!(&self.room_catalog, derby_state::RoomCatalogState::Ready(rooms) if !rooms.is_empty())
     }
     pub fn collapsed(&self, id: &Section) -> bool {
         self.collapsed.contains(id)
     }
 
     fn group(&mut self) {
-        let mut groups = BTreeMap::<_, Vec<_>>::new();
+        let room_list: Vec<derby_wire::derby::RoomSummary> = match &self.room_catalog {
+            derby_state::RoomCatalogState::Ready(rooms) => rooms.clone(),
+            _ => vec![],
+        };
+        let room_ids: BTreeSet<String> = room_list
+            .iter()
+            .map(|room| room.room_id.to_string())
+            .collect();
+        let mut groups = BTreeMap::<Section, Vec<Row>>::new();
         if self.filter.is_empty() {
             for id in self.projects.keys() {
                 groups.insert(Section::Project(id.clone()), vec![]);
             }
         }
         for session in self.sessions.values() {
+            if session
+                .room_id
+                .as_deref()
+                .is_some_and(|room_id| room_ids.contains(room_id))
+            {
+                continue;
+            }
             if self.filter.is_empty() || session.title.to_lowercase().contains(&self.filter) {
                 groups
                     .entry(session.section())
                     .or_default()
-                    .push(&session.id);
+                    .push(Row::Session(session.id.clone()));
+            }
+        }
+        for room in room_list {
+            if !self.filter.is_empty() {
+                let name_matches = room.name.to_lowercase().contains(&self.filter);
+                let head_matches = room
+                    .heads
+                    .iter()
+                    .any(|head| head.name.to_string().to_lowercase().contains(&self.filter));
+                if !name_matches && !head_matches {
+                    continue;
+                }
+            }
+            let section = match &room.project_id {
+                Some(project_id) if self.projects.contains_key(project_id.as_str()) => {
+                    Section::Project(project_id.to_string())
+                }
+                Some(_) | None => Section::Isolated,
+            };
+            let room_id = room.room_id.to_string();
+            let expanded = self.expanded_rooms.contains(&room_id);
+            let rows = groups.entry(section).or_default();
+            rows.push(Row::Room(room_id.clone()));
+            if expanded {
+                for head in &room.heads {
+                    rows.push(Row::RoomHead {
+                        room_id: room_id.clone(),
+                        head: head.clone(),
+                    });
+                }
             }
         }
         self.rows.clear();
-        for (section, ids) in groups.iter() {
+        for (section, items) in groups.iter() {
             let collapsed = self.collapsed(section);
+            let count = items
+                .iter()
+                .filter(|row| !matches!(row, Row::RoomHead { .. }))
+                .count();
             self.rows.push(Row::Heading {
                 section: section.clone(),
-                count: ids.len(),
+                count,
             });
             if !collapsed {
-                for id in ids.iter() {
-                    self.rows.push(Row::Session((*id).clone()));
-                    if self.expanded_threads.contains(*id)
-                        && let Some(transcript) = self.transcripts.get(*id)
-                    {
-                        for run in transcript.sub_runs() {
-                            self.rows.push(Row::SubRun {
-                                session_id: (*id).clone(),
-                                run,
+                for row in items {
+                    match row {
+                        Row::Session(id) => {
+                            self.rows.push(Row::Session(id.clone()));
+                            if self.expanded_threads.contains(id)
+                                && let Some(transcript) = self.transcripts.get(id)
+                            {
+                                for run in transcript.sub_runs() {
+                                    self.rows.push(Row::SubRun {
+                                        session_id: id.clone(),
+                                        run,
+                                    });
+                                }
+                            }
+                        }
+                        Row::Room(id) => self.rows.push(Row::Room(id.clone())),
+                        Row::RoomHead { room_id, head } => {
+                            self.rows.push(Row::RoomHead {
+                                room_id: room_id.clone(),
+                                head: head.clone(),
                             });
                         }
+                        Row::Heading { .. } | Row::SubRun { .. } => {}
                     }
                 }
             }
@@ -1348,6 +1962,34 @@ impl Model {
                     live.host().action(action.clone());
                     return;
                 }
+                CreateRoomAndSend {
+                    name,
+                    working_dir,
+                    heads,
+                    max_depth,
+                    max_auto,
+                    parallel_fanout,
+                    prompt,
+                    targets,
+                } if !prompt.trim().is_empty() => {
+                    if self.new_draft.creating {
+                        return;
+                    }
+                    self.new_draft.creating = true;
+                    self.new_draft.error = None;
+                    live.host()
+                        .create_room_and_send(crate::live::RoomCreateAndSend {
+                            name: name.clone(),
+                            working_dir: working_dir.clone(),
+                            heads: heads.clone(),
+                            max_depth: *max_depth,
+                            max_auto: *max_auto,
+                            parallel_fanout: *parallel_fanout,
+                            prompt: prompt.clone(),
+                            targets: targets.clone(),
+                        });
+                    return;
+                }
                 SetNewProject(project) => {
                     self.new_project = project.clone();
                     live.host().action(SetNewProject(project.clone()));
@@ -1403,6 +2045,9 @@ impl Model {
                 self.overview = None;
                 self.view = ActiveView::NewSession;
                 self.ensure_harness_catalog();
+                if self.new_draft.mode == NewSessionMode::Room {
+                    self.ensure_room_draft();
+                }
                 return;
             }
             NewSessionIn(id) if self.projects.contains_key(&id) => {
@@ -1411,6 +2056,297 @@ impl Model {
                 self.new_project = Some(id);
                 self.view = ActiveView::NewSession;
                 self.ensure_harness_catalog();
+                if self.new_draft.mode == NewSessionMode::Room {
+                    self.ensure_room_draft();
+                }
+                return;
+            }
+            SelectRoom(id) => return self.select_room(id),
+            ToggleRoom(id) => {
+                if !self.expanded_rooms.remove(&id) {
+                    self.expanded_rooms.insert(id);
+                }
+                self.group();
+                return;
+            }
+            ToggleRoomAddHead => {
+                let open = !self.room_view.add_open;
+                self.room_view.add_open = open;
+                self.room_view.add_error = None;
+                if open {
+                    let harness = self.room_view.add_harness.clone();
+                    if harness.is_empty() {
+                        self.room_view.add_harness = "poo".into();
+                    }
+                }
+                return;
+            }
+            BeginDeleteRoom(id) => {
+                self.selected_room = Some(id.clone());
+                self.room_view.delete_confirm = true;
+                return;
+            }
+            CancelDeleteRoom => {
+                self.room_view.delete_confirm = false;
+                return;
+            }
+            ToggleRoomTarget(name) => {
+                if name.is_empty() {
+                    self.room_view.targets.clear();
+                } else if !self.room_view.targets.remove(&name) {
+                    self.room_view.targets.insert(name);
+                }
+                return;
+            }
+            InsertRoomMention(name) => {
+                self.room_view.composer.insert(&format!("@{name} "));
+                return;
+            }
+            ToggleNewRoomTarget(name) => {
+                if name.is_empty() {
+                    self.new_draft.room.targets.clear();
+                } else if !self.new_draft.room.targets.remove(&name) {
+                    self.new_draft.room.targets.insert(name);
+                }
+                return;
+            }
+            InsertNewRoomMention(name) => {
+                self.new_draft.prompt.insert(&format!("@{name} "));
+                return;
+            }
+            SetNewSessionMode(mode) => {
+                if self.new_draft.mode != mode {
+                    self.new_draft.mode = mode;
+                    self.new_draft.error = None;
+                    self.close_new_model_picker();
+                }
+                if mode == NewSessionMode::Room {
+                    self.ensure_room_draft();
+                }
+                return;
+            }
+            SendRoomMessage {
+                room_id,
+                text,
+                targets,
+            } => {
+                if text.trim().is_empty() {
+                    return;
+                }
+                if self.live.is_some() {
+                    self.send_room_message(&room_id, &text, targets);
+                } else {
+                    self.fixture_room_send(&room_id, &text, targets);
+                }
+                self.room_view.composer = rune::TextEdit::default();
+                self.room_view.targets.clear();
+                return;
+            }
+            AbortRoom(room_id) => {
+                if self.live.is_some() {
+                    self.abort_room(&room_id);
+                } else {
+                    self.fixture_room_abort(&room_id);
+                }
+                return;
+            }
+            AnswerRoomPermission {
+                room_id,
+                head,
+                ask_id,
+                decision,
+            } => {
+                if self.live.is_some() {
+                    self.answer_room_permission(&room_id, &head, &ask_id, &decision);
+                } else {
+                    self.fixture_answer_permission(&room_id, &head, &ask_id, &decision);
+                }
+                return;
+            }
+            AddRoomHead {
+                room_id,
+                name,
+                harness,
+                model,
+                role,
+            } => {
+                let raw = name.trim();
+                let Ok(parsed_name) = derby_wire::derby::RoomHeadName::try_from(raw) else {
+                    self.room_view.add_error = Some(format!("Head name “{raw}” is not valid."));
+                    return;
+                };
+                let Ok(parsed_harness) = derby_wire::derby::HarnessName::try_from(harness.as_str())
+                else {
+                    self.room_view.add_error = Some("Unknown harness.".into());
+                    return;
+                };
+                let duplicate = self
+                    .watched_room
+                    .as_ref()
+                    .filter(|watched| watched.detail.room_id.to_string() == room_id)
+                    .is_some_and(|watched| {
+                        watched
+                            .detail
+                            .heads
+                            .iter()
+                            .any(|head| head.name.to_string().eq_ignore_ascii_case(raw))
+                    })
+                    || self.room_summary(&room_id).is_some_and(|summary| {
+                        summary
+                            .heads
+                            .iter()
+                            .any(|head| head.name.to_string().eq_ignore_ascii_case(raw))
+                    });
+                if duplicate {
+                    self.room_view.add_error = Some(format!("Head name “{raw}” is already used."));
+                    return;
+                }
+                let role = role
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|role| !role.is_empty())
+                    .map(str::to_owned);
+                let spec = derby_wire::derby::RoomHeadSpec {
+                    name: parsed_name,
+                    harness: Some(parsed_harness),
+                    model: model.filter(|model| !model.trim().is_empty()),
+                    reasoning: None,
+                    placement: None,
+                    role,
+                    session_id: None,
+                };
+                if self.live.is_some() {
+                    self.add_room_head(&room_id, spec);
+                } else {
+                    self.fixture_add_room_head(&room_id, &spec);
+                    self.group();
+                }
+                self.room_view.add_name = rune::TextEdit::default();
+                self.room_view.add_model = None;
+                self.room_view.add_role = rune::TextEdit::default();
+                self.room_view.add_open = false;
+                self.room_view.add_error = None;
+                self.close_new_model_picker();
+                return;
+            }
+            DeleteRoom(room_id) => {
+                if self.live.is_some() {
+                    self.delete_room(&room_id);
+                } else {
+                    self.fixture_delete_room(&room_id);
+                    self.group();
+                }
+                self.room_view.delete_confirm = false;
+                return;
+            }
+            SetRoomParallel(parallel) => {
+                self.new_draft.room.parallel = parallel;
+                return;
+            }
+            SetRoomAddHeadHarness(harness) => {
+                if !self.room_harness_choices().contains(&harness) {
+                    return;
+                }
+                if self.room_view.add_harness != harness {
+                    self.room_view.add_model = None;
+                    self.room_view.add_harness = harness.clone();
+                    self.close_new_model_picker();
+                }
+                if harness == "agy" {
+                    self.ensure_harness_catalog();
+                }
+                return;
+            }
+            SetRoomHeadReasoning { index, level } => {
+                let (harness, model) = self
+                    .new_draft
+                    .room
+                    .heads
+                    .get(index)
+                    .map(|head| (head.harness.clone(), head.model.clone()))
+                    .unwrap_or_default();
+                let levels = self.reasoning_levels_for(&harness, model.as_deref());
+                if (level.is_none() || level.as_ref().is_some_and(|level| levels.contains(level)))
+                    && let Some(head) = self.new_draft.room.heads.get_mut(index)
+                {
+                    head.reasoning = level;
+                }
+                return;
+            }
+            SetRoomHeadHarness { index, harness } => {
+                if !self.room_harness_choices().contains(&harness) {
+                    return;
+                }
+                if let Some(head) = self.new_draft.room.heads.get_mut(index) {
+                    let changed = head.harness != harness;
+                    head.harness = harness.clone();
+                    if changed {
+                        head.model = None;
+                        head.reasoning = None;
+                        head.placement.clear();
+                    }
+                }
+                if harness == "agy" {
+                    self.ensure_harness_catalog();
+                }
+                return;
+            }
+            SetRoomHeadPlacement { index, placement } => {
+                let valid = placement.is_empty()
+                    || self.placement_options_for_harness("agy").is_some_and(
+                        |(placements, stale)| {
+                            !stale
+                                && placements
+                                    .iter()
+                                    .any(|entry| entry.id.as_str() == placement)
+                        },
+                    );
+                if !valid {
+                    return;
+                }
+                if let Some(head) = self.new_draft.room.heads.get_mut(index) {
+                    head.placement = placement;
+                }
+                return;
+            }
+            ToggleRoomHeadAttach(index) => {
+                if let Some(head) = self.new_draft.room.heads.get_mut(index) {
+                    head.attach_open = !head.attach_open;
+                }
+                return;
+            }
+            SetRoomHeadSession { index, session_id } => {
+                if let Some(head) = self.new_draft.room.heads.get_mut(index) {
+                    head.session_id = session_id.filter(|id| !id.trim().is_empty());
+                    head.attach_open = false;
+                }
+                return;
+            }
+            AddRoomHeadDraft => {
+                self.ensure_room_draft();
+                if self.new_draft.room.heads.len() < 32 {
+                    let name = self.next_head_name();
+                    self.new_draft
+                        .room
+                        .heads
+                        .push(RoomHeadDraft::new(&name, "poo"));
+                }
+                return;
+            }
+            RemoveRoomHeadDraft(index) => {
+                let heads = &mut self.new_draft.room.heads;
+                if heads.len() > 1 && index < heads.len() {
+                    heads.remove(index);
+                }
+                if let Some(target) = self.new_draft.picker_target {
+                    let stale = match target {
+                        ModelPickerTarget::RoomHead(open) => open == index,
+                        _ => false,
+                    };
+                    if stale {
+                        self.close_new_model_picker();
+                    }
+                }
                 return;
             }
             OpenNodes => {
@@ -1594,6 +2530,29 @@ impl Model {
                     .push(crate::transcript::Entry::User(prompt));
                 self.finish_new_session();
             }
+            CreateRoomAndSend {
+                name,
+                working_dir,
+                heads,
+                parallel_fanout,
+                prompt,
+                targets,
+                ..
+            } => {
+                if prompt.trim().is_empty() {
+                    return;
+                }
+                self.fixture_create_room(
+                    &name,
+                    &working_dir,
+                    &heads,
+                    parallel_fanout,
+                    &prompt,
+                    &targets,
+                );
+                self.finish_new_room();
+                self.group();
+            }
             Toggle(id) => {
                 if !self.collapsed.remove(&id) {
                     self.collapsed.insert(id);
@@ -1646,31 +2605,86 @@ impl Model {
                 return;
             }
             SetNewModel(value) => {
-                if self.new_harness == "poo" {
-                    self.new_draft.poo_model = value;
-                    let levels = self.poo_reasoning_levels();
-                    if !self
-                        .new_draft
-                        .poo_reasoning
-                        .as_ref()
-                        .is_some_and(|level| levels.iter().any(|declared| declared == level))
-                    {
-                        self.new_draft.poo_reasoning = None;
+                let target = self
+                    .new_draft
+                    .picker_target
+                    .unwrap_or(ModelPickerTarget::Session);
+                match target {
+                    ModelPickerTarget::Session => {
+                        if self.new_harness == "poo" {
+                            self.new_draft.poo_model = value;
+                            let levels = self.poo_reasoning_levels().to_vec();
+                            if !self.new_draft.poo_reasoning.as_ref().is_some_and(|level| {
+                                levels.iter().any(|declared| declared == level)
+                            }) {
+                                self.new_draft.poo_reasoning = None;
+                            }
+                        } else {
+                            self.new_draft.agy_model = value;
+                        }
                     }
-                } else {
-                    self.new_draft.agy_model = value;
+                    ModelPickerTarget::RoomHead(index) => {
+                        let harness = self
+                            .new_draft
+                            .room
+                            .heads
+                            .get(index)
+                            .map(|head| head.harness.clone())
+                            .unwrap_or_default();
+                        let levels = self.reasoning_levels_for(&harness, value.as_deref());
+                        if let Some(head) = self.new_draft.room.heads.get_mut(index) {
+                            head.model = value;
+                            if !head.reasoning.as_ref().is_some_and(|level| {
+                                levels.iter().any(|declared| declared == level)
+                            }) {
+                                head.reasoning = None;
+                            }
+                        }
+                    }
+                    ModelPickerTarget::RoomAddHead => {
+                        self.room_view.add_model = value;
+                    }
                 }
                 self.close_new_model_picker();
                 return;
             }
             SetNewReasoning(level) => {
-                if level.is_none()
-                    || level
-                        .as_ref()
-                        .is_some_and(|level| self.poo_reasoning_levels().contains(level))
-                {
-                    self.new_draft.poo_reasoning = level;
-                    self.close_new_model_picker();
+                let target = self
+                    .new_draft
+                    .picker_target
+                    .unwrap_or(ModelPickerTarget::Session);
+                match target {
+                    ModelPickerTarget::RoomHead(index) => {
+                        let (harness, model) = self
+                            .new_draft
+                            .room
+                            .heads
+                            .get(index)
+                            .map(|head| (head.harness.clone(), head.model.clone()))
+                            .unwrap_or_default();
+                        let levels = self.reasoning_levels_for(&harness, model.as_deref());
+                        let allowed = level.is_none()
+                            || level.as_ref().is_some_and(|level| levels.contains(level));
+                        if allowed {
+                            if let Some(head) = self.new_draft.room.heads.get_mut(index) {
+                                head.reasoning = level;
+                            }
+                            self.close_new_model_picker();
+                        }
+                    }
+                    ModelPickerTarget::RoomAddHead => {
+                        self.close_new_model_picker();
+                    }
+                    ModelPickerTarget::Session => {
+                        if level.is_none()
+                            || level
+                                .as_ref()
+                                .is_some_and(|level| self.poo_reasoning_levels().contains(level))
+                        {
+                            self.new_draft.poo_reasoning = level;
+                            self.close_new_model_picker();
+                        }
+                    }
                 }
                 return;
             }
@@ -1715,6 +2729,421 @@ impl Model {
             self.project(session.project_id.as_deref()),
             &prompt,
         ))
+    }
+}
+
+fn fixture_timestamp() -> derby_wire::derby::Timestamp {
+    "2026-12-24T12:00:00Z".parse().expect("fixture timestamp")
+}
+
+fn watched_from_summary(summary: &derby_wire::derby::RoomSummary) -> derby_state::WatchedRoom {
+    let detail = derby_wire::derby::RoomDetail {
+        active_heads: vec![],
+        created_at: summary.created_at.clone(),
+        heads: summary.heads.clone(),
+        max_auto: std::num::NonZeroU64::new(6).expect("non-zero"),
+        max_depth: std::num::NonZeroU64::new(2).expect("non-zero"),
+        name: summary.name.clone(),
+        parallel_fanout: false,
+        pending_asks: vec![],
+        project_id: summary.project_id.clone(),
+        room_id: summary.room_id.clone(),
+        turn_active: summary.turn_active,
+        updated_at: summary.updated_at.clone(),
+        working_dir: summary.working_dir.clone(),
+    };
+    derby_state::WatchedRoom {
+        detail,
+        events: vec![],
+        next_seq: 0,
+        has_more: false,
+        streams: BTreeMap::new(),
+        sending: false,
+        error: None,
+    }
+}
+
+fn summary_from_detail(
+    detail: &derby_wire::derby::RoomDetail,
+    pending_permissions: u64,
+) -> derby_wire::derby::RoomSummary {
+    derby_wire::derby::RoomSummary {
+        created_at: detail.created_at.clone(),
+        head_count: detail.heads.len() as u64,
+        heads: detail.heads.clone(),
+        name: detail.name.clone(),
+        pending_permissions,
+        project_id: detail.project_id.clone(),
+        room_id: detail.room_id.clone(),
+        turn_active: detail.turn_active,
+        updated_at: detail.updated_at.clone(),
+        working_dir: detail.working_dir.clone(),
+    }
+}
+
+impl Model {
+    fn put_room_summary(&mut self, summary: derby_wire::derby::RoomSummary) {
+        match &mut self.room_catalog {
+            derby_state::RoomCatalogState::Ready(rooms) => {
+                if let Some(existing) = rooms
+                    .iter_mut()
+                    .find(|room| room.room_id == summary.room_id)
+                {
+                    *existing = summary;
+                } else {
+                    rooms.push(summary);
+                }
+            }
+            _ => self.room_catalog = derby_state::RoomCatalogState::Ready(vec![summary]),
+        }
+    }
+
+    fn fixture_create_room(
+        &mut self,
+        name: &str,
+        working_dir: &str,
+        heads: &[derby_wire::derby::RoomHeadSpec],
+        parallel_fanout: bool,
+        prompt: &str,
+        targets: &[String],
+    ) {
+        let mut n = 0usize;
+        let room_id = loop {
+            let id = format!("rm-DEV{n:0>23}");
+            if self.room_summary(&id).is_none() {
+                break id;
+            }
+            n += 1;
+        };
+        let project_id = if working_dir != "-" && self.projects.contains_key(working_dir) {
+            derby_wire::derby::ProjectId::try_from(working_dir.to_owned()).ok()
+        } else {
+            None
+        };
+        let stored_dir = if working_dir == "-" {
+            "-".to_owned()
+        } else if let Some(project) = self.project(Some(working_dir)) {
+            project.path.clone()
+        } else {
+            working_dir.to_owned()
+        };
+        let mut used_ids: BTreeSet<String> = self.sessions.keys().cloned().collect();
+        let mut fresh_id = |head: &str| {
+            let mut counter = used_ids.len();
+            loop {
+                let id = format!("local-head-{head}-{counter}");
+                if !used_ids.contains(&id) {
+                    used_ids.insert(id.clone());
+                    return id;
+                }
+                counter += 1;
+            }
+        };
+        let mut room_heads = Vec::with_capacity(heads.len());
+        for spec in heads {
+            let session_id = if let Some(existing) = spec
+                .session_id
+                .as_deref()
+                .filter(|id| !id.trim().is_empty())
+            {
+                existing.trim().to_owned()
+            } else {
+                let id = fresh_id(&spec.name.to_string());
+                self.sessions.insert(
+                    id.clone(),
+                    Session {
+                        id: id.clone(),
+                        title: spec.name.to_string(),
+                        project_id: project_id.as_ref().map(|p| p.to_string()),
+                        harness: spec.harness,
+                        placement: spec.placement.clone(),
+                        room_id: Some(room_id.clone()),
+                        can_fork: true,
+                        working_dir: stored_dir.clone(),
+                        untitled: false,
+                        live: false,
+                        running: false,
+                        active_jobs: 0,
+                        active_feeds: 0,
+                        terminal: false,
+                    },
+                );
+                id
+            };
+            let Ok(session_id) = derby_wire::derby::SessionId::try_from(session_id) else {
+                continue;
+            };
+            room_heads.push(derby_wire::derby::RoomHead {
+                active_tool: None,
+                harness: spec.harness.unwrap_or(derby_wire::derby::HarnessName::Poo),
+                model: spec.model.clone(),
+                name: spec.name.clone(),
+                placement: spec.placement.clone(),
+                reasoning: spec.reasoning.clone(),
+                role: spec.role.clone(),
+                session_id,
+                status: derby_wire::derby::RoomHeadStatus::Idle,
+            });
+        }
+        let Ok(room_id_value) = derby_wire::derby::RoomId::try_from(room_id.clone()) else {
+            return;
+        };
+        let detail = derby_wire::derby::RoomDetail {
+            active_heads: vec![],
+            created_at: fixture_timestamp(),
+            heads: room_heads,
+            max_auto: std::num::NonZeroU64::new(6).expect("non-zero"),
+            max_depth: std::num::NonZeroU64::new(2).expect("non-zero"),
+            name: if name.trim().is_empty() {
+                "Room".into()
+            } else {
+                name.trim().into()
+            },
+            parallel_fanout,
+            pending_asks: vec![],
+            project_id,
+            room_id: room_id_value,
+            turn_active: false,
+            updated_at: fixture_timestamp(),
+            working_dir: stored_dir,
+        };
+        let event = derby_wire::derby::RoomEvent {
+            at: fixture_timestamp(),
+            author: "human".into(),
+            body: prompt.to_owned(),
+            depth: 0,
+            id: "ev_1".into(),
+            kind: derby_wire::derby::RoomEventKind::HumanInput,
+            mode: None,
+            parents: vec![],
+            seq: std::num::NonZeroU64::new(1).expect("non-zero"),
+            stop_reason: None,
+            targets: targets.to_vec(),
+        };
+        let summary = summary_from_detail(&detail, 0);
+        self.put_room_summary(summary);
+        self.watched_room = Some(derby_state::WatchedRoom {
+            detail,
+            events: vec![event],
+            next_seq: 1,
+            has_more: false,
+            streams: BTreeMap::new(),
+            sending: false,
+            error: None,
+        });
+        self.room_view.reset(Some(room_id.clone()));
+        self.selected_room = Some(room_id);
+        self.view = ActiveView::Room;
+        self.mode = Mode::Browse;
+        self.overview = None;
+        self.work_id = None;
+        self.filter.clear();
+    }
+
+    fn fixture_room_send(&mut self, room_id: &str, text: &str, targets: Vec<String>) {
+        let summary = {
+            let Some(watched) = self
+                .watched_room
+                .as_mut()
+                .filter(|watched| watched.detail.room_id.to_string() == room_id)
+            else {
+                return;
+            };
+            let seq = watched
+                .events
+                .iter()
+                .map(|event| event.seq.get())
+                .max()
+                .unwrap_or(0)
+                .max(watched.next_seq.max(0) as u64)
+                + 1;
+            watched.events.push(derby_wire::derby::RoomEvent {
+                at: fixture_timestamp(),
+                author: "human".into(),
+                body: text.to_owned(),
+                depth: 0,
+                id: format!("ev_{seq}"),
+                kind: derby_wire::derby::RoomEventKind::HumanInput,
+                mode: None,
+                parents: vec![],
+                seq: std::num::NonZeroU64::new(seq).expect("non-zero"),
+                stop_reason: None,
+                targets,
+            });
+            watched.next_seq = seq as i64;
+            summary_from_detail(&watched.detail, watched.detail.pending_asks.len() as u64)
+        };
+        self.put_room_summary(summary);
+    }
+
+    fn fixture_room_abort(&mut self, room_id: &str) {
+        let summary = {
+            let Some(watched) = self
+                .watched_room
+                .as_mut()
+                .filter(|watched| watched.detail.room_id.to_string() == room_id)
+            else {
+                return;
+            };
+            watched.detail.turn_active = false;
+            watched.detail.active_heads.clear();
+            for head in &mut watched.detail.heads {
+                if head.status == derby_wire::derby::RoomHeadStatus::Working {
+                    head.status = derby_wire::derby::RoomHeadStatus::Idle;
+                }
+                head.active_tool = None;
+            }
+            watched.streams.clear();
+            summary_from_detail(&watched.detail, watched.detail.pending_asks.len() as u64)
+        };
+        self.put_room_summary(summary);
+    }
+
+    fn fixture_answer_permission(
+        &mut self,
+        room_id: &str,
+        head: &str,
+        ask_id: &str,
+        decision: &str,
+    ) {
+        let summary = {
+            let Some(watched) = self
+                .watched_room
+                .as_mut()
+                .filter(|watched| watched.detail.room_id.to_string() == room_id)
+            else {
+                return;
+            };
+            let Some(index) = watched
+                .detail
+                .pending_asks
+                .iter()
+                .position(|ask| ask.ask_id.to_string() == ask_id)
+            else {
+                return;
+            };
+            let ask = watched.detail.pending_asks.remove(index);
+            let still_waiting = watched
+                .detail
+                .pending_asks
+                .iter()
+                .any(|pending| pending.head.to_string() == head);
+            if !still_waiting
+                && let Some(state) = watched
+                    .detail
+                    .heads
+                    .iter_mut()
+                    .find(|state| state.name.to_string() == head)
+                && state.status == derby_wire::derby::RoomHeadStatus::Waiting
+            {
+                state.status = derby_wire::derby::RoomHeadStatus::Idle;
+            }
+            let seq = watched
+                .events
+                .iter()
+                .map(|event| event.seq.get())
+                .max()
+                .unwrap_or(0)
+                .max(watched.next_seq.max(0) as u64)
+                + 1;
+            watched.events.push(derby_wire::derby::RoomEvent {
+                at: fixture_timestamp(),
+                author: "room".into(),
+                body: format!("Permission {decision} for {head}: {}", ask.tool),
+                depth: 0,
+                id: format!("ev_{seq}"),
+                kind: derby_wire::derby::RoomEventKind::System,
+                mode: None,
+                parents: vec![],
+                seq: std::num::NonZeroU64::new(seq).expect("non-zero"),
+                stop_reason: None,
+                targets: vec![],
+            });
+            watched.next_seq = seq as i64;
+            summary_from_detail(&watched.detail, watched.detail.pending_asks.len() as u64)
+        };
+        self.put_room_summary(summary);
+    }
+
+    fn fixture_add_room_head(&mut self, room_id: &str, spec: &derby_wire::derby::RoomHeadSpec) {
+        let head_name = spec.name.to_string();
+        let mut session_id = format!("local-head-{room_id}-{head_name}");
+        while self.sessions.contains_key(&session_id) {
+            session_id.push('x');
+        }
+        let Some(summary) = self.room_summary(room_id).cloned() else {
+            return;
+        };
+        self.sessions.insert(
+            session_id.clone(),
+            Session {
+                id: session_id.clone(),
+                title: head_name.clone(),
+                project_id: summary.project_id.as_ref().map(|p| p.to_string()),
+                harness: spec.harness,
+                placement: spec.placement.clone(),
+                room_id: Some(room_id.to_owned()),
+                can_fork: true,
+                working_dir: summary.working_dir.clone(),
+                untitled: false,
+                live: false,
+                running: false,
+                active_jobs: 0,
+                active_feeds: 0,
+                terminal: false,
+            },
+        );
+        let Ok(session_id) = derby_wire::derby::SessionId::try_from(session_id) else {
+            return;
+        };
+        let head = derby_wire::derby::RoomHead {
+            active_tool: None,
+            harness: spec.harness.unwrap_or(derby_wire::derby::HarnessName::Poo),
+            model: spec.model.clone(),
+            name: spec.name.clone(),
+            placement: spec.placement.clone(),
+            reasoning: spec.reasoning.clone(),
+            role: spec.role.clone(),
+            session_id,
+            status: derby_wire::derby::RoomHeadStatus::Idle,
+        };
+        let updated = {
+            let mut next_summary = summary;
+            next_summary.heads.push(head.clone());
+            next_summary.head_count = next_summary.heads.len() as u64;
+            if let Some(watched) = self
+                .watched_room
+                .as_mut()
+                .filter(|watched| watched.detail.room_id.to_string() == room_id)
+            {
+                watched.detail.heads.push(head);
+                summary_from_detail(&watched.detail, watched.detail.pending_asks.len() as u64)
+            } else {
+                next_summary
+            }
+        };
+        self.put_room_summary(updated);
+    }
+
+    fn fixture_delete_room(&mut self, room_id: &str) {
+        if let derby_state::RoomCatalogState::Ready(rooms) = &mut self.room_catalog {
+            rooms.retain(|room| room.room_id.to_string() != room_id);
+        }
+        if self
+            .watched_room
+            .as_ref()
+            .is_some_and(|watched| watched.detail.room_id.to_string() == room_id)
+        {
+            self.watched_room = None;
+        }
+        if self.selected_room.as_deref() == Some(room_id) {
+            self.selected_room = None;
+            if self.view == ActiveView::Room {
+                self.view = ActiveView::Session;
+            }
+        }
+        self.expanded_rooms.remove(room_id);
+        self.room_view.delete_confirm = false;
     }
 }
 

@@ -66,6 +66,7 @@ impl WatchedRoom {
 pub(crate) struct Rooms {
     pub(crate) catalog: RoomCatalogState,
     pub(crate) watched: Option<WatchedRoom>,
+    pub(crate) create_error: Option<String>,
 }
 
 /// Which room request a pending operation is awaiting.
@@ -261,6 +262,11 @@ impl Store {
         self.rooms.watched.as_ref()
     }
 
+    /// Why the last room creation failed, until the next create is requested.
+    pub fn room_create_error(&self) -> Option<&str> {
+        self.rooms.create_error.as_deref()
+    }
+
     pub fn request_room_list(&mut self) -> Command {
         self.rooms.catalog = RoomCatalogState::Loading;
         request(Method::RoomList, json!({}))
@@ -306,6 +312,7 @@ impl Store {
             params.insert("max_auto".into(), json!(max_auto));
         }
         params.insert("parallel_fanout".into(), json!(parallel_fanout));
+        self.rooms.create_error = None;
         request(Method::RoomCreate, Value::Object(params))
     }
 
@@ -371,14 +378,21 @@ impl Store {
                     self.rooms.catalog = RoomCatalogState::Failed(error_message(&error));
                 }
             },
-            RoomOperation::Create => {
-                if let Ok(CallResult::RoomCreate(result)) = outcome {
+            RoomOperation::Create => match outcome {
+                Ok(CallResult::RoomCreate(result)) => {
                     let result = *result;
                     let detail = result.room;
+                    self.rooms.create_error = None;
                     self.rooms.upsert_summary(summary_from_detail(&detail));
                     self.rooms.watched = Some(WatchedRoom::new(detail));
                 }
-            }
+                Ok(_) => {
+                    self.rooms.create_error = Some("unexpected room create reply".into());
+                }
+                Err(error) => {
+                    self.rooms.create_error = Some(error_message(&error));
+                }
+            },
             RoomOperation::Get { room_id, after_seq } => match outcome {
                 Ok(CallResult::RoomGet(result)) => {
                     let result = *result;

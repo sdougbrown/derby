@@ -2,7 +2,8 @@
 //! controls above it. No session exists on the host until the first prompt.
 use crate::{
     Frame, State,
-    model::{Action, ActiveView},
+    chat_room::{self, ComposerHandlers, ComposerProps, ParticipantChip, ParticipantStatus},
+    model::{Action, ActiveView, ModelPickerTarget, NewSessionMode},
 };
 use derby_theme::{COLUMN, ComposerStyle, HEADING, PickerStyle, on_yellow, yellow};
 use rune::{
@@ -246,20 +247,27 @@ fn harness_section(s: &State, frame: Frame) -> Option<El> {
     )
 }
 
-fn model_trigger(s: &State, frame: Frame) -> El {
+pub(crate) fn model_trigger_for(
+    s: &State,
+    frame: Frame,
+    target: ModelPickerTarget,
+    key: &str,
+    description: &str,
+) -> El {
     let k = frame.k;
     let c = &k.c;
     let height = frame.layout.target(32.0);
-    let label = s.model.new_model_trigger_label();
-    row()
-        .key("new-model-picker")
+    let label = s.model.new_model_trigger_label_for(target);
+    let available = s.model.new_model_picker_available_for(target);
+    let expanded = s.model.new_draft.picker_open && s.model.new_draft.picker_target == Some(target);
+    let mut trigger = row()
+        .key(key)
         .role("button")
         .label(format!("Model: {label}"))
-        .description("Choose the model for this session")
+        .description(description)
         .has_popup(HasPopup::Dialog)
-        .expanded(s.model.new_draft.picker_open)
-        .focusable(true)
-        .press_on_return()
+        .expanded(expanded)
+        .focusable(available)
         .h(height)
         .w_full()
         .gap(8.0)
@@ -268,22 +276,555 @@ fn model_trigger(s: &State, frame: Frame) -> El {
         .radius(k.radius.md)
         .border(1.0, c.border_base)
         .focus_ring(2.0, -1.0, c.bg_accent)
-        .hover_fill(c.hover)
-        .press_fill(c.pressed)
-        .child(icon(&crate::icons::SMART_TOY, 14.0).color(c.bg_accent))
+        .child(icon(&crate::icons::SMART_TOY, 14.0).color(if available {
+            c.bg_accent
+        } else {
+            c.icon_muted
+        }))
         .child(
             text(label)
                 .font(k.ty.ui)
-                .color(c.text_base)
+                .color(if available { c.text_base } else { c.text_muted })
                 .grow(1.0)
                 .min_w(0.0)
                 .truncate(),
         )
-        .child(icon(k.glyph.chevron_down, 14.0).color(c.icon_muted))
-        .on_press(|s: &mut State, tx: &mut Tx| {
-            s.model.open_new_model_picker();
-            tx.focus_when_shown("new-model-search", true);
+        .child(icon(k.glyph.chevron_down, 14.0).color(c.icon_muted));
+    if available {
+        trigger = trigger
+            .press_on_return()
+            .hover_fill(c.hover)
+            .press_fill(c.pressed)
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                s.model.open_model_picker(target);
+                tx.focus_when_shown("new-model-search", true);
+            });
+    }
+    trigger
+}
+
+fn model_trigger(s: &State, frame: Frame) -> El {
+    model_trigger_for(
+        s,
+        frame,
+        ModelPickerTarget::Session,
+        "new-model-picker",
+        "Choose the model for this session",
+    )
+}
+
+fn mode_toggle(s: &State, frame: Frame) -> Option<El> {
+    s.model.room_capability()?;
+    let k = frame.k;
+    let c = &k.c;
+    let height = frame.layout.target(28.0);
+    let current = s.model.new_draft.mode;
+    let item = |mode: NewSessionMode, key: &'static str, label: &'static str| -> El {
+        let active = current == mode;
+        row()
+            .key(key)
+            .role("button")
+            .label(label)
+            .a11y_selected(active)
+            .focusable(true)
+            .press_on_return()
+            .h(height)
+            .px(12.0)
+            .center_y()
+            .radius(k.radius.md)
+            .border(1.0, if active { c.bg_accent } else { c.border_base })
+            .hover_fill(c.hover)
+            .fill(if active {
+                c.layer_01
+            } else {
+                Color::TRANSPARENT
+            })
+            .child(
+                text(label)
+                    .font(if active { k.ty.ui_medium } else { k.ty.ui })
+                    .color(if active { c.text_base } else { c.text_muted }),
+            )
+            .on_press(move |s: &mut State, _tx: &mut Tx| {
+                s.model.dispatch(Action::SetNewSessionMode(mode));
+            })
+    };
+    Some(
+        col()
+            .w_full()
+            .gap(6.0)
+            .child(section_label(frame, "MODE"))
+            .child(
+                row()
+                    .key("new-session-mode")
+                    .role("group")
+                    .label("Session or room")
+                    .w_full()
+                    .gap(4.0)
+                    .child(item(NewSessionMode::Session, "new-mode-session", "Session"))
+                    .child(item(NewSessionMode::Room, "new-mode-room", "Room")),
+            ),
+    )
+}
+
+fn room_name_section(s: &State, frame: Frame) -> El {
+    let k = frame.k;
+    let input = TextInput::new(&s.model.new_draft.room.name)
+        .label("Room name")
+        .placeholder("Room name (optional — defaults from prompt)")
+        .width(None)
+        .height(frame.layout.target(32.0))
+        .on_edit(|s: &mut State| &mut s.model.new_draft.room.name)
+        .build(k)
+        .key("new-room-name");
+    col()
+        .w_full()
+        .gap(6.0)
+        .child(section_label(frame, "ROOM"))
+        .child(input)
+}
+
+fn room_dispatch_section(s: &State, frame: Frame) -> El {
+    let k = frame.k;
+    let c = &k.c;
+    let height = frame.layout.target(28.0);
+    let current = s.model.new_draft.room.parallel;
+    let item = |parallel: bool, key: &'static str, label: &'static str| -> El {
+        let active = current == parallel;
+        row()
+            .key(key)
+            .role("button")
+            .label(label)
+            .description(if parallel {
+                "Every head answers each round"
+            } else {
+                "Heads relay the turn between them"
+            })
+            .a11y_selected(active)
+            .focusable(true)
+            .press_on_return()
+            .h(height)
+            .px(10.0)
+            .center_y()
+            .radius(k.radius.md)
+            .border(1.0, if active { c.bg_accent } else { c.border_base })
+            .hover_fill(c.hover)
+            .fill(if active {
+                c.layer_01
+            } else {
+                Color::TRANSPARENT
+            })
+            .child(
+                text(label)
+                    .font(if active { k.ty.ui_medium } else { k.ty.ui })
+                    .color(if active { c.text_base } else { c.text_muted }),
+            )
+            .on_press(move |s: &mut State, _tx: &mut Tx| {
+                s.model.dispatch(Action::SetRoomParallel(parallel));
+            })
+    };
+    col()
+        .w_full()
+        .gap(6.0)
+        .child(section_label(frame, "DISPATCH"))
+        .child(
+            row()
+                .key("new-room-dispatch")
+                .role("group")
+                .label("Dispatch mode")
+                .w_full()
+                .gap(4.0)
+                .child(item(false, "new-room-dispatch-relay", "Relay"))
+                .child(item(true, "new-room-dispatch-parallel", "Parallel")),
+        )
+}
+
+fn room_head_card(s: &State, frame: Frame, index: usize) -> El {
+    let k = frame.k;
+    let c = &k.c;
+    let height = frame.layout.target(32.0);
+    let chip_height = frame.layout.target(26.0);
+    let head = &s.model.new_draft.room.heads[index];
+    let name_input = TextInput::new(&head.name)
+        .label(format!("Head {} name", index + 1))
+        .placeholder("Head name")
+        .width(None)
+        .height(height)
+        .on_edit_opt(move |s: &mut State| {
+            s.model
+                .new_draft
+                .room
+                .heads
+                .get_mut(index)
+                .map(|head| &mut head.name)
         })
+        .build(k)
+        .key(format!("new-room-head-{index}-name"));
+    let mut header = row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(name_input.grow(1.0).min_w(0.0).shrink());
+    if s.model.new_draft.room.heads.len() > 1 {
+        header = header.child(
+            row()
+                .key(format!("new-room-head-{index}-remove"))
+                .role("button")
+                .label(format!("Remove head {}", index + 1))
+                .focusable(true)
+                .press_on_return()
+                .h(height)
+                .px(8.0)
+                .center()
+                .radius(k.radius.md)
+                .border(1.0, c.border_base)
+                .hover_fill(c.hover)
+                .child(text("Remove").font(k.ty.ui).color(c.text_muted))
+                .on_press(move |s: &mut State, _tx: &mut Tx| {
+                    s.model.dispatch(Action::RemoveRoomHeadDraft(index));
+                }),
+        );
+    }
+    let mut card = col()
+        .key(format!("new-room-head-{index}"))
+        .w_full()
+        .gap(8.0)
+        .padding(10.0)
+        .radius(k.radius.md)
+        .fill(c.bg_base)
+        .border(1.0, c.border_base)
+        .child(header);
+    let mut controls = row()
+        .w_full()
+        .gap(6.0)
+        .center_y()
+        .flex_wrap()
+        .child(section_label(frame, "HARNESS"));
+    for choice in s.model.room_harness_choices() {
+        let active = head.harness == choice;
+        let target = choice.clone();
+        controls = controls.child(
+            row()
+                .key(format!("new-room-head-{index}-harness-{choice}"))
+                .role("button")
+                .label(format!("Head {} harness: {choice}", index + 1))
+                .a11y_selected(active)
+                .focusable(true)
+                .press_on_return()
+                .h(chip_height)
+                .px(8.0)
+                .center_y()
+                .radius(k.radius.md)
+                .border(1.0, if active { c.bg_accent } else { c.border_base })
+                .hover_fill(c.hover)
+                .fill(if active {
+                    c.layer_01
+                } else {
+                    Color::TRANSPARENT
+                })
+                .child(
+                    text(&choice)
+                        .font(if active { k.ty.ui_medium } else { k.ty.ui })
+                        .color(if active { c.text_base } else { c.text_muted }),
+                )
+                .on_press(move |s: &mut State, _tx: &mut Tx| {
+                    s.model.dispatch(Action::SetRoomHeadHarness {
+                        index,
+                        harness: target.clone(),
+                    });
+                }),
+        );
+    }
+    let model = model_trigger_for(
+        s,
+        frame,
+        ModelPickerTarget::RoomHead(index),
+        &format!("new-room-head-{index}-model"),
+        "Choose the model for this head",
+    );
+    card = card.child(controls.child(row().grow(1.0).min_w(180.0).shrink().child(model)));
+    let role_input = TextInput::new(&head.role)
+        .label(format!("Head {} role", index + 1))
+        .placeholder("Role (optional), e.g. reviewer")
+        .width(None)
+        .height(height)
+        .on_edit_opt(move |s: &mut State| {
+            s.model
+                .new_draft
+                .room
+                .heads
+                .get_mut(index)
+                .map(|head| &mut head.role)
+        })
+        .build(k)
+        .key(format!("new-room-head-{index}-role"));
+    card = card.child(role_input);
+    let levels = s
+        .model
+        .reasoning_levels_for(&head.harness, head.model.as_deref());
+    if !levels.is_empty() {
+        let mut chips = row()
+            .w_full()
+            .gap(4.0)
+            .flex_wrap()
+            .center_y()
+            .child(section_label(frame, "REASONING"));
+        let selected = head.reasoning.clone();
+        let make = |key: String, label: String, value: Option<String>| -> El {
+            let active = selected == value;
+            let target = value.clone();
+            row()
+                .key(key)
+                .role("button")
+                .label(format!("Reasoning: {label}"))
+                .a11y_selected(active)
+                .focusable(true)
+                .press_on_return()
+                .h(chip_height)
+                .px(8.0)
+                .center_y()
+                .radius(k.radius.md)
+                .border(1.0, if active { c.bg_accent } else { c.border_base })
+                .hover_fill(c.hover)
+                .fill(if active {
+                    c.layer_01
+                } else {
+                    Color::TRANSPARENT
+                })
+                .child(
+                    text(&label)
+                        .font(if active { k.ty.ui_medium } else { k.ty.ui })
+                        .color(if active { c.text_base } else { c.text_muted }),
+                )
+                .on_press(move |s: &mut State, _tx: &mut Tx| {
+                    s.model.dispatch(Action::SetRoomHeadReasoning {
+                        index,
+                        level: target.clone(),
+                    });
+                })
+        };
+        chips = chips.child(make(
+            format!("new-room-head-{index}-reasoning-default"),
+            "Default".into(),
+            None,
+        ));
+        for level in &levels {
+            chips = chips.child(make(
+                format!("new-room-head-{index}-reasoning-{level}"),
+                display_level(level),
+                Some(level.clone()),
+            ));
+        }
+        card = card.child(chips);
+    }
+    if let Some((placements, stale)) = s.model.placement_options_for_harness(&head.harness) {
+        if stale {
+            card = card.child(
+                text("Policy changed; placements are unavailable until the supervisor restarts.")
+                    .font(k.ty.small)
+                    .color(c.text_muted)
+                    .wrap(),
+            );
+        } else {
+            let mut chips = row()
+                .w_full()
+                .gap(4.0)
+                .flex_wrap()
+                .center_y()
+                .child(section_label(frame, "PLACEMENT"));
+            let mut options = vec![(
+                format!("new-room-head-{index}-placement-local"),
+                "On this machine".to_owned(),
+                String::new(),
+            )];
+            for placement in placements {
+                options.push((
+                    format!("new-room-head-{index}-placement-{}", placement.id.as_str()),
+                    placement.description.clone(),
+                    placement.id.as_str().to_owned(),
+                ));
+            }
+            for (key, label, value) in options {
+                let active = head.placement == value;
+                let target = value;
+                chips = chips.child(
+                    row()
+                        .key(key)
+                        .role("button")
+                        .label(format!("Placement: {label}"))
+                        .a11y_selected(active)
+                        .focusable(true)
+                        .press_on_return()
+                        .h(chip_height)
+                        .px(8.0)
+                        .center_y()
+                        .radius(k.radius.md)
+                        .border(1.0, if active { c.bg_accent } else { c.border_base })
+                        .hover_fill(c.hover)
+                        .fill(if active {
+                            c.layer_01
+                        } else {
+                            Color::TRANSPARENT
+                        })
+                        .child(
+                            text(&label)
+                                .font(if active { k.ty.ui_medium } else { k.ty.ui })
+                                .color(if active { c.text_base } else { c.text_muted }),
+                        )
+                        .on_press(move |s: &mut State, _tx: &mut Tx| {
+                            s.model.dispatch(Action::SetRoomHeadPlacement {
+                                index,
+                                placement: target.clone(),
+                            });
+                        }),
+                );
+            }
+            card = card.child(chips);
+        }
+    }
+    let attached = head
+        .session_id
+        .as_deref()
+        .and_then(|id| s.model.session(id))
+        .map(|session| session.title.clone());
+    let attach_label = attached.as_deref().map_or_else(
+        || "Attach session".to_owned(),
+        |title| format!("Attached: {title}"),
+    );
+    let mut attach = row().w_full().gap(4.0).flex_wrap().center_y().child(
+        row()
+            .key(format!("new-room-head-{index}-attach"))
+            .role("button")
+            .label(&attach_label)
+            .expanded(head.attach_open)
+            .a11y_selected(head.session_id.is_some())
+            .focusable(true)
+            .press_on_return()
+            .h(chip_height)
+            .px(8.0)
+            .center_y()
+            .radius(k.radius.md)
+            .border(1.0, c.border_base)
+            .hover_fill(c.hover)
+            .child(
+                text(&attach_label)
+                    .font(k.ty.ui)
+                    .color(if head.session_id.is_some() {
+                        c.text_base
+                    } else {
+                        c.text_muted
+                    }),
+            )
+            .on_press(move |s: &mut State, _tx: &mut Tx| {
+                s.model.dispatch(Action::ToggleRoomHeadAttach(index));
+            }),
+    );
+    if head.attach_open {
+        let choices = s.model.session_choices();
+        if choices.is_empty() {
+            attach = attach.child(
+                text("No sessions on this host.")
+                    .font(k.ty.small)
+                    .color(c.text_muted),
+            );
+        } else {
+            attach = attach.child(
+                row()
+                    .key(format!("new-room-head-{index}-session-new"))
+                    .role("button")
+                    .label("Start a new session")
+                    .a11y_selected(head.session_id.is_none())
+                    .focusable(true)
+                    .press_on_return()
+                    .h(chip_height)
+                    .px(8.0)
+                    .center_y()
+                    .radius(k.radius.md)
+                    .border(1.0, c.border_base)
+                    .hover_fill(c.hover)
+                    .child(text("New session").font(k.ty.small).color(c.text_muted))
+                    .on_press(move |s: &mut State, _tx: &mut Tx| {
+                        s.model.dispatch(Action::SetRoomHeadSession {
+                            index,
+                            session_id: None,
+                        });
+                    }),
+            );
+            for (id, title) in choices.into_iter().take(12) {
+                let active = head.session_id.as_deref() == Some(id.as_str());
+                let target = id.clone();
+                attach = attach.child(
+                    row()
+                        .key(format!("new-room-head-{index}-session-{id}"))
+                        .role("button")
+                        .label(format!("Attach {title}"))
+                        .a11y_selected(active)
+                        .focusable(true)
+                        .press_on_return()
+                        .h(chip_height)
+                        .px(8.0)
+                        .center_y()
+                        .radius(k.radius.md)
+                        .border(1.0, if active { c.bg_accent } else { c.border_base })
+                        .hover_fill(c.hover)
+                        .child(
+                            text(&title)
+                                .font(k.ty.small)
+                                .color(if active { c.text_base } else { c.text_muted })
+                                .truncate(),
+                        )
+                        .on_press(move |s: &mut State, _tx: &mut Tx| {
+                            s.model.dispatch(Action::SetRoomHeadSession {
+                                index,
+                                session_id: Some(target.clone()),
+                            });
+                        }),
+                );
+            }
+        }
+    }
+    card.child(attach)
+}
+
+fn room_heads_section(s: &State, frame: Frame) -> El {
+    let k = frame.k;
+    let c = &k.c;
+    let count = s.model.new_draft.room.heads.len();
+    let mut section = col()
+        .key("new-room-heads")
+        .w_full()
+        .gap(8.0)
+        .child(section_label(frame, "HEADS"));
+    for index in 0..count {
+        section = section.child(room_head_card(s, frame, index));
+    }
+    let can_add = count < 32;
+    let mut add = row()
+        .key("new-room-add-head")
+        .role("button")
+        .label("Add head")
+        .focusable(can_add)
+        .press_on_return()
+        .disabled(!can_add)
+        .h(frame.layout.target(30.0))
+        .px(10.0)
+        .center()
+        .gap(6.0)
+        .radius(k.radius.md)
+        .border(1.0, c.border_base)
+        .child(text("+ Add head").font(k.ty.ui).color(if can_add {
+            c.text_base
+        } else {
+            c.text_muted
+        }));
+    if can_add {
+        add = add
+            .hover_fill(c.hover)
+            .focus_ring(2.0, -1.0, c.bg_accent)
+            .on_press(|s: &mut State, _tx: &mut Tx| {
+                s.model.dispatch(Action::AddRoomHeadDraft);
+            });
+    }
+    section.child(add)
 }
 
 fn display_level(level: &str) -> String {
@@ -542,15 +1083,29 @@ fn config_card(s: &State, frame: Frame) -> El {
         .border(1.0, c.border_base)
         .radius(k.radius.lg)
         .padding(16.0)
-        .gap(16.0)
+        .gap(16.0);
+    if let Some(toggle) = mode_toggle(s, frame) {
+        card = card.child(toggle);
+    }
+    card = card
         .child(host_section(s, frame))
         .child(location_section(s, frame));
-    if let Some(harness) = harness_section(s, frame) {
-        card = card.child(harness);
-    }
-    card = card.child(model_section(s, frame));
-    if let Some(placement) = placement_section(s, frame) {
-        card = card.child(placement);
+    match s.model.new_draft.mode {
+        NewSessionMode::Session => {
+            if let Some(harness) = harness_section(s, frame) {
+                card = card.child(harness);
+            }
+            card = card.child(model_section(s, frame));
+            if let Some(placement) = placement_section(s, frame) {
+                card = card.child(placement);
+            }
+        }
+        NewSessionMode::Room => {
+            card = card
+                .child(room_name_section(s, frame))
+                .child(room_dispatch_section(s, frame))
+                .child(room_heads_section(s, frame));
+        }
     }
     card
 }
@@ -699,8 +1254,87 @@ fn composer(s: &State, frame: Frame) -> El {
         )
 }
 
+fn room_composer(s: &State, frame: Frame) -> El {
+    let draft = &s.model.new_draft;
+    let max_rows = if frame.height < 320.0 {
+        1
+    } else if frame.height < 500.0 {
+        2
+    } else {
+        6
+    };
+    let participants: Vec<ParticipantChip> = draft
+        .room
+        .heads
+        .iter()
+        .enumerate()
+        .filter_map(|(index, head)| {
+            let name = head.name.text.trim();
+            if name.is_empty() {
+                return None;
+            }
+            let subtitle = match head.model.as_deref().filter(|model| !model.is_empty()) {
+                Some(model) => Some(format!("{} · {model}", head.harness)),
+                None => Some(head.harness.clone()),
+            };
+            let role = head.role.text.trim();
+            let status = if s.model.room_harness_choices().contains(&head.harness) {
+                ParticipantStatus::Idle
+            } else {
+                ParticipantStatus::Offline
+            };
+            Some(ParticipantChip {
+                id: name.to_owned(),
+                name: name.to_owned(),
+                subtitle,
+                role: (!role.is_empty()).then(|| format!("{role} (#{})", index + 1)),
+                status,
+                active_tool: None,
+                clickable: false,
+            })
+        })
+        .collect();
+    let sendable =
+        !draft.prompt.text.trim().is_empty() && !draft.creating && !draft.prompt.is_composing();
+    chat_room::composer(
+        frame,
+        ComposerProps {
+            key_prefix: "new-session",
+            label: "Prompt",
+            placeholder: "Ask anything to start a room…",
+            hint: "Enter to send · Shift+Enter for a new line",
+            edit: &draft.prompt,
+            participants: &participants,
+            selected_targets: &draft.room.targets,
+            send_enabled: sendable,
+            busy: draft.creating,
+            turn_active: false,
+            allow_stop: false,
+            max_rows,
+        },
+        ComposerHandlers {
+            on_edit: Box::new(|s| &mut s.model.new_draft.prompt),
+            toggle_target: Box::new(|s, name| {
+                s.model
+                    .dispatch(Action::ToggleNewRoomTarget(name.to_owned()));
+            }),
+            insert_mention: Box::new(|s, name| {
+                s.model
+                    .dispatch(Action::InsertNewRoomMention(name.to_owned()));
+            }),
+            send: Box::new(|s| s.model.send_new_session()),
+            stop: None,
+        },
+    )
+}
+
 fn navigate(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    let choices = s.model.new_model_filtered_choices();
+    let target = s
+        .model
+        .new_draft
+        .picker_target
+        .unwrap_or(ModelPickerTarget::Session);
+    let choices = s.model.new_model_filtered_choices_for(target);
     let last = choices.len().saturating_sub(1);
     let index = match event.key {
         Key::Up => s.model.new_draft.picker_active.saturating_sub(1),
@@ -724,28 +1358,34 @@ fn navigate(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn popover(s: &State, frame: Frame) -> Option<El> {
-    if s.model.view() != ActiveView::NewSession
+    let view = s.model.view();
+    if !(view == ActiveView::NewSession || view == ActiveView::Room)
         || !s.model.new_draft.picker_open
-        || !s.model.new_model_picker_available()
     {
+        return None;
+    }
+    let target = s.model.new_draft.picker_target?;
+    if !s.model.new_model_picker_available_for(target) {
         return None;
     }
     let k = frame.k;
     let c = &k.c;
     let style = PickerStyle::new(k, frame.layout);
-    let choices = s.model.new_model_filtered_choices();
+    let choices = s.model.new_model_filtered_choices_for(target);
     let active = s
         .model
         .new_draft
         .picker_active
         .min(choices.len().saturating_sub(1));
     let active_key = choices.get(active).map(|choice| choice.key.clone());
-    let is_agy = s.model.new_harness() == "agy";
-    let current = if is_agy {
-        s.model.new_draft.agy_model.clone()
-    } else {
-        s.model.new_draft.poo_model.clone()
+    let is_agy = s.model.picker_harness(target) == "agy";
+    let current = s.model.picker_model(target);
+    let focus_return = match target {
+        ModelPickerTarget::Session => "new-model-picker".to_owned(),
+        ModelPickerTarget::RoomHead(index) => format!("new-room-head-{index}-model"),
+        ModelPickerTarget::RoomAddHead => "room-add-head-model".to_owned(),
     };
+    let anchor = focus_return.clone();
     let loading = is_agy
         && matches!(
             s.model.harness_models.as_ref(),
@@ -804,10 +1444,10 @@ pub(crate) fn popover(s: &State, frame: Frame) -> Option<El> {
         .role("dialog")
         .label("Choose model")
         .modal(true, |s: &mut State| s.model.close_new_model_picker())
-        .focus_return("new-model-picker")
+        .focus_return(focus_return)
         .w(360.0)
         .max_h(frame.height * 0.6)
-        .anchored_fit("new-model-picker", Side::Bottom, Align::Start, 4.0)
+        .anchored_fit(anchor, Side::Bottom, Align::Start, 4.0)
         .anchored_in("main")
         .radius(k.radius.lg)
         .fill(c.surface_float)
@@ -924,7 +1564,11 @@ pub fn view(s: &State, frame: Frame) -> El {
     if let Some(error) = error_notice(s, frame) {
         column = column.child(error);
     }
-    column = column.child(composer(s, frame));
+    column = column.child(if s.model.new_draft.mode == NewSessionMode::Room {
+        room_composer(s, frame)
+    } else {
+        composer(s, frame)
+    });
     col()
         .key("main")
         .label("New session")

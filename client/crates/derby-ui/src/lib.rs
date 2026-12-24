@@ -1,5 +1,6 @@
 //! Derby's Rune client.
 
+mod chat_room;
 mod completion;
 mod composer;
 mod conversation;
@@ -22,6 +23,7 @@ mod nodes;
 mod overview;
 #[cfg(not(target_arch = "wasm32"))]
 mod paste_file;
+mod room;
 pub mod settings;
 mod sidebar;
 mod silks;
@@ -33,7 +35,7 @@ mod tray;
 mod usage;
 pub mod work;
 use derby_theme::{Appearance, FAMILIES, FONTS, HEADING};
-pub use fixtures::SCENES;
+pub use fixtures::{SCENES, room_scene};
 #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
 pub const ICON: &[u8] = include_bytes!("../assets/AppIcon-macOS.png");
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "macos")))]
@@ -383,6 +385,7 @@ fn main_pane(s: &State, frame: Frame) -> El {
         }
         ActiveView::Nodes => return nodes::view(s, frame),
         ActiveView::NewSession => return new_session::view(s, frame),
+        ActiveView::Room => return room::view(s, frame),
         ActiveView::Session => {}
     }
     let k = frame.k;
@@ -433,7 +436,42 @@ fn main_pane(s: &State, frame: Frame) -> El {
     let mut main = if frame.compact() {
         main
     } else {
-        let header = row()
+        let back_link = session
+            .room_id
+            .as_deref()
+            .and_then(|room_id| {
+                s.model
+                    .room_summary(room_id)
+                    .map(|room| (room_id.to_owned(), room.name.clone()))
+            })
+            .map(|(room_id, name)| {
+                let label = format!("← Room: {name}");
+                let accessible = label.clone();
+                row()
+                    .key("back-to-room")
+                    .role("button")
+                    .label(&accessible)
+                    .description("Return to the room")
+                    .focusable(true)
+                    .press_on_return()
+                    .h(28.0)
+                    .px(8.0)
+                    .center_y()
+                    .radius(k.radius.md)
+                    .border(1.0, k.c.border_base)
+                    .hover_fill(k.c.hover)
+                    .focus_ring(2.0, -1.0, k.c.bg_accent)
+                    .child(
+                        text(&label)
+                            .font(k.ty.small_medium)
+                            .color(k.c.text_muted)
+                            .truncate(),
+                    )
+                    .on_press(move |s: &mut State, tx: &mut Tx| {
+                        s.perform(frame, Action::SelectRoom(room_id.clone()), tx)
+                    })
+            });
+        let mut header = row()
             .key("session-header")
             .h(52.0)
             .w_full()
@@ -446,7 +484,11 @@ fn main_pane(s: &State, frame: Frame) -> El {
                     .color(k.c.text_base)
                     .truncate()
                     .grow(1.0),
-            )
+            );
+        if let Some(link) = back_link {
+            header = header.child(link);
+        }
+        let header = header
             .child(if frame.chips_in_header() {
                 settings::chips(s, frame).max_w(296.0)
             } else {

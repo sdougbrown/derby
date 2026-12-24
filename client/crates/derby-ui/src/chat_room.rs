@@ -1,0 +1,885 @@
+//! Shared Ettin-style chat primitives: roster strip, message cards, permission
+//! cards and target-chip composer. Rooms and groups render the same pieces.
+use crate::{Frame, State};
+use derby_theme::TranscriptStyle;
+use rune::{Color, El, Key, TextEdit, Tx, col, el, icon, row, text};
+use rune_kit_core::{Markdown, Spinner, TextArea};
+use std::collections::BTreeSet;
+use std::rc::Rc;
+
+type NamedHandler = Box<dyn Fn(&mut State, &str)>;
+type StateHandler = Box<dyn Fn(&mut State)>;
+type EditHandler = Box<dyn for<'a> Fn(&'a mut State) -> &'a mut TextEdit>;
+type SharedSelect = Rc<dyn Fn(&mut State, &str)>;
+type SharedNamed = Rc<NamedHandler>;
+type SharedState = Rc<StateHandler>;
+type SharedEdit = Rc<EditHandler>;
+
+/// The semantic state one participant chip displays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParticipantStatus {
+    Idle,
+    Working,
+    Waiting,
+    Errored,
+    Offline,
+}
+
+impl ParticipantStatus {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Idle => "Idle",
+            Self::Working => "Working",
+            Self::Waiting => "Waiting",
+            Self::Errored => "Errored",
+            Self::Offline => "Offline",
+        }
+    }
+}
+
+/// One participant shown in a roster strip or target-chip composer.
+#[derive(Clone, Debug)]
+pub struct ParticipantChip {
+    pub id: String,
+    pub name: String,
+    pub subtitle: Option<String>,
+    pub role: Option<String>,
+    pub status: ParticipantStatus,
+    pub active_tool: Option<String>,
+    pub clickable: bool,
+}
+
+/// A semantic participant status dot or spinner.
+pub fn status_dot(frame: Frame, status: ParticipantStatus) -> El {
+    let k = frame.k;
+    let c = &k.c;
+    if status == ParticipantStatus::Working {
+        return Spinner::new()
+            .size(12.0)
+            .color(c.bg_accent)
+            .build(k)
+            .role("status")
+            .label("Working");
+    }
+    let color = match status {
+        ParticipantStatus::Waiting => c.warning.fg,
+        ParticipantStatus::Errored => c.danger.fg,
+        ParticipantStatus::Idle | ParticipantStatus::Offline => c.text_muted,
+        ParticipantStatus::Working => unreachable!(),
+    };
+    el().size(7.0, 7.0)
+        .radius(3.5)
+        .fill(color)
+        .role("status")
+        .label(status.label())
+}
+
+/// A horizontal, wrapping strip of participant chips.
+pub fn roster_strip(
+    frame: Frame,
+    participants: &[ParticipantChip],
+    trailing: Option<El>,
+    on_select: impl Fn(&mut State, &str) + 'static,
+) -> El {
+    let k = frame.k;
+    let c = &k.c;
+    let select: SharedSelect = Rc::new(on_select);
+    let mut strip = row()
+        .key("roster-strip")
+        .role("group")
+        .label("Participants")
+        .w_full()
+        .gap(6.0)
+        .flex_wrap()
+        .center_y();
+    for participant in participants {
+        let accent = derby_theme::participant_color(k, &participant.name);
+        let mut label = format!(
+            "{}, {}",
+            participant.name,
+            participant.status.label().to_lowercase()
+        );
+        if let Some(role) = participant.role.as_deref().filter(|role| !role.is_empty()) {
+            label.push_str(&format!(", {role}"));
+        }
+        if let Some(subtitle) = &participant.subtitle {
+            label.push_str(&format!(", {subtitle}"));
+        }
+        let mut chip = row()
+            .key(format!("roster-{}", participant.id))
+            .role(if participant.clickable {
+                "button"
+            } else {
+                "group"
+            })
+            .label(&label)
+            .h(frame.layout.target(30.0))
+            .px(8.0)
+            .gap(6.0)
+            .center_y()
+            .radius(k.radius.md)
+            .fill(c.layer_01)
+            .border(1.0, c.border_base)
+            .child(
+                status_dot(frame, participant.status)
+                    .key(format!("roster-{}-status", participant.id)),
+            )
+            .child(
+                text(&participant.name)
+                    .font(k.ty.ui_medium)
+                    .color(accent)
+                    .shrink(),
+            );
+        if let Some(role) = participant.role.as_deref().filter(|role| !role.is_empty()) {
+            chip = chip.child(
+                text(format!("· {role}"))
+                    .font(k.ty.small)
+                    .color(c.text_muted)
+                    .truncate(),
+            );
+        }
+        if let Some(subtitle) = participant.subtitle.as_deref() {
+            chip = chip.child(
+                text(subtitle)
+                    .font(k.ty.small)
+                    .color(c.text_muted)
+                    .truncate(),
+            );
+        }
+        if let Some(tool) = participant.active_tool.as_deref() {
+            chip = chip.child(
+                row()
+                    .key(format!("roster-{}-tool", participant.id))
+                    .role("status")
+                    .label(format!("Tool: {tool}"))
+                    .px(5.0)
+                    .py(1.0)
+                    .radius(k.radius.md)
+                    .fill(c.bg_base)
+                    .border(1.0, c.border_base)
+                    .child(text(tool).font(k.ty.mono).color(c.text_muted).truncate()),
+            );
+        }
+        if participant.clickable {
+            let id = participant.id.clone();
+            let select = Rc::clone(&select);
+            chip = chip
+                .focusable(true)
+                .press_on_return()
+                .focus_ring(2.0, -1.0, c.bg_accent)
+                .hover_fill(c.hover)
+                .press_fill(c.pressed)
+                .on_press(move |s: &mut State, _: &mut Tx| select(s, &id));
+        }
+        strip = strip.child(chip);
+    }
+    if let Some(trailing) = trailing {
+        strip = strip.child(trailing);
+    }
+    strip
+}
+
+/// Who wrote a message card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MessageAuthor {
+    Human,
+    Participant,
+    System,
+}
+
+/// One durable or streaming chat message.
+pub struct MessageCard<'a> {
+    pub key: &'a str,
+    pub author: &'a str,
+    pub author_kind: MessageAuthor,
+    pub targets: &'a [String],
+    pub timestamp: Option<&'a str>,
+    pub depth: u64,
+    pub mode: Option<&'a str>,
+    pub body: &'a str,
+    pub streaming: bool,
+    pub active_tool: Option<&'a str>,
+    pub participants: &'a [String],
+}
+
+fn strip_room_tokens(body: &str) -> (String, Vec<String>) {
+    let mut out = String::new();
+    let mut tokens = Vec::new();
+    let mut rest = body;
+    while let Some(start) = rest.find("<|room:") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + "<|room:".len()..];
+        let Some(end) = after.find("|>") else {
+            out.push_str(&rest[start..]);
+            rest = "";
+            break;
+        };
+        let token = after[..end].trim();
+        if !token.is_empty() {
+            tokens.push(token.to_owned());
+        }
+        rest = &after[end + 2..];
+        if out.ends_with(' ') && rest.starts_with(' ') {
+            rest = &rest[1..];
+        }
+    }
+    out.push_str(rest);
+    (out.trim().to_owned(), tokens)
+}
+
+fn highlight_mentions(body: &str, names: &[String]) -> String {
+    if names.is_empty() {
+        return body.to_owned();
+    }
+    let mut out = String::with_capacity(body.len());
+    let mut in_fence = false;
+    for line in body.split_inclusive('\n') {
+        if line.trim_start().starts_with("```") {
+            in_fence = !in_fence;
+            out.push_str(line);
+            continue;
+        }
+        if in_fence {
+            out.push_str(line);
+            continue;
+        }
+        let chars: Vec<char> = line.chars().collect();
+        let mut i = 0;
+        let mut in_code = false;
+        while i < chars.len() {
+            let ch = chars[i];
+            if ch == '`' {
+                in_code = !in_code;
+                out.push(ch);
+                i += 1;
+                continue;
+            }
+            if ch == '@' && !in_code {
+                let prev_ok = i == 0 || !chars[i - 1].is_ascii_alphanumeric();
+                let mut j = i + 1;
+                while j < chars.len()
+                    && (chars[j].is_ascii_alphanumeric() || chars[j] == '_' || chars[j] == '-')
+                {
+                    j += 1;
+                }
+                if prev_ok && j > i + 1 {
+                    let name: String = chars[i + 1..j].iter().collect();
+                    if names.iter().any(|candidate| candidate == &name) {
+                        out.push('`');
+                        out.push('@');
+                        out.push_str(&name);
+                        out.push('`');
+                        i = j;
+                        continue;
+                    }
+                }
+            }
+            out.push(ch);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// One message card with author badge, target/depth metadata and Markdown body.
+pub fn message_card(frame: Frame, style: &TranscriptStyle, card: MessageCard<'_>) -> El {
+    let k = frame.k;
+    let c = &k.c;
+    let (author_color, author_fill) = match card.author_kind {
+        MessageAuthor::Human => (c.submit_fg, c.bg_accent),
+        MessageAuthor::Participant => {
+            let color = derby_theme::participant_color(k, card.author);
+            (color, color.alpha(0.14))
+        }
+        MessageAuthor::System => (c.text_muted, c.pressed),
+    };
+    let border = if card.streaming {
+        derby_theme::participant_color(k, card.author).alpha(0.5)
+    } else {
+        c.border_base
+    };
+    let mut header = row().w_full().center_y().gap(6.0).child(
+        row()
+            .key(format!("{}-author", card.key))
+            .px(7.0)
+            .py(2.0)
+            .radius(k.radius.md)
+            .fill(author_fill)
+            .child(
+                text(card.author)
+                    .font(k.ty.small_medium)
+                    .color(author_color)
+                    .truncate(),
+            ),
+    );
+    if !card.targets.is_empty() {
+        let mut targets = row()
+            .gap(4.0)
+            .center_y()
+            .child(text("→").font(k.ty.small).color(c.text_muted));
+        for target in card.targets {
+            let color = derby_theme::participant_color(k, target);
+            targets = targets.child(
+                row()
+                    .key(format!("{}-target-{target}", card.key))
+                    .px(6.0)
+                    .py(1.0)
+                    .radius(k.radius.md)
+                    .fill(color.alpha(0.14))
+                    .child(
+                        text(format!("@{target}"))
+                            .font(k.ty.small_medium)
+                            .color(color)
+                            .truncate(),
+                    ),
+            );
+        }
+        header = header.child(targets);
+    }
+    let depth_label = match (card.depth, card.mode) {
+        (depth, Some(mode)) if depth > 0 => Some(format!("round {depth} · {mode}")),
+        (depth, None) if depth > 0 => Some(format!("round {depth}")),
+        (_, Some(mode)) => Some(mode.to_owned()),
+        _ => None,
+    };
+    if let Some(label) = depth_label {
+        header = header.child(
+            text(label)
+                .key(format!("{}-depth", card.key))
+                .font(k.ty.small_medium)
+                .color(c.text_muted)
+                .px(6.0)
+                .py(1.0)
+                .radius(k.radius.md)
+                .border(1.0, c.border_base),
+        );
+    }
+    header = header.child(el().grow(1.0));
+    if let Some(tool) = card.active_tool {
+        header = header.child(
+            row()
+                .key(format!("{}-tool", card.key))
+                .role("status")
+                .label(format!("Tool: {tool}"))
+                .px(6.0)
+                .py(1.0)
+                .radius(k.radius.md)
+                .fill(c.bg_base)
+                .border(1.0, c.border_base)
+                .child(text(tool).font(k.ty.mono).color(c.text_muted).truncate()),
+        );
+    }
+    if let Some(timestamp) = card.timestamp {
+        header = header.child(
+            text(timestamp)
+                .font(k.ty.small)
+                .color(c.text_muted)
+                .shrink(),
+        );
+    }
+    let mut message = col()
+        .key(card.key)
+        .role("article")
+        .label(format!("{} message", card.author))
+        .w_full()
+        .gap(6.0)
+        .px(12.0)
+        .py(10.0)
+        .radius(k.radius.md)
+        .fill(c.layer_01)
+        .border(1.0, border)
+        .child(header);
+    let (body, tokens) = strip_room_tokens(card.body);
+    if !tokens.is_empty() {
+        let mut tokens_row = row()
+            .key(format!("{}-tokens", card.key))
+            .gap(4.0)
+            .flex_wrap()
+            .center_y();
+        for (index, token) in tokens.iter().enumerate() {
+            tokens_row = tokens_row.child(
+                row()
+                    .key(format!("{}-token-{index}", card.key))
+                    .px(6.0)
+                    .py(1.0)
+                    .radius(k.radius.md)
+                    .fill(c.bg_base)
+                    .border(1.0, c.border_base)
+                    .child(text(token).font(k.ty.small_medium).color(c.text_muted)),
+            );
+        }
+        message = message.child(tokens_row);
+    }
+    if !body.is_empty() {
+        let highlighted = highlight_mentions(&body, card.participants);
+        message = message.child(
+            Markdown::borrowed()
+                .style(style.markdown.clone())
+                .scroll_wide(style.layout != derby_theme::Layout::Wide)
+                .wrap_anywhere(true)
+                .tasks_read_only()
+                .selectable(true)
+                .streaming_motion(false)
+                .build_str(k, &highlighted)
+                .key(format!("{}-body", card.key)),
+        );
+    }
+    if card.streaming {
+        message = message.child(
+            row()
+                .key(format!("{}-working", card.key))
+                .role("status")
+                .label("Working")
+                .gap(6.0)
+                .center_y()
+                .child(
+                    Spinner::new()
+                        .size(12.0)
+                        .color(derby_theme::participant_color(k, card.author))
+                        .build(k),
+                )
+                .child(text("Working").font(k.ty.ui).color(c.text_muted)),
+        );
+    }
+    message
+}
+
+/// One pending permission ask shown inline in the room.
+pub struct PermissionCard<'a> {
+    pub key: &'a str,
+    pub head: &'a str,
+    pub tool: &'a str,
+    pub summary: &'a str,
+}
+
+/// An inline permission card with Allow and Deny actions.
+pub fn permission_card(
+    frame: Frame,
+    style: &TranscriptStyle,
+    card: PermissionCard<'_>,
+    on_answer: impl Fn(&mut State, &str) + 'static,
+) -> El {
+    let k = frame.k;
+    let c = &k.c;
+    let answer: SharedSelect = Rc::new(on_answer);
+    let accent = derby_theme::participant_color(k, card.head);
+    let button = |key: String, label: &'static str, decision: &'static str| {
+        let answer = Rc::clone(&answer);
+        row()
+            .key(key)
+            .role("button")
+            .label(label)
+            .focusable(true)
+            .press_on_return()
+            .h(style.layout.target(32.0))
+            .px(14.0)
+            .center()
+            .radius(k.radius.md)
+            .on_press(move |s: &mut State, _: &mut Tx| answer(s, decision))
+    };
+    let allow_key = format!("{}-allow", card.key);
+    let deny_key = format!("{}-deny", card.key);
+    let allow = button(allow_key, "Allow", "allow")
+        .fill(derby_theme::yellow())
+        .hover(c.hover)
+        .press(c.pressed)
+        .child(
+            text("Allow")
+                .font(k.ty.ui_medium)
+                .color(derby_theme::on_yellow()),
+        );
+    let deny = button(deny_key, "Deny", "deny")
+        .border(1.0, c.border_base)
+        .hover_fill(c.hover)
+        .child(text("Deny").font(k.ty.ui_medium).color(c.text_base));
+    col()
+        .key(card.key)
+        .role("group")
+        .label(format!(
+            "{} requests permission for {}",
+            card.head, card.tool
+        ))
+        .w_full()
+        .gap(8.0)
+        .padding(12.0)
+        .radius(k.radius.md)
+        .fill(style.permission)
+        .border(1.0, c.warning.fg.alpha(0.5))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(
+                    row()
+                        .key(format!("{}-head", card.key))
+                        .px(7.0)
+                        .py(2.0)
+                        .radius(k.radius.md)
+                        .fill(accent.alpha(0.14))
+                        .child(
+                            text(card.head)
+                                .font(k.ty.small_medium)
+                                .color(accent)
+                                .truncate(),
+                        ),
+                )
+                .child(
+                    text("requests permission")
+                        .font(k.ty.ui)
+                        .color(c.text_muted)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
+                )
+                .child(
+                    row()
+                        .key(format!("{}-tool", card.key))
+                        .px(6.0)
+                        .py(1.0)
+                        .radius(k.radius.md)
+                        .fill(c.bg_base)
+                        .border(1.0, c.border_base)
+                        .child(text(card.tool).font(k.ty.mono).color(c.text_muted)),
+                ),
+        )
+        .child(
+            text(card.summary)
+                .key(format!("{}-summary", card.key))
+                .font(k.ty.ui)
+                .color(c.text_base)
+                .wrap(),
+        )
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(el().grow(1.0))
+                .child(deny)
+                .child(allow),
+        )
+}
+
+/// Props for the shared target-chip composer.
+pub struct ComposerProps<'a> {
+    pub key_prefix: &'a str,
+    pub label: &'a str,
+    pub placeholder: &'a str,
+    pub hint: &'a str,
+    pub edit: &'a TextEdit,
+    pub participants: &'a [ParticipantChip],
+    pub selected_targets: &'a BTreeSet<String>,
+    pub send_enabled: bool,
+    pub busy: bool,
+    pub turn_active: bool,
+    pub allow_stop: bool,
+    pub max_rows: usize,
+}
+
+/// State callbacks the shared composer invokes.
+pub struct ComposerHandlers {
+    pub on_edit: EditHandler,
+    pub toggle_target: NamedHandler,
+    pub insert_mention: NamedHandler,
+    pub send: StateHandler,
+    pub stop: Option<StateHandler>,
+}
+
+fn mention_query(text: &str) -> Option<&str> {
+    let token = text.rsplit(char::is_whitespace).next().unwrap_or("");
+    let prefix = token.strip_prefix('@')?;
+    (!prefix.contains('@')).then_some(prefix)
+}
+
+fn target_chip(
+    frame: Frame,
+    key: String,
+    label: String,
+    active: bool,
+    accent: Color,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
+    let k = frame.k;
+    let c = &k.c;
+    row()
+        .key(key)
+        .role("button")
+        .label(label.clone())
+        .a11y_selected(active)
+        .focusable(true)
+        .press_on_return()
+        .h(frame.layout.target(26.0))
+        .px(8.0)
+        .center_y()
+        .radius(k.radius.md)
+        .border(1.0, if active { accent } else { c.border_base })
+        .fill(if active {
+            accent.alpha(0.14)
+        } else {
+            Color::TRANSPARENT
+        })
+        .hover_fill(c.hover)
+        .focus_ring(2.0, -1.0, c.bg_accent)
+        .child(
+            text(label)
+                .font(if active {
+                    k.ty.small_medium
+                } else {
+                    k.ty.small
+                })
+                .color(if active { accent } else { c.text_muted }),
+        )
+        .on_press(move |s: &mut State, _: &mut Tx| on_press(s))
+}
+
+/// The shared target-chip composer with `@mention` suggestions and Stop.
+pub fn composer(frame: Frame, props: ComposerProps<'_>, handlers: ComposerHandlers) -> El {
+    let k = frame.k;
+    let c = &k.c;
+    let style = derby_theme::ComposerStyle::new(k, frame.touch);
+    let on_edit: SharedEdit = Rc::new(handlers.on_edit);
+    let toggle_target: SharedNamed = Rc::new(handlers.toggle_target);
+    let insert_mention: SharedNamed = Rc::new(handlers.insert_mention);
+    let send: SharedState = Rc::new(handlers.send);
+    let stop: Option<SharedState> = handlers.stop.map(Rc::new);
+    let prefix = props.key_prefix;
+
+    let mut targets = row()
+        .key(format!("{prefix}-targets"))
+        .role("group")
+        .label("Message targets")
+        .w_full()
+        .gap(4.0)
+        .flex_wrap()
+        .center_y()
+        .px(8.0)
+        .pt(8.0);
+    let all_toggle = Rc::clone(&toggle_target);
+    targets = targets.child(target_chip(
+        frame,
+        format!("{prefix}-target-all"),
+        "All".into(),
+        props.selected_targets.is_empty(),
+        c.bg_accent,
+        move |s| all_toggle(s, ""),
+    ));
+    for participant in props.participants {
+        if participant.name.trim().is_empty() {
+            continue;
+        }
+        let name = participant.name.clone();
+        let active = props.selected_targets.contains(&name);
+        let accent = derby_theme::participant_color(k, &name);
+        let toggle = Rc::clone(&toggle_target);
+        targets = targets.child(target_chip(
+            frame,
+            format!("{prefix}-target-{}", participant.id),
+            format!("@{name}"),
+            active,
+            accent,
+            move |s| toggle(s, &name),
+        ));
+    }
+
+    let mut suggestions: Option<El> = None;
+    if props.edit.focused
+        && let Some(query) = mention_query(&props.edit.text)
+    {
+        let query_lower = query.to_lowercase();
+        let matches: Vec<&ParticipantChip> = props
+            .participants
+            .iter()
+            .filter(|participant| {
+                !participant.name.trim().is_empty()
+                    && participant.name.to_lowercase().starts_with(&query_lower)
+            })
+            .collect();
+        if !matches.is_empty() {
+            let mut suggestions_row = row()
+                .key(format!("{prefix}-mentions"))
+                .role("group")
+                .label("Mention suggestions")
+                .w_full()
+                .gap(4.0)
+                .flex_wrap()
+                .center_y()
+                .px(8.0)
+                .pt(4.0);
+            for participant in matches {
+                let name = participant.name.clone();
+                let insert = Rc::clone(&insert_mention);
+                let accent = derby_theme::participant_color(k, &name);
+                suggestions_row = suggestions_row.child(
+                    row()
+                        .key(format!("{prefix}-mention-{}", participant.id))
+                        .role("button")
+                        .label(format!("Mention @{name}"))
+                        .focusable(true)
+                        .press_on_return()
+                        .h(frame.layout.target(24.0))
+                        .px(7.0)
+                        .center_y()
+                        .radius(k.radius.md)
+                        .border(1.0, c.border_base)
+                        .fill(c.layer_01)
+                        .hover_fill(c.hover)
+                        .child(
+                            text(format!("@{name}"))
+                                .font(k.ty.small_medium)
+                                .color(accent),
+                        )
+                        .on_press(move |s: &mut State, _: &mut Tx| insert(s, &name)),
+                );
+            }
+            suggestions = Some(suggestions_row);
+        }
+    }
+
+    let edit_for_field = Rc::clone(&on_edit);
+    let edit_for_key = Rc::clone(&on_edit);
+    let send_for_field = Rc::clone(&send);
+    let mut field_kit = k.clone();
+    field_kit.c.text_faint = c.text_muted;
+    let field = TextArea::new(props.edit)
+        .plain()
+        .label(props.label)
+        .description(props.hint)
+        .on_key_preview(move |s: &mut State, event, _| {
+            if !(event.mods.ctrl || event.mods.cmd) {
+                return false;
+            }
+            let j = match &event.key {
+                Key::Command(ch) => ch.eq_ignore_ascii_case(&'j'),
+                Key::Text(t) => t.eq_ignore_ascii_case("j") || t == "\n",
+                _ => false,
+            };
+            if j {
+                edit_for_key(s).insert("\n");
+                return true;
+            }
+            false
+        })
+        .placeholder(props.placeholder)
+        .width(None)
+        .auto_grow(1, props.max_rows)
+        .wrap_anywhere()
+        .on_edit(move |s: &mut State| edit_for_field(s))
+        .on_submit(move |s: &mut State, _| send_for_field(s))
+        .build(&field_kit)
+        .min_h(style.target)
+        .key(format!("{prefix}-input"));
+
+    let mut tail = row().w_full().px(8.0).pb(8.0).gap(8.0).center_y().child(
+        text(props.hint)
+            .font(k.ty.small)
+            .color(c.text_muted)
+            .grow(1.0)
+            .min_w(0.0)
+            .truncate(),
+    );
+    if props.turn_active
+        && props.allow_stop
+        && let Some(stop) = stop
+    {
+        tail = tail.child(
+            row()
+                .key(format!("{prefix}-stop"))
+                .role("button")
+                .label("Stop")
+                .description("Stop the active turn")
+                .focusable(true)
+                .press_on_return()
+                .h(style.target)
+                .px(10.0)
+                .center()
+                .gap(6.0)
+                .radius(k.radius.md)
+                .fill(c.danger.bg)
+                .border(1.0, c.danger.border)
+                .focus_ring(2.0, -1.0, c.bg_accent)
+                .hover(c.hover)
+                .press(c.pressed)
+                .child(icon(&crate::icons::STOP, 14.0).color(c.danger.fg))
+                .child(text("Stop").font(k.ty.ui_medium).color(c.danger.fg))
+                .on_press(move |s: &mut State, _: &mut Tx| stop(s)),
+        );
+    }
+    let send_button = if props.busy {
+        row()
+            .key(format!("{prefix}-send"))
+            .role("status")
+            .label("Sending")
+            .busy(true)
+            .size(style.target, style.target)
+            .center()
+            .radius(k.radius.md)
+            .fill(derby_theme::yellow())
+            .child(
+                Spinner::new()
+                    .size(16.0)
+                    .color(derby_theme::on_yellow())
+                    .build(k),
+            )
+    } else {
+        let enabled = props.send_enabled;
+        let send = Rc::clone(&send);
+        let mut button = row()
+            .key(format!("{prefix}-send"))
+            .role("button")
+            .label("Send")
+            .description("Send this message")
+            .focusable(enabled)
+            .press_on_return()
+            .disabled(!enabled)
+            .min_w(style.target)
+            .h(style.target)
+            .px(12.0)
+            .center()
+            .gap(6.0)
+            .radius(k.radius.md)
+            .focus_ring(2.0, -1.0, c.bg_accent)
+            .child(icon(&crate::icons::ARROW_UPWARD, 16.0).color(if enabled {
+                derby_theme::on_yellow()
+            } else {
+                c.text_muted
+            }))
+            .child(text("Send").font(k.ty.ui_medium).color(if enabled {
+                derby_theme::on_yellow()
+            } else {
+                c.text_muted
+            }));
+        if enabled {
+            button = button
+                .fill(derby_theme::yellow())
+                .hover(c.hover)
+                .press(c.pressed)
+                .on_press(move |s: &mut State, _: &mut Tx| send(s));
+        } else {
+            button = button.border(1.0, style.border);
+        }
+        button
+    };
+    tail = tail.child(send_button);
+
+    let mut panel = col()
+        .key(format!("{prefix}-composer"))
+        .role("group")
+        .label("Composer")
+        .w_full()
+        .fill(style.field)
+        .radius(k.radius.lg)
+        .border(
+            1.0,
+            if props.edit.focused {
+                style.focus
+            } else {
+                style.border
+            },
+        )
+        .child(targets);
+    if let Some(suggestions) = suggestions {
+        panel = panel.child(suggestions);
+    }
+    panel.child(field).child(tail)
+}

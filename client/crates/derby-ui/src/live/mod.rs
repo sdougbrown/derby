@@ -164,7 +164,23 @@ pub(crate) struct Snapshot {
     pub creating_session: bool,
     /// Why the last lazy new-session creation failed.
     pub create_error: Option<String>,
+    /// Whether the lazy new-room creation is in flight.
+    pub creating_room: bool,
+    /// Why the last lazy new-room creation failed.
+    pub room_create_error: Option<String>,
 }
+/// One lazy room creation with its first prompt and per-message targets.
+pub struct RoomCreateAndSend {
+    pub name: String,
+    pub working_dir: String,
+    pub heads: Vec<derby_wire::derby::RoomHeadSpec>,
+    pub max_depth: Option<i64>,
+    pub max_auto: Option<i64>,
+    pub parallel_fanout: bool,
+    pub prompt: String,
+    pub targets: Vec<String>,
+}
+
 enum Input {
     Request(work::Request),
     Settings(crate::settings::Request),
@@ -409,6 +425,7 @@ fn pump<L: Link, T: Transfer>(
     driver.set_waker(signal);
     let mut status = Status::Connecting;
     let mut sidebar = sidebar::Sidebar::default();
+    let mut room = room::Room::default();
     let mut composer = composer::Composer::new()?;
     let mut models_refresh: Option<Ticket> = None;
     let mut poo_models: Vec<derby_wire::poo::ModelInfo> = Vec::new();
@@ -444,7 +461,7 @@ fn pump<L: Link, T: Transfer>(
         if previous != status && status == Status::Connected {
             metadata.clear();
             sidebar.connect();
-            room::connect(&mut driver);
+            room.connect(&mut driver);
             active_runs.clear();
             refresh_due = visible.then(|| start.elapsed() + refresh_every);
             if models_refresh.is_none() {
@@ -460,6 +477,7 @@ fn pump<L: Link, T: Transfer>(
             if sidebar.creating {
                 sidebar.fail_create("Connection lost before the session became ready.".into());
             }
+            room.disconnect();
         }
         #[cfg(not(target_arch = "wasm32"))]
         let mut stop = false;
@@ -563,11 +581,14 @@ fn pump<L: Link, T: Transfer>(
                 }
                 Input::RefreshHarnessUsage(_) => {}
                 Input::Room(request) if status == Status::Connected => {
-                    if room::submit(&mut driver, request).is_err() {
+                    if room.submit(&mut driver, request).is_err() {
                         sidebar.notice = Some("Could not update rooms.".into());
                     }
                 }
-                Input::Room(_) => sidebar.notice = Some("Not connected".into()),
+                Input::Room(_) => {
+                    sidebar.notice = Some("Not connected".into());
+                    room.fail("Not connected.".into());
+                }
                 Input::AutoTitle(id, title) if status == Status::Connected => {
                     sidebar.auto_title(id, title)
                 }
@@ -606,6 +627,7 @@ fn pump<L: Link, T: Transfer>(
                 refresh_due = None;
             }
             sidebar.drive(&mut driver, &mut journal, &mut composer);
+            room.drive(&mut driver);
             let _ = driver
                 .dispatch(|s, _| ((), s.refresh_history(start.elapsed()).into_iter().collect()));
             if let Some(id) = journal.saved().selected.as_deref() {
@@ -665,6 +687,8 @@ fn pump<L: Link, T: Transfer>(
             poo_models: poo_models.clone(),
             creating_session: sidebar.creating,
             create_error: sidebar.create_error.clone(),
+            creating_room: room.creating,
+            room_create_error: room.create_error.clone(),
             form: selected
                 .as_ref()
                 .map(|id| settings::project(driver.store(), id, &composer.actions))

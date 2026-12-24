@@ -117,7 +117,7 @@ fn items(s: &State) -> [Item; 5] {
             label: "Sessions",
             description: "Sessions across projects",
             icon: &icons::CHAT,
-            active: view == ActiveView::Session,
+            active: matches!(view, ActiveView::Session | ActiveView::Room),
             highlight: false,
             attention: false,
         },
@@ -168,7 +168,8 @@ fn wire(frame: Frame, s: &State, compact: bool) -> Vec<El> {
         let item = match key {
             "nav-sessions" => button(frame, def, compact, move |s, tx| {
                 if compact {
-                    let on_sessions = s.model.view() == ActiveView::Session;
+                    let on_sessions =
+                        matches!(s.model.view(), ActiveView::Session | ActiveView::Room);
                     if on_sessions || s.model.selected_id().is_none() {
                         s.drawer = !s.drawer;
                         if s.drawer {
