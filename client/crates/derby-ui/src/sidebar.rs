@@ -108,6 +108,12 @@ impl State {
         self.filter_inactive();
     }
 
+    fn apply_session_filter(&mut self, filter: SessionFilter) {
+        self.model.dispatch(Action::SetSessionFilter(filter));
+        #[cfg(not(target_arch = "wasm32"))]
+        self.session_filter_inactive(filter);
+    }
+
     pub(super) fn clear_filter(&mut self) {
         self.filter = Default::default();
         self.apply_filter();
@@ -116,16 +122,21 @@ impl State {
     pub(crate) fn open_filter(&mut self, tx: &mut Tx) {
         self.filter_open = true;
         self.drawer = true;
+        self.pane.set_open(true);
         tx.focus_when_shown("filter", true);
     }
 
     fn select_first_row(&mut self, frame: Frame, tx: &mut Tx) -> bool {
-        let action = self.model.rows.iter().find_map(|row| match row {
-            Row::Session(id) => Some(Action::Select(id.clone())),
-            Row::Room(id) => Some(Action::SelectRoom(id.clone())),
-            _ => None,
+        let hit = self.groups().find_map(|group| {
+            let action = group.model.rows.iter().find_map(|row| match row {
+                Row::Session(id) => Some(Action::Select(id.clone())),
+                Row::Room(id) => Some(Action::SelectRoom(id.clone())),
+                _ => None,
+            })?;
+            Some((group.id().cloned(), action))
         });
-        if let Some(action) = action {
+        if let Some((host, action)) = hit {
+            self.activate_host(host.as_ref());
             self.perform(frame, action, tx);
             true
         } else {
@@ -1160,7 +1171,10 @@ fn sessions_header(s: &State, frame: Frame) -> El {
             .key("filter");
         header = header.child(filter);
     }
-    let hidden_inactive = s.model.hidden_inactive_count();
+    let hidden_inactive: usize = s
+        .groups()
+        .map(|group| group.model.hidden_inactive_count())
+        .sum();
     if s.filter_open || hidden_inactive > 0 || s.model.session_filter() != SessionFilter::Active {
         header = header.child(session_filter_chips(s, frame, hidden_inactive));
     }
@@ -1198,7 +1212,7 @@ fn session_filter_chips(s: &State, frame: Frame, hidden_inactive: usize) -> El {
                     .color(if active { c.text_base } else { c.text_muted }),
             )
             .on_press(move |s: &mut State, _tx: &mut Tx| {
-                s.model.dispatch(Action::SetSessionFilter(filter));
+                s.apply_session_filter(filter);
             })
     };
     let all = if hidden_inactive > 0 {

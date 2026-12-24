@@ -545,6 +545,24 @@ fn run_row(
     })
 }
 
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_namespace = Date, js_name = now)]
+    fn js_date_now_ms() -> f64;
+}
+
+fn current_unix_secs() -> i64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        (js_date_now_ms() / 1000.0) as i64
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        chrono::Utc::now().timestamp()
+    }
+}
+
 impl Model {
     pub fn live(manager: crate::live::HostManager, id: crate::live::HostId) -> Self {
         assert!(manager.host(&id).is_some());
@@ -629,6 +647,12 @@ impl Model {
         }
     }
     fn poll_host(&mut self, #[cfg(target_arch = "wasm32")] tx: &mut rune::Tx) -> bool {
+        let blocked_before = self.blocked;
+        let selected_before = self.selected.clone();
+        let status_before = selected_before
+            .as_deref()
+            .and_then(|id| self.sessions.get(id))
+            .map(|session| session_status(self, session));
         let Some(live) = &mut self.live else {
             return false;
         };
@@ -793,7 +817,17 @@ impl Model {
                 self.view = ActiveView::Session;
             }
         }
-        if changed || rooms_changed {
+        let status_after = self
+            .selected
+            .as_deref()
+            .and_then(|id| self.sessions.get(id))
+            .map(|session| session_status(self, session));
+        if changed
+            || rooms_changed
+            || self.blocked != blocked_before
+            || self.selected != selected_before
+            || status_after != status_before
+        {
             self.group()
         }
         true
@@ -922,8 +956,7 @@ impl Model {
     }
 
     fn now_secs(&self) -> i64 {
-        self.now_secs
-            .unwrap_or_else(|| chrono::Utc::now().timestamp())
+        self.now_secs.unwrap_or_else(current_unix_secs)
     }
 
     pub fn session_filter(&self) -> SessionFilter {
@@ -2755,6 +2788,7 @@ impl Model {
             Answer(answer) if self.active(&answer.session_id, Mode::Browse) => {
                 if let Some(t) = self.transcripts.get_mut(&answer.session_id) {
                     t.dispatch(answer);
+                    self.group();
                 }
                 return;
             }
@@ -4041,6 +4075,40 @@ mod tests {
         model.dispatch(SetSessionFilter(SessionFilter::Active));
         assert_eq!(visible_rooms(&model).len(), 3);
         assert_eq!(model.hidden_inactive_count(), 1);
+    }
+
+    #[test]
+    fn answering_permission_updates_waiting_filter_and_sort_order() {
+        let mut model = Model::load(
+            vec![],
+            vec![
+                Session {
+                    last_activity: Some(10),
+                    ..session("waiting")
+                },
+                Session {
+                    running: true,
+                    last_activity: Some(200),
+                    ..session("running")
+                },
+            ],
+            BTreeSet::new(),
+        );
+        open_ask(&mut model, "waiting");
+        model.set_now_secs(Some(1000));
+        model.dispatch(Select("waiting".into()));
+        model.dispatch(SetSessionFilter(SessionFilter::Waiting));
+        assert_eq!(visible_ids(&model), vec!["waiting"]);
+
+        model.dispatch(Answer(crate::transcript::Answer {
+            session_id: "waiting".into(),
+            ask_id: "ask-waiting".into(),
+            decision: crate::transcript::Decision::Allow,
+        }));
+        assert!(visible_ids(&model).is_empty());
+
+        model.dispatch(SetSessionFilter(SessionFilter::Active));
+        assert_eq!(visible_ids(&model), vec!["running", "waiting"]);
     }
 
     #[test]
