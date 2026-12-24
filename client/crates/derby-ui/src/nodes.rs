@@ -2,7 +2,7 @@
 //! Appearance (Silks) controls, all inside the main pane.
 use crate::{Frame, State};
 use derby_theme::{HEADING, yellow};
-use rune::{El, Tx, col, el, row, text};
+use rune::{El, Tx, col, row, text};
 
 pub(crate) fn action_button(
     frame: Frame,
@@ -86,8 +86,11 @@ pub(crate) fn node_section(s: &State, f: Frame) -> Option<El> {
     let mut list = col()
         .key("node-info")
         .w_full()
-        .gap(8.0)
-        .child(el().h(1.0).w_full().fill(k.c.border_base))
+        .fill(k.c.layer_01)
+        .border(1.0, k.c.border_base)
+        .radius(k.radius.lg)
+        .padding(16.0)
+        .gap(12.0)
         .child(heading);
     let info = match state {
         derby_state::NodeInfoState::Loading => {
@@ -265,15 +268,27 @@ pub fn view(s: &State, frame: Frame) -> El {
             .min_w(0.0)
             .truncate(),
     );
-    let mut body = col().w_full().max_w(derby_theme::COLUMN).gap(20.0);
+    let mut body = col().w_full().max_w(derby_theme::COLUMN).gap(16.0);
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(places) = crate::launch::places(s, frame) {
-        body = body.child(places);
+        body = body.child(
+            places
+                .fill(k.c.layer_01)
+                .border(1.0, k.c.border_base)
+                .radius(k.radius.lg)
+                .padding(16.0),
+        );
     }
     if let Some(node) = node_section(s, frame) {
         body = body.child(node);
     }
-    body = body.child(crate::silks::section(s, frame));
+    body = body.child(
+        crate::silks::section(s, frame)
+            .fill(k.c.layer_01)
+            .border(1.0, k.c.border_base)
+            .radius(k.radius.lg)
+            .padding(16.0),
+    );
     col()
         .key("main")
         .label("Nodes")

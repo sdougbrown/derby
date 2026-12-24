@@ -50,6 +50,7 @@ pub(crate) struct Projection {
     asks: Vec<(Ask, Value)>,
     activity: Vec<Activity>,
     pub active: bool,
+    runs_truncated: bool,
 }
 impl Projection {
     pub fn request(&self, id: &str) -> Option<Value> {
@@ -112,6 +113,7 @@ impl Projection {
         }
         t.entries = entries;
         t.activity = self.activity.clone();
+        t.runs_truncated = self.runs_truncated;
         t.replace_asks(self.asks.iter().map(|(a, _)| Ask {
             ask_id: a.ask_id.clone(),
             run_id: a.run_id.clone(),
@@ -399,6 +401,7 @@ fn run_rows(
     tree: Option<&derby::AvenorRunsResult>,
 ) {
     if let Some(tree) = tree {
+        p.runs_truncated = tree.truncated;
         return level(p, &tree.runs, 0, "");
     }
     let Some(feed) = feed else {
@@ -710,6 +713,18 @@ fn a_finished_group_counts_every_folded_run() {
                 && rows[1].state == RunState::Done
                 && rows[2].state == RunState::Failed
     ));
+}
+
+#[test]
+fn a_truncated_run_tree_is_flagged() {
+    let mut tree = tree(vec![run("rt-1", "running", "working", vec![])]);
+    tree.truncated = true;
+    let mut p = Projection::default();
+    run_rows(&mut p, None, Some(&tree));
+    assert!(p.runs_truncated);
+    let mut t = Transcript::default();
+    p.apply(&mut t);
+    assert!(t.runs_truncated);
 }
 
 #[test]

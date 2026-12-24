@@ -28,11 +28,16 @@ fn matching_project(
     })
 }
 
+const CREATE_TIMEOUT: Duration = Duration::from_secs(15);
+const CREATE_TIMEOUT_MESSAGE: &str =
+    "Session was created, but did not become ready in time. Check the session list.";
+
 struct PendingPrompt {
     session_id: Option<String>,
     prompt: String,
     reasoning: String,
     configured: bool,
+    deadline: Option<Instant>,
 }
 
 fn create_request(
@@ -142,6 +147,7 @@ impl Sidebar {
                 prompt,
                 reasoning,
                 configured: false,
+                deadline: None,
             });
             self.creating = true;
             self.create_error = None;
@@ -180,12 +186,30 @@ impl Sidebar {
             _ => return,
         });
     }
+    pub(super) fn deadline(&self) -> Option<Instant> {
+        self.pending_prompt
+            .as_ref()
+            .and_then(|prompt| prompt.deadline)
+    }
+
+    fn expire_pending_prompt(&mut self, now: Instant) {
+        if self
+            .pending_prompt
+            .as_ref()
+            .and_then(|prompt| prompt.deadline)
+            .is_some_and(|deadline| now >= deadline)
+        {
+            self.fail_create(CREATE_TIMEOUT_MESSAGE.into());
+        }
+    }
+
     pub fn drive<L: Link>(
         &mut self,
         d: &mut Core<L>,
         j: &mut Journal,
         composer: &mut super::composer::Composer,
     ) {
+        self.expire_pending_prompt(Instant::now());
         if let Some(ticket) = self.configure.take() {
             match ticket.result.try_recv() {
                 Ok(Ok(_)) => {
@@ -472,6 +496,7 @@ impl Sidebar {
             CallResult::SessionCreate(info) => {
                 if let Some(prompt) = &mut self.pending_prompt {
                     prompt.session_id = Some(info.session_id.clone());
+                    prompt.deadline = Some(Instant::now() + CREATE_TIMEOUT);
                 }
                 self.created = Some(info.session_id);
                 return self.refresh();
@@ -484,6 +509,7 @@ impl Sidebar {
                 let id = info.session_id.to_string();
                 if let Some(prompt) = &mut self.pending_prompt {
                     prompt.session_id = Some(id.clone());
+                    prompt.deadline = Some(Instant::now() + CREATE_TIMEOUT);
                 }
                 self.created = Some(id);
                 return self.refresh();
@@ -533,5 +559,33 @@ impl Sidebar {
         if std::mem::take(&mut self.refresh_again) {
             self.refresh();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pending_create_that_never_opens_times_out_and_keeps_the_session() {
+        let mut sidebar = Sidebar::default();
+        let deadline = Instant::now() + CREATE_TIMEOUT;
+        sidebar.pending_prompt = Some(PendingPrompt {
+            session_id: Some("s".into()),
+            prompt: "Keep this prompt".into(),
+            reasoning: "high".into(),
+            configured: false,
+            deadline: Some(deadline),
+        });
+        sidebar.creating = true;
+        sidebar.created = Some("s".into());
+        sidebar.expire_pending_prompt(deadline);
+        assert!(!sidebar.creating);
+        assert!(sidebar.pending_prompt.is_none());
+        assert_eq!(
+            sidebar.create_error.as_deref(),
+            Some(CREATE_TIMEOUT_MESSAGE)
+        );
+        assert_eq!(sidebar.created.as_deref(), Some("s"));
     }
 }

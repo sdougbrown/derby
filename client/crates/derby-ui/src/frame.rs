@@ -77,7 +77,11 @@ impl Frame {
             Layout::Compact => main,
             Layout::Medium => row()
                 .w_full()
-                .child(sidebar::view(s, self).w(SIDEBAR_MIN))
+                .child(
+                    sidebar::view(s, self)
+                        .w(SIDEBAR_MIN)
+                        .border_sides([0.0, 1.0, 0.0, 0.0], k.c.border_base),
+                )
                 .child(main.grow(1.0).min_w(0.0).shrink()),
             Layout::Wide => SplitView::new(main)
                 .toolbar(Toolbar::new().title("Derby"))
@@ -97,29 +101,34 @@ impl Frame {
             .or_else(|| s.model.project(s.model.selected()?.project_id.as_deref()))
             .map_or("", |p| &p.path);
         let connection = s.model.status.as_deref().unwrap_or("Offline · local");
-        let status = row()
-            .role("status")
-            .label("Workspace")
-            .h(24.0)
+        let status = col()
             .w_full()
-            .px(12.0)
-            .center_y()
-            .gap(8.0)
-            .fill(k.c.bg_deep)
+            .child(el().w_full().h(1.0).fill(k.c.border_base))
             .child(
-                text(path)
-                    .font(k.ty.mono)
-                    .color(k.c.text_muted)
-                    .grow(1.0)
-                    .truncate(),
-            )
-            .child(
-                el().size(6.0, 6.0)
-                    .radius(3.0)
-                    .fill(crate::connection_color(k, connection))
-                    .a11y_hidden(),
-            )
-            .child(text(connection).font(k.ty.ui).color(k.c.text_muted));
+                row()
+                    .role("status")
+                    .label("Workspace")
+                    .h(24.0)
+                    .w_full()
+                    .px(12.0)
+                    .center_y()
+                    .gap(8.0)
+                    .fill(k.c.bg_deep)
+                    .child(
+                        text(path)
+                            .font(k.ty.mono)
+                            .color(k.c.text_muted)
+                            .grow(1.0)
+                            .truncate(),
+                    )
+                    .child(
+                        el().size(6.0, 6.0)
+                            .radius(3.0)
+                            .fill(crate::connection_color(k, connection))
+                            .a11y_hidden(),
+                    )
+                    .child(text(connection).font(k.ty.ui).color(k.c.text_muted)),
+            );
         let [top, right, bottom, left] = self.insets;
         let mut root = col()
             .w_full()

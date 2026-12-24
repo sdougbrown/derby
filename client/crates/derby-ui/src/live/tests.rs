@@ -2706,3 +2706,62 @@ fn failed_new_session_create_preserves_draft_and_settings() {
     drop(ui);
     p.thread.join().unwrap();
 }
+
+#[test]
+fn disconnect_during_pending_prompt_clears_creating_and_preserves_the_draft() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    initialize_caps(&p, false, false, false);
+    p.reply(
+        "derby/projects.list",
+        json!({"items": [], "page": {"page_size": 50}}),
+    );
+    p.reply("session/list", json!({"sessions": [], "has_more": false}));
+    p.until(&mut ui, |m| {
+        m.harness_choices().is_some()
+            && m.poo_models.iter().any(|model| model.name == "deepseek-v4")
+    });
+    click(&mut ui, "nav-new");
+    click(&mut ui, "new-model-picker");
+    click(&mut ui, "new-model-option-deepseek-v4");
+    click(&mut ui, "new-reasoning-high");
+    send_new_prompt(&mut ui, "Keep this prompt");
+    let create = p.take();
+    assert_eq!(create["method"], "session/create");
+    p.put(json!({
+        "jsonrpc": "2.0",
+        "id": create["id"],
+        "result": {
+            "session_id": "ns-disconnect",
+            "mode": "logged",
+            "models": {},
+            "opening": 1
+        }
+    }));
+    let _refresh = p.wait_pump(&mut ui, "derby/projects.list");
+    p.inbox.fail(Failure::Transport("EOF".into()));
+    p.until(&mut ui, |m| {
+        m.status.as_deref() == Some("Reconnecting")
+            && !m.new_draft.creating
+            && m.new_draft.error.as_deref()
+                == Some("Connection lost before the session became ready.")
+    });
+    assert_eq!(ui.state.model.view(), ActiveView::NewSession);
+    assert_eq!(ui.state.model.new_draft.prompt.text, "Keep this prompt");
+    assert_eq!(
+        ui.state.model.new_draft.poo_model.as_deref(),
+        Some("deepseek-v4")
+    );
+    assert_eq!(
+        ui.state.model.new_draft.poo_reasoning.as_deref(),
+        Some("high")
+    );
+    assert!(ui.find("new-session-error").is_some());
+    assert!(
+        ui.accessibility_json()
+            .to_string()
+            .contains("Connection lost before the session became ready.")
+    );
+    drop(ui);
+    p.thread.join().unwrap();
+}

@@ -29,10 +29,7 @@ fn header(s: &State, frame: Frame) -> El {
 
 fn section_label(frame: Frame, label: &str) -> El {
     let k = frame.k;
-    text(label)
-        .font(k.ty.small_medium)
-        .color(k.c.text_muted)
-        .px(4.0)
+    text(label).font(k.ty.small_medium).color(k.c.text_muted)
 }
 
 fn location_control(s: &State, frame: Frame) -> El {
@@ -84,7 +81,7 @@ fn location_control(s: &State, frame: Frame) -> El {
 fn location_section(s: &State, frame: Frame) -> El {
     col()
         .w_full()
-        .gap(4.0)
+        .gap(6.0)
         .child(section_label(frame, "LOCATION"))
         .child(location_control(s, frame))
 }
@@ -96,7 +93,7 @@ fn host_section(s: &State, frame: Frame) -> El {
         let _ = frame;
         col()
             .w_full()
-            .gap(4.0)
+            .gap(6.0)
             .child(section_label(frame, "HOST / NODE"))
             .child(
                 row()
@@ -167,7 +164,7 @@ fn host_section(s: &State, frame: Frame) -> El {
             }
             return col()
                 .w_full()
-                .gap(4.0)
+                .gap(6.0)
                 .child(section_label(frame, "HOST / NODE"))
                 .child(group);
         }
@@ -182,7 +179,7 @@ fn host_section(s: &State, frame: Frame) -> El {
             .unwrap_or_else(|| "This host".into());
         col()
             .w_full()
-            .gap(4.0)
+            .gap(6.0)
             .child(section_label(frame, "HOST / NODE"))
             .child(
                 row()
@@ -243,7 +240,7 @@ fn harness_section(s: &State, frame: Frame) -> Option<El> {
     Some(
         col()
             .w_full()
-            .gap(4.0)
+            .gap(6.0)
             .child(section_label(frame, "HARNESS"))
             .child(choices_row),
     )
@@ -519,7 +516,7 @@ fn placement_section(s: &State, frame: Frame) -> Option<El> {
     }
     let mut section = col()
         .w_full()
-        .gap(4.0)
+        .gap(6.0)
         .child(section_label(frame, "PLACEMENT"))
         .child(choices);
     if stale {
@@ -545,7 +542,7 @@ fn config_card(s: &State, frame: Frame) -> El {
         .border(1.0, c.border_base)
         .radius(k.radius.lg)
         .padding(16.0)
-        .gap(12.0)
+        .gap(16.0)
         .child(host_section(s, frame))
         .child(location_section(s, frame));
     if let Some(harness) = harness_section(s, frame) {

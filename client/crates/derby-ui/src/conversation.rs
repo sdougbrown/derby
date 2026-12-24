@@ -2,6 +2,7 @@ use crate::{State, model::Action, tool_detail, transcript::*};
 use derby_theme::{CODE, Layout, TranscriptStyle};
 use rune::{Color, El, ScrollSpec, SurfaceFit, Tx, col, el, icon, row, text};
 use rune_kit_core::{Kit, Markdown, Spinner};
+use std::collections::BTreeMap;
 
 pub(super) fn scroll_key(session: &str) -> String {
     format!("messages-{session}")
@@ -107,6 +108,16 @@ pub fn view(s: &State, frame: crate::Frame, session: &str, path: &str) -> El {
         {
             scroll = scroll.child(copy_button(source.clone(), k, &style));
         }
+    }
+    if t.runs_truncated {
+        scroll = scroll.child(
+            text("Some runs were omitted (limit reached).")
+                .key("runs-truncated")
+                .font(k.ty.small)
+                .color(k.c.text_muted)
+                .w_full()
+                .wrap(),
+        );
     }
     if let Some(ask) = t.ask() {
         let card = Card {
@@ -845,8 +856,14 @@ pub fn run_view(s: &State, frame: crate::Frame) -> Option<El> {
                 .wrap(),
         );
     }
+    let mut titles: BTreeMap<&str, &str> = BTreeMap::new();
     for event in events {
-        body = body.child(run_event(k, &style, event));
+        body = body.child(run_event(k, &style, event, &titles));
+        if matches!(event.event.as_str(), "tool.call" | "avenor.tool.start")
+            && let Some(id) = event.tool_call_id.as_deref()
+        {
+            titles.insert(id, event.summary.as_str());
+        }
     }
     if events.is_empty() {
         body = body.child(
@@ -905,12 +922,36 @@ pub fn run_view(s: &State, frame: crate::Frame) -> Option<El> {
     )
 }
 
-fn run_event(k: &Kit, style: &TranscriptStyle, event: &derby_wire::derby::AvenorRunEvent) -> El {
+fn run_event_text(
+    event: &derby_wire::derby::AvenorRunEvent,
+    titles: &BTreeMap<&str, &str>,
+) -> String {
+    let raw = event.summary.as_str();
+    let mut summary = raw.to_owned();
+    if let Some(id) = event.tool_call_id.as_deref()
+        && let Some(title) = titles.get(id)
+        && let Some(rest) = raw.strip_prefix(id)
+    {
+        summary = format!("{title}{rest}");
+    }
+    let status = event.status.as_deref().unwrap_or_default();
+    if status.is_empty() || summary == status || summary.ends_with(&format!("· {status}")) {
+        summary
+    } else {
+        format!("{summary} · {status}")
+    }
+}
+
+fn run_event(
+    k: &Kit,
+    style: &TranscriptStyle,
+    event: &derby_wire::derby::AvenorRunEvent,
+    titles: &BTreeMap<&str, &str>,
+) -> El {
     let c = &k.c;
-    let summary = event.summary.as_str();
     let name = event.event.as_str();
     if matches!(name, "agent.message_chunk" | "avenor.message.delta") {
-        return text(summary)
+        return text(event.summary.as_str())
             .font(style.prose)
             .color(c.text_base)
             .wrap_anywhere()
@@ -925,7 +966,6 @@ fn run_event(k: &Kit, style: &TranscriptStyle, event: &derby_wire::derby::Avenor
         "agent.status" => ("status", c.text_muted),
         _ => (name, c.text_muted),
     };
-    let status = event.status.as_deref().unwrap_or_default();
     row()
         .w_full()
         .gap(8.0)
@@ -938,15 +978,115 @@ fn run_event(k: &Kit, style: &TranscriptStyle, event: &derby_wire::derby::Avenor
                 .truncate(),
         )
         .child(
-            text(if status.is_empty() {
-                summary.to_owned()
-            } else {
-                format!("{summary} · {status}")
-            })
-            .font(k.ty.small)
-            .color(color)
-            .grow(1.0)
-            .min_w(0.0)
-            .wrap_anywhere(),
+            text(run_event_text(event, titles))
+                .font(k.ty.small)
+                .color(color)
+                .grow(1.0)
+                .min_w(0.0)
+                .wrap_anywhere(),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn event(value: serde_json::Value) -> derby_wire::derby::AvenorRunEvent {
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn run_event_resolves_tool_titles_and_dedupes_status() {
+        let mut titles = BTreeMap::new();
+        titles.insert("call-1", "Inspect the route cache");
+        let update = event(json!({
+            "seq": 4,
+            "ts": 1,
+            "event": "tool.call_update",
+            "summary": "call-1 · completed",
+            "tool_call_id": "call-1",
+            "status": "completed"
+        }));
+        assert_eq!(
+            run_event_text(&update, &titles),
+            "Inspect the route cache · completed"
+        );
+        let bare = event(json!({
+            "seq": 5,
+            "ts": 1,
+            "event": "tool.call_update",
+            "summary": "call-1",
+            "tool_call_id": "call-1",
+            "status": "completed"
+        }));
+        assert_eq!(
+            run_event_text(&bare, &titles),
+            "Inspect the route cache · completed"
+        );
+        let titled = event(json!({
+            "seq": 6,
+            "ts": 1,
+            "event": "avenor.tool.start",
+            "summary": "Run the cache restart test",
+            "tool_call_id": "call-2",
+            "status": "running"
+        }));
+        assert_eq!(
+            run_event_text(&titled, &titles),
+            "Run the cache restart test · running"
+        );
+        let already = event(json!({
+            "seq": 7,
+            "ts": 1,
+            "event": "tool.call_update",
+            "summary": "call-2 · completed",
+            "tool_call_id": "call-2",
+            "status": "completed"
+        }));
+        titles.insert("call-2", "Run the cache restart test");
+        assert_eq!(
+            run_event_text(&already, &titles),
+            "Run the cache restart test · completed"
+        );
+        let same = event(json!({
+            "seq": 8,
+            "ts": 1,
+            "event": "tool.call_update",
+            "summary": "completed",
+            "status": "completed"
+        }));
+        assert_eq!(run_event_text(&same, &titles), "completed");
+        let suffix = event(json!({
+            "seq": 9,
+            "ts": 1,
+            "event": "tool.call_update",
+            "summary": "ran the tests · completed",
+            "status": "completed"
+        }));
+        assert_eq!(
+            run_event_text(&suffix, &titles),
+            "ran the tests · completed"
+        );
+    }
+
+    #[test]
+    fn omitted_runs_render_a_muted_notice() {
+        let mut s = crate::State::default();
+        let (_, load) = crate::SCENES
+            .iter()
+            .find(|(name, _)| *name == "transcript-avenor-runs")
+            .unwrap();
+        load(&mut s);
+        s.model.transcript_mut("b").unwrap().runs_truncated = true;
+        let mut rt = crate::app()
+            .with_state(s)
+            .headless_runtime((1280.0, 800.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        let tree = rt.accessibility_json().to_string();
+        assert!(
+            tree.contains("Some runs were omitted (limit reached)."),
+            "{tree}"
+        );
+    }
 }

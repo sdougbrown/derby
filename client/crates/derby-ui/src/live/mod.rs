@@ -449,7 +449,7 @@ fn pump<L: Link, T: Transfer>(
             refresh_due = None;
             models_refresh = None;
             if sidebar.creating {
-                sidebar.fail_create("Connection lost.".into());
+                sidebar.fail_create("Connection lost before the session became ready.".into());
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -664,6 +664,11 @@ fn pump<L: Link, T: Transfer>(
             .next_deadline()
             .into_iter()
             .chain(composer.deadline(start.elapsed()))
+            .chain(
+                sidebar
+                    .deadline()
+                    .map(|due| due.saturating_duration_since(Instant::now())),
+            )
             .chain(
                 driver
                     .store()

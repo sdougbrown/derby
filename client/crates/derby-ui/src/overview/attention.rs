@@ -1,4 +1,5 @@
 use super::*;
+use derby_hosts::HostId;
 use derby_theme::{HEADING, Layout};
 use derby_wire::derby;
 use rune::Tx;
@@ -20,15 +21,12 @@ pub struct Attention {
     pub load: Load,
 }
 
-/// The session a row opens. Only a `poo` conversation whose session exists on
-/// this host has one; anything else lives in another harness.
+/// The session a row opens, when a conversation anywhere carries one that
+/// exists on a connected host. The backend does not decide reachability.
 pub(crate) fn opens_session(
     row: &derby::AvenorConversation,
     exists: &dyn Fn(&str) -> bool,
 ) -> Option<String> {
-    if row.backend.as_deref().map(String::as_str) != Some("poo") {
-        return None;
-    }
     let session = row.session_id.as_deref()?;
     exists(session).then(|| session.to_owned())
 }
@@ -39,11 +37,16 @@ pub(crate) struct Placed<'a> {
     pub depth: usize,
 }
 
-/// One node and directory's conversations, parents before children.
-pub(crate) struct Group<'a> {
-    pub node: String,
+/// One directory's conversations, parents before children.
+pub(crate) struct DirGroup<'a> {
     pub dir: String,
     pub rows: Vec<Placed<'a>>,
+}
+
+/// One node and its directories, in directory order.
+pub(crate) struct NodeGroup<'a> {
+    pub node: String,
+    pub dirs: Vec<DirGroup<'a>>,
 }
 
 fn present(value: Option<&str>) -> &str {
@@ -80,7 +83,7 @@ pub(crate) fn home() -> Option<String> {
 pub(crate) fn grouped<'a>(
     rows: &'a [derby::AvenorConversation],
     home: Option<&str>,
-) -> Vec<Group<'a>> {
+) -> Vec<NodeGroup<'a>> {
     let mut buckets: BTreeMap<(String, String), Vec<&'a derby::AvenorConversation>> =
         BTreeMap::new();
     for row in rows {
@@ -93,14 +96,22 @@ pub(crate) fn grouped<'a>(
         );
         buckets.entry(key).or_default().push(row);
     }
-    buckets
-        .into_iter()
-        .map(|((node, dir), rows)| Group {
-            node,
+    let mut groups: Vec<NodeGroup<'a>> = Vec::new();
+    for ((node, dir), rows) in buckets {
+        let dir = DirGroup {
             dir,
             rows: nest(rows),
-        })
-        .collect()
+        };
+        if let Some(group) = groups.last_mut().filter(|group| group.node == node) {
+            group.dirs.push(dir);
+        } else {
+            groups.push(NodeGroup {
+                node,
+                dirs: vec![dir],
+            });
+        }
+    }
+    groups
 }
 
 fn nest(mut rows: Vec<&derby::AvenorConversation>) -> Vec<Placed<'_>> {
@@ -194,7 +205,7 @@ pub(super) fn view(s: &State, frame: Frame, attention: &Attention, style: WorkSt
         body = body.children(
             urgent
                 .into_iter()
-                .map(|row| conversation(s, frame, attention, row, 0, style)),
+                .map(|row| conversation(s, frame, attention, row, 0, 12.0, style)),
         );
     }
     body = body.child(rule(style));
@@ -207,31 +218,60 @@ pub(super) fn view(s: &State, frame: Frame, attention: &Attention, style: WorkSt
     if attention.rows.is_empty() && attention.load == Load::Ready {
         body = body.child(muted(style, "No conversations are known to this host."));
     }
-    for group in grouped(&attention.rows, home().as_deref()) {
+    for node in grouped(&attention.rows, home().as_deref()) {
         body = body.child(
             row()
                 .w_full()
-                .pt(6.0)
+                .pt(8.0)
+                .pb(2.0)
                 .center_y()
                 .gap(8.0)
-                .child(text(&group.node).font(k.text(HEADING)).color(k.c.text_base))
-                .child(
-                    text(&group.dir)
-                        .font(style.cell)
-                        .color(style.header)
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .truncate(),
-                ),
+                .child(text(&node.node).font(k.text(HEADING)).color(k.c.text_base)),
         );
-        body = body.children(
-            group
-                .rows
-                .into_iter()
-                .map(|placed| conversation(s, frame, attention, placed.row, placed.depth, style)),
-        );
+        for dir in node.dirs {
+            body = body.child(
+                text(&dir.dir)
+                    .font(k.ty.mono)
+                    .color(k.c.text_muted)
+                    .pl(12.0)
+                    .pt(4.0)
+                    .w_full()
+                    .truncate(),
+            );
+            body = body.children(dir.rows.into_iter().map(|placed| {
+                conversation(s, frame, attention, placed.row, placed.depth, 24.0, style)
+            }));
+        }
     }
     body
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn host_with_session(s: &State, session: &str) -> Option<HostId> {
+    s.hosts()
+        .find(|(_, model)| model.session(session).is_some())
+        .map(|(host, _)| host.id.clone())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn host_with_session(_: &State, _: &str) -> Option<HostId> {
+    None
+}
+
+fn has_session(s: &State, session: &str) -> bool {
+    s.model.session(session).is_some() || host_with_session(s, session).is_some()
+}
+
+fn status_color(k: &rune_kit_core::Kit, waiting: bool, status: &str) -> rune::Color {
+    if waiting {
+        return k.c.warning.fg;
+    }
+    match status.to_ascii_lowercase().as_str() {
+        "running" | "working" | "active" => k.c.bg_accent,
+        "failed" | "error" => k.c.danger.fg,
+        "idle" | "done" | "parked" => k.c.success.fg,
+        _ => k.c.text_muted,
+    }
 }
 
 fn conversation(
@@ -240,11 +280,12 @@ fn conversation(
     attention: &Attention,
     entry: &derby::AvenorConversation,
     depth: usize,
+    indent: f32,
     style: WorkStyle,
 ) -> El {
     let k = frame.k;
     let id = entry.conversation_id.to_string();
-    let target = opens_session(entry, &|id| s.model.session(id).is_some());
+    let target = opens_session(entry, &|session| has_session(s, session));
     let selected = attention.selected.as_deref() == Some(id.as_str());
     let backend = present(entry.backend.as_deref().map(String::as_str));
     let model = present(entry.model.as_deref().map(String::as_str));
@@ -266,19 +307,31 @@ fn conversation(
     let key = format!("overview-conversation-{id}");
     let highlight = id.clone();
     let press = move |s: &mut State, tx: &mut Tx| match &target {
-        Some(session) => s.perform(frame, Action::Select(session.clone()), tx),
+        Some(session) => {
+            let owner = if s.model.session(session).is_some() {
+                s.active_host().cloned()
+            } else {
+                host_with_session(s, session)
+            };
+            if s.activate_host(owner.as_ref()) {
+                s.perform(frame, Action::Select(session.clone()), tx)
+            }
+        }
         None => {
             if let Some(overview) = s.model.overview_mut() {
                 overview.attention.selected = Some(highlight.clone());
             }
         }
     };
-    let marker = waiting.then(|| {
-        el().size(6.0, 6.0)
-            .radius(3.0)
-            .fill(style.waiting)
-            .a11y_hidden()
-    });
+    let marker = el()
+        .size(7.0, 7.0)
+        .radius(3.5)
+        .fill(status_color(
+            k,
+            waiting,
+            entry.status.as_deref().map_or("", String::as_str),
+        ))
+        .a11y_hidden();
     let name = text(&entry.label)
         .font(k.ty.ui_medium)
         .color(if selected {
@@ -301,10 +354,10 @@ fn conversation(
             .h(style.row_height)
             .center_y()
             .gap(8.0)
-            .pl(12.0 + depth as f32 * 14.0)
+            .pl(indent + depth as f32 * 14.0)
             .pr(8.0)
             .radius(k.radius.md)
-            .children(marker)
+            .child(marker)
             .child(name.grow(1.0))
             .child(text(&meta).font(style.cell).color(style.header).shrink())
             .children(hint.map(|hint| {
@@ -320,13 +373,13 @@ fn conversation(
             .w_full()
             .py(6.0)
             .gap(2.0)
-            .pl(12.0 + depth as f32 * 14.0)
+            .pl(indent + depth as f32 * 14.0)
             .pr(8.0)
             .child(
                 row()
                     .gap(8.0)
                     .center_y()
-                    .children(marker)
+                    .child(marker)
                     .child(name.grow(1.0)),
             )
             .child(text(&meta).font(k.ty.small).color(style.header).wrap())
@@ -445,11 +498,20 @@ mod tests {
             .map(|group| {
                 (
                     group.node.as_str(),
-                    group.dir.as_str(),
                     group
-                        .rows
+                        .dirs
                         .iter()
-                        .map(|placed| (placed.row.conversation_id.to_string(), placed.depth))
+                        .map(|dir| {
+                            (
+                                dir.dir.as_str(),
+                                dir.rows
+                                    .iter()
+                                    .map(|placed| {
+                                        (placed.row.conversation_id.to_string(), placed.depth)
+                                    })
+                                    .collect::<Vec<_>>(),
+                            )
+                        })
                         .collect::<Vec<_>>(),
                 )
             })
@@ -459,16 +521,23 @@ mod tests {
             vec![
                 (
                     "rocky",
-                    "~/Code/derby",
                     vec![
-                        ("root".to_owned(), 0),
-                        ("child".to_owned(), 1),
-                        ("grandchild".to_owned(), 2),
-                        ("orphan".to_owned(), 0),
+                        (
+                            "~/Code/derby",
+                            vec![
+                                ("root".to_owned(), 0),
+                                ("child".to_owned(), 1),
+                                ("grandchild".to_owned(), 2),
+                                ("orphan".to_owned(), 0),
+                            ],
+                        ),
+                        ("~/Code/tyre", vec![("tyre".to_owned(), 0)]),
                     ],
                 ),
-                ("rocky", "~/Code/tyre", vec![("tyre".to_owned(), 0)]),
-                ("scenty", "~/Code/derby", vec![("other".to_owned(), 0)]),
+                (
+                    "scenty",
+                    vec![("~/Code/derby", vec![("other".to_owned(), 0)])],
+                ),
             ]
         );
     }
@@ -489,7 +558,7 @@ mod tests {
     }
 
     #[test]
-    fn a_row_opens_only_a_poo_session_that_exists_here() {
+    fn a_row_opens_any_backend_session_that_exists_here() {
         let existing = |id: &str| id == "s1";
         let ours = conversation(Conv {
             id: "a",
@@ -510,6 +579,13 @@ mod tests {
             session: Some("s1"),
             ..Default::default()
         });
+        let agy = conversation(Conv {
+            id: "e",
+            node: "rocky",
+            backend: "agy",
+            session: Some("s1"),
+            ..Default::default()
+        });
         let sessionless = conversation(Conv {
             id: "d",
             node: "rocky",
@@ -517,7 +593,67 @@ mod tests {
         });
         assert_eq!(opens_session(&ours, &existing), Some("s1".into()));
         assert_eq!(opens_session(&away, &existing), None);
-        assert_eq!(opens_session(&harness, &existing), None);
+        assert_eq!(opens_session(&harness, &existing), Some("s1".into()));
+        assert_eq!(opens_session(&agy, &existing), Some("s1".into()));
         assert_eq!(opens_session(&sessionless, &existing), None);
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn attention_opens_an_agy_session_on_an_inactive_host() {
+        use crate::model::{Action, ActiveView, Session};
+        let mut s = State::default();
+        crate::launch::hosts_scene(&mut s, true);
+        let studio = HostId::new("studio").unwrap();
+        s.host_model_mut(Some(&studio)).unwrap().page(vec![Session {
+            id: "agy-1".into(),
+            title: "Studio agy session".into(),
+            project_id: None,
+            harness: Some(derby_wire::derby::HarnessName::Agy),
+            placement: None,
+            can_fork: false,
+            working_dir: "-".into(),
+            untitled: false,
+            live: false,
+            running: false,
+            active_jobs: 0,
+            active_feeds: 0,
+            terminal: false,
+        }]);
+        s.model.avenor = Some(derby_wire::AvenorCapability {
+            version: 1,
+            hub: false,
+            operator: false,
+            workflows: false,
+        });
+        s.model.dispatch(Action::OpenOverview);
+        let overview = s.model.overview_mut().unwrap();
+        overview.attention.rows = serde_json::from_value(json!([{
+            "conversation_id": "conv-agy",
+            "label": "Studio agy conversation",
+            "node": "scenty",
+            "kind": "poo",
+            "status": "running",
+            "backend": "agy",
+            "model": "gemini-flash",
+            "dir": "/srv/release",
+            "session_id": "agy-1",
+            "working_on": "the release",
+            "pending_permission": false,
+            "activity_at": 1
+        }]))
+        .unwrap();
+        overview.attention.load = Load::Ready;
+        let mut rt = crate::app()
+            .with_state(s)
+            .headless_runtime((1280.0, 800.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        let (x, y) = rt.find("overview-conversation-conv-agy").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.3);
+        assert_eq!(rt.state.active_host(), Some(&studio));
+        assert_eq!(rt.state.model.selected_id(), Some("agy-1"));
+        assert_eq!(rt.state.model.view(), ActiveView::Session);
     }
 }

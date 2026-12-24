@@ -12,6 +12,8 @@ pub struct Transcript {
     pub(crate) above_tail: bool,
     pub(crate) scroll: std::rc::Rc<std::cell::Cell<rune::ScrollPos>>,
     pub(crate) activity: Vec<Activity>,
+    /// The supervisor's run tree hit its row limit, so some runs are hidden.
+    pub runs_truncated: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

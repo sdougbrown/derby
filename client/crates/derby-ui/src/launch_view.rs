@@ -290,24 +290,19 @@ pub(crate) fn places(s: &State, f: Frame) -> Option<El> {
     let l = s.launch.as_deref()?;
     l.current.as_ref()?;
     let k = f.k;
-    let mut body = col()
-        .key("places-panel")
-        .w_full()
-        .gap(12.0)
-        .child(el().h(1.0).w_full().fill(k.c.border_base))
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(8.0)
-                .child(
-                    text("Places")
-                        .font(k.text(derby_theme::HEADING))
-                        .color(k.c.text_base)
-                        .grow(1.0),
-                )
-                .children(super::trigger(s, f)),
-        );
+    let mut body = col().key("places-panel").w_full().gap(12.0).child(
+        row()
+            .w_full()
+            .center_y()
+            .gap(8.0)
+            .child(
+                text("Places")
+                    .font(k.text(derby_theme::HEADING))
+                    .color(k.c.text_base)
+                    .grow(1.0),
+            )
+            .children(super::trigger(s, f)),
+    );
     if let Some(message) = &l.message {
         body = body.child(warning(f, message).key("places-error"));
     }
