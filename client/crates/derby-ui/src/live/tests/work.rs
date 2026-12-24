@@ -927,3 +927,62 @@ fn work_worktrees_create_form_calls_create_worktree_and_adds_row() {
     drop(ui);
     p.thread.join().unwrap();
 }
+
+#[test]
+fn work_worktrees_prune_merged_only_removes_clean_merged_worktrees() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::project(&dir, 820.);
+    let list = p.wait_pump(&mut ui, "derby/git.worktrees");
+    p.answer(
+        &list,
+        json!({"items":[
+            main_worktree_item(),
+            worktree_item("wt_clean_merged", "derby-clean-merged", "feat/clean-merged", false, false, true),
+            worktree_item("wt_dirty_merged", "derby-dirty-merged", "feat/dirty-merged", true, false, true),
+            worktree_item("wt_clean_unmerged", "derby-clean-unmerged", "feat/clean-unmerged", false, false, false)
+        ]}),
+    );
+    p.until(&mut ui, |m| {
+        m.work_project()
+            .is_some_and(|p| p.work.worktrees.len() == 4)
+    });
+    let _old = p.take();
+    click(&mut ui, "tab-git");
+    p.fixture("git.status");
+    p.settled(&mut ui);
+    click(&mut ui, "git-worktrees");
+    assert!(ui.find("worktree-prune-merged").is_some());
+    click(&mut ui, "worktree-prune-merged");
+
+    let remove = p.take();
+    assert_eq!(remove["method"], "derby/git.remove_worktree");
+    assert_eq!(
+        remove["params"],
+        json!({
+            "project_id": "derby",
+            "worktree_id": "wt_clean_merged",
+            "force": false,
+            "delete_branch": true
+        })
+    );
+    p.answer(&remove, json!({"removed": true, "branch_deleted": true}));
+    let refresh = p.wait_pump(&mut ui, "derby/git.worktrees");
+    p.answer(
+        &refresh,
+        json!({"items":[
+            main_worktree_item(),
+            worktree_item("wt_dirty_merged", "derby-dirty-merged", "feat/dirty-merged", true, false, true),
+            worktree_item("wt_clean_unmerged", "derby-clean-unmerged", "feat/clean-unmerged", false, false, false)
+        ]}),
+    );
+    p.until(&mut ui, |m| {
+        m.work_project()
+            .is_some_and(|p| p.work.worktrees.len() == 3)
+    });
+    assert!(ui.find("worktree-wt_clean_merged").is_none());
+    assert!(ui.find("worktree-wt_dirty_merged").is_some());
+    assert!(ui.find("worktree-wt_clean_unmerged").is_some());
+    assert!(ui.find("worktree-prune-merged").is_none());
+    drop(ui);
+    p.thread.join().unwrap();
+}

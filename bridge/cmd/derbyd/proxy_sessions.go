@@ -594,19 +594,23 @@ func (g *sessionGate) handleCreate(c *proxyConn, id json.RawMessage, raw json.Ra
 		c.gateError(id, rpcErr)
 		return
 	}
+	g.publication.Lock()
 	projectID, dir, workspace, resolveErr := g.resolveWorkingDir(workingDir)
 	if resolveErr != nil {
+		g.publication.Unlock()
 		c.gateError(id, resolveErr)
 		return
 	}
 	workingDir = dir
 	if err := setGateParam(params, "working_dir", workingDir); err != nil {
+		g.publication.Unlock()
 		cleanupWorkspace(workspace)
 		c.gateError(id, rpcErrorf(codeInternalError, "internal_error", "%s", err))
 		return
 	}
 	if profile == "" && g.profile != "" {
 		if err := setGateParam(params, "profile", g.profile); err != nil {
+			g.publication.Unlock()
 			cleanupWorkspace(workspace)
 			c.gateError(id, rpcErrorf(codeInternalError, "internal_error", "%s", err))
 			return
@@ -614,11 +618,11 @@ func (g *sessionGate) handleCreate(c *proxyConn, id json.RawMessage, raw json.Ra
 	}
 	encoded, err := json.Marshal(params)
 	if err != nil {
+		g.publication.Unlock()
 		cleanupWorkspace(workspace)
 		c.gateError(id, rpcErrorf(codeInternalError, "internal_error", "%s", err))
 		return
 	}
-	g.publication.Lock()
 	response, err := c.clientCall(c.ctx, id, "session/create", encoded)
 	if err != nil {
 		g.publication.Unlock()

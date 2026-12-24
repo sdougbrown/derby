@@ -110,14 +110,14 @@ func (r *avenorRouter) create(raw json.RawMessage, target harness.Target) (any, 
 	if target == nil {
 		return nil, rpcErrorf(codeServerError, "service_unavailable", "connection cannot carry session events")
 	}
-	projectID, dir, workspace, resolveErr := r.gate.resolveWorkingDir(*p.WorkingDir)
-	if resolveErr != nil {
-		return nil, resolveErr
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), routerCallTimeout)
 	defer cancel()
 	r.gate.publication.Lock()
 	defer r.gate.publication.Unlock()
+	projectID, dir, workspace, resolveErr := r.gate.resolveWorkingDir(*p.WorkingDir)
+	if resolveErr != nil {
+		return nil, resolveErr
+	}
 	info, createErr := r.engine.Create(ctx, harness.CreateRequest{
 		Harness:    *p.Harness,
 		WorkingDir: dir,

@@ -123,11 +123,15 @@ func (s *CatalogService) CreateWorktree(ctx context.Context, projectID string, r
 	if hookEnabled {
 		timeout := s.config.Worktrees.PostCreateTimeoutSeconds
 		if err := runPostCreateHook(ctx, hook, timeout, root, worktree.Path); err != nil {
-			_, _ = runner.RemoveWorktree(ctx, root, worktree, true, createdBranch)
 			message := sanitizeHookText(err.Error())
 			if message == "" {
 				message = "hook failed"
 			}
+			if _, rbErr := runner.RemoveWorktree(ctx, root, worktree, true, createdBranch); rbErr != nil {
+				message += " (rollback failed: " + sanitizeHookText(rbErr.Error()) + ")"
+				err = errors.Join(err, rbErr)
+			}
+			s.InvalidateWorktrees()
 			return gitWorktreeView{}, &APIError{
 				Status:  http.StatusServiceUnavailable,
 				Code:    "service_unavailable",
@@ -136,6 +140,7 @@ func (s *CatalogService) CreateWorktree(ctx context.Context, projectID string, r
 			}
 		}
 	}
+	s.InvalidateWorktrees()
 	return mapGitWorktree(worktree), nil
 }
 
@@ -203,6 +208,7 @@ func (s *CatalogService) RemoveWorktree(ctx context.Context, projectID, worktree
 			return removeWorktreeView{}, gitServiceUnavailableError(err)
 		}
 	}
+	s.InvalidateWorktrees()
 	return removeWorktreeView{Removed: true, BranchDeleted: branchDeleted}, nil
 }
 

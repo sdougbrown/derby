@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -710,4 +712,158 @@ func mustBindings(t *testing.T) *store.Bindings {
 	bindings, err := store.OpenBindings(filepath.Join(t.TempDir(), "bindings.json"))
 	mustReadFixture(t, err)
 	return bindings
+}
+
+func TestLiveSessionCountInDirAndDirWithin(t *testing.T) {
+	base := t.TempDir()
+	wt := filepath.Join(base, "wt")
+	sub := filepath.Join(wt, "nested")
+	sibling := filepath.Join(base, "wt-other")
+	mustReadFixture(t, os.MkdirAll(sub, 0o700))
+	mustReadFixture(t, os.MkdirAll(sibling, 0o700))
+
+	if !dirWithin(wt, wt) {
+		t.Fatal("exact dir must be within itself")
+	}
+	if !dirWithin(sub, wt) {
+		t.Fatal("nested subdir must be within worktree")
+	}
+	if dirWithin(sibling, wt) {
+		t.Fatal("sibling prefix dir must not match worktree")
+	}
+	if dirWithin(base, wt) {
+		t.Fatal("parent dir must not match worktree")
+	}
+
+	// Fake unix-socket poo server serving two live_only pages.
+	sockPath := filepath.Join(t.TempDir(), "poo.sock")
+	ln, err := net.Listen("unix", sockPath)
+	mustReadFixture(t, err)
+	defer ln.Close()
+
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		scanner := bufio.NewScanner(conn)
+		writeResp := func(id json.RawMessage, res any) {
+			raw, _ := json.Marshal(res)
+			line := `{"jsonrpc":"2.0","id":` + string(id) + `,"result":` + string(raw) + "}\n"
+			_, _ = conn.Write([]byte(line))
+		}
+		page := 0
+		for scanner.Scan() {
+			var req struct {
+				ID     json.RawMessage `json:"id"`
+				Method string          `json:"method"`
+				Params struct {
+					LiveOnly bool   `json:"live_only"`
+					Before   string `json:"before"`
+				} `json:"params"`
+			}
+			if json.Unmarshal(scanner.Bytes(), &req) != nil {
+				continue
+			}
+			switch req.Method {
+			case "poo/initialize":
+				writeResp(req.ID, map[string]any{"protocol_version": 1, "build": map[string]any{"name": "poo", "version": "1.0"}})
+			case "session/list":
+				if !req.Params.LiveOnly {
+					t.Errorf("expected live_only=true")
+				}
+				page++
+				if page == 1 {
+					writeResp(req.ID, map[string]any{
+						"sessions": []map[string]any{
+							{"session_id": "s3", "working_dir": wt, "live": true},
+							{"session_id": "s2", "working_dir": sibling, "live": true},
+						},
+						"has_more": true,
+					})
+				} else {
+					writeResp(req.ID, map[string]any{
+						"sessions": []map[string]any{
+							{"session_id": "s1", "working_dir": sub, "live": true},
+							{"session_id": "s0", "working_dir": wt, "live": false},
+						},
+						"has_more": false,
+					})
+				}
+			}
+		}
+	}()
+
+	counter := liveSessionCountInDir(nil, sockPath, "test")
+	count, err := counter(t.Context(), wt)
+	if err != nil {
+		t.Fatalf("liveSessionCountInDir: %v", err)
+	}
+	if count != 2 {
+		t.Fatalf("live count=%d want 2 (exact + nested, excluding sibling and live=false)", count)
+	}
+
+	// Unreachable socket fails closed rather than returning 0.
+	broken := liveSessionCountInDir(nil, filepath.Join(t.TempDir(), "missing.sock"), "test")
+	if _, err := broken(t.Context(), wt); err == nil {
+		t.Fatal("expected error when poo socket is unreachable")
+	}
+}
+
+func TestResolveWorkingDirSelectorEdges(t *testing.T) {
+	root, _ := readFixtureCheckout(t)
+	cfg := readFixtureConfig(t, root)
+	resolver, err := derbygit.NewReadRunner(cfg.Validation.Project.ForbiddenPathSegments, cfg.Validation.Project.ForbiddenPathPrefixes)
+	mustReadFixture(t, err)
+	project := testGateProject(t, "derby", root)
+	listProjects := func() ([]projects.ProjectRecord, error) { return []projects.ProjectRecord{project}, nil }
+
+	gate := testGate(t, mustBindings(t), listProjects, privateTestRoot(t), "")
+	gate.worktrees = resolver
+
+	for _, bad := range []string{":wt_123", "derby:", ":"} {
+		if _, _, _, rpcErr := gate.resolveWorkingDir(bad); rpcErr == nil || rpcErr.Code != codeInvalidParams {
+			t.Fatalf("selector %q: err=%+v want invalid_params", bad, rpcErr)
+		}
+	}
+	if _, _, _, rpcErr := gate.resolveWorkingDir("unknown:wt_0123456789ab"); rpcErr == nil || !strings.Contains(string(rpcErr.Data), `"not_found"`) {
+		t.Fatalf("unknown project selector: err=%+v", rpcErr)
+	}
+	if _, _, _, rpcErr := gate.resolveWorkingDir("derby:wt_000000000000"); rpcErr == nil || !strings.Contains(string(rpcErr.Data), `"not_found"`) {
+		t.Fatalf("unknown worktree selector: err=%+v", rpcErr)
+	}
+	projectID, dir, ws, rpcErr := gate.resolveWorkingDir("derby:main")
+	if rpcErr != nil || projectID != "derby" || dir != project.RootPath || ws != "" {
+		t.Fatalf("derby:main => (%q,%q,%q,%+v)", projectID, dir, ws, rpcErr)
+	}
+
+	nilResolverGate := testGate(t, mustBindings(t), listProjects, privateTestRoot(t), "")
+	if _, _, _, rpcErr := nilResolverGate.resolveWorkingDir("derby:wt_0123456789ab"); rpcErr == nil || !strings.Contains(string(rpcErr.Data), `"service_unavailable"`) {
+		t.Fatalf("nil resolver selector: err=%+v", rpcErr)
+	}
+}
+
+func TestWorktreeCreateHookTimeoutRollsBack(t *testing.T) {
+	root, _ := readFixtureCheckout(t)
+	cfg := readFixtureConfig(t, root)
+	hookPath := filepath.Join(t.TempDir(), "slow-hook.sh")
+	mustReadFixture(t, os.WriteFile(hookPath, []byte("#!/bin/sh\nsleep 30\n"), 0o700))
+	cfg.Worktrees.PostCreateHook = hookPath
+	cfg.Worktrees.PostCreateTimeoutSeconds = 5
+
+	catalog := seedReadCatalog(t, cfg, root)
+	_, apiErr := catalog.CreateWorktree(t.Context(), "derby", api.CreateWorktreeRequest{Name: "timeout-wt", Branch: "feat/timeout-wt"})
+	if apiErr == nil || apiErr.Code != "service_unavailable" || !strings.Contains(apiErr.Message, "timed out") {
+		t.Fatalf("timeout apiErr=%+v", apiErr)
+	}
+	target := filepath.Join(cfg.Roots.WorkspaceRoot, "_wt", "derby-timeout-wt")
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("timed-out worktree was not rolled back: %v", err)
+	}
+	runner, err := derbygit.NewReadRunner(cfg.Validation.Project.ForbiddenPathSegments, cfg.Validation.Project.ForbiddenPathPrefixes)
+	mustReadFixture(t, err)
+	if exists, err := runner.BranchExists(t.Context(), root, "feat/timeout-wt"); err != nil || exists {
+		t.Fatalf("timed-out branch was not rolled back: exists=%v err=%v", exists, err)
+	}
 }

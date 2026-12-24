@@ -122,6 +122,8 @@ func dispatchRoomCreate(ctx context.Context, surface *roomSurface, raw json.RawM
 		}
 		maxAuto = *params.MaxAuto
 	}
+	surface.gate.publication.Lock()
+	defer surface.gate.publication.Unlock()
 	projectID, dir, workspace, resolveErr := surface.gate.resolveWorkingDir(*params.WorkingDir)
 	if resolveErr != nil {
 		return nil, resolveErr
