@@ -2,7 +2,7 @@ use super::*;
 use derby_hosts::HostId;
 use derby_theme::{HEADING, Layout};
 use derby_wire::derby;
-use rune::{Color, Tx};
+use rune::Tx;
 use rune_kit_core::TextInput;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -197,8 +197,6 @@ fn place<'a>(
 
 fn controls(frame: Frame, attention: &Attention, ended_count: usize) -> El {
     let k = frame.k;
-    let c = &k.c;
-    let chip_height = frame.layout.target(26.0);
     let filter = TextInput::new(&attention.filter)
         .label("Filter conversations")
         .placeholder("Filter conversations")
@@ -208,36 +206,21 @@ fn controls(frame: Frame, attention: &Attention, ended_count: usize) -> El {
         .on_edit_opt(|s: &mut State| Some(&mut s.model.overview_mut()?.attention.filter))
         .build(k)
         .key("overview-attention-filter");
-    let chip = |key: &'static str, label: String, active: bool, show: bool| {
-        row()
-            .key(key)
-            .role("button")
-            .label(&label)
-            .a11y_selected(active)
-            .focusable(true)
-            .press_on_return()
-            .h(chip_height)
-            .px(8.0)
-            .center_y()
-            .radius(k.radius.md)
-            .border(1.0, if active { c.bg_accent } else { c.border_base })
-            .hover_fill(c.hover)
-            .fill(if active {
-                c.layer_01
-            } else {
-                Color::TRANSPARENT
-            })
-            .child(
-                text(&label)
-                    .font(if active { k.ty.ui_medium } else { k.ty.ui })
-                    .color(if active { c.text_base } else { c.text_muted }),
-            )
-            .on_press(move |s: &mut State, _tx: &mut Tx| {
+    let chip = |key: &'static str, label: &str, active: bool, show: bool| {
+        crate::option_chip(
+            frame,
+            key.into(),
+            label,
+            label.into(),
+            active,
+            move |s, _tx| {
                 if let Some(attention) = s.model.overview_mut().map(|o| &mut o.attention) {
                     attention.show_ended = show;
                 }
-            })
+            },
+        )
     };
+    let ended_label = format!("Show ended ({ended_count})");
     row()
         .w_full()
         .gap(6.0)
@@ -246,13 +229,13 @@ fn controls(frame: Frame, attention: &Attention, ended_count: usize) -> El {
         .child(filter.grow(1.0).min_w(180.0).shrink())
         .child(chip(
             "overview-attention-active",
-            "Active only".into(),
+            "Active only",
             !attention.show_ended,
             false,
         ))
         .child(chip(
             "overview-attention-ended",
-            format!("Show ended ({ended_count})"),
+            &ended_label,
             attention.show_ended,
             true,
         ))

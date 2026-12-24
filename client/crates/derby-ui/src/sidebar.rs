@@ -1182,38 +1182,18 @@ fn sessions_header(s: &State, frame: Frame) -> El {
 }
 
 fn session_filter_chips(s: &State, frame: Frame, hidden_inactive: usize) -> El {
-    let k = frame.k;
-    let c = &k.c;
-    let chip_height = frame.layout.target(26.0);
     let current = s.model.session_filter();
-    let chip = |filter: SessionFilter, key: &'static str, label: String| {
-        let active = current == filter;
-        row()
-            .key(key)
-            .role("button")
-            .label(&label)
-            .a11y_selected(active)
-            .focusable(true)
-            .press_on_return()
-            .h(chip_height)
-            .px(8.0)
-            .center_y()
-            .radius(k.radius.md)
-            .border(1.0, if active { c.bg_accent } else { c.border_base })
-            .hover_fill(c.hover)
-            .fill(if active {
-                c.layer_01
-            } else {
-                rune::Color::TRANSPARENT
-            })
-            .child(
-                text(&label)
-                    .font(if active { k.ty.ui_medium } else { k.ty.ui })
-                    .color(if active { c.text_base } else { c.text_muted }),
-            )
-            .on_press(move |s: &mut State, _tx: &mut Tx| {
+    let chip = |filter: SessionFilter, key: &'static str, label: &str| {
+        crate::option_chip(
+            frame,
+            key.into(),
+            label,
+            label.into(),
+            current == filter,
+            move |s, _tx| {
                 s.apply_session_filter(filter);
-            })
+            },
+        )
     };
     let all = if hidden_inactive > 0 {
         format!("All (+{hidden_inactive})")
@@ -1230,19 +1210,19 @@ fn session_filter_chips(s: &State, frame: Frame, hidden_inactive: usize) -> El {
         .child(chip(
             SessionFilter::Active,
             "session-filter-active",
-            "Active".into(),
+            "Active",
         ))
         .child(chip(
             SessionFilter::Waiting,
             "session-filter-waiting",
-            "Waiting".into(),
+            "Waiting",
         ))
         .child(chip(
             SessionFilter::Running,
             "session-filter-running",
-            "Running".into(),
+            "Running",
         ))
-        .child(chip(SessionFilter::All, "session-filter-all", all))
+        .child(chip(SessionFilter::All, "session-filter-all", &all))
 }
 
 pub fn view(s: &State, frame: Frame) -> El {

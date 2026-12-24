@@ -1,6 +1,6 @@
 //! The room interaction pane: roster, stream, inline permissions and composer.
 use crate::{
-    Frame, State,
+    Frame, State, option_chip,
     chat_room::{
         self, ComposerHandlers, ComposerProps, MessageAuthor, MessageCard, ParticipantChip,
         ParticipantStatus, PermissionCard,
@@ -287,42 +287,6 @@ fn roster(
                 }
             },
         ))
-}
-
-fn option_chip(
-    frame: Frame,
-    key: String,
-    label: &str,
-    accessible: String,
-    active: bool,
-    on_press: impl Fn(&mut State, &mut Tx) + 'static,
-) -> El {
-    let k = frame.k;
-    let c = &k.c;
-    row()
-        .key(key)
-        .role("button")
-        .label(&accessible)
-        .a11y_selected(active)
-        .focusable(true)
-        .press_on_return()
-        .h(frame.layout.target(26.0))
-        .px(8.0)
-        .center_y()
-        .radius(k.radius.md)
-        .border(1.0, if active { c.bg_accent } else { c.border_base })
-        .hover_fill(c.hover)
-        .fill(if active {
-            c.layer_01
-        } else {
-            rune::Color::TRANSPARENT
-        })
-        .child(
-            text(label)
-                .font(if active { k.ty.ui_medium } else { k.ty.ui })
-                .color(if active { c.text_base } else { c.text_muted }),
-        )
-        .on_press(on_press)
 }
 
 fn add_head_bar(s: &State, frame: Frame, room_id: &str) -> El {
