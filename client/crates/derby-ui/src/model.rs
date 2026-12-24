@@ -980,6 +980,13 @@ impl Model {
         self.session_filter
     }
 
+    pub(crate) fn set_filters(&mut self, query: &str, session_filter: SessionFilter) {
+        self.filter = query.trim().to_lowercase();
+        self.session_filter = session_filter;
+        self.mode = Mode::Browse;
+        self.group();
+    }
+
     fn session_inactive(&self, session: &Session, now_secs: i64) -> bool {
         let quiet = !session.live
             && !session.running

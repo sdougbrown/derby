@@ -677,6 +677,10 @@ pub fn app() -> App<State> {
         if !k {
             return false;
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if launch::screen_showing(s) {
+            return false;
+        }
         s.open_filter(tx);
         true
     });

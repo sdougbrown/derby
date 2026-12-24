@@ -106,9 +106,7 @@ impl State {
 
     fn apply_filter(&mut self) {
         self.model
-            .dispatch(Action::Filter(self.filter.text.clone()));
-        self.model
-            .dispatch(Action::SetSessionFilter(self.session_filter));
+            .set_filters(&self.filter.text, self.session_filter);
         #[cfg(not(target_arch = "wasm32"))]
         self.filter_inactive();
     }
@@ -1182,7 +1180,7 @@ fn session_filter_chips(s: &State, frame: Frame, hidden_inactive: usize) -> El {
             },
         )
     };
-    let all = if hidden_inactive > 0 {
+    let all = if current == SessionFilter::Active && hidden_inactive > 0 {
         format!("All (+{hidden_inactive})")
     } else {
         "All".into()

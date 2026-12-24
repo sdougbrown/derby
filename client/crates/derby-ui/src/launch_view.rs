@@ -332,11 +332,17 @@ pub(crate) fn places(s: &State, f: Frame) -> Option<El> {
     Some(body)
 }
 
+pub(crate) fn screen_showing(s: &State) -> bool {
+    s.launch
+        .as_deref()
+        .is_some_and(|l| l.current.is_none() && !matches!(l.page, Page::Sessions | Page::Menu))
+}
+
 pub(crate) fn screen(s: &State, f: Frame) -> Option<El> {
-    let l = s.launch.as_deref()?;
-    if l.current.is_some() || matches!(l.page, Page::Sessions | Page::Menu) {
+    if !screen_showing(s) {
         return None;
     }
+    let l = s.launch.as_deref()?;
     let k = f.k;
     let pad = if f.compact() { 20.0 } else { 32.0 };
     let mut body = col()
