@@ -210,6 +210,7 @@ pub(crate) struct Controller {
     pending: Option<Pending>,
     worktrees_pending: Option<Pending>,
     worktrees_project: Option<String>,
+    worktrees_failed: bool,
     token: Option<String>,
 }
 
@@ -251,9 +252,10 @@ impl Controller {
                 return true;
             }
             let entering_project = self.worktrees_project.as_deref() != Some(project.id.as_str());
-            let refreshing_worktrees =
-                view == View::Worktrees && matches!(project.work.fetch, Fetch::Refresh);
-            if entering_project || refreshing_worktrees {
+            let retrying_worktrees = view == View::Worktrees
+                && (matches!(project.work.fetch, Fetch::Refresh)
+                    || (self.worktrees_failed && self.worktrees_pending.is_none()));
+            if entering_project || retrying_worktrees {
                 self.worktrees_pending = Some(host.request(
                     Method::GitWorktrees,
                     wire::GitWorktreesParams {
@@ -261,6 +263,7 @@ impl Controller {
                     },
                 ));
                 self.worktrees_project = Some(project.id.clone());
+                self.worktrees_failed = false;
             }
             if view == View::Worktrees {
                 self.pending = None;
@@ -293,15 +296,21 @@ impl Controller {
             self.worktrees_pending = None;
             match reply {
                 Ok(CallResult::GitWorktrees(p)) => {
+                    self.worktrees_failed = false;
                     project.work.worktrees = git::worktree_models(p.items);
                     if view == View::Worktrees {
                         project.work.fetch = Fetch::Ready;
                     }
                 }
-                Err(error) if view == View::Worktrees => {
-                    project.work.fetch = Fetch::Failed(error.read(), None);
+                Err(error) => {
+                    self.worktrees_failed = true;
+                    if view == View::Worktrees {
+                        project.work.fetch = Fetch::Failed(error.read(), None);
+                    }
                 }
-                _ => {}
+                _ => {
+                    self.worktrees_failed = true;
+                }
             }
             updated = true;
         }
