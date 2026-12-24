@@ -24,8 +24,10 @@ const (
 )
 
 const (
-	HarnessPoo = "poo"
-	HarnessAgy = "agy"
+	HarnessPoo    = "poo"
+	HarnessAgy    = "agy"
+	HarnessClaude = "claude"
+	HarnessCodex  = "codex"
 
 	StatusIdle    = "idle"
 	StatusWorking = "working"
@@ -93,6 +95,26 @@ func asEngineError(err error, dataCode string) *EngineError {
 }
 
 var roomIDPattern = regexp.MustCompile(`^rm-[0-9A-HJKMNP-TV-Z]{26}$`)
+
+// ValidHarness reports whether h is a harness a room head can use.
+func ValidHarness(h string) bool {
+	switch h {
+	case HarnessPoo, HarnessAgy, HarnessClaude, HarnessCodex:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsAvenorHarness reports whether h is backed by an Avenor session.
+func IsAvenorHarness(h string) bool {
+	switch h {
+	case HarnessAgy, HarnessClaude, HarnessCodex:
+		return true
+	default:
+		return false
+	}
+}
 
 // ValidRoomID reports whether id is an rm- prefixed Crockford ULID.
 func ValidRoomID(id string) bool { return roomIDPattern.MatchString(id) }

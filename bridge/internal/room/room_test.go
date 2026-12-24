@@ -935,7 +935,7 @@ func TestRoomValidationAndAttach(t *testing.T) {
 		{"relative working dir", CreateRequest{Name: "r", WorkingDir: "relative", Heads: []HeadSpec{{Name: "a", Harness: HarnessPoo}}}, DataInvalidParams},
 		{"no heads", CreateRequest{Name: "r"}, DataInvalidParams},
 		{"bad head name", CreateRequest{Name: "r", WorkingDir: t.TempDir(), Heads: []HeadSpec{{Name: "all", Harness: HarnessPoo}}}, DataInvalidParams},
-		{"bad harness", CreateRequest{Name: "r", WorkingDir: t.TempDir(), Heads: []HeadSpec{{Name: "a", Harness: "claude"}}}, DataInvalidParams},
+		{"bad harness", CreateRequest{Name: "r", WorkingDir: t.TempDir(), Heads: []HeadSpec{{Name: "a", Harness: "bogus"}}}, DataInvalidParams},
 		{"duplicate head", CreateRequest{Name: "r", WorkingDir: t.TempDir(), Heads: []HeadSpec{{Name: "A", Harness: HarnessPoo}, {Name: "a", Harness: HarnessAgy}}}, DataInvalidParams},
 		{"missing attach", CreateRequest{Name: "r", WorkingDir: t.TempDir(), Heads: []HeadSpec{{Name: "a", Harness: HarnessPoo, SessionID: "missing"}}}, DataNotFound},
 	}

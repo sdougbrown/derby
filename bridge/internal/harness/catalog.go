@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -87,12 +89,14 @@ type CatalogRunner func(context.Context, CatalogCommand) ([]byte, error)
 // CatalogOptions supplies the environment and deterministic hooks for catalog
 // probes. Zero-value hooks use the operating system and clock.
 type CatalogOptions struct {
-	Env      map[string]string
-	ExtraEnv map[string]string
-	Runner   CatalogRunner
-	Now      func() time.Time
-	Binary   string
-	Refresh  bool
+	Harness         string
+	Env             map[string]string
+	ExtraEnv        map[string]string
+	Runner          CatalogRunner
+	Now             func() time.Time
+	Binary          string
+	CodexModelsPath string
+	Refresh         bool
 }
 
 type catalogCacheEntry[T any] struct {
@@ -147,50 +151,187 @@ func (c *catalogCache[T]) probe(ctx context.Context, refresh bool, ttl time.Dura
 	return value
 }
 
-// CatalogProber holds the agy model and usage caches and coalesces concurrent
-// probes so a refresh cannot be overwritten by an older in-flight result.
+// CatalogProber holds the per-harness model and usage caches and coalesces
+// concurrent probes so a refresh cannot be overwritten by an older in-flight
+// result.
 type CatalogProber struct {
-	models catalogCache[HarnessModelsResult]
+	mu     sync.Mutex
+	models map[string]*catalogCache[HarnessModelsResult]
 	usage  catalogCache[HarnessUsageResult]
 }
 
 // NewCatalogProber returns an empty catalog prober.
 func NewCatalogProber() *CatalogProber {
-	return &CatalogProber{}
+	return &CatalogProber{models: map[string]*catalogCache[HarnessModelsResult]{}}
 }
 
-// ProbeModels returns the agy model catalog. Repeated calls within five
-// minutes reuse the cache unless Options.Refresh is true.
+func (p *CatalogProber) modelsCache(harnessName string) *catalogCache[HarnessModelsResult] {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.models == nil {
+		p.models = map[string]*catalogCache[HarnessModelsResult]{}
+	}
+	cache := p.models[harnessName]
+	if cache == nil {
+		cache = &catalogCache[HarnessModelsResult]{}
+		p.models[harnessName] = cache
+	}
+	return cache
+}
+
+// ProbeModels returns the model catalog for opts.Harness, defaulting to agy.
+// Repeated calls within five minutes reuse that harness's cache unless
+// opts.Refresh is true.
 func (p *CatalogProber) ProbeModels(ctx context.Context, opts CatalogOptions) HarnessModelsResult {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	harnessName := strings.TrimSpace(opts.Harness)
+	if harnessName == "" {
+		harnessName = HarnessAgy
+	}
 	now := catalogNow(opts)
-	return p.models.probe(ctx, opts.Refresh, modelsCacheTTL, now(), func(ctx context.Context) HarnessModelsResult {
+	return p.modelsCache(harnessName).probe(ctx, opts.Refresh, modelsCacheTTL, now(), func(ctx context.Context) HarnessModelsResult {
 		result := HarnessModelsResult{
-			Harness:  HarnessAgy,
+			Harness:  harnessName,
 			Models:   []HarnessModel{},
 			ProbedAt: now().UTC().Format(time.RFC3339),
 		}
-		env, err := avenor.SanitizedEnv(opts.Env, nil, opts.ExtraEnv)
-		if err != nil {
-			result.Error = sanitizeCatalogError(err)
-			return result
+		switch harnessName {
+		case HarnessAgy:
+			env, err := avenor.SanitizedEnv(opts.Env, nil, opts.ExtraEnv)
+			if err != nil {
+				result.Error = sanitizeCatalogError(err)
+				return result
+			}
+			probeCtx, cancel := context.WithTimeout(ctx, catalogProbeTimeout)
+			defer cancel()
+			out, err := catalogRunner(opts)(probeCtx, CatalogCommand{
+				Name: catalogBinary(opts),
+				Args: []string{"models"},
+				Env:  env,
+			})
+			if err != nil {
+				result.Error = sanitizeCatalogError(err)
+				return result
+			}
+			result.Models = ParseAgyModels(string(out))
+		case HarnessClaude:
+			result.Models = claudeModels()
+		case HarnessCodex:
+			result.Models, result.Error = probeCodexModels(opts)
+		default:
+			result.Error = sanitizeCatalogError(fmt.Errorf("unsupported harness %q", harnessName))
 		}
-		probeCtx, cancel := context.WithTimeout(ctx, catalogProbeTimeout)
-		defer cancel()
-		out, err := catalogRunner(opts)(probeCtx, CatalogCommand{
-			Name: catalogBinary(opts),
-			Args: []string{"models"},
-			Env:  env,
-		})
-		if err != nil {
-			result.Error = sanitizeCatalogError(err)
-			return result
-		}
-		result.Models = ParseAgyModels(string(out))
 		return result
 	})
+}
+
+func claudeModels() []HarnessModel {
+	return []HarnessModel{
+		{ID: "sonnet", Label: "Claude Sonnet (latest)"},
+		{ID: "opus", Label: "Claude Opus (latest)"},
+		{ID: "haiku", Label: "Claude Haiku (latest)"},
+		{ID: "opusplan", Label: "Claude Opus Plan"},
+	}
+}
+
+func probeCodexModels(opts CatalogOptions) ([]HarnessModel, string) {
+	path := codexModelsPath(opts)
+	if path == "" {
+		return []HarnessModel{}, ""
+	}
+	data, err := readBoundedCatalogFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return []HarnessModel{}, ""
+		}
+		return []HarnessModel{}, sanitizeCatalogError(err)
+	}
+	models, err := parseCodexModels(data)
+	if err != nil {
+		return []HarnessModel{}, sanitizeCatalogError(err)
+	}
+	return models, ""
+}
+
+func codexModelsPath(opts CatalogOptions) string {
+	if path := strings.TrimSpace(opts.CodexModelsPath); path != "" {
+		return path
+	}
+	envValue := func(key string) string {
+		if opts.Env != nil && strings.TrimSpace(opts.Env[key]) != "" {
+			return strings.TrimSpace(opts.Env[key])
+		}
+		if opts.ExtraEnv != nil && strings.TrimSpace(opts.ExtraEnv[key]) != "" {
+			return strings.TrimSpace(opts.ExtraEnv[key])
+		}
+		return ""
+	}
+	if home := envValue("CODEX_HOME"); home != "" {
+		return filepath.Join(home, "models_cache.json")
+	}
+	if home := strings.TrimSpace(os.Getenv("CODEX_HOME")); home != "" {
+		return filepath.Join(home, "models_cache.json")
+	}
+	home := envValue("HOME")
+	if home == "" {
+		home, _ = os.UserHomeDir()
+	}
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".codex", "models_cache.json")
+}
+
+func readBoundedCatalogFile(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxCatalogOutput+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxCatalogOutput {
+		return nil, fmt.Errorf("models cache exceeds %d bytes", maxCatalogOutput)
+	}
+	return data, nil
+}
+
+type codexModelsCache struct {
+	Models []struct {
+		Slug        string `json:"slug"`
+		DisplayName string `json:"display_name"`
+		Visibility  string `json:"visibility"`
+		ID          string `json:"id"`
+		Name        string `json:"name"`
+		Label       string `json:"label"`
+	} `json:"models"`
+}
+
+func parseCodexModels(data []byte) ([]HarnessModel, error) {
+	var cache codexModelsCache
+	if err := json.Unmarshal(data, &cache); err != nil {
+		return nil, fmt.Errorf("decode codex models cache: %w", err)
+	}
+	models := make([]HarnessModel, 0, len(cache.Models))
+	for _, raw := range cache.Models {
+		if strings.EqualFold(strings.TrimSpace(raw.Visibility), "hide") {
+			continue
+		}
+		id := firstNonEmpty(strings.TrimSpace(raw.Slug), strings.TrimSpace(raw.ID), strings.TrimSpace(raw.Name))
+		if id == "" {
+			continue
+		}
+		label := firstNonEmpty(strings.TrimSpace(raw.DisplayName), strings.TrimSpace(raw.Label), strings.TrimSpace(raw.Name), id)
+		models = append(models, HarnessModel{
+			ID:    truncateCatalogText(id, maxModelIDLen),
+			Label: truncateCatalogText(label, maxModelLabelLen),
+		})
+	}
+	return models, nil
 }
 
 // ProbeUsage returns the agy quota usage. Repeated calls within 60 seconds

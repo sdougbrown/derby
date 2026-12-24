@@ -101,12 +101,12 @@ type viaAvenorHarness struct {
 	supported bool
 }
 
-// agy and the unsupported Avenor backends in output order: agy first, then the
+// Avenor harnesses in output order: the supported harnesses first, then the
 // detected-only harnesses alphabetically.
 var viaAvenorHarnesses = []viaAvenorHarness{
 	{id: "agy", binary: "agy", supported: true},
-	{id: "claude", binary: "claude"},
-	{id: "codex-app-server", binary: "codex"},
+	{id: "claude", binary: "claude", supported: true},
+	{id: "codex", binary: "codex", supported: true},
 	{id: "cursor-acp", binary: "agent"},
 	{id: "gemini-acp", binary: "gemini"},
 	{id: "opencode-acp", binary: "opencode"},

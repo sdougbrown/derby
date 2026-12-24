@@ -29,11 +29,14 @@ type AvenorEvent struct {
 	Content       json.RawMessage `json:"content"`
 	Delta         json.RawMessage `json:"delta"`
 	ToolCallID    string          `json:"toolCallId"`
+	ToolUseID     string          `json:"tool_use_id"`
+	ItemID        string          `json:"item_id"`
 	Kind          string          `json:"kind"`
 	Name          string          `json:"name"`
 	Title         string          `json:"title"`
 	Status        string          `json:"status"`
 	RawInput      json.RawMessage `json:"rawInput"`
+	Input         json.RawMessage `json:"input"`
 	RawOutput     json.RawMessage `json:"rawOutput"`
 	StopReason    string          `json:"stop_reason"`
 	EndKind       string          `json:"end_kind"`
@@ -64,6 +67,7 @@ type AvenorUsage struct {
 type AvenorOption struct {
 	OptionID        string `json:"optionId"`
 	Kind            string `json:"kind"`
+	Label           string `json:"label"`
 	RequiresMessage bool   `json:"requiresMessage"`
 }
 
@@ -220,7 +224,7 @@ func Step(state State, ev AvenorEvent) (State, []Event, []HistoryItem) {
 	switch ev.Event {
 	case "agent.message_chunk":
 		text := chunkText(ev)
-		messageID := chunkMessageID(state.Run, ev.MessageID, "text")
+		messageID := chunkMessageID(state.Run, firstNonEmpty(ev.MessageID, ev.ItemID), "text")
 		state.Run.AssistantText += text
 		out.event(Event{
 			Type:      "message.delta",
@@ -231,7 +235,7 @@ func Step(state State, ev AvenorEvent) (State, []Event, []HistoryItem) {
 		})
 	case "agent.thought_chunk":
 		text := chunkText(ev)
-		messageID := chunkMessageID(state.Run, ev.MessageID, "thinking")
+		messageID := chunkMessageID(state.Run, firstNonEmpty(ev.MessageID, ev.ItemID), "thinking")
 		state.Run.ThinkingText += text
 		out.event(Event{
 			Type:      "message.delta",
@@ -244,9 +248,9 @@ func Step(state State, ev AvenorEvent) (State, []Event, []HistoryItem) {
 		flushAssistant(out, state.Run, "")
 		state.Run.MessageID = ""
 		state.Run.MessageKind = ""
-		handle := ev.ToolCallID
-		tool := firstNonEmpty(ev.Name, ev.Kind, "tool")
-		arguments := compactJSON(ev.RawInput, "{}")
+		handle := firstNonEmpty(ev.ToolCallID, ev.ToolUseID, ev.ItemID)
+		tool := firstNonEmpty(ev.Name, ev.Title, ev.Kind, "tool")
+		arguments := compactJSON(firstNonEmptyRaw(ev.RawInput, ev.Input), "{}")
 		if state.Run.Tools == nil {
 			state.Run.Tools = make(map[string]ToolState)
 		}
@@ -269,7 +273,8 @@ func Step(state State, ev AvenorEvent) (State, []Event, []HistoryItem) {
 		}
 		out.history(item)
 	case "tool.call_update":
-		remembered := state.Run.Tools[ev.ToolCallID]
+		handle := firstNonEmpty(ev.ToolCallID, ev.ToolUseID, ev.ItemID)
+		remembered := state.Run.Tools[handle]
 		if remembered.Done {
 			break
 		}
@@ -283,11 +288,11 @@ func Step(state State, ev AvenorEvent) (State, []Event, []HistoryItem) {
 			out.finish(&state)
 			return state, out.events, out.hist
 		}
-		tool := firstNonEmpty(remembered.Tool, ev.Name, ev.Kind, "tool")
+		tool := firstNonEmpty(remembered.Tool, ev.Name, ev.Title, ev.Kind, "tool")
 		text, elided := toolResultText(ev)
 		resultEvent := Event{
 			Type:    "tool.result",
-			Handle:  pstr(ev.ToolCallID),
+			Handle:  pstr(handle),
 			Tool:    pstr(tool),
 			Outcome: pstr(outcome),
 			Text:    pstr(text),
@@ -298,7 +303,7 @@ func Step(state State, ev AvenorEvent) (State, []Event, []HistoryItem) {
 		out.event(resultEvent)
 		resultHistory := HistoryItem{
 			Type:    "tool_result",
-			Handle:  pstr(ev.ToolCallID),
+			Handle:  pstr(handle),
 			Tool:    pstr(tool),
 			Outcome: pstr(outcome),
 			Text:    pstr(text),
@@ -311,7 +316,7 @@ func Step(state State, ev AvenorEvent) (State, []Event, []HistoryItem) {
 		if state.Run.Tools == nil {
 			state.Run.Tools = make(map[string]ToolState)
 		}
-		state.Run.Tools[ev.ToolCallID] = ToolState{Tool: tool, Done: true}
+		state.Run.Tools[handle] = ToolState{Tool: tool, Done: true}
 	case "permission.request":
 		state.NextAskSeq = normalizeNext(state.NextAskSeq)
 		askID := fmt.Sprintf("%s-%d", state.SessionID, state.NextAskSeq)
@@ -528,6 +533,9 @@ func toolResultText(ev AvenorEvent) (string, int64) {
 	if output, ok := rawOutputText(ev.RawOutput); ok && output != "" {
 		return truncateToolText(output)
 	}
+	if delta := extractText(ev.Delta); delta != "" {
+		return truncateToolText(delta)
+	}
 	if len(diffs) > 0 {
 		lines := make([]string, 0, len(diffs))
 		for _, path := range diffs {
@@ -630,6 +638,17 @@ func truncateToolText(value string) (string, int64) {
 	prefix := value[:cut]
 	elided := int64(utf8.RuneCountInString(value) - utf8.RuneCountInString(prefix))
 	return prefix, elided
+}
+
+func firstNonEmptyRaw(values ...json.RawMessage) json.RawMessage {
+	for _, value := range values {
+		trimmed := bytes.TrimSpace(value)
+		if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+			continue
+		}
+		return value
+	}
+	return nil
 }
 
 func compactJSON(raw json.RawMessage, fallback string) string {

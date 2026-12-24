@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -392,5 +394,162 @@ func TestCatalogProbeFailureReturnsEmptyResultWithBoundedError(t *testing.T) {
 	}
 	if usage.Error == "" || len(usage.Error) > maxCatalogErrorLen || strings.ContainsAny(usage.Error, "\r\n") || !utf8.ValidString(usage.Error) {
 		t.Fatalf("failed usage error = %q", usage.Error)
+	}
+}
+
+func TestCatalogProberClaudeModels(t *testing.T) {
+	prober := NewCatalogProber()
+	var runnerCalls atomic.Int32
+	opts := CatalogOptions{
+		Harness: HarnessClaude,
+		Now:     func() time.Time { return time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC) },
+		Runner: func(context.Context, CatalogCommand) ([]byte, error) {
+			runnerCalls.Add(1)
+			return nil, errors.New("claude models must not run a subprocess")
+		},
+	}
+	result := prober.ProbeModels(context.Background(), opts)
+	if result.Error != "" || result.Harness != HarnessClaude || result.ProbedAt != "2026-12-22T12:00:00Z" {
+		t.Fatalf("claude models result = %+v", result)
+	}
+	want := []HarnessModel{
+		{ID: "sonnet", Label: "Claude Sonnet (latest)"},
+		{ID: "opus", Label: "Claude Opus (latest)"},
+		{ID: "haiku", Label: "Claude Haiku (latest)"},
+		{ID: "opusplan", Label: "Claude Opus Plan"},
+	}
+	if len(result.Models) != len(want) {
+		t.Fatalf("claude models = %+v, want %+v", result.Models, want)
+	}
+	for i := range want {
+		if result.Models[i] != want[i] {
+			t.Fatalf("claude models[%d] = %+v, want %+v", i, result.Models[i], want[i])
+		}
+	}
+	if runnerCalls.Load() != 0 {
+		t.Fatalf("claude models ran a subprocess %d times", runnerCalls.Load())
+	}
+}
+
+func TestCatalogProberCodexMissingCache(t *testing.T) {
+	prober := NewCatalogProber()
+	result := prober.ProbeModels(context.Background(), CatalogOptions{
+		Harness:         HarnessCodex,
+		CodexModelsPath: filepath.Join(t.TempDir(), "models_cache.json"),
+		Now:             func() time.Time { return time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC) },
+	})
+	if result.Error != "" || result.Harness != HarnessCodex || result.ProbedAt != "2026-12-22T12:00:00Z" {
+		t.Fatalf("missing codex cache result = %+v", result)
+	}
+	if result.Models == nil || len(result.Models) != 0 {
+		t.Fatalf("missing codex models = %#v, want non-nil empty slice", result.Models)
+	}
+}
+
+func TestCatalogProberCodexModelsCache(t *testing.T) {
+	codexHome := t.TempDir()
+	cache := `{"models":[
+		{"slug":"gpt-5-codex","display_name":"GPT-5 Codex","visibility":"list"},
+		{"slug":"hidden-model","display_name":"Hidden Model","visibility":"hide"},
+		{"slug":"","display_name":"Missing Slug","visibility":"list"},
+		{"id":"id-model","name":"ID Model"},
+		{"name":"name-model","label":"Name Model"}
+	]}`
+	if err := os.WriteFile(filepath.Join(codexHome, "models_cache.json"), []byte(cache), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prober := NewCatalogProber()
+	result := prober.ProbeModels(context.Background(), CatalogOptions{
+		Harness: HarnessCodex,
+		Env:     map[string]string{"CODEX_HOME": codexHome},
+		Now:     func() time.Time { return time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC) },
+	})
+	if result.Error != "" || result.Harness != HarnessCodex {
+		t.Fatalf("codex models result = %+v", result)
+	}
+	want := []HarnessModel{
+		{ID: "gpt-5-codex", Label: "GPT-5 Codex"},
+		{ID: "id-model", Label: "ID Model"},
+		{ID: "name-model", Label: "Name Model"},
+	}
+	if len(result.Models) != len(want) {
+		t.Fatalf("codex models = %+v, want %+v", result.Models, want)
+	}
+	for i := range want {
+		if result.Models[i] != want[i] {
+			t.Fatalf("codex models[%d] = %+v, want %+v", i, result.Models[i], want[i])
+		}
+	}
+}
+
+func TestCatalogProberCodexMalformedCache(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "models_cache.json")
+	if err := os.WriteFile(path, []byte(`{"models": [`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prober := NewCatalogProber()
+	result := prober.ProbeModels(context.Background(), CatalogOptions{
+		Harness:         HarnessCodex,
+		CodexModelsPath: path,
+		Now:             func() time.Time { return time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC) },
+	})
+	if result.Harness != HarnessCodex || result.Models == nil || len(result.Models) != 0 {
+		t.Fatalf("malformed codex result = %+v", result)
+	}
+	if result.Error == "" || len(result.Error) > maxCatalogErrorLen || strings.ContainsAny(result.Error, "\r\n") || !utf8.ValidString(result.Error) {
+		t.Fatalf("malformed codex error = %q", result.Error)
+	}
+}
+
+func TestCatalogProberCachesModelsPerHarness(t *testing.T) {
+	codexHome := t.TempDir()
+	if err := os.WriteFile(filepath.Join(codexHome, "models_cache.json"), []byte(`{"models":[{"slug":"gpt-5-codex","display_name":"GPT-5 Codex","visibility":"list"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prober := NewCatalogProber()
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	var agyCalls atomic.Int32
+	optsFor := func(name string) CatalogOptions {
+		return CatalogOptions{
+			Harness: name,
+			Env:     map[string]string{"CODEX_HOME": codexHome},
+			Now:     func() time.Time { return now },
+			Runner: func(context.Context, CatalogCommand) ([]byte, error) {
+				agyCalls.Add(1)
+				return []byte("gemini-4-neon-high   Gemini Neon (High)\n"), nil
+			},
+		}
+	}
+	agy := prober.ProbeModels(context.Background(), optsFor(HarnessAgy))
+	if agyCalls.Load() != 1 || len(agy.Models) != 1 || agy.Models[0].ID != "gemini-4-neon-high" {
+		t.Fatalf("agy models = %+v calls=%d", agy, agyCalls.Load())
+	}
+	claude := prober.ProbeModels(context.Background(), optsFor(HarnessClaude))
+	if agyCalls.Load() != 1 || claude.Harness != HarnessClaude || len(claude.Models) != 4 || claude.Models[0].ID != "sonnet" {
+		t.Fatalf("claude models = %+v calls=%d", claude, agyCalls.Load())
+	}
+	codex := prober.ProbeModels(context.Background(), optsFor(HarnessCodex))
+	if agyCalls.Load() != 1 || codex.Harness != HarnessCodex || len(codex.Models) != 1 || codex.Models[0].ID != "gpt-5-codex" {
+		t.Fatalf("codex models = %+v calls=%d", codex, agyCalls.Load())
+	}
+	agyAgain := prober.ProbeModels(context.Background(), optsFor(HarnessAgy))
+	if agyCalls.Load() != 1 || len(agyAgain.Models) != 1 || agyAgain.Models[0].ID != "gemini-4-neon-high" {
+		t.Fatalf("cached agy models = %+v calls=%d", agyAgain, agyCalls.Load())
+	}
+	claudeAgain := prober.ProbeModels(context.Background(), optsFor(HarnessClaude))
+	if agyCalls.Load() != 1 || len(claudeAgain.Models) != 4 || claudeAgain.Models[0].ID != "sonnet" {
+		t.Fatalf("cached claude models = %+v calls=%d", claudeAgain, agyCalls.Load())
+	}
+	// An empty harness defaults to agy and shares its cache.
+	defaulted := prober.ProbeModels(context.Background(), CatalogOptions{
+		Env: map[string]string{"CODEX_HOME": codexHome},
+		Now: func() time.Time { return now },
+		Runner: func(context.Context, CatalogCommand) ([]byte, error) {
+			t.Fatal("default harness re-ran the agy probe instead of using its cache")
+			return nil, nil
+		},
+	})
+	if defaulted.Harness != HarnessAgy || len(defaulted.Models) != 1 || defaulted.Models[0].ID != "gemini-4-neon-high" {
+		t.Fatalf("default harness models = %+v", defaulted)
 	}
 }

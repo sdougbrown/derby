@@ -911,3 +911,121 @@ func TestRoomMixedPooAndAgyEndToEnd(t *testing.T) {
 		t.Fatalf("journal missing head outputs:\n%s", journal)
 	}
 }
+
+func TestRoomMixedHarnessHeadsAndExistingSessionValidation(t *testing.T) {
+	pooFixture := startPooServerFixture(t)
+	root := t.TempDir()
+	bindings, err := store.OpenBindings(filepath.Join(t.TempDir(), "bindings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := testGate(t, bindings, func() ([]projects.ProjectRecord, error) { return nil, nil }, root, "")
+	fs := avenortest.NewAt(t, filepath.Join(root, "avenor", "derby.sock"))
+	engine, err := harness.NewManager(context.Background(), harness.Options{
+		StateRoot:  root,
+		Supervisor: &cmdEngineSupervisor{fs: fs},
+		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatalf("harness.NewManager: %v", err)
+	}
+	t.Cleanup(func() { _ = engine.Close() })
+	driver := newCompositeHeadDriver(
+		&pooHeadDriver{socket: pooFixture.socket, version: "test-version", bindings: bindings},
+		&avenorHeadDriver{engine: engine, bindings: bindings},
+	)
+	mgr, err := room.NewManager(context.Background(), room.Options{
+		StateRoot: root,
+		Driver:    driver,
+		Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatalf("room.NewManager: %v", err)
+	}
+	t.Cleanup(func() { _ = mgr.Close() })
+	ext := derbyExtension{bindings: bindings, engine: engine, room: newRoomSurface(mgr, gate)}
+	_, ws := initRoomProxy(t, ext)
+
+	createReply := wsRequest(t, ws, "create", "derby/room.create", map[string]any{
+		"name":        "all-harnesses",
+		"working_dir": "-",
+		"heads": []any{
+			map[string]any{"name": "poo-head", "harness": "poo"},
+			map[string]any{"name": "agy-head", "harness": "agy", "model": "test-model"},
+			map[string]any{"name": "claude-head", "harness": "claude", "model": "sonnet", "reasoning": "high"},
+			map[string]any{"name": "codex-head", "harness": "codex", "model": "gpt-5-codex", "reasoning": "medium"},
+		},
+	})
+	if createReply.Error != nil {
+		t.Fatalf("room.create all harnesses: %+v", createReply.Error)
+	}
+	var created struct {
+		Room room.Detail `json:"room"`
+	}
+	if err := json.Unmarshal(createReply.Result, &created); err != nil {
+		t.Fatalf("decode create: %v", err)
+	}
+	roomID := created.Room.RoomID
+	heads := map[string]room.Head{}
+	for _, head := range created.Room.Heads {
+		heads[head.Name] = head
+	}
+	if len(heads) != 4 {
+		t.Fatalf("heads = %+v, want 4", created.Room.Heads)
+	}
+	if pooHead := heads["poo-head"]; pooHead.SessionID == "" || strings.HasPrefix(pooHead.SessionID, "av-") {
+		t.Fatalf("poo head = %+v, want native session id", pooHead)
+	}
+	for _, tc := range []struct {
+		name    string
+		harness string
+	}{
+		{"agy-head", room.HarnessAgy},
+		{"claude-head", room.HarnessClaude},
+		{"codex-head", room.HarnessCodex},
+	} {
+		head := heads[tc.name]
+		if !strings.HasPrefix(head.SessionID, "av-") {
+			t.Fatalf("%s = %+v, want av- session id", tc.name, head)
+		}
+		binding, ok := bindings.Lookup(head.SessionID)
+		if !ok || binding.RoomID != roomID || binding.Harness != tc.harness || binding.Dir != created.Room.WorkingDir {
+			t.Fatalf("%s binding = %+v ok=%v, want harness %s", tc.name, binding, ok, tc.harness)
+		}
+	}
+
+	for _, tc := range []struct {
+		name    string
+		harness string
+	}{
+		{"agy-copy", room.HarnessAgy},
+		{"claude-copy", room.HarnessClaude},
+		{"codex-copy", room.HarnessCodex},
+	} {
+		source := heads[roomHarnessHeadName(tc.harness)]
+		_, attached, addErr := mgr.AddHead(context.Background(), roomID, room.HeadSpec{
+			Name: tc.name, Harness: tc.harness, SessionID: source.SessionID,
+		})
+		if addErr != nil || attached.SessionID != source.SessionID || attached.Harness != tc.harness {
+			t.Fatalf("attach existing %s session = %+v, %+v", tc.harness, attached, addErr)
+		}
+	}
+	if _, _, addErr := mgr.AddHead(context.Background(), roomID, room.HeadSpec{
+		Name: "mismatch", Harness: room.HarnessAgy, SessionID: heads["claude-head"].SessionID,
+	}); addErr == nil || addErr.DataCode != room.DataInvalidParams {
+		t.Fatalf("mismatched harness attach = %+v, want invalid_params", addErr)
+	}
+}
+
+func roomHarnessHeadName(harnessName string) string {
+	switch harnessName {
+	case room.HarnessAgy:
+		return "agy-head"
+	case room.HarnessClaude:
+		return "claude-head"
+	case room.HarnessCodex:
+		return "codex-head"
+	default:
+		return "poo-head"
+	}
+}

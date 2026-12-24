@@ -44,13 +44,18 @@ func decodeHarnessCatalogParams(raw json.RawMessage) (harnessCatalogParams, *rpc
 }
 
 func checkHarnessCatalogHarness(name, feature string) *rpcError {
-	switch name {
-	case harness.HarnessAgy:
+	if feature == "models" && harness.IsAvenorHarness(name) {
 		return nil
-	case harness.HarnessPoo:
+	}
+	if feature == "usage" && harness.SupportsUsage(name) {
+		return nil
+	}
+	switch name {
+	case harness.HarnessPoo, harness.HarnessAgy, harness.HarnessClaude, harness.HarnessCodex:
 		return rpcErrorf(codeServerError, "unsupported", "harness %q does not report %s", name, feature)
 	default:
-		return rpcErrorf(codeInvalidParams, dataInvalidParams, "harness must be %q or %q", harness.HarnessPoo, harness.HarnessAgy)
+		return rpcErrorf(codeInvalidParams, dataInvalidParams, "harness must be %q, %q, %q, or %q",
+			harness.HarnessPoo, harness.HarnessAgy, harness.HarnessClaude, harness.HarnessCodex)
 	}
 }
 
@@ -66,6 +71,7 @@ func dispatchHarnessModels(ctx context.Context, surface *harnessCatalogSurface, 
 		return nil, rpcErrorf(codeServerError, "unavailable", "harness catalog is unavailable")
 	}
 	options := surface.options
+	options.Harness = *params.Harness
 	options.Refresh = params.Refresh
 	return surface.prober.ProbeModels(ctx, options), nil
 }
@@ -86,17 +92,28 @@ func dispatchHarnessUsage(ctx context.Context, surface *harnessCatalogSurface, r
 	return surface.prober.ProbeUsage(ctx, options), nil
 }
 
-// harnessReady reports whether the node has both the harness binary and the
-// Avenor supervisor the engine drives.
-func (d derbyExtension) harnessReady() bool {
+// availableHarnesses reports the Avenor harnesses the node can run: the Avenor
+// supervisor and each harness binary must be present on PATH.
+func (d derbyExtension) availableHarnesses() []string {
 	if d.harnessAvailable != nil {
-		return d.harnessAvailable()
-	}
-	if _, err := exec.LookPath("agy"); err != nil {
-		return false
+		if d.harnessAvailable() {
+			return harness.SupportedAvenorHarnesses()
+		}
+		return nil
 	}
 	if _, err := exec.LookPath("avenor"); err != nil {
-		return false
+		return nil
 	}
-	return true
+	names := harness.SupportedAvenorHarnesses()
+	available := make([]string, 0, len(names))
+	for _, name := range names {
+		bin, ok := harness.HarnessBinary(name)
+		if !ok {
+			continue
+		}
+		if _, err := exec.LookPath(bin); err == nil {
+			available = append(available, name)
+		}
+	}
+	return available
 }

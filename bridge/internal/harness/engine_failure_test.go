@@ -404,7 +404,10 @@ func TestEngineExactOneTimeAllow(t *testing.T) {
 	for _, tc := range []struct {
 		opts []AvenorOption
 		want string
-	}{{[]AvenorOption{{OptionID: "x", Kind: "allow_once"}}, "x"}, {[]AvenorOption{{OptionID: "allow_always", Kind: "allow"}, {OptionID: "x", Kind: "allow"}}, "deny"}} {
+	}{
+		{[]AvenorOption{{OptionID: "x", Kind: "allow_once"}}, "x"},
+		{[]AvenorOption{{OptionID: "allow_always", Kind: "allow"}, {OptionID: "allow_all", Kind: "allow"}}, "deny"},
+	} {
 		id, _, _, _ := choosePermissionOption(append(tc.opts, AvenorOption{OptionID: "deny"}), "allow", "")
 		if id != tc.want {
 			t.Errorf("%v: got %s want %s", tc.opts, id, tc.want)

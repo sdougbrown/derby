@@ -356,6 +356,26 @@ func normalizeOptionKind(kind string) string {
 	}
 }
 
+func isPersistentAllow(opt AvenorOption) bool {
+	phrases := []string{
+		"always",
+		"don't ask again",
+		"do not ask again",
+		"allow all",
+		"for this session",
+		"for the session",
+	}
+	for _, field := range []string{opt.OptionID, opt.Kind, opt.Label} {
+		text := strings.ToLower(strings.NewReplacer("_", " ", "-", " ").Replace(field))
+		for _, phrase := range phrases {
+			if strings.Contains(text, phrase) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func choosePermissionOption(options []AvenorOption, requested, message string) (optionID, decision, answeredBy string, ok bool) {
 	if len(options) == 0 {
 		return "", "", "", false
@@ -363,6 +383,9 @@ func choosePermissionOption(options []AvenorOption, requested, message string) (
 	findAllowOnce := func() (AvenorOption, bool) {
 		var once, allows []AvenorOption
 		for _, opt := range options {
+			if isPersistentAllow(opt) {
+				continue
+			}
 			if opt.Kind == "allow_once" || opt.OptionID == "allow_once" {
 				once = append(once, opt)
 			}
@@ -373,10 +396,10 @@ func choosePermissionOption(options []AvenorOption, requested, message string) (
 		var opt AvenorOption
 		if len(once) == 1 {
 			opt = once[0]
-		} else if len(once) == 0 && len(allows) == 1 && allows[0].Kind == "allow" {
+		} else if len(once) == 0 && len(allows) == 1 && normalizeOptionKind(allows[0].Kind) == "allow" {
 			opt = allows[0]
 		}
-		return opt, opt.OptionID != "" && !strings.Contains(strings.ToLower(opt.OptionID+opt.Kind), "always") && (!opt.RequiresMessage || message != "")
+		return opt, opt.OptionID != "" && !isPersistentAllow(opt) && (!opt.RequiresMessage || message != "")
 	}
 	findDeny := func() (AvenorOption, bool) {
 		var denyKind []AvenorOption

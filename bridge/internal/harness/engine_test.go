@@ -1147,3 +1147,30 @@ func TestEngineSupervisorReplacementInterruptsAndRespawns(t *testing.T) {
 	}
 	_ = rt
 }
+
+func TestEngineCreateAcceptsAvenorHarnessesAndRecordsHarness(t *testing.T) {
+	env := newEngineEnv(t, nil)
+	for _, name := range []string{HarnessAgy, HarnessClaude, HarnessCodex} {
+		info, rerr := env.mgr.Create(context.Background(), CreateRequest{
+			Harness: name, WorkingDir: env.workDir, ProjectID: "proj", Thinking: "high",
+		}, env.client)
+		if rerr != nil {
+			t.Fatalf("Create %s: %v", name, rerr)
+		}
+		got, ok := env.mgr.SessionHarness(info.SessionID)
+		if !ok || got != name {
+			t.Fatalf("SessionHarness(%s) = %q, %v, want %s", info.SessionID, got, ok, name)
+		}
+	}
+	_, rerr := env.mgr.Create(context.Background(), CreateRequest{
+		Harness: "bogus", WorkingDir: env.workDir, ProjectID: "proj",
+	}, env.client)
+	if rerr == nil || rerr.DataCode != DataInvalidParams {
+		t.Fatalf("unknown harness error = %+v, want invalid_params", rerr)
+	}
+	for _, want := range []string{HarnessAgy, HarnessClaude, HarnessCodex} {
+		if !strings.Contains(rerr.Message, want) {
+			t.Fatalf("unknown harness message = %q, want it to name %s", rerr.Message, want)
+		}
+	}
+}

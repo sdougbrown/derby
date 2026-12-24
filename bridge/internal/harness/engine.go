@@ -49,8 +49,6 @@ const (
 
 const (
 	SessionModeLogged = "logged"
-	HarnessAgy        = "agy"
-	HarnessPoo        = "poo"
 
 	engineCallTimeout = 15 * time.Second
 	openEventLimit    = 256
@@ -308,9 +306,6 @@ func NewManager(ctx context.Context, opts Options) (*Manager, error) {
 		m.policy = opts.Policy
 	} else if source, ok := opts.Supervisor.(PolicySource); ok {
 		m.policy = source
-	}
-	if m.backend == "" {
-		m.backend = HarnessAgy
 	}
 	if m.clock == nil {
 		m.clock = time.Now
@@ -573,8 +568,8 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest, target Target) 
 	if req.Harness == HarnessPoo && req.Placement != "" {
 		return SessionInfo{}, engineErr(EngineCodeInvalidParams, DataInvalidParams, "placement for poo sessions is not supported yet")
 	}
-	if req.Harness != HarnessAgy {
-		return SessionInfo{}, engineErr(EngineCodeInvalidParams, DataInvalidParams, "harness must be %q", HarnessAgy)
+	if !IsAvenorHarness(req.Harness) {
+		return SessionInfo{}, engineErr(EngineCodeInvalidParams, DataInvalidParams, "harness must be %q, %q, or %q", HarnessAgy, HarnessClaude, HarnessCodex)
 	}
 	if strings.TrimSpace(req.WorkingDir) == "" {
 		return SessionInfo{}, engineErr(EngineCodeInvalidParams, DataInvalidParams, "working_dir is required")
@@ -741,6 +736,19 @@ func (m *Manager) lookup(id string) (*sessionActor, *EngineError) {
 
 func sessionNotFound(id string) *EngineError {
 	return engineErr(EngineCodeServerError, DataSessionNotFound, "there is no session %q", id)
+}
+
+// SessionHarness returns the harness persisted for sessionID.
+func (m *Manager) SessionHarness(sessionID string) (string, bool) {
+	m.mu.RLock()
+	actor := m.sessions[sessionID]
+	m.mu.RUnlock()
+	if actor == nil {
+		return "", false
+	}
+	actor.mu.Lock()
+	defer actor.mu.Unlock()
+	return actor.meta.Harness, true
 }
 
 // ListRows returns every Avenor session row, sorted descending by id.

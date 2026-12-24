@@ -69,11 +69,12 @@ func harnessIDs(info Info) []string {
 
 func TestProbeReportsPooAndAgy(t *testing.T) {
 	opts := baseOptions(t)
-	opts.LookPath = lookPaths("avenor", "agy", "claude", "paddock")
+	opts.LookPath = lookPaths("avenor", "agy", "claude", "codex", "paddock")
 	opts.RunVersion = versions(map[string]string{
 		"avenor":  "avenor v0.59.0\ncommit deadbeef\n",
 		"agy":     "1.6.1\nextra",
 		"claude":  "2.1.0",
+		"codex":   "0.101.0",
 		"paddock": "paddock 0.4.0",
 	})
 	policy := filepath.Join(t.TempDir(), "policy.json")
@@ -94,7 +95,7 @@ func TestProbeReportsPooAndAgy(t *testing.T) {
 	if info.Node != (NodeInfo{Hostname: "rocky", OS: "linux", Arch: "amd64", DerbydVersion: "1.2.3"}) {
 		t.Fatalf("node = %+v", info.Node)
 	}
-	if got, want := strings.Join(harnessIDs(info), ","), "poo,agy,claude"; got != want {
+	if got, want := strings.Join(harnessIDs(info), ","), "poo,agy,claude,codex"; got != want {
 		t.Fatalf("harness order = %s, want %s", got, want)
 	}
 	byID := map[string]HarnessInfo{}
@@ -107,9 +108,11 @@ func TestProbeReportsPooAndAgy(t *testing.T) {
 	if agy := byID["agy"]; !agy.Detected || !agy.Supported || agy.Via != "avenor" || agy.Version != "1.6.1" || agy.Reason != "" {
 		t.Errorf("agy harness = %+v", agy)
 	}
-	claude := byID["claude"]
-	if !claude.Detected || claude.Supported || claude.Via != "avenor" || claude.Version != "2.1.0" || claude.Reason != "not yet supported" {
+	if claude := byID["claude"]; !claude.Detected || !claude.Supported || claude.Via != "avenor" || claude.Version != "2.1.0" || claude.Reason != "" {
 		t.Errorf("claude harness = %+v", claude)
+	}
+	if codex := byID["codex"]; !codex.Detected || !codex.Supported || codex.Via != "avenor" || codex.Version != "0.101.0" || codex.Reason != "" {
+		t.Errorf("codex harness = %+v", codex)
 	}
 	if !info.Avenor.Detected || info.Avenor.Version != "avenor v0.59.0" {
 		t.Errorf("avenor = %+v", info.Avenor)
@@ -172,24 +175,27 @@ func TestProbeUnreachablePoo(t *testing.T) {
 
 func TestProbeDetectedOnlyHarness(t *testing.T) {
 	opts := baseOptions(t)
-	opts.LookPath = lookPaths("avenor", "claude")
+	opts.LookPath = lookPaths("avenor", "claude", "codex")
 	opts.RunVersion = versions(map[string]string{
 		"avenor": "v0.59.0",
 		"claude": "2.1.0",
+		"codex":  "0.101.0",
 	})
 
 	info := Probe(context.Background(), opts)
 
-	if got, want := strings.Join(harnessIDs(info), ","), "poo,agy,claude"; got != want {
+	if got, want := strings.Join(harnessIDs(info), ","), "poo,agy,claude,codex"; got != want {
 		t.Fatalf("harness order = %s, want %s", got, want)
 	}
 	byID := map[string]HarnessInfo{}
 	for _, harness := range info.Harnesses {
 		byID[harness.ID] = harness
 	}
-	claude := byID["claude"]
-	if !claude.Detected || claude.Supported || claude.Reason != "not yet supported" || claude.Version != "2.1.0" {
+	if claude := byID["claude"]; !claude.Detected || !claude.Supported || claude.Via != "avenor" || claude.Reason != "" || claude.Version != "2.1.0" {
 		t.Errorf("claude harness = %+v", claude)
+	}
+	if codex := byID["codex"]; !codex.Detected || !codex.Supported || codex.Via != "avenor" || codex.Reason != "" || codex.Version != "0.101.0" {
+		t.Errorf("codex harness = %+v", codex)
 	}
 	agy, ok := byID["agy"]
 	if !ok {

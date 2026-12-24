@@ -23,7 +23,7 @@ func TestNodeInfoMethodAndCapability(t *testing.T) {
 		PooHandshake: pooHandshake(fixture.socket, nil, "test-version"),
 		LookPath: func(bin string) (string, error) {
 			switch bin {
-			case "avenor", "agy", "claude":
+			case "avenor", "agy", "claude", "codex":
 				return "/usr/bin/" + bin, nil
 			default:
 				return "", errors.New("not found")
@@ -37,6 +37,8 @@ func TestNodeInfoMethodAndCapability(t *testing.T) {
 				return "1.6.1", nil
 			case "claude":
 				return "2.1.0", nil
+			case "codex":
+				return "0.101.0", nil
 			default:
 				return "", errors.New("no version")
 			}
@@ -90,8 +92,11 @@ func TestNodeInfoMethodAndCapability(t *testing.T) {
 	if agy := byID["agy"]; !agy.Detected || !agy.Supported || agy.Version != "1.6.1" || agy.Via != "avenor" {
 		t.Fatalf("agy harness = %+v", agy)
 	}
-	if claude := byID["claude"]; !claude.Detected || claude.Supported || claude.Reason != "not yet supported" {
+	if claude := byID["claude"]; !claude.Detected || !claude.Supported || claude.Via != "avenor" || claude.Reason != "" {
 		t.Fatalf("claude harness = %+v", claude)
+	}
+	if codex := byID["codex"]; !codex.Detected || !codex.Supported || codex.Via != "avenor" || codex.Version != "0.101.0" {
+		t.Fatalf("codex harness = %+v", codex)
 	}
 	if !info.Avenor.Detected || info.Avenor.Version != "v0.59.0" {
 		t.Fatalf("avenor = %+v", info.Avenor)

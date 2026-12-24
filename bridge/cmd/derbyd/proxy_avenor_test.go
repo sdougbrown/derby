@@ -926,3 +926,139 @@ func TestProxyReplyScopeAndDisconnect(t *testing.T) {
 		t.Fatalf("attachment survived close: %v", err)
 	}
 }
+
+func TestProxyAvenorClaudeAndCodexSessions(t *testing.T) {
+	for _, tc := range []struct {
+		harness        string
+		backend        string
+		resumeThinking bool
+	}{
+		{harness: "claude", backend: "claude", resumeThinking: false},
+		{harness: "codex", backend: "codex-app-server", resumeThinking: true},
+	} {
+		t.Run(tc.harness, func(t *testing.T) {
+			env, _, _ := newAVProxyEnv(t, "")
+			ws := env.ws
+
+			created := wsRequest(t, ws, "create", "derby/harness.create", map[string]any{
+				"harness": tc.harness, "working_dir": "-", "model": "test-model", "thinking": "high",
+			})
+			if created.Error != nil {
+				t.Fatalf("harness.create %s: %+v", tc.harness, created.Error)
+			}
+			var info harness.SessionInfo
+			if err := json.Unmarshal(created.Result, &info); err != nil {
+				t.Fatalf("create result %s: %v", created.Result, err)
+			}
+			if !strings.HasPrefix(info.SessionID, "av-") {
+				t.Fatalf("session id = %q, want av- prefix", info.SessionID)
+			}
+			row, ok := env.bindings.Lookup(info.SessionID)
+			if !ok || row.Harness != tc.harness || row.Deleted {
+				t.Fatalf("binding = %+v ok=%v, want harness %s", row, ok, tc.harness)
+			}
+			bindingsReply := wsRequest(t, ws, "bindings", "derby/conversations.bindings", map[string]any{"session_ids": []string{info.SessionID}})
+			if bindingsReply.Error != nil {
+				t.Fatalf("bindings: %+v", bindingsReply.Error)
+			}
+			if !strings.Contains(string(bindingsReply.Result), `"harness":"`+tc.harness+`"`) {
+				t.Fatalf("bindings result = %s, want harness %s", bindingsReply.Result, tc.harness)
+			}
+
+			prompt := wsRequest(t, ws, "prompt-1", "run/prompt", map[string]any{"session_id": info.SessionID, "text": "first"})
+			if prompt.Error != nil {
+				t.Fatalf("first prompt: %+v", prompt.Error)
+			}
+			var pr struct {
+				RunID string `json:"run_id"`
+			}
+			if err := json.Unmarshal(prompt.Result, &pr); err != nil || pr.RunID == "" {
+				t.Fatalf("first prompt result = %s (%v)", prompt.Result, err)
+			}
+			spawns := env.fs.SpawnRequests()
+			if len(spawns) != 1 {
+				t.Fatalf("spawns after first prompt = %d, want 1", len(spawns))
+			}
+			first := spawns[0].Params
+			if first["backend"] != tc.backend || first["thinking"] != "high" {
+				t.Fatalf("first spawn params = %v, want backend=%s thinking=high", first, tc.backend)
+			}
+			if sessionID, ok := first["session_id"]; ok && sessionID != "" {
+				t.Fatalf("first spawn session_id = %v, want none", sessionID)
+			}
+
+			cancel := wsRequest(t, ws, "cancel", "run/cancel", map[string]any{"session_id": info.SessionID, "run_id": pr.RunID})
+			if cancel.Error != nil {
+				t.Fatalf("cancel: %+v", cancel.Error)
+			}
+			prompt2 := wsRequest(t, ws, "prompt-2", "run/prompt", map[string]any{"session_id": info.SessionID, "text": "second"})
+			if prompt2.Error != nil {
+				t.Fatalf("second prompt: %+v", prompt2.Error)
+			}
+			spawns = env.fs.SpawnRequests()
+			if len(spawns) != 2 {
+				t.Fatalf("spawns after resume = %d, want 2", len(spawns))
+			}
+			second := spawns[1].Params
+			if second["backend"] != tc.backend {
+				t.Fatalf("resume backend = %v, want %s", second["backend"], tc.backend)
+			}
+			if sessionID, _ := second["session_id"].(string); sessionID == "" {
+				t.Fatalf("resume params = %v, want backend session id", second)
+			}
+			thinking, hasThinking := second["thinking"]
+			if tc.resumeThinking {
+				if !hasThinking || thinking != "high" {
+					t.Fatalf("resume thinking = %v (present=%v), want high", thinking, hasThinking)
+				}
+			} else if hasThinking {
+				t.Fatalf("resume thinking = %v, want omitted", thinking)
+			}
+		})
+	}
+}
+
+func TestHarnessCatalogProxyClaudeAndCodexModels(t *testing.T) {
+	codexPath := filepath.Join(t.TempDir(), "models_cache.json")
+	if err := os.WriteFile(codexPath, []byte(`{"models":[{"slug":"gpt-5-codex","display_name":"GPT-5 Codex","visibility":"list"},{"slug":"hidden","display_name":"Hidden","visibility":"hide"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	surface := &harnessCatalogSurface{
+		prober: harness.NewCatalogProber(),
+		options: harness.CatalogOptions{
+			Now:             func() time.Time { return time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC) },
+			CodexModelsPath: codexPath,
+		},
+	}
+	ws, _ := newCatalogProxy(t, surface)
+	for _, tc := range []struct {
+		harness string
+		wantIDs []string
+	}{
+		{harness: "claude", wantIDs: []string{"sonnet", "opus", "haiku", "opusplan"}},
+		{harness: "codex", wantIDs: []string{"gpt-5-codex"}},
+	} {
+		reply := wsRequest(t, ws, tc.harness, "derby/harness.models", map[string]any{"harness": tc.harness})
+		if reply.Error != nil {
+			t.Fatalf("harness.models %s: %+v", tc.harness, reply.Error)
+		}
+		var result harness.HarnessModelsResult
+		if err := json.Unmarshal(reply.Result, &result); err != nil {
+			t.Fatalf("decode models %s: %v", tc.harness, err)
+		}
+		if result.Harness != tc.harness || result.Error != "" || len(result.Models) != len(tc.wantIDs) {
+			t.Fatalf("models %s = %+v, want ids %v", tc.harness, result, tc.wantIDs)
+		}
+		for i, id := range tc.wantIDs {
+			if result.Models[i].ID != id {
+				t.Fatalf("models %s[%d] = %+v, want id %s", tc.harness, i, result.Models[i], id)
+			}
+		}
+	}
+	for _, name := range []string{"claude", "codex", "poo"} {
+		reply := wsRequest(t, ws, "usage-"+name, "derby/harness.usage", map[string]any{"harness": name})
+		if reply.Error == nil || reply.Error.Code != codeServerError || rpcDataCode(reply.Error.Data) != "unsupported" {
+			t.Fatalf("harness.usage %s error = %+v, want unsupported", name, reply.Error)
+		}
+	}
+}

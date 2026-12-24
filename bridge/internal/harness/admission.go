@@ -521,12 +521,24 @@ func (a *sessionActor) prompt(ctx context.Context, p promptParams, target Target
 	}
 	path := filepath.Join(onEventDir, opID+".ndjson")
 	backendSessionID := a.backendSessionID
+	backend := a.manager.backend
+	if backend == "" {
+		var ok bool
+		backend, ok = AvenorBackend(a.meta.Harness)
+		if !ok {
+			backend = HarnessAgy
+		}
+	}
+	thinking := a.meta.Thinking
+	if backendSessionID != "" && !SupportsThinkingOnResume(a.meta.Harness) {
+		thinking = ""
+	}
 	spawnParams := avenor.SpawnParams{
-		Backend:        a.manager.backend,
+		Backend:        backend,
 		Prompt:         p.Text,
 		Dir:            a.meta.CanonicalDir,
 		Model:          a.meta.Model,
-		Thinking:       a.meta.Thinking,
+		Thinking:       thinking,
 		SessionID:      backendSessionID,
 		Label:          "derby-" + opID,
 		IdempotencyKey: opID,

@@ -243,12 +243,14 @@ func (d derbyExtension) Capabilities() map[string]any {
 	if d.node != nil {
 		capabilities["derby.node"] = map[string]any{"version": 1}
 	}
-	if d.engine != nil && d.harnessReady() {
-		capabilities["derby.harness"] = map[string]any{
-			"version":   1,
-			"harnesses": []string{harness.HarnessAgy},
-			"models":    true,
-			"usage":     true,
+	if d.engine != nil {
+		if harnesses := d.availableHarnesses(); len(harnesses) > 0 {
+			capabilities["derby.harness"] = map[string]any{
+				"version":   1,
+				"harnesses": harnesses,
+				"models":    true,
+				"usage":     slices.Contains(harnesses, harness.HarnessAgy),
+			}
 		}
 	}
 	if d.room != nil {

@@ -400,11 +400,11 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (Detail, *Engin
 		}
 		seen[key] = true
 		if spec.SessionID == "" {
-			if spec.Harness != HarnessPoo && spec.Harness != HarnessAgy {
-				return Detail{}, invalidParamsError("head %q harness must be %q or %q", spec.Name, HarnessPoo, HarnessAgy)
+			if !ValidHarness(spec.Harness) {
+				return Detail{}, invalidParamsError("head %q harness must be %q, %q, %q, or %q", spec.Name, HarnessPoo, HarnessAgy, HarnessClaude, HarnessCodex)
 			}
-		} else if spec.Harness != "" && spec.Harness != HarnessPoo && spec.Harness != HarnessAgy {
-			return Detail{}, invalidParamsError("head %q harness must be %q or %q", spec.Name, HarnessPoo, HarnessAgy)
+		} else if spec.Harness != "" && !ValidHarness(spec.Harness) {
+			return Detail{}, invalidParamsError("head %q harness must be %q, %q, %q, or %q", spec.Name, HarnessPoo, HarnessAgy, HarnessClaude, HarnessCodex)
 		}
 	}
 	m.mu.RLock()
@@ -461,9 +461,9 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (Detail, *Engin
 			if harnessName == "" {
 				harnessName = spec.Harness
 			}
-			if harnessName != HarnessPoo && harnessName != HarnessAgy {
+			if !ValidHarness(harnessName) {
 				cleanup()
-				return Detail{}, invalidParamsError("head %q harness must be %q or %q", spec.Name, HarnessPoo, HarnessAgy)
+				return Detail{}, invalidParamsError("head %q harness must be %q, %q, %q, or %q", spec.Name, HarnessPoo, HarnessAgy, HarnessClaude, HarnessCodex)
 			}
 			if spec.Harness != "" && spec.Harness != harnessName {
 				cleanup()
@@ -537,11 +537,11 @@ func (m *Manager) AddHead(ctx context.Context, roomID string, spec HeadSpec) (De
 		return Detail{}, Head{}, invalidParamsError("invalid head name %q", spec.Name)
 	}
 	if spec.SessionID == "" {
-		if spec.Harness != HarnessPoo && spec.Harness != HarnessAgy {
-			return Detail{}, Head{}, invalidParamsError("head %q harness must be %q or %q", spec.Name, HarnessPoo, HarnessAgy)
+		if !ValidHarness(spec.Harness) {
+			return Detail{}, Head{}, invalidParamsError("head %q harness must be %q, %q, %q, or %q", spec.Name, HarnessPoo, HarnessAgy, HarnessClaude, HarnessCodex)
 		}
-	} else if spec.Harness != "" && spec.Harness != HarnessPoo && spec.Harness != HarnessAgy {
-		return Detail{}, Head{}, invalidParamsError("head %q harness must be %q or %q", spec.Name, HarnessPoo, HarnessAgy)
+	} else if spec.Harness != "" && !ValidHarness(spec.Harness) {
+		return Detail{}, Head{}, invalidParamsError("head %q harness must be %q, %q, %q, or %q", spec.Name, HarnessPoo, HarnessAgy, HarnessClaude, HarnessCodex)
 	}
 	actor.mu.Lock()
 	if actor.meta.Deleted {
@@ -577,9 +577,9 @@ func (m *Manager) AddHead(ctx context.Context, roomID string, spec HeadSpec) (De
 		if harnessName == "" {
 			harnessName = spec.Harness
 		}
-		if harnessName != HarnessPoo && harnessName != HarnessAgy {
+		if !ValidHarness(harnessName) {
 			actor.mu.Unlock()
-			return Detail{}, Head{}, invalidParamsError("head %q harness must be %q or %q", spec.Name, HarnessPoo, HarnessAgy)
+			return Detail{}, Head{}, invalidParamsError("head %q harness must be %q, %q, %q, or %q", spec.Name, HarnessPoo, HarnessAgy, HarnessClaude, HarnessCodex)
 		}
 		if spec.Harness != "" && spec.Harness != harnessName {
 			actor.mu.Unlock()

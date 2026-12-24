@@ -109,35 +109,35 @@ func mapPooDataCode(code string) string {
 
 // compositeHeadDriver routes room head operations to poo or Avenor heads.
 type compositeHeadDriver struct {
-	poo *pooHeadDriver
-	agy *avenorHeadDriver
+	poo    *pooHeadDriver
+	avenor *avenorHeadDriver
 }
 
-func newCompositeHeadDriver(poo *pooHeadDriver, agy *avenorHeadDriver) compositeHeadDriver {
-	return compositeHeadDriver{poo: poo, agy: agy}
+func newCompositeHeadDriver(poo *pooHeadDriver, avenor *avenorHeadDriver) compositeHeadDriver {
+	return compositeHeadDriver{poo: poo, avenor: avenor}
 }
 
 func (d compositeHeadDriver) CreateHead(ctx context.Context, workingDir, projectID, roomID string, spec room.HeadSpec) (string, error) {
-	switch spec.Harness {
-	case room.HarnessPoo:
+	if spec.Harness == room.HarnessPoo {
 		if d.poo == nil {
 			return "", roomDriverError(room.DataUnavailable, "poo head driver is unavailable")
 		}
 		return d.poo.CreateHead(ctx, workingDir, projectID, roomID, spec)
-	case room.HarnessAgy:
-		if d.agy == nil {
-			return "", roomDriverError(room.DataUnavailable, "agy head driver is unavailable")
-		}
-		return d.agy.CreateHead(ctx, workingDir, projectID, roomID, spec)
-	default:
-		return "", roomDriverError(room.DataInvalidParams, "head harness must be %q or %q", room.HarnessPoo, room.HarnessAgy)
 	}
+	if room.IsAvenorHarness(spec.Harness) {
+		if d.avenor == nil {
+			return "", roomDriverError(room.DataUnavailable, "avenor head driver is unavailable")
+		}
+		return d.avenor.CreateHead(ctx, workingDir, projectID, roomID, spec)
+	}
+	return "", roomDriverError(room.DataInvalidParams, "head harness must be %q, %q, %q, or %q",
+		room.HarnessPoo, room.HarnessAgy, room.HarnessClaude, room.HarnessCodex)
 }
 
 func (d compositeHeadDriver) BindSessionToRoom(sessionID, roomID string) error {
 	if strings.HasPrefix(sessionID, "av-") {
-		if d.agy != nil && d.agy.bindings != nil {
-			return d.agy.bindings.SetRoom(sessionID, roomID)
+		if d.avenor != nil && d.avenor.bindings != nil {
+			return d.avenor.bindings.SetRoom(sessionID, roomID)
 		}
 		return nil
 	}
@@ -149,10 +149,10 @@ func (d compositeHeadDriver) BindSessionToRoom(sessionID, roomID string) error {
 
 func (d compositeHeadDriver) ValidateExistingSession(ctx context.Context, sessionID string) (string, string, error) {
 	if strings.HasPrefix(sessionID, "av-") {
-		if d.agy == nil {
-			return "", "", roomDriverError(room.DataUnavailable, "agy head driver is unavailable")
+		if d.avenor == nil {
+			return "", "", roomDriverError(room.DataUnavailable, "avenor head driver is unavailable")
 		}
-		return d.agy.ValidateExistingSession(ctx, sessionID)
+		return d.avenor.ValidateExistingSession(ctx, sessionID)
 	}
 	if d.poo == nil {
 		return "", "", roomDriverError(room.DataUnavailable, "poo head driver is unavailable")
@@ -161,54 +161,51 @@ func (d compositeHeadDriver) ValidateExistingSession(ctx context.Context, sessio
 }
 
 func (d compositeHeadDriver) Prompt(ctx context.Context, head room.Head, prompt string, cb room.HeadCallbacks) (room.PromptResult, error) {
-	switch head.Harness {
-	case room.HarnessPoo:
+	if head.Harness == room.HarnessPoo {
 		if d.poo == nil {
 			return room.PromptResult{}, roomDriverError(room.DataUnavailable, "poo head driver is unavailable")
 		}
 		return d.poo.Prompt(ctx, head, prompt, cb)
-	case room.HarnessAgy:
-		if d.agy == nil {
-			return room.PromptResult{}, roomDriverError(room.DataUnavailable, "agy head driver is unavailable")
-		}
-		return d.agy.Prompt(ctx, head, prompt, cb)
-	default:
-		return room.PromptResult{}, roomDriverError(room.DataInvalidParams, "unknown head harness %q", head.Harness)
 	}
+	if room.IsAvenorHarness(head.Harness) {
+		if d.avenor == nil {
+			return room.PromptResult{}, roomDriverError(room.DataUnavailable, "avenor head driver is unavailable")
+		}
+		return d.avenor.Prompt(ctx, head, prompt, cb)
+	}
+	return room.PromptResult{}, roomDriverError(room.DataInvalidParams, "unknown head harness %q", head.Harness)
 }
 
 func (d compositeHeadDriver) Cancel(ctx context.Context, head room.Head) error {
-	switch head.Harness {
-	case room.HarnessPoo:
+	if head.Harness == room.HarnessPoo {
 		if d.poo == nil {
 			return nil
 		}
 		return d.poo.Cancel(ctx, head)
-	case room.HarnessAgy:
-		if d.agy == nil {
+	}
+	if room.IsAvenorHarness(head.Harness) {
+		if d.avenor == nil {
 			return nil
 		}
-		return d.agy.Cancel(ctx, head)
-	default:
-		return nil
+		return d.avenor.Cancel(ctx, head)
 	}
+	return nil
 }
 
 func (d compositeHeadDriver) AnswerPermission(ctx context.Context, head room.Head, askID, decision string) (bool, error) {
-	switch head.Harness {
-	case room.HarnessPoo:
+	if head.Harness == room.HarnessPoo {
 		if d.poo == nil {
 			return false, nil
 		}
 		return d.poo.AnswerPermission(ctx, head, askID, decision)
-	case room.HarnessAgy:
-		if d.agy == nil {
+	}
+	if room.IsAvenorHarness(head.Harness) {
+		if d.avenor == nil {
 			return false, nil
 		}
-		return d.agy.AnswerPermission(ctx, head, askID, decision)
-	default:
-		return false, nil
+		return d.avenor.AnswerPermission(ctx, head, askID, decision)
 	}
+	return false, nil
 }
 
 type pooClientCapabilities struct {
@@ -761,7 +758,7 @@ func (d *pooHeadDriver) AnswerPermission(ctx context.Context, head room.Head, as
 	return resolved, nil
 }
 
-// avenorHeadDriver adapts in-process agy sessions to the room HeadDriver.
+// avenorHeadDriver adapts in-process Avenor sessions to the room HeadDriver.
 type avenorHeadDriver struct {
 	engine   *harness.Manager
 	bindings *store.Bindings
@@ -816,7 +813,7 @@ func (d *avenorHeadDriver) CreateHead(ctx context.Context, workingDir, projectID
 		return "", roomDriverError(room.DataUnavailable, "avenor session engine is unavailable")
 	}
 	info, rerr := d.engine.Create(ctx, harness.CreateRequest{
-		Harness:    harness.HarnessAgy,
+		Harness:    spec.Harness,
 		WorkingDir: workingDir,
 		ProjectID:  projectID,
 		Model:      spec.Model,
@@ -827,7 +824,7 @@ func (d *avenorHeadDriver) CreateHead(ctx context.Context, workingDir, projectID
 		return "", mapHarnessError(rerr)
 	}
 	if d.bindings != nil {
-		if err := d.bindings.PublishForRoom(info.SessionID, projectID, workingDir, harness.HarnessAgy, spec.Placement, roomID); err != nil {
+		if err := d.bindings.PublishForRoom(info.SessionID, projectID, workingDir, spec.Harness, spec.Placement, roomID); err != nil {
 			closeParams, _ := json.Marshal(map[string]string{"session_id": info.SessionID})
 			_, _ = d.engine.Dispatch("session/close", closeParams, nil)
 			return "", roomDriverError(room.DataServiceUnavailable, "publish session binding: %v", err)
@@ -850,7 +847,15 @@ func (d *avenorHeadDriver) ValidateExistingSession(ctx context.Context, sessionI
 	}
 	for _, row := range d.engine.ListRows() {
 		if row.SessionID == sessionID {
-			return harness.HarnessAgy, row.WorkingDir, nil
+			harnessName := harness.HarnessAgy
+			if actual, ok := d.engine.SessionHarness(sessionID); ok && actual != "" {
+				harnessName = actual
+			} else if d.bindings != nil {
+				if binding, ok := d.bindings.Lookup(sessionID); ok && binding.Harness != "" {
+					harnessName = binding.Harness
+				}
+			}
+			return harnessName, row.WorkingDir, nil
 		}
 	}
 	return "", "", roomDriverError(room.DataNotFound, "session %q not found", sessionID)

@@ -891,3 +891,188 @@ func TestEmptyRawOutputPreserved(t *testing.T) {
 		})
 	}
 }
+
+func parseFixtureEvents(t *testing.T, name, raw string) []AvenorEvent {
+	t.Helper()
+	var events []AvenorEvent
+	if err := json.Unmarshal([]byte(raw), &events); err != nil {
+		t.Fatalf("%s events: %v", name, err)
+	}
+	if len(events) == 0 {
+		t.Fatalf("%s has no events", name)
+	}
+	return events
+}
+
+func claudeFixtureEvents(t *testing.T) []AvenorEvent {
+	t.Helper()
+	return parseFixtureEvents(t, "claude", `[
+		{"event":"agent.thought_chunk","ts":1000,"delta":"I should inspect the repo."},
+		{"event":"tool.call","ts":1001,"kind":"tool","status":"running","tool_use_id":"toolu_01","title":"Bash","input":{"command":"ls -la"}},
+		{"event":"tool.call_update","ts":1002,"kind":"tool","status":"completed","tool_use_id":"toolu_01","delta":"README.md\nmain.go"},
+		{"event":"agent.message_chunk","ts":1003,"delta":"Listed the files."},
+		{"event":"permission.request","ts":1004,"request_id":"req-claude","kind":"tool","tool":"Bash","description":"run ls -la","options":[{"optionId":"1","kind":"allow","label":"Yes"},{"optionId":"2","kind":"allow","label":"Yes, and don't ask again for ls commands"},{"optionId":"3","kind":"reject","label":"No, and tell Claude what to do differently (esc)"}]},
+		{"event":"session.end","ts":1005,"stop_reason":"end_turn","final_output":"Listed the files."}
+	]`)
+}
+
+func codexFixtureEvents(t *testing.T) []AvenorEvent {
+	t.Helper()
+	return parseFixtureEvents(t, "codex", `[
+		{"event":"agent.thought_chunk","ts":2000,"delta":"Need to run shell.","item_id":"rs_1","turn_id":"t1"},
+		{"event":"tool.call","ts":2001,"kind":"tool","status":"running","item_id":"call_1","title":"shell","delta":"ls"},
+		{"event":"tool.call_update","ts":2002,"kind":"tool","status":"completed","item_id":"call_1","title":"shell","delta":"README.md"},
+		{"event":"agent.message_chunk","ts":2003,"delta":"Done.","item_id":"msg_1","turn_id":"t1"},
+		{"event":"permission.request","ts":2004,"request_id":"req-codex","kind":"tool","tool":"shell","description":"run shell","options":[{"optionId":"reject","kind":"reject"},{"optionId":"allow","kind":"allow"}]},
+		{"event":"session.end","ts":2005,"stop_reason":"end_turn","final_output":"Done."}
+	]`)
+}
+
+func translateHarnessFixture(t *testing.T, name string, events []AvenorEvent) translatedFixture {
+	t.Helper()
+	state := State{SessionID: testSessionID}
+	state, fixtureEvents, history := Admit(state, AdmitInfo{
+		RunID: turn1RunID, SubmissionID: turn1SubID, Text: "prompt", At: fixedClock(),
+	})
+	for _, event := range events {
+		var stepEvents []Event
+		var stepHistory []HistoryItem
+		state, stepEvents, stepHistory = Step(state, event)
+		fixtureEvents = append(fixtureEvents, stepEvents...)
+		history = append(history, stepHistory...)
+	}
+	if state.Run != nil {
+		t.Fatalf("%s left an open run: %+v", name, state.Run)
+	}
+	return translatedFixture{Name: name, Events: fixtureEvents, History: history}
+}
+
+func eventByType(t *testing.T, events []Event, eventType string, index int) Event {
+	t.Helper()
+	seen := 0
+	for _, event := range events {
+		if event.Type == eventType {
+			seen++
+			if seen == index {
+				return event
+			}
+		}
+	}
+	t.Fatalf("event %s #%d missing from %v", eventType, index, eventTypes(events))
+	return Event{}
+}
+
+func TestTranslateClaudeEventSequence(t *testing.T) {
+	fixture := translateHarnessFixture(t, "claude", claudeFixtureEvents(t))
+	wantEvents := []string{
+		"run.started", "turn.started",
+		"message.delta",
+		"tool.call", "tool.result",
+		"message.delta",
+		"permission.asked",
+		"turn.ended", "run.settled",
+	}
+	if got := eventTypes(fixture.Events); !reflect.DeepEqual(got, wantEvents) {
+		t.Fatalf("claude event types = %v, want %v", got, wantEvents)
+	}
+	thinking := eventByType(t, fixture.Events, "message.delta", 1)
+	if thinking.Kind == nil || *thinking.Kind != "thinking" ||
+		thinking.Text == nil || *thinking.Text != "I should inspect the repo." ||
+		thinking.MessageID == nil || *thinking.MessageID == "" {
+		t.Fatalf("claude thought delta = %+v", thinking)
+	}
+	call := eventByType(t, fixture.Events, "tool.call", 1)
+	if call.Handle == nil || *call.Handle != "toolu_01" ||
+		call.Tool == nil || *call.Tool != "Bash" ||
+		call.Summary == nil || *call.Summary != "Bash" ||
+		call.Arguments == nil || *call.Arguments != `{"command":"ls -la"}` {
+		t.Fatalf("claude tool.call = %+v", call)
+	}
+	result := eventByType(t, fixture.Events, "tool.result", 1)
+	if result.Handle == nil || *result.Handle != "toolu_01" ||
+		result.Tool == nil || *result.Tool != "Bash" ||
+		result.Outcome == nil || *result.Outcome != "ok" ||
+		result.Text == nil || *result.Text != "README.md\nmain.go" {
+		t.Fatalf("claude tool.result = %+v", result)
+	}
+	textDelta := eventByType(t, fixture.Events, "message.delta", 2)
+	if textDelta.Kind == nil || *textDelta.Kind != "text" ||
+		textDelta.Text == nil || *textDelta.Text != "Listed the files." {
+		t.Fatalf("claude text delta = %+v", textDelta)
+	}
+	asked := eventByType(t, fixture.Events, "permission.asked", 1)
+	if asked.Tool == nil || *asked.Tool != "Bash" ||
+		asked.Summary == nil || *asked.Summary != "run ls -la" ||
+		asked.Class == nil || *asked.Class != "side_effecting" {
+		t.Fatalf("claude permission.asked = %+v", asked)
+	}
+	settled := eventByType(t, fixture.Events, "run.settled", 1)
+	if settled.Reason == nil || *settled.Reason != "end_turn" {
+		t.Fatalf("claude run.settled = %+v", settled)
+	}
+	wantHistory := []string{
+		"message", "message", "tool_call", "tool_result", "permission", "message", "run_settled",
+	}
+	if got := historyTypes(fixture.History); !reflect.DeepEqual(got, wantHistory) {
+		t.Fatalf("claude history = %v, want %v", got, wantHistory)
+	}
+	if item := fixture.History[1]; item.Thinking == nil || *item.Thinking != "I should inspect the repo." {
+		t.Fatalf("claude thinking history = %+v", item)
+	}
+}
+
+func TestTranslateCodexEventSequence(t *testing.T) {
+	fixture := translateHarnessFixture(t, "codex", codexFixtureEvents(t))
+	wantEvents := []string{
+		"run.started", "turn.started",
+		"message.delta",
+		"tool.call", "tool.result",
+		"message.delta",
+		"permission.asked",
+		"turn.ended", "run.settled",
+	}
+	if got := eventTypes(fixture.Events); !reflect.DeepEqual(got, wantEvents) {
+		t.Fatalf("codex event types = %v, want %v", got, wantEvents)
+	}
+	thinking := eventByType(t, fixture.Events, "message.delta", 1)
+	if thinking.Kind == nil || *thinking.Kind != "thinking" ||
+		thinking.Text == nil || *thinking.Text != "Need to run shell." ||
+		thinking.MessageID == nil || *thinking.MessageID != "rs_1" {
+		t.Fatalf("codex thought delta = %+v", thinking)
+	}
+	call := eventByType(t, fixture.Events, "tool.call", 1)
+	if call.Handle == nil || *call.Handle != "call_1" ||
+		call.Tool == nil || *call.Tool != "shell" ||
+		call.Summary == nil || *call.Summary != "shell" ||
+		call.Arguments == nil || *call.Arguments != "{}" {
+		t.Fatalf("codex tool.call = %+v", call)
+	}
+	result := eventByType(t, fixture.Events, "tool.result", 1)
+	if result.Handle == nil || *result.Handle != "call_1" ||
+		result.Tool == nil || *result.Tool != "shell" ||
+		result.Outcome == nil || *result.Outcome != "ok" ||
+		result.Text == nil || *result.Text != "README.md" {
+		t.Fatalf("codex tool.result = %+v", result)
+	}
+	textDelta := eventByType(t, fixture.Events, "message.delta", 2)
+	if textDelta.Kind == nil || *textDelta.Kind != "text" ||
+		textDelta.Text == nil || *textDelta.Text != "Done." ||
+		textDelta.MessageID == nil || *textDelta.MessageID != "msg_1" {
+		t.Fatalf("codex text delta = %+v", textDelta)
+	}
+	asked := eventByType(t, fixture.Events, "permission.asked", 1)
+	if asked.Tool == nil || *asked.Tool != "shell" ||
+		asked.Summary == nil || *asked.Summary != "run shell" {
+		t.Fatalf("codex permission.asked = %+v", asked)
+	}
+	settled := eventByType(t, fixture.Events, "run.settled", 1)
+	if settled.Reason == nil || *settled.Reason != "end_turn" {
+		t.Fatalf("codex run.settled = %+v", settled)
+	}
+	wantHistory := []string{
+		"message", "message", "tool_call", "tool_result", "permission", "message", "run_settled",
+	}
+	if got := historyTypes(fixture.History); !reflect.DeepEqual(got, wantHistory) {
+		t.Fatalf("codex history = %v, want %v", got, wantHistory)
+	}
+}

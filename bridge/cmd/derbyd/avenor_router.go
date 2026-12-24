@@ -94,8 +94,9 @@ func (r *avenorRouter) create(raw json.RawMessage, target harness.Target) (any, 
 	if *p.Harness == harness.HarnessPoo && placement != "" {
 		return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "placement for poo sessions is not supported yet")
 	}
-	if *p.Harness != harness.HarnessAgy {
-		return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "harness must be %q", harness.HarnessAgy)
+	if !harness.IsAvenorHarness(*p.Harness) {
+		return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "harness must be %q, %q, or %q",
+			harness.HarnessAgy, harness.HarnessClaude, harness.HarnessCodex)
 	}
 	if p.WorkingDir == nil || *p.WorkingDir == "" {
 		return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "working_dir is required")
@@ -133,11 +134,11 @@ func (r *avenorRouter) create(raw json.RawMessage, target harness.Target) (any, 
 	if withHarnessPlacement, ok := r.bindings.(interface {
 		PublishWithHarnessPlacement(id, projectID, dir, harness, placement string) error
 	}); ok {
-		publishErr = withHarnessPlacement.PublishWithHarnessPlacement(info.SessionID, projectID, dir, harness.HarnessAgy, placement)
+		publishErr = withHarnessPlacement.PublishWithHarnessPlacement(info.SessionID, projectID, dir, *p.Harness, placement)
 	} else if withHarness, ok := r.bindings.(interface {
 		PublishWithHarness(id, projectID, dir, harness string) error
 	}); ok {
-		publishErr = withHarness.PublishWithHarness(info.SessionID, projectID, dir, harness.HarnessAgy)
+		publishErr = withHarness.PublishWithHarness(info.SessionID, projectID, dir, *p.Harness)
 	} else {
 		publishErr = r.bindings.Publish(info.SessionID, projectID, dir)
 	}
