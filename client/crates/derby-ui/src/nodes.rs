@@ -234,6 +234,18 @@ pub(crate) fn node_section(s: &State, f: Frame) -> Option<El> {
                 .wrap(),
         );
     }
+    if let Some(usage) = crate::usage::section(
+        s,
+        f,
+        crate::usage::Keys {
+            container: "node-usage",
+            refresh: "node-usage-refresh",
+            label: "Usage",
+        },
+        true,
+    ) {
+        list = list.child(usage);
+    }
     Some(list)
 }
 
@@ -321,5 +333,38 @@ mod tests {
         assert!(rt.find("node-harness-poo").is_some());
         assert!(rt.find("Color scheme").is_some());
         assert!(rt.find("appearance").is_some());
+    }
+
+    #[test]
+    fn nodes_show_agy_quota_usage_when_available() {
+        let mut state = State::default();
+        state.model.node_info = Some(node_info());
+        state.model.harness_usage = Some(derby_state::HarnessUsageState::Ready(Box::new(
+            serde_json::from_value(serde_json::json!({
+                "harness": "agy",
+                "groups": [{
+                    "name": "Gemini Models",
+                    "buckets": [{
+                        "id": "gemini-weekly",
+                        "name": "Weekly Limit Remaining",
+                        "window": "weekly",
+                        "remaining_fraction": 0.3441203534603119,
+                        "reset_time": "2026-12-25T05:18:40Z"
+                    }]
+                }],
+                "probed_at": "2026-12-22T12:00:00Z"
+            }))
+            .unwrap(),
+        )));
+        state.model.dispatch(Action::OpenNodes);
+        let mut rt: Runtime<State> = app()
+            .with_state(state)
+            .headless_runtime((1280.0, 800.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("node-usage").is_some());
+        assert!(rt.find("node-usage-refresh").is_some());
+        let tree = rt.accessibility_json().to_string();
+        assert!(tree.contains("Gemini Models"), "{tree}");
+        assert!(tree.contains("34%"), "{tree}");
     }
 }

@@ -110,13 +110,28 @@ fn right_nav_rail_switches_top_level_views() {
 
     click(&mut rt, "nav-new");
     assert_eq!(rt.state.model.view(), ActiveView::NewSession);
-    assert!(rt.find("new").is_some());
+    assert!(rt.find("new-session-input").is_some());
+    assert!(rt.find("new-session-send").is_some());
     assert!(rt.find("new-location").is_some());
-    assert!(contains(&rt, "Start session"));
+    assert!(rt.find("new").is_none());
 
     click(&mut rt, "nav-sessions");
     assert_eq!(rt.state.model.view(), ActiveView::Session);
     assert_eq!(rt.state.model.selected().unwrap().id, "b");
+}
+
+#[test]
+fn nav_new_pins_to_bottom_of_desktop_rail() {
+    let rt = scene("sidebar-selected", DESKTOP);
+    let [_, nodes_y, _, nodes_h] = rt.presented("nav-nodes").unwrap().0;
+    let [_, new_y, _, new_h] = rt.presented("nav-new").unwrap().0;
+    assert!(new_y > 650.0, "nav-new y {new_y} stays near the bottom");
+    assert!(
+        new_y > nodes_y + nodes_h,
+        "nav-new {new_y} sits below nav-nodes {}",
+        nodes_y + nodes_h
+    );
+    assert!(new_y + new_h <= DESKTOP.1, "nav-new fits in the window");
 }
 
 #[test]
@@ -175,7 +190,7 @@ fn compact_bottom_nav_switches_views_and_opens_the_sessions_drawer() {
 
     tap(&mut rt, "nav-new");
     assert_eq!(rt.state.model.view(), ActiveView::NewSession);
-    assert!(rt.find("new").is_some());
+    assert!(rt.find("new-session-input").is_some());
 
     tap(&mut rt, "nav-work");
     assert_eq!(rt.state.model.view(), ActiveView::Work);

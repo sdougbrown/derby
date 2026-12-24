@@ -35,6 +35,12 @@ fn contains(rt: &Runtime<State>, needle: &str) -> bool {
     rt.accessibility_json().to_string().contains(needle)
 }
 
+fn start_new_session(rt: &mut Runtime<State>, prompt: &str) {
+    click(rt, "new-session-input");
+    key(rt, Key::Text(prompt.into()));
+    click(rt, "new-session-send");
+}
+
 fn pick_at(rt: &mut Runtime<State>, key: &str, fraction: f32) {
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("cannot find {key}"));
     let [rx, ry, w, h] = rt.presented(key).unwrap().0;
@@ -251,6 +257,11 @@ fn work_heading_tabs_and_project_menu_by_keyboard() {
     key(&mut rt, Key::End);
     key(&mut rt, Key::Enter);
     assert_eq!(
+        rt.state.model.view(),
+        derby_ui::model::ActiveView::NewSession
+    );
+    start_new_session(&mut rt, "Work on quarry");
+    assert_eq!(
         rt.state.model.selected().unwrap().project_id.as_deref(),
         Some("quarry")
     );
@@ -287,14 +298,14 @@ fn opening_a_project_selects_it_as_the_new_session_location() {
     let mut rt = runtime();
     click(&mut rt, "work-atlas");
     click(&mut rt, "nav-new");
-    click(&mut rt, "new");
+    start_new_session(&mut rt, "Work on atlas");
     assert_eq!(
         rt.state.model.selected().unwrap().project_id.as_deref(),
         Some("atlas")
     );
     click(&mut rt, "work-quarry");
     click(&mut rt, "nav-new");
-    click(&mut rt, "new");
+    start_new_session(&mut rt, "Work on quarry");
     assert_eq!(
         rt.state.model.selected().unwrap().project_id.as_deref(),
         Some("quarry")
@@ -304,6 +315,83 @@ fn opening_a_project_selects_it_as_the_new_session_location() {
     click(&mut rt, "new-location");
     click(&mut rt, "location-isolated");
     assert!(contains(&rt, "Isolated workspace"));
+}
+
+#[test]
+fn new_session_opens_without_creating_and_picks_poo_model_and_reasoning() {
+    let mut rt = runtime();
+    click(&mut rt, "session-b");
+    click(&mut rt, "nav-new");
+    assert_eq!(
+        rt.state.model.view(),
+        derby_ui::model::ActiveView::NewSession
+    );
+    assert!(rt.find("new-model-picker").is_some());
+    assert!(rt.find("new-model-popover").is_none());
+    click(&mut rt, "new-model-picker");
+    assert!(rt.find("new-model-popover").is_some());
+    assert!(rt.find("new-model-option-default").is_some());
+    click(&mut rt, "new-model-search");
+    key(&mut rt, Key::Text("flash".into()));
+    assert!(rt.find("new-model-option-deepseek-v4.1-flash").is_some());
+    assert!(rt.find("new-model-option-claude-sonnet").is_none());
+    click(&mut rt, "new-model-option-deepseek-v4.1-flash");
+    assert!(rt.find("new-model-popover").is_none());
+    assert!(contains(&rt, "deepseek-v4.1-flash"));
+    assert!(rt.find("new-reasoning-choice").is_some());
+    click(&mut rt, "new-reasoning-high");
+    // Selecting setup controls must not create a session.
+    assert!(rt.state.model.selected().is_none());
+    click(&mut rt, "nav-sessions");
+    assert_eq!(rt.state.model.selected().unwrap().id, "b");
+}
+
+#[test]
+fn new_session_enter_sends_and_shift_enter_adds_a_line() {
+    let mut rt = runtime();
+    click(&mut rt, "nav-new");
+    click(&mut rt, "new-session-input");
+    key(&mut rt, Key::Text("First line".into()));
+    let mut shift = KeyEvent::from(Key::Enter);
+    shift.mods.shift = true;
+    rt.key(shift);
+    rt.frame(0.3);
+    key(&mut rt, Key::Text("Second line".into()));
+    assert_eq!(
+        rt.state.model.view(),
+        derby_ui::model::ActiveView::NewSession
+    );
+    assert!(rt.state.model.selected().is_none());
+    key(&mut rt, Key::Enter);
+    let session = rt.state.model.selected().unwrap();
+    assert_ne!(session.id, "b");
+    assert!(matches!(
+        rt.state
+            .model
+            .transcript(&session.id)
+            .unwrap()
+            .entries
+            .first(),
+        Some(derby_ui::transcript::Entry::User(text)) if text == "First line\nSecond line"
+    ));
+}
+
+#[test]
+fn new_session_sends_first_prompt_and_creates_only_on_send() {
+    let mut rt = runtime();
+    click(&mut rt, "session-b");
+    click(&mut rt, "nav-new");
+    assert!(rt.state.model.requests.is_empty());
+    start_new_session(&mut rt, "Start a fresh session");
+    assert_eq!(rt.state.model.view(), derby_ui::model::ActiveView::Session);
+    let session = rt.state.model.selected().unwrap();
+    assert_ne!(session.id, "b");
+    assert_eq!(session.title, "New session");
+    let transcript = rt.state.model.transcript(&session.id).unwrap();
+    assert!(matches!(
+        transcript.entries.first(),
+        Some(derby_ui::transcript::Entry::User(text)) if text == "Start a fresh session"
+    ));
 }
 
 #[test]

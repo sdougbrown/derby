@@ -450,6 +450,12 @@ fn key(rt: &mut Runtime<State>, key: Key) {
     rt.frame(0.1);
 }
 
+fn start_new(rt: &mut Runtime<State>, prompt: &str) {
+    click(rt, "new-session-input");
+    key(rt, Key::Text(prompt.into()));
+    click(rt, "new-session-send");
+}
+
 fn pair(choice: bool) -> State {
     let mut s = State::default();
     hosts_scene(&mut s, choice);
@@ -556,13 +562,18 @@ fn new_session_starts_on_the_chosen_host_and_in_project_context() {
     for host in ["studio", "oak"] {
         let mut rt = ui(pair(true));
         assert_eq!(rt.state.model.view(), crate::model::ActiveView::NewSession);
-        for key in ["new-host-studio", "new-host-oak", "new"] {
+        for key in [
+            "new-host-studio",
+            "new-host-oak",
+            "new-session-input",
+            "new-session-send",
+        ] {
             assert!(rt.find(key).is_some(), "missing {key}");
         }
         click(&mut rt, &format!("new-host-{host}"));
         assert_eq!(rt.state.active_host().unwrap().as_str(), host);
         assert_eq!(rt.state.model.view(), crate::model::ActiveView::NewSession);
-        click(&mut rt, "new");
+        start_new(&mut rt, "Start on the chosen host");
         assert_eq!(rt.state.model.selected().unwrap().title, "New session");
         let other = rt
             .state
@@ -578,27 +589,29 @@ fn new_session_starts_on_the_chosen_host_and_in_project_context() {
     }
     let mut rt = ui(pair(false));
     click(&mut rt, "nav-new");
-    click(&mut rt, "new");
+    start_new(&mut rt, "Start in the project context");
     assert_eq!(rt.state.active_host().unwrap().as_str(), "oak");
     let session = rt.state.model.selected().unwrap();
     assert_eq!(session.title, "New session");
     assert_eq!(session.project_id.as_deref(), Some("atlas"));
     click(&mut rt, "host-studio:work-atlas");
     click(&mut rt, "nav-new");
-    click(&mut rt, "new");
+    start_new(&mut rt, "Start on studio");
     assert_eq!(rt.state.active_host().unwrap().as_str(), "studio");
     let session = rt.state.model.selected().unwrap();
     assert_eq!(session.title, "New session");
     assert_eq!(session.project_id.as_deref(), Some("atlas"));
     click(&mut rt, "host-oak:project-actions-atlas");
     click(&mut rt, "new-in-project");
+    assert_eq!(rt.state.model.view(), crate::model::ActiveView::NewSession);
     assert_eq!(rt.state.active_host().unwrap().as_str(), "oak");
+    start_new(&mut rt, "Start in the project menu");
     let session = rt.state.model.selected().unwrap();
     assert_eq!(session.title, "New session");
     assert_eq!(session.project_id.as_deref(), Some("atlas"));
     let mut rt = ui(State::default());
     click(&mut rt, "nav-new");
-    click(&mut rt, "new");
+    start_new(&mut rt, "Start without projects");
     assert_eq!(rt.state.model.selected().unwrap().title, "New session");
 }
 

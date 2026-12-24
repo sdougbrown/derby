@@ -684,7 +684,9 @@ fn permission_outranks_send_and_new_is_only_primary_without_a_selection() {
     assert_eq!(rt.state.model.primary(), Some(Primary::New));
     assert!(element(&rt, "send").disabled);
     click(&mut rt, "nav-new");
-    click(&mut rt, "new");
+    click(&mut rt, "new-session-input");
+    key(&mut rt, Key::Text("Start".into()));
+    click(&mut rt, "new-session-send");
     assert_eq!(rt.state.model.primary(), None);
     let mut rt = scene("transcript-permission-ask", 1280.0);
     click(&mut rt, "message");

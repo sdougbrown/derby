@@ -151,6 +151,12 @@ pub(crate) struct Snapshot {
     pub harness_models: Option<derby_state::HarnessModelsState>,
     /// The harness quota usage state for this host.
     pub harness_usage: Option<derby_state::HarnessUsageState>,
+    /// The connected host's poo model catalog.
+    pub poo_models: Vec<derby_wire::poo::ModelInfo>,
+    /// Whether the lazy new-session creation is in flight.
+    pub creating_session: bool,
+    /// Why the last lazy new-session creation failed.
+    pub create_error: Option<String>,
 }
 enum Input {
     Request(work::Request),
@@ -397,6 +403,7 @@ fn pump<L: Link, T: Transfer>(
     let mut sidebar = sidebar::Sidebar::default();
     let mut composer = composer::Composer::new()?;
     let mut models_refresh: Option<Ticket> = None;
+    let mut poo_models: Vec<derby_wire::poo::ModelInfo> = Vec::new();
     #[cfg(not(target_arch = "wasm32"))]
     let mut through = 0;
     let mut metadata = std::collections::BTreeSet::new();
@@ -411,7 +418,8 @@ fn pump<L: Link, T: Transfer>(
         }
         if let Some(ticket) = models_refresh.take() {
             match ticket.result.try_recv() {
-                Ok(Ok(CallResult::ModelsList(_))) => {
+                Ok(Ok(CallResult::ModelsList(result))) => {
+                    poo_models = result.models.unwrap_or_default();
                     let _ = driver.dispatch(|s, _| ((), s.refresh_settings()));
                 }
                 Ok(Ok(_)) => {}
@@ -430,9 +438,19 @@ fn pump<L: Link, T: Transfer>(
             sidebar.connect();
             active_runs.clear();
             refresh_due = visible.then(|| start.elapsed() + refresh_every);
+            if models_refresh.is_none() {
+                match driver.request(Method::ModelsList, json!({"refresh": false})) {
+                    Ok(ticket) => models_refresh = Some(ticket),
+                    Err(_) => sidebar.notice = Some("Could not load models.".into()),
+                }
+            }
         } else if status != Status::Connected {
             active_runs.clear();
             refresh_due = None;
+            models_refresh = None;
+            if sidebar.creating {
+                sidebar.fail_create("Connection lost.".into());
+            }
         }
         #[cfg(not(target_arch = "wasm32"))]
         let mut stop = false;
@@ -489,6 +507,9 @@ fn pump<L: Link, T: Transfer>(
                     }
                 }
                 Input::Action(a) if status == Status::Connected => sidebar.action(a, &mut journal),
+                Input::Action(Action::CreateAndSend { .. }) => {
+                    sidebar.fail_create("Not connected.".into())
+                }
                 Input::Action(_) => sidebar.notice = Some("Not connected".into()),
                 Input::RefreshModels if status == Status::Connected => {
                     if models_refresh.is_none() {
@@ -569,7 +590,7 @@ fn pump<L: Link, T: Transfer>(
             } else {
                 refresh_due = None;
             }
-            sidebar.drive(&mut driver, &mut journal);
+            sidebar.drive(&mut driver, &mut journal, &mut composer);
             let _ = driver
                 .dispatch(|s, _| ((), s.refresh_history(start.elapsed()).into_iter().collect()));
             if let Some(id) = journal.saved().selected.as_deref() {
@@ -623,6 +644,9 @@ fn pump<L: Link, T: Transfer>(
             node_info: driver.store().node_info_state().cloned(),
             harness_models: driver.store().harness_models_state().cloned(),
             harness_usage: driver.store().harness_usage_state().cloned(),
+            poo_models: poo_models.clone(),
+            creating_session: sidebar.creating,
+            create_error: sidebar.create_error.clone(),
             form: selected
                 .as_ref()
                 .map(|id| settings::project(driver.store(), id, &composer.actions))

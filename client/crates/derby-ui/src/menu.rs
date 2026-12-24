@@ -286,7 +286,7 @@ pub fn view(s: &State, frame: Frame) -> Option<El> {
                         frame,
                         "new-in-project",
                         "New session",
-                        Action::NewIn(id.into()),
+                        Action::NewSessionIn(id.into()),
                     ),
                 ],
             ),

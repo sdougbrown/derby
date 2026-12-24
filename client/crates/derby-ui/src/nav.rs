@@ -193,6 +193,9 @@ fn wire(frame: Frame, s: &State, compact: bool) -> Vec<El> {
         };
         out.push(item);
     }
+    if !compact {
+        out.push(el().grow(1.0));
+    }
     out.push(button(frame, new, compact, move |s, tx| {
         s.perform(frame, Action::ShowNewSession, tx)
     }));
@@ -214,7 +217,7 @@ pub fn rail(s: &State, frame: Frame) -> El {
     for item in wire(frame, s, false) {
         bar = bar.child(item);
     }
-    bar.child(el().grow(1.0))
+    bar
 }
 
 pub fn bottom_bar(s: &State, frame: Frame) -> El {

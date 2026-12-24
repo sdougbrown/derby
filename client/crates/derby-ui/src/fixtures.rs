@@ -145,6 +145,74 @@ fn sidebar_harness_placement(s: &mut State) {
     s.model.set_session_placement("a", Some("sandbox".into()));
 }
 
+/// The pre-session poo model catalog used by fixture scenes and tests.
+pub(crate) fn poo_models() -> Vec<derby_wire::poo::ModelInfo> {
+    serde_json::from_value(serde_json::json!([
+        {
+            "name": "claude-sonnet",
+            "model_id": "claude-sonnet",
+            "api": "messages",
+            "ops": ["chat"],
+            "inputs": ["text", "image"],
+            "context_limit": 200000,
+            "reasoning_levels": ["minimal", "low", "medium", "high"]
+        },
+        {
+            "name": "deepseek-v4",
+            "model_id": "deepseek-v4",
+            "api": "chat_completions",
+            "ops": ["chat"],
+            "inputs": ["text"],
+            "context_limit": 128000,
+            "reasoning_levels": ["low", "medium", "high"]
+        },
+        {
+            "name": "deepseek-v4.1-flash",
+            "model_id": "deepseek-v4.1-flash",
+            "api": "chat_completions",
+            "ops": ["chat"],
+            "inputs": ["text"],
+            "context_limit": 128000,
+            "reasoning_levels": ["low", "medium", "high"]
+        },
+        {
+            "name": "gemini-flash",
+            "model_id": "gemini-flash",
+            "api": "generate_content",
+            "ops": ["chat"],
+            "inputs": ["text", "image"],
+            "context_limit": 1000000
+        },
+        {
+            "name": "gemini-pro",
+            "model_id": "gemini-pro",
+            "api": "generate_content",
+            "ops": ["chat"],
+            "inputs": ["text", "image"],
+            "context_limit": 1000000,
+            "reasoning_levels": ["low", "medium", "high"]
+        },
+        {
+            "name": "gpt-5",
+            "model_id": "gpt-5",
+            "api": "responses",
+            "ops": ["chat"],
+            "inputs": ["text", "image"],
+            "context_limit": 200000,
+            "reasoning_levels": ["minimal", "low", "medium", "high"]
+        },
+        {
+            "name": "embed-small",
+            "model_id": "embed-small",
+            "api": "embeddings",
+            "ops": ["embed"],
+            "inputs": ["text"],
+            "context_limit": 8192
+        }
+    ]))
+    .expect("poo model fixture")
+}
+
 pub fn settings() -> crate::settings::Settings {
     use crate::settings::{FormField, Settings, Values};
     let catalog = [

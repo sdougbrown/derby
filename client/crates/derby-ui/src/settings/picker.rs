@@ -79,7 +79,7 @@ pub(crate) fn cycle(s: &mut State) {
 
 // The first contiguous hit beats any scattered one. Break ties by start,
 // then span, then catalog name, independent of catalog enumeration order.
-fn rank(value: &str, query: &str) -> Option<(bool, usize, usize)> {
+pub(crate) fn rank(value: &str, query: &str) -> Option<(bool, usize, usize)> {
     let name = value.to_lowercase();
     if let Some(start) = name.find(query) {
         return Some((false, start, query.len()));

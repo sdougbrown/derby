@@ -28,10 +28,46 @@ fn matching_project(
     })
 }
 
+struct PendingPrompt {
+    session_id: Option<String>,
+    prompt: String,
+    reasoning: String,
+    configured: bool,
+}
+
+fn create_request(
+    working_dir: String,
+    harness: String,
+    model: String,
+    placement: String,
+) -> (Method, Value) {
+    if harness == "poo" {
+        let mut params = json!({"working_dir": working_dir});
+        if !model.is_empty() {
+            params["models"] = json!({"chat": model});
+        }
+        (Method::SessionCreate, params)
+    } else {
+        let mut params = json!({"harness": harness, "working_dir": working_dir});
+        if !model.is_empty() {
+            params["model"] = json!(model);
+        }
+        if !placement.is_empty() {
+            params["placement"] = json!(placement);
+        }
+        (Method::HarnessCreate, params)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Sidebar {
     pub catalog: Arc<Catalog>,
     pub notice: Option<String>,
+    pub creating: bool,
+    pub create_error: Option<String>,
+    pending_prompt: Option<PendingPrompt>,
+    configure: Option<Ticket>,
+    deferred_create: Option<(Method, Value)>,
     building: Catalog,
     page: Vec<poo::SessionRow>,
     next: Option<String>,
@@ -56,7 +92,19 @@ impl Sidebar {
         self.ticket = None;
         self.pending = None;
         self.refresh_again = false;
+        self.pending_prompt = None;
+        self.configure = None;
+        self.deferred_create = None;
+        self.creating = false;
+        self.create_error = None;
         self.refresh();
+    }
+    pub(super) fn fail_create(&mut self, message: String) {
+        self.pending_prompt = None;
+        self.configure = None;
+        self.deferred_create = None;
+        self.creating = false;
+        self.create_error = Some(message);
     }
     pub fn auto_title(&mut self, id: String, title: String) {
         if self.auto_title.is_none() {
@@ -77,31 +125,39 @@ impl Sidebar {
             j.edit().new_location_chosen = true;
             return;
         }
+        if let CreateAndSend {
+            working_dir,
+            harness,
+            model,
+            reasoning,
+            placement,
+            prompt,
+        } = a
+        {
+            if self.pending_prompt.is_some() || prompt.trim().is_empty() {
+                return;
+            }
+            self.pending_prompt = Some(PendingPrompt {
+                session_id: None,
+                prompt,
+                reasoning,
+                configured: false,
+            });
+            self.creating = true;
+            self.create_error = None;
+            let request = create_request(working_dir, harness, model, placement);
+            if self.pending.is_some() || self.ticket.is_some() {
+                self.deferred_create = Some(request);
+            } else {
+                self.pending = Some(request);
+            }
+            return;
+        }
         if self.pending.is_some() || self.ticket.is_some() {
             self.notice = Some("Still updating sessions. Try again.".into());
             return;
         }
         self.pending = Some(match a {
-            NewIn(slug) => (Method::SessionCreate, json!({"working_dir":slug})),
-            CreateIn {
-                working_dir,
-                harness,
-                model,
-                placement,
-            } => {
-                if harness == "poo" {
-                    (Method::SessionCreate, json!({"working_dir": working_dir}))
-                } else {
-                    let mut params = json!({"harness": harness, "working_dir": working_dir});
-                    if !model.is_empty() {
-                        params["model"] = json!(model);
-                    }
-                    if !placement.is_empty() {
-                        params["placement"] = json!(placement);
-                    }
-                    (Method::HarnessCreate, params)
-                }
-            }
             RegisterProject {
                 project_id,
                 root_path,
@@ -124,14 +180,49 @@ impl Sidebar {
             _ => return,
         });
     }
-    pub fn drive<L: Link>(&mut self, d: &mut Core<L>, j: &mut Journal) {
+    pub fn drive<L: Link>(
+        &mut self,
+        d: &mut Core<L>,
+        j: &mut Journal,
+        composer: &mut super::composer::Composer,
+    ) {
+        if let Some(ticket) = self.configure.take() {
+            match ticket.result.try_recv() {
+                Ok(Ok(_)) => {
+                    if let Some(prompt) = &mut self.pending_prompt {
+                        prompt.configured = true;
+                    }
+                }
+                Ok(Err(CallError::Server(error))) => {
+                    if let Some(prompt) = &mut self.pending_prompt {
+                        prompt.configured = true;
+                    }
+                    self.notice = Some(format!("Could not set reasoning: {}", error.message));
+                }
+                Ok(Err(_)) | Err(mpsc::TryRecvError::Disconnected) => {
+                    if let Some(prompt) = &mut self.pending_prompt {
+                        prompt.configured = true;
+                    }
+                    self.notice = Some("Could not set reasoning.".into());
+                }
+                Err(mpsc::TryRecvError::Empty) => self.configure = Some(ticket),
+            }
+        }
         if let Some((ticket, method, params)) = self.ticket.take() {
+            let creating_method = matches!(method, Method::SessionCreate | Method::HarnessCreate)
+                && self.pending_prompt.is_some();
             match ticket.result.try_recv() {
                 Ok(Ok(reply)) => self.receive(reply, params, j, d.store()),
                 Err(mpsc::TryRecvError::Empty) => self.ticket = Some((ticket, method, params)),
                 Ok(Err(CallError::Server(error))) if method == Method::ProjectsRegister => {
                     self.notice = Some(format!("Could not add folder: {}", error.message));
                     self.refresh()
+                }
+                Ok(Err(CallError::Server(error))) if creating_method => {
+                    self.fail_create(format!("Could not create session: {}", error.message));
+                }
+                Ok(Err(_)) | Err(mpsc::TryRecvError::Disconnected) if creating_method => {
+                    self.fail_create("Could not create session.".into());
                 }
                 _ => {
                     self.notice = Some(
@@ -172,6 +263,12 @@ impl Sidebar {
                 json!({"session_id": id, "name": title.trim()}),
             ));
         }
+        if self.pending.is_none()
+            && self.ticket.is_none()
+            && let Some(request) = self.deferred_create.take()
+        {
+            self.pending = Some(request);
+        }
         if let Some((method, params)) = self.pending.take() {
             match d.request(method, params.clone()) {
                 Ok(ticket) => self.ticket = Some((ticket, method, params)),
@@ -199,6 +296,90 @@ impl Sidebar {
             });
             if result.is_err() {
                 self.select = Some((id, explicit))
+            }
+        }
+        self.send_pending_prompt(d, j, composer);
+    }
+    fn send_pending_prompt<L: Link>(
+        &mut self,
+        d: &mut Core<L>,
+        j: &mut Journal,
+        composer: &mut super::composer::Composer,
+    ) {
+        let Some(prompt) = self.pending_prompt.take() else {
+            return;
+        };
+        let Some(id) = prompt.session_id.clone() else {
+            self.pending_prompt = Some(prompt);
+            return;
+        };
+        let Some(session) = d.store().session(&id) else {
+            self.pending_prompt = Some(prompt);
+            return;
+        };
+        if session.closed() || session.locked() {
+            self.fail_create("Could not open the new session.".into());
+            return;
+        }
+        if !session.subscribed() || j.saved().selected.as_deref() != Some(id.as_str()) {
+            self.pending_prompt = Some(prompt);
+            return;
+        }
+        let mut prompt = prompt;
+        if !prompt.reasoning.is_empty() && !prompt.configured {
+            if self.configure.is_some() {
+                self.pending_prompt = Some(prompt);
+                return;
+            }
+            match d.request(
+                Method::SessionConfigure,
+                json!({"session_id": id, "reasoning": prompt.reasoning}),
+            ) {
+                Ok(ticket) => {
+                    self.configure = Some(ticket);
+                    self.pending_prompt = Some(prompt);
+                    return;
+                }
+                Err(_) => {
+                    prompt.configured = true;
+                    self.notice = Some("Could not set reasoning.".into());
+                }
+            }
+        }
+        let ready = composer
+            .actions
+            .availability(d.store(), &id, None)
+            .is_ok_and(|actions| {
+                actions
+                    .iter()
+                    .any(|action| action.intent == "prompt.submit" && action.enabled)
+            });
+        if !ready {
+            self.pending_prompt = Some(prompt);
+            return;
+        }
+        j.edit().drafts.insert(id.clone(), prompt.prompt.clone());
+        j.edit().draft_pills.remove(&id);
+        let result = composer.submit(
+            d,
+            j,
+            &id,
+            crate::draft::Request::Send {
+                mode: None,
+                text: prompt.prompt.clone(),
+                blob_ids: vec![],
+            },
+            vec![],
+        );
+        match result {
+            Ok(()) => {
+                self.creating = false;
+                self.create_error = None;
+            }
+            Err(reason) => {
+                j.edit().drafts.remove(&id);
+                j.edit().draft_pills.remove(&id);
+                self.fail_create(reason.to_owned());
             }
         }
     }
@@ -288,12 +469,23 @@ impl Sidebar {
                 };
                 Some((SessionList, json!({"before":before,"limit":500})))
             }
-            CallResult::SessionCreate(info) | CallResult::SessionFork(info) => {
+            CallResult::SessionCreate(info) => {
+                if let Some(prompt) = &mut self.pending_prompt {
+                    prompt.session_id = Some(info.session_id.clone());
+                }
+                self.created = Some(info.session_id);
+                return self.refresh();
+            }
+            CallResult::SessionFork(info) => {
                 self.created = Some(info.session_id);
                 return self.refresh();
             }
             CallResult::HarnessCreate(info) => {
-                self.created = Some(info.session_id.to_string());
+                let id = info.session_id.to_string();
+                if let Some(prompt) = &mut self.pending_prompt {
+                    prompt.session_id = Some(id.clone());
+                }
+                self.created = Some(id);
                 return self.refresh();
             }
             CallResult::ConversationsDelete(_) => {

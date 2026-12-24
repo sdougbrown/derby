@@ -30,6 +30,7 @@ mod store;
 mod tool_detail;
 pub mod transcript;
 mod tray;
+mod usage;
 pub mod work;
 use derby_theme::{Appearance, FAMILIES, FONTS, HEADING};
 pub use fixtures::SCENES;
@@ -161,6 +162,7 @@ impl State {
             action,
             Action::OpenNodes
                 | Action::ShowNewSession
+                | Action::NewSessionIn(_)
                 | Action::OpenOverview
                 | Action::ShowWork
                 | Action::ShowSessions
@@ -172,18 +174,28 @@ impl State {
         }
         let reveal = matches!(
             action,
-            Action::New
-                | Action::NewIn(_)
-                | Action::BackToSessions
+            Action::BackToSessions
                 | Action::Bind(..)
                 | Action::Fork(_)
                 | Action::Begin(_, Mode::Rename)
         );
         match action {
             Action::Begin(ref id, mode) => self.begin(id, mode),
-            Action::New | Action::NewIn(_) | Action::BackToSessions => {
+            Action::BackToSessions => {
                 self.clear_filter();
                 self.model.dispatch(action);
+            }
+            Action::ShowNewSession => {
+                self.model.dispatch(Action::ShowNewSession);
+                self.drawer = false;
+                tx.focus_when_shown("new-session-input", true);
+                return;
+            }
+            Action::NewSessionIn(id) => {
+                self.model.dispatch(Action::NewSessionIn(id));
+                self.drawer = false;
+                tx.focus_when_shown("new-session-input", true);
+                return;
             }
             Action::OpenWork(ref id) => {
                 let id = id.clone();
@@ -518,6 +530,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     layer.extend(launch::menu(s, frame));
     overlay(s, frame, &mut layer);
     layer.extend(settings::popover(s, frame));
+    layer.extend(new_session::popover(s, frame));
     layer.extend(completion::popover(s, frame));
     work::source::confirmation(s, frame, &mut layer);
     frame.build(s, main_pane(s, frame), layer)

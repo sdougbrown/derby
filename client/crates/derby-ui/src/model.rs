@@ -76,20 +76,27 @@ pub enum Action {
     BackToSessions,
     /// Open the dedicated new-session setup view.
     ShowNewSession,
+    /// Open the new-session view with this project as its location.
+    NewSessionIn(String),
+    /// Create a session lazily from the new-session screen and send its first prompt.
+    CreateAndSend {
+        working_dir: String,
+        harness: String,
+        model: String,
+        reasoning: String,
+        placement: String,
+        prompt: String,
+    },
     /// Open the Nodes and Appearance view.
     OpenNodes,
     /// Expand or collapse one session's nested Avenor runs.
     ToggleThread(String),
-    NewIn(String),
-    /// Live-only create request carrying the chosen new-session harness and model.
-    CreateIn {
-        working_dir: String,
-        harness: String,
-        model: String,
-        placement: String,
-    },
     SetHarness(String),
     SetPlacement(String),
+    /// Choose the new-session model (or `None` for the harness default).
+    SetNewModel(Option<String>),
+    /// Choose the new-session reasoning level (or `None` for the default).
+    SetNewReasoning(Option<String>),
     Select(String),
     Begin(String, Mode),
     Cancel,
@@ -99,7 +106,6 @@ pub enum Action {
     Fork(String),
     Kill(String),
     Share(String),
-    New,
     Toggle(Section),
     Filter(String),
     Answer(Answer),
@@ -172,6 +178,27 @@ impl Row {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct NewSessionDraft {
+    pub prompt: rune::TextEdit,
+    pub poo_model: Option<String>,
+    pub poo_reasoning: Option<String>,
+    pub agy_model: Option<String>,
+    pub picker_open: bool,
+    pub picker_search: rune::TextEdit,
+    pub picker_active: usize,
+    pub creating: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ModelChoice {
+    pub key: String,
+    pub value: Option<String>,
+    pub label: String,
+    pub detail: Option<String>,
+}
+
 pub struct Model {
     live: Option<Live>,
     pub(crate) status: Option<String>,
@@ -198,6 +225,8 @@ pub struct Model {
     pub(crate) new_harness: String,
     pub(crate) new_placement: String,
     pub(crate) new_model: rune::TextEdit,
+    pub(crate) new_draft: NewSessionDraft,
+    pub(crate) poo_models: Vec<derby_wire::poo::ModelInfo>,
     pub(crate) caps: Option<derby_wire::derby::SessionCapsResult>,
     pub(crate) node_info: Option<derby_state::NodeInfoState>,
     pub(crate) harness_models: Option<derby_state::HarnessModelsState>,
@@ -242,6 +271,7 @@ impl Model {
     pub fn live(manager: crate::live::HostManager, id: crate::live::HostId) -> Self {
         assert!(manager.host(&id).is_some());
         let mut model = Self::load(vec![], vec![], BTreeSet::new());
+        model.poo_models.clear();
         model.live = Some(Live {
             work: Default::default(),
             manager,
@@ -384,6 +414,9 @@ impl Model {
         let node_info = next.node_info.clone();
         let harness_models = next.harness_models.clone();
         let harness_usage = next.harness_usage.clone();
+        let poo_models = next.poo_models.clone();
+        let creating_session = next.creating_session;
+        let create_error = next.create_error.clone();
         live.current = next;
         if self.avenor != avenor {
             self.avenor = avenor;
@@ -401,6 +434,7 @@ impl Model {
         self.node_info = node_info;
         self.harness_models = harness_models;
         self.harness_usage = harness_usage;
+        self.poo_models = poo_models;
         self.reset_placement();
         if (selection_changed || changed) && self.selected != selected {
             self.selected = None;
@@ -411,6 +445,12 @@ impl Model {
                 self.collapsed.remove(&row.section());
                 self.select(id);
             }
+        }
+        let was_creating = self.new_draft.creating;
+        self.new_draft.creating = creating_session;
+        self.new_draft.error = create_error.clone();
+        if was_creating && !creating_session && create_error.is_none() {
+            self.finish_new_session();
         }
         if changed {
             self.group()
@@ -445,6 +485,8 @@ impl Model {
             new_harness: "poo".into(),
             new_placement: String::new(),
             new_model: rune::TextEdit::default(),
+            new_draft: Default::default(),
+            poo_models: crate::fixtures::poo_models(),
             caps: None,
             node_info: None,
             harness_models: None,
@@ -455,6 +497,7 @@ impl Model {
             overview_poll: Default::default(),
             rows: vec![],
         };
+        model.new_project = model.projects.keys().next().cloned();
         model.page(sessions);
         model
     }
@@ -665,26 +708,227 @@ impl Model {
         }
     }
 
-    fn create_action(&self, working_dir: String) -> Action {
+    /// The reasoning levels the chosen poo model declares, if any.
+    pub(crate) fn poo_reasoning_levels(&self) -> &[String] {
+        let Some(name) = self.new_draft.poo_model.as_deref() else {
+            return &[];
+        };
+        self.poo_models
+            .iter()
+            .find(|model| model.name == name)
+            .and_then(|model| model.reasoning_levels.as_deref())
+            .unwrap_or(&[])
+    }
+
+    /// Whether the model control is a searchable picker (true) or the agy
+    /// free-text fallback (false).
+    pub(crate) fn new_model_picker_available(&self) -> bool {
+        match self.new_harness.as_str() {
+            "poo" => true,
+            "agy" => match self.harness_models.as_ref() {
+                Some(
+                    derby_state::HarnessModelsState::Idle
+                    | derby_state::HarnessModelsState::Loading,
+                ) => true,
+                Some(derby_state::HarnessModelsState::Ready(result)) => {
+                    result.error.is_none() && !result.models.is_empty()
+                }
+                Some(derby_state::HarnessModelsState::Failed(_)) | None => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// The muted note shown with the free-text agy model fallback.
+    pub(crate) fn new_model_fallback_note(&self) -> Option<String> {
+        if self.new_harness != "agy" || self.new_model_picker_available() {
+            return None;
+        }
+        match self.harness_models.as_ref() {
+            Some(derby_state::HarnessModelsState::Failed(message)) => Some(message.clone()),
+            Some(derby_state::HarnessModelsState::Ready(result)) => {
+                if let Some(error) = &result.error {
+                    Some(error.to_string())
+                } else if result.models.is_empty() {
+                    Some("No models available.".into())
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// The label on the new-session model trigger.
+    pub(crate) fn new_model_trigger_label(&self) -> String {
+        if self.new_harness == "poo" {
+            return self
+                .new_draft
+                .poo_model
+                .clone()
+                .unwrap_or_else(|| "Default model".into());
+        }
+        if let Some(id) = &self.new_draft.agy_model {
+            if let Some(derby_state::HarnessModelsState::Ready(result)) = &self.harness_models
+                && let Some(model) = result.models.iter().find(|model| model.id.as_str() == id)
+            {
+                return model.label.to_string();
+            }
+            return id.clone();
+        }
+        "Default model".into()
+    }
+
+    /// The default and catalog choices for the new-session model picker.
+    pub(crate) fn new_model_choices(&self) -> Vec<ModelChoice> {
+        let mut choices = vec![ModelChoice {
+            key: "new-model-option-default".into(),
+            value: None,
+            label: "Default model".into(),
+            detail: None,
+        }];
+        if self.new_harness == "poo" {
+            for model in &self.poo_models {
+                if !model
+                    .ops
+                    .as_ref()
+                    .is_some_and(|ops| ops.iter().any(|op| op == "chat"))
+                {
+                    continue;
+                }
+                choices.push(ModelChoice {
+                    key: format!("new-model-option-{}", model.name),
+                    value: Some(model.name.clone()),
+                    label: model.name.clone(),
+                    detail: (model.model_id != model.name).then(|| model.model_id.clone()),
+                });
+            }
+        } else if self.new_harness == "agy"
+            && let Some(derby_state::HarnessModelsState::Ready(result)) = &self.harness_models
+            && result.error.is_none()
+        {
+            for model in &result.models {
+                let id = model.id.as_str().to_owned();
+                choices.push(ModelChoice {
+                    key: format!("new-model-option-{id}"),
+                    value: Some(id.clone()),
+                    label: model.label.to_string(),
+                    detail: Some(id),
+                });
+            }
+        }
+        choices
+    }
+
+    /// The new-session model choices matching the picker search.
+    pub(crate) fn new_model_filtered_choices(&self) -> Vec<ModelChoice> {
+        let query = self.new_draft.picker_search.text.trim().to_lowercase();
+        let mut hits = self
+            .new_model_choices()
+            .into_iter()
+            .filter_map(|choice| {
+                let rank = crate::settings::rank(&choice.label, &query).or_else(|| {
+                    choice
+                        .detail
+                        .as_deref()
+                        .and_then(|detail| crate::settings::rank(detail, &query))
+                })?;
+                Some((rank, choice))
+            })
+            .collect::<Vec<_>>();
+        hits.sort_by(|(a, ac), (b, bc)| a.cmp(b).then_with(|| ac.label.cmp(&bc.label)));
+        hits.into_iter().map(|(_, choice)| choice).collect()
+    }
+
+    pub(crate) fn open_new_model_picker(&mut self) {
+        if !self.new_model_picker_available() {
+            return;
+        }
+        self.new_draft.picker_open = true;
+        self.new_draft.picker_search = rune::TextEdit::default();
+        self.new_draft.picker_active = 0;
+        if self.new_harness == "agy" {
+            self.ensure_harness_catalog();
+        }
+    }
+
+    pub(crate) fn close_new_model_picker(&mut self) {
+        self.new_draft.picker_open = false;
+        self.new_draft.picker_search = rune::TextEdit::default();
+        self.new_draft.picker_active = 0;
+    }
+
+    /// Fetch the lazy agy catalog and usage while each is still idle.
+    pub(crate) fn ensure_harness_catalog(&mut self) {
+        if matches!(
+            self.harness_models,
+            Some(derby_state::HarnessModelsState::Idle)
+        ) {
+            self.refresh_harness_models(false);
+        }
+        if matches!(
+            self.harness_usage,
+            Some(derby_state::HarnessUsageState::Idle)
+        ) {
+            self.refresh_harness_usage(false);
+        }
+    }
+
+    fn finish_new_session(&mut self) {
+        self.new_draft.prompt = rune::TextEdit::default();
+        self.new_draft.picker_open = false;
+        self.new_draft.picker_search = rune::TextEdit::default();
+        self.new_draft.picker_active = 0;
+        self.new_draft.creating = false;
+        self.new_draft.error = None;
+    }
+
+    fn new_session_action(&self) -> Option<Action> {
+        let prompt = self.new_draft.prompt.text.clone();
+        if prompt.trim().is_empty() || self.new_draft.creating {
+            return None;
+        }
         let harness = self
             .harness_choices()
             .filter(|choices| choices.contains(&self.new_harness))
             .map_or_else(|| "poo".into(), |_| self.new_harness.clone());
-        let model = if harness == "poo" {
-            String::new()
+        let working_dir = self.new_project.clone().unwrap_or_else(|| "-".into());
+        let (model, reasoning, placement) = if harness == "poo" {
+            let model = self.new_draft.poo_model.clone().unwrap_or_default();
+            let levels = self.poo_reasoning_levels();
+            let reasoning = self
+                .new_draft
+                .poo_reasoning
+                .as_ref()
+                .filter(|level| levels.iter().any(|declared| declared == *level))
+                .cloned()
+                .unwrap_or_default();
+            (model, reasoning, String::new())
         } else {
-            self.new_model.text.trim().to_owned()
+            let model = if self.new_model_picker_available() {
+                self.new_draft.agy_model.clone().unwrap_or_default()
+            } else {
+                self.new_model.text.trim().to_owned()
+            };
+            (model, String::new(), self.selected_placement())
         };
-        let placement = if harness == "poo" {
-            String::new()
-        } else {
-            self.selected_placement()
-        };
-        Action::CreateIn {
+        Some(Action::CreateAndSend {
             working_dir,
             harness,
             model,
+            reasoning,
             placement,
+            prompt,
+        })
+    }
+
+    /// Submit the new-session screen's composer, creating the session lazily.
+    pub(crate) fn send_new_session(&mut self) {
+        if self.new_draft.creating || self.new_draft.prompt.text.trim().is_empty() {
+            return;
+        }
+        if let Some(action) = self.new_session_action() {
+            self.dispatch(action);
         }
     }
     pub fn work_mut(&mut self) -> Option<&mut crate::work::Work> {
@@ -979,25 +1223,22 @@ impl Model {
         if let Some(live) = &self.live {
             match &action {
                 Select(id) if self.sessions.contains_key(id) => live.host().action(action.clone()),
-                NewIn(id) => {
-                    let action = self.create_action(id.clone());
-                    live.host().action(action);
-                    self.view = ActiveView::Session;
+                NewSessionIn(id) if self.projects.contains_key(id) => {
+                    self.new_project = Some(id.clone());
+                    live.host().action(SetNewProject(Some(id.clone())));
+                    self.mode = Mode::Browse;
                     self.overview = None;
-                    self.work_id = None;
-                    self.filter.clear();
-                    self.group();
+                    self.view = ActiveView::NewSession;
+                    self.ensure_harness_catalog();
                     return;
                 }
-                New => {
-                    let action =
-                        self.create_action(self.new_project.clone().unwrap_or_else(|| "-".into()));
-                    live.host().action(action);
-                    self.view = ActiveView::Session;
-                    self.overview = None;
-                    self.work_id = None;
-                    self.filter.clear();
-                    self.group();
+                CreateAndSend { prompt, .. } if !prompt.trim().is_empty() => {
+                    if self.new_draft.creating {
+                        return;
+                    }
+                    self.new_draft.creating = true;
+                    self.new_draft.error = None;
+                    live.host().action(action.clone());
                     return;
                 }
                 SetNewProject(project) => {
@@ -1054,6 +1295,15 @@ impl Model {
                 self.mode = Mode::Browse;
                 self.overview = None;
                 self.view = ActiveView::NewSession;
+                self.ensure_harness_catalog();
+                return;
+            }
+            NewSessionIn(id) if self.projects.contains_key(&id) => {
+                self.mode = Mode::Browse;
+                self.overview = None;
+                self.new_project = Some(id);
+                self.view = ActiveView::NewSession;
+                self.ensure_harness_catalog();
                 return;
             }
             OpenNodes => {
@@ -1212,24 +1462,30 @@ impl Model {
                     transcript.stop();
                 }
             }
-            NewIn(id) if self.projects.contains_key(&id) => {
+            CreateAndSend {
+                working_dir,
+                harness,
+                placement,
+                prompt,
+                ..
+            } => {
+                if prompt.trim().is_empty() {
+                    return;
+                }
+                let project = (working_dir != "-").then_some(working_dir);
                 self.filter.clear();
-                self.create("New session".into(), Some(id));
-            }
-            New => {
-                self.filter.clear();
-                self.create(
-                    "New session".into(),
-                    self.new_project
-                        .clone()
-                        .or_else(|| self.work_id.clone())
-                        .or_else(|| {
-                            self.selected
-                                .as_deref()
-                                .and_then(|id| self.sessions.get(id))
-                                .and_then(|session| session.project_id.clone())
-                        }),
-                );
+                self.create("New session".into(), project);
+                let id = self.selected.clone().unwrap();
+                if harness == "agy" {
+                    self.set_session_harness(&id, Some(HarnessName::Agy));
+                    self.set_session_placement(&id, (!placement.is_empty()).then_some(placement));
+                }
+                self.transcripts
+                    .entry(id)
+                    .or_default()
+                    .entries
+                    .push(crate::transcript::Entry::User(prompt));
+                self.finish_new_session();
             }
             Toggle(id) => {
                 if !self.collapsed.remove(&id) {
@@ -1259,8 +1515,15 @@ impl Model {
                     .harness_choices()
                     .is_some_and(|choices| choices.contains(&harness)) =>
             {
+                let changed = self.new_harness != harness;
                 self.new_harness = harness;
                 self.reset_placement();
+                if changed {
+                    self.close_new_model_picker();
+                }
+                if self.new_harness == "agy" {
+                    self.ensure_harness_catalog();
+                }
                 return;
             }
             SetPlacement(placement)
@@ -1273,6 +1536,35 @@ impl Model {
                     }) =>
             {
                 self.new_placement = placement;
+                return;
+            }
+            SetNewModel(value) => {
+                if self.new_harness == "poo" {
+                    self.new_draft.poo_model = value;
+                    let levels = self.poo_reasoning_levels();
+                    if !self
+                        .new_draft
+                        .poo_reasoning
+                        .as_ref()
+                        .is_some_and(|level| levels.iter().any(|declared| declared == level))
+                    {
+                        self.new_draft.poo_reasoning = None;
+                    }
+                } else {
+                    self.new_draft.agy_model = value;
+                }
+                self.close_new_model_picker();
+                return;
+            }
+            SetNewReasoning(level) => {
+                if level.is_none()
+                    || level
+                        .as_ref()
+                        .is_some_and(|level| self.poo_reasoning_levels().contains(level))
+                {
+                    self.new_draft.poo_reasoning = level;
+                    self.close_new_model_picker();
+                }
                 return;
             }
             Filter(query) => self.filter = query.trim().to_lowercase(),
@@ -1566,6 +1858,18 @@ mod tests {
         );
         assert!(restored.session("a").is_none());
         assert!(restored.session("b").is_some());
+    }
+
+    #[test]
+    fn switching_to_a_model_without_reasoning_clears_the_chosen_level() {
+        let mut model = Model::load(vec![], vec![], BTreeSet::new());
+        model.dispatch(SetNewModel(Some("deepseek-v4".into())));
+        model.dispatch(SetNewReasoning(Some("high".into())));
+        assert_eq!(model.new_draft.poo_reasoning.as_deref(), Some("high"));
+        model.dispatch(SetNewModel(Some("gemini-flash".into())));
+        assert_eq!(model.new_draft.poo_reasoning, None);
+        model.dispatch(SetNewReasoning(Some("high".into())));
+        assert_eq!(model.new_draft.poo_reasoning, None);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Session form projection. Only observed values belong on the composer chips.
 mod picker;
-pub(crate) use picker::{chips, cycle, notice, popover};
+pub(crate) use picker::{chips, cycle, notice, popover, rank};
 use rune::TextEdit;
 use std::collections::BTreeMap;
 

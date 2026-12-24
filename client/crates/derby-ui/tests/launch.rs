@@ -124,9 +124,12 @@ fn merged_drawer_keeps_touch_targets_and_restores_new_session_focus() {
     target(&rt, "new-host-oak");
     for host in ["oak", "studio"] {
         tap(&mut rt, &format!("new-host-{host}"));
-        assert!(rt.find("new").is_some());
+        assert!(rt.find("new-session-input").is_some());
+        assert!(rt.find("new-session-send").is_some());
     }
-    tap(&mut rt, "new");
+    tap(&mut rt, "new-session-input");
+    key(&mut rt, Key::Text("Start on studio".into()));
+    tap(&mut rt, "new-session-send");
     assert_eq!(rt.state.model.selected().unwrap().title, "New session");
     assert!(rt.find("drawer").is_none());
 }
