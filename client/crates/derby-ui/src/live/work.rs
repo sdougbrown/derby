@@ -124,6 +124,7 @@ enum View {
     Automations,
     Source(source::View),
     Git(git::View),
+    Worktrees,
 }
 
 impl View {
@@ -134,7 +135,10 @@ impl View {
             Tab::Tasks => Self::Tasks,
             Tab::Automations => Self::Automations,
             Tab::Source => Self::Source(source::View::current(&work.source)?),
-            Tab::Git => Self::Git(git::View::current(&work.git)),
+            Tab::Git => match git::View::current(&work.git) {
+                Some(view) => Self::Git(view),
+                None => Self::Worktrees,
+            },
         })
     }
 }
@@ -192,6 +196,7 @@ fn start(
                 page_size: None,
             },
         ),
+        View::Worktrees => unreachable!("worktrees uses Controller::worktrees_pending"),
     }
 }
 
@@ -245,22 +250,29 @@ impl Controller {
                 project.work.fetch = Fetch::Ready;
                 return true;
             }
-            let starting_worktrees_view = matches!(&view, View::Git(git::View::Worktrees));
             let entering_project = self.worktrees_project.as_deref() != Some(project.id.as_str());
-            let loading_git_view = matches!(&view, View::Git(_))
-                && !starting_worktrees_view
-                && !matches!(project.work.fetch, Fetch::More(_));
-            if starting_worktrees_view {
-                self.worktrees_pending = None;
-            } else if entering_project || loading_git_view {
+            let refreshing_worktrees =
+                view == View::Worktrees && matches!(project.work.fetch, Fetch::Refresh);
+            if entering_project || refreshing_worktrees {
                 self.worktrees_pending = Some(host.request(
                     Method::GitWorktrees,
                     wire::GitWorktreesParams {
                         project_id: project.id.clone(),
                     },
                 ));
+                self.worktrees_project = Some(project.id.clone());
             }
-            self.worktrees_project = Some(project.id.clone());
+            if view == View::Worktrees {
+                self.pending = None;
+                self.token = None;
+                self.current = Some((project.id.clone(), worktree_id, view));
+                project.work.fetch = if self.worktrees_pending.is_some() {
+                    Fetch::Loading
+                } else {
+                    Fetch::Ready
+                };
+                return true;
+            }
             self.token = match &project.work.fetch {
                 Fetch::More(token) if !changed => Some(token.clone()),
                 _ => None,
@@ -279,10 +291,19 @@ impl Controller {
         }
         if let Some(reply) = self.worktrees_pending.as_mut().and_then(Pending::poll) {
             self.worktrees_pending = None;
-            if let Ok(CallResult::GitWorktrees(p)) = reply {
-                project.work.worktrees = git::worktree_models(p.items);
-                updated = true;
+            match reply {
+                Ok(CallResult::GitWorktrees(p)) => {
+                    project.work.worktrees = git::worktree_models(p.items);
+                    if view == View::Worktrees {
+                        project.work.fetch = Fetch::Ready;
+                    }
+                }
+                Err(error) if view == View::Worktrees => {
+                    project.work.fetch = Fetch::Failed(error.read(), None);
+                }
+                _ => {}
             }
+            updated = true;
         }
         let Some(reply) = self.pending.as_mut().and_then(Pending::poll) else {
             return updated;

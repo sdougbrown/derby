@@ -7,16 +7,15 @@ pub(super) enum View {
     Diff(DiffRequest),
     Branches,
     Log,
-    Worktrees,
 }
 
 impl View {
-    pub(super) fn current(git: &Git) -> Self {
+    pub(super) fn current(git: &Git) -> Option<Self> {
         match git.section {
-            Section::Status => git.selected.clone().map_or(Self::Status, Self::Diff),
-            Section::Branches => Self::Branches,
-            Section::Log => Self::Log,
-            Section::Worktrees => Self::Worktrees,
+            Section::Status => Some(git.selected.clone().map_or(Self::Status, Self::Diff)),
+            Section::Branches => Some(Self::Branches),
+            Section::Log => Some(Self::Log),
+            Section::Worktrees => None,
         }
     }
 }
@@ -67,10 +66,6 @@ pub(super) fn start(
                 page_size: None,
                 worktree_id: super::wire_worktree_id(worktree),
             },
-        ),
-        View::Worktrees => host.request(
-            Method::GitWorktrees,
-            wire::GitWorktreesParams { project_id },
         ),
     }
 }
@@ -155,9 +150,6 @@ pub(super) fn apply(
                 committed_at: e.committed_at.0,
             }),
         ),
-        (View::Worktrees, CallResult::GitWorktrees(p)) => {
-            work.worktrees = worktree_models(p.items);
-        }
         _ => return Err(Failure::Unconfirmed),
     }
     Ok(None)

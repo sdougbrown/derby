@@ -286,10 +286,27 @@ func canonicalBindingDir(value string) string {
 	return filepath.Clean(value)
 }
 
+func canonicalizeWorktreeIndex(loaded []api.ProjectWorktrees) []api.ProjectWorktrees {
+	canonical := make([]api.ProjectWorktrees, len(loaded))
+	for i := range loaded {
+		items := make([]derbygit.Worktree, len(loaded[i].Items))
+		copy(items, loaded[i].Items)
+		for j := range items {
+			items[j].Path = canonicalBindingDir(items[j].Path)
+		}
+		canonical[i] = api.ProjectWorktrees{
+			ProjectID: loaded[i].ProjectID,
+			RootPath:  canonicalBindingDir(loaded[i].RootPath),
+			Items:     items,
+		}
+	}
+	return canonical
+}
+
 func matchWorktreeCheckout(projects []api.ProjectWorktrees, canonicalDir string) (string, *derbygit.Worktree, bool) {
 	for i := range projects {
 		project := &projects[i]
-		if canonicalBindingDir(project.RootPath) == canonicalDir {
+		if project.RootPath == canonicalDir {
 			return project.ProjectID, nil, true
 		}
 	}
@@ -297,7 +314,7 @@ func matchWorktreeCheckout(projects []api.ProjectWorktrees, canonicalDir string)
 		project := &projects[i]
 		for j := range project.Items {
 			worktree := &project.Items[j]
-			if worktree.IsMain || canonicalBindingDir(worktree.Path) != canonicalDir {
+			if worktree.IsMain || worktree.Path != canonicalDir {
 				continue
 			}
 			return project.ProjectID, worktree, true
@@ -312,15 +329,14 @@ func projectWorktree(projects []api.ProjectWorktrees, projectID, canonicalDir st
 		if project.ProjectID != projectID {
 			continue
 		}
-		root := canonicalBindingDir(project.RootPath)
 		for j := range project.Items {
 			worktree := &project.Items[j]
-			if worktree.IsMain || canonicalBindingDir(worktree.Path) != canonicalDir {
+			if worktree.IsMain || worktree.Path != canonicalDir {
 				continue
 			}
-			return root, worktree
+			return project.RootPath, worktree
 		}
-		return root, nil
+		return project.RootPath, nil
 	}
 	return "", nil
 }
@@ -378,7 +394,7 @@ func (d derbyExtension) Dispatch(method string, raw json.RawMessage, notify noti
 			if apiErr != nil {
 				return nil
 			}
-			index = loaded
+			index = canonicalizeWorktreeIndex(loaded)
 			return index
 		}
 		rows := make([]bindingView, 0, len(p.SessionIDs))
