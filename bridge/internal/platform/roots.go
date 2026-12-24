@@ -30,6 +30,17 @@ func ResolveDefaultRoots(home string) (Roots, error) {
 }
 
 func ResolveRoots(home string, lookup LookupEnv) (Roots, error) {
+	return resolveRoots(home, lookup, false)
+}
+
+// ResolveLocalRoots resolves roots for the local desktop daemon. Its defaults
+// use the ~/.derby-v2 layout shared with the previous local service so
+// existing sessions stay visible; DERBY_*_ROOT overrides still win.
+func ResolveLocalRoots(home string, lookup LookupEnv) (Roots, error) {
+	return resolveRoots(home, lookup, true)
+}
+
+func resolveRoots(home string, lookup LookupEnv, local bool) (Roots, error) {
 	cleanedHome := filepath.Clean(strings.TrimSpace(home))
 	if _, err := ResolveDefaultRoots(cleanedHome); err != nil {
 		return Roots{}, err
@@ -37,7 +48,20 @@ func ResolveRoots(home string, lookup LookupEnv) (Roots, error) {
 	if lookup == nil {
 		lookup = os.LookupEnv
 	}
-	roots := defaultRoots(cleanedHome, lookup)
+	var roots Roots
+	if local {
+		base := filepath.Join(cleanedHome, ".derby-v2")
+		roots = Roots{
+			Workspace: filepath.Join(cleanedHome, "Code"),
+			Config:    filepath.Join(base, "config"),
+			State:     filepath.Join(base, "state"),
+			Backups:   filepath.Join(base, "backups"),
+			Cache:     filepath.Join(base, "cache"),
+			Log:       filepath.Join(base, "log"),
+		}
+	} else {
+		roots = defaultRoots(cleanedHome, lookup)
+	}
 
 	applyOverride := func(current *string, key string) {
 		if value, ok := lookup(key); ok && strings.TrimSpace(value) != "" {

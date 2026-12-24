@@ -16,13 +16,13 @@ cd derby
 scripts/run-desktop.sh
 ```
 
-`run-desktop.sh` builds the native `derbyd` into `~/.derby-v2/derbyd` on first run and launches the desktop app with it. If you prefer to run the steps yourself:
+`run-desktop.sh` builds the native `derbyd` into `~/.derby-v2/derbyd` and launches the desktop app with it. If you prefer to run the steps yourself:
 
 ```sh
 export GOTOOLCHAIN=auto
 mkdir -p -m 700 "$HOME/.derby-v2"
 go build -tags ts_omit_peerapiserver -o "$HOME/.derby-v2/derbyd" ./bridge/cmd/derbyd
-(cd client && DERBY_DERYBD="$HOME/.derby-v2/derbyd" cargo run --release --locked -p derby-ui --bin derby)
+(cd client && DERBY_DERBYD="$HOME/.derby-v2/derbyd" cargo run --release --locked -p derby-ui --bin derby)
 ```
 
 On macOS you can instead build a self-contained app bundle:
@@ -32,13 +32,13 @@ scripts/build-macos-app.sh
 open dist/Derby.app
 ```
 
-The bundle contains `derbyd` beside the client, so you can move `dist/Derby.app` to Applications and choose **Install Derby on this computer** without setting up `derbyd` separately or keeping `DERBY_DERYBD` in your environment. `scripts/run-desktop.sh` remains the development launcher.
+The bundle contains `derbyd` beside the client, so you can move `dist/Derby.app` to Applications and the app will start it automatically without setting up `derbyd` separately or keeping `DERBY_DERBYD` in your environment. `scripts/run-desktop.sh` remains the development launcher.
 
 Choose where to run your sessions:
 
-- **This computer** — Choose **Install Derby on this computer** for a per-user service. It runs under launchd in your macOS GUI login session or under systemd on Linux. No Tailscale account is needed. The app looks for `derbyd` in `DERBY_DERYBD` (spelled as shown), beside the app binary, then on `PATH`. It discovers the running service through `local.json` beside the Unix socket. Closing the app leaves the service running.
+- **This computer** — The app starts a local `derbyd` for your account automatically and connects straight to your sessions. No Tailscale account is needed. The app looks for `derbyd` in `DERBY_DERBYD` (or legacy `DERBY_DERYBD`), beside the app binary, then on `PATH`. It discovers the running daemon through `local.json` beside the Unix socket. Closing the app leaves the daemon running. Local sessions and settings live under `~/.derby-v2`. Edit `$XDG_CONFIG_HOME/derby/config.json` (else `~/.config/derby/config.json`) to configure the daemon; an existing `local-service.json` in the same directory still works when `config.json` is absent. A minimal file such as `{"schema_version": "derby.config.v1", "avenor": {"supervisor_env": {"SSH_CONNECTION": "derby 0 derby 0"}}}` merges over the defaults. When the app includes a newer `derbyd`, it still connects; use **Switch host → Restart to update** or **Manage places → Restart to update** to pick it up.
 - **Connect to a server** — Enter the Derby node’s hostname or a full address such as `wss://derby.example.ts.net/ws`. You only need the client on this computer.
-- **Saved places** — Reopen a host or use **Switch host** and **Manage places** in the app. The unified sidebar shows sessions from multiple hosts. Choose the host for a new session. **Switch host → Open Derby config…** opens the local service’s Derby config at `~/.config/derby/local-service.json` (`$XDG_CONFIG_HOME/derby/local-service.json` when set); the service runs the managed copy under `<config_root>/service-v2/config.json`, so update or restart the service after editing.
+- **Saved places** — Reopen a host or use **Switch host** and **Manage places** in the app. The unified sidebar shows sessions from multiple hosts. Choose the host for a new session. **Switch host → Open Derby config…** opens `$XDG_CONFIG_HOME/derby/config.json` (else `~/.config/derby/config.json`), or `local-service.json` there when only that file exists.
 
 Use the location control under **New session** to start in a registered project, an isolated workspace, or a folder you pick (Derby registers it as a project). Select a session in the sidebar or choose **New session** to send your first prompt.
 

@@ -453,6 +453,99 @@ func TestAvenorLaunchWrapperPolicy(t *testing.T) {
 	}
 }
 
+func TestLocalConfigPathPrefersConfigJSONThenLegacy(t *testing.T) {
+	t.Parallel()
+
+	home := filepath.Join(t.TempDir(), "home")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	xdg := filepath.Join(t.TempDir(), "xdg")
+	dir := filepath.Join(xdg, "derby")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lookup := lookupFromMap(map[string]string{"XDG_CONFIG_HOME": xdg})
+	if got := LocalConfigPath(home, lookup); got != "" {
+		t.Fatalf("LocalConfigPath without files = %q, want empty", got)
+	}
+	legacy := filepath.Join(dir, "local-service.json")
+	if err := os.WriteFile(legacy, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := LocalConfigPath(home, lookup); got != legacy {
+		t.Fatalf("LocalConfigPath legacy = %q, want %q", got, legacy)
+	}
+	current := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(current, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := LocalConfigPath(home, lookup); got != current {
+		t.Fatalf("LocalConfigPath current = %q, want %q", got, current)
+	}
+	homeConfigDir := filepath.Join(home, ".config", "derby")
+	if err := os.MkdirAll(homeConfigDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	homeConfig := filepath.Join(homeConfigDir, "config.json")
+	if err := os.WriteFile(homeConfig, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := LocalConfigPath(home, lookupFromMap(map[string]string{"XDG_CONFIG_HOME": "relative"})); got != homeConfig {
+		t.Fatalf("LocalConfigPath relative XDG = %q, want %q", got, homeConfig)
+	}
+}
+
+func TestLoadLocalUsesDerbyV2RootsAndMinimalConfig(t *testing.T) {
+	t.Parallel()
+
+	home := filepath.Join(t.TempDir(), "home")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "config.json")
+	writeJSON(t, path, map[string]any{
+		"schema_version": SchemaVersion,
+		"avenor": map[string]any{
+			"supervisor_env": map[string]any{"SSH_CONNECTION": "derby 0 derby 0"},
+		},
+	})
+	cfg, err := LoadLocal(path, home, lookupFromMap(nil))
+	if err != nil {
+		t.Fatalf("LoadLocal minimal config: %v", err)
+	}
+	base := filepath.Join(home, ".derby-v2")
+	for field, pair := range map[string][2]string{
+		"workspace_root": {cfg.Roots.WorkspaceRoot, filepath.Join(home, "Code")},
+		"config_root":    {cfg.Roots.ConfigRoot, filepath.Join(base, "config")},
+		"state_root":     {cfg.Roots.StateRoot, filepath.Join(base, "state")},
+		"backup_root":    {cfg.Roots.BackupRoot, filepath.Join(base, "backups")},
+		"cache_root":     {cfg.Roots.CacheRoot, filepath.Join(base, "cache")},
+		"log_root":       {cfg.Roots.LogRoot, filepath.Join(base, "log")},
+	} {
+		if pair[0] != pair[1] {
+			t.Errorf("%s = %q, want %q", field, pair[0], pair[1])
+		}
+	}
+	if cfg.Limits.HTTP.MaxConcurrentRequests != 64 {
+		t.Errorf("default limits not preserved: %#v", cfg.Limits.HTTP)
+	}
+	if cfg.Avenor.SupervisorEnv["SSH_CONNECTION"] != "derby 0 derby 0" {
+		t.Errorf("supervisor_env = %#v", cfg.Avenor.SupervisorEnv)
+	}
+	override := filepath.Join(home, "state-override")
+	cfg, err = LoadLocal(path, home, lookupFromMap(map[string]string{"DERBY_STATE_ROOT": override}))
+	if err != nil {
+		t.Fatalf("LoadLocal env override: %v", err)
+	}
+	if cfg.Roots.StateRoot != override || cfg.Roots.LogRoot != filepath.Join(base, "log") {
+		t.Errorf("roots with env override = %#v", cfg.Roots)
+	}
+	if _, err := LoadLocal(filepath.Join(t.TempDir(), "missing.json"), home, lookupFromMap(nil)); err == nil {
+		t.Fatal("expected missing explicit config to fail closed")
+	}
+}
+
 func TestSupervisorEnvRejectsInvalidNamesAndValues(t *testing.T) {
 	t.Parallel()
 

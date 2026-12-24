@@ -2,8 +2,12 @@ package main
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"io"
 	"os"
+	"path/filepath"
 	"time"
 )
 
@@ -17,6 +21,8 @@ type localDiscovery struct {
 	StateRoot    string    `json:"state_root"`
 	StartedAt    time.Time `json:"started_at"`
 	BuildVersion string    `json:"build_version"`
+	BinaryPath   string    `json:"binary_path,omitempty"`
+	BinarySHA256 string    `json:"binary_sha256,omitempty"`
 }
 
 // The directory lock excludes other publishers. Never treat an unrelated
@@ -42,6 +48,7 @@ func publishDiscovery(root *os.Root, socket, stateRoot, version string) (func() 
 		return nil, err
 	}
 	d := localDiscovery{Version: 1, PID: os.Getpid(), Socket: socket, StateRoot: stateRoot, StartedAt: time.Now().UTC(), BuildVersion: version}
+	d.BinaryPath, d.BinarySHA256 = localBinaryIdentity()
 	tmp := ".local-" + rand.Text()
 	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
@@ -60,4 +67,26 @@ func publishDiscovery(root *os.Root, socket, stateRoot, version string) (func() 
 		}
 		return root.Remove(discoveryName)
 	}, nil
+}
+
+// localBinaryIdentity records the executable serving the local socket so a
+// desktop client can tell when a newer derbyd is running.
+func localBinaryIdentity() (string, string) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", ""
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	file, err := os.Open(exe)
+	if err != nil {
+		return exe, ""
+	}
+	defer file.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return exe, ""
+	}
+	return exe, hex.EncodeToString(hash.Sum(nil))
 }

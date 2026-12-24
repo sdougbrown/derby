@@ -2,7 +2,7 @@
 
 `hosts-unified` and `phone-hosts-unified` show the same session and project IDs on two hosts. Studio is offline; only Oak Hill's selection is highlighted. `hosts-new-choice` shows New session without a selected session or project, so both hosts are offered.
 
-`launch-chooser` and `phone-launch-chooser` show the stopped local service and a saved server. The phone reserves 47 px above and 34 px below the card. `launch-remote` keeps an invalid address beside its error, `launch-working` shows installation in progress and `host-menu` opens the switcher from Oak Hill. These scenes inject local status and places without accessing a desktop profile or service.
+`launch-chooser` and `phone-launch-chooser` show the stopped local daemon and a saved server. The phone reserves 47 px above and 34 px below the card. `launch-remote` keeps an invalid address beside its error, `launch-working` shows local daemon startup in progress and `host-menu` opens the switcher from Oak Hill. These scenes inject local status and places without accessing a desktop profile or service.
 
 Choose the model above the composer to open `model-picker`. Type `ds` for `model-picker-filtered`: contiguous matches come first, then earlier subsequences. Up/Down stop at the ends; Home/End jump there. Enter chooses, Escape dismisses. `model-picker-error` keeps the rejected draft beside the search while the chip shows the effective model. Choose **Reasoning** for `effort-popover`, or press Shift+Tab in the idle composer to cycle levels. `phone-model-picker` and `phone-effort-popover` show both panels anchored above the composer at 390×844.
 

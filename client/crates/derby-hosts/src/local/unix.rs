@@ -5,7 +5,7 @@ use rustix::{
     fs::{Mode, OFlags, open},
     io::{Errno, FdFlags, fcntl_setfd},
     net::{self, AddressFamily, SocketAddrUnix, SocketType},
-    process::geteuid,
+    process::{Pid, Signal, geteuid, kill_process},
 };
 use serde::Deserialize;
 use std::{
@@ -92,6 +92,33 @@ struct Discovery {
     state_root: PathBuf,
     started_at: String,
     build_version: String,
+    #[serde(default)]
+    binary_path: Option<PathBuf>,
+    #[serde(default)]
+    binary_sha256: Option<String>,
+}
+
+fn valid_sha256(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Ask the local daemon to stop. Discovery metadata is owner-only, and the
+/// kernel only permits signaling processes owned by this user.
+pub fn terminate_process(pid: u32) -> Result<(), String> {
+    if pid < 2 {
+        return Err("invalid derbyd pid".into());
+    }
+    let raw = i32::try_from(pid).map_err(|_| "invalid derbyd pid".to_owned())?;
+    let Some(pid) = Pid::from_raw(raw) else {
+        return Err("invalid derbyd pid".into());
+    };
+    match kill_process(pid, Signal::TERM) {
+        Ok(()) | Err(Errno::SRCH) => Ok(()),
+        Err(err) => Err(format!("cannot stop derbyd: {err}")),
+    }
 }
 
 fn private(meta: &fs::Metadata) -> bool {
@@ -140,6 +167,9 @@ fn discover(socket: &Path) -> Result<Discovery, Reason> {
         || !d.state_root.is_absolute()
         || started.offset().local_minus_utc() != 0
         || !valid_label(&d.build_version, 128)
+        || d.binary_sha256
+            .as_deref()
+            .is_some_and(|sha| !valid_sha256(sha))
     {
         return Err(Reason::DiscoveryInvalid);
     }
@@ -162,6 +192,8 @@ pub fn probe_local(socket: &Path) -> LocalProbe {
             result.pid = Some(d.pid);
             result.version = Some(d.build_version);
             result.state_root = Some(d.state_root);
+            result.binary_path = d.binary_path;
+            result.binary_sha256 = d.binary_sha256;
             result.reason = health(socket).err();
             result.running = result.reason.is_none();
         }
@@ -326,5 +358,63 @@ mod tests {
         fs::rename(&binary, &other).unwrap();
         symlink(other, binary).unwrap();
         assert!(!installed_at(root));
+    }
+
+    fn write_discovery(socket: &Path, extra: &str) {
+        let path = socket.with_file_name("local.json");
+        let json = format!(
+            r#"{{"version":1,"pid":1234,"socket":"{}","state_root":"/state","started_at":"2026-12-22T12:00:00Z","build_version":"1.2.3"{extra}}}"#,
+            socket.display()
+        );
+        fs::write(&path, json).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    #[test]
+    fn discovery_accepts_optional_binary_metadata_and_validates_sha256() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("derbyd.sock");
+        write_discovery(&socket, "");
+        let legacy = discover(&socket).unwrap();
+        assert!(legacy.binary_path.is_none() && legacy.binary_sha256.is_none());
+
+        let sha = "a".repeat(64);
+        let valid = format!(
+            r#"{{"version":1,"pid":1234,"socket":"{}","state_root":"/state","started_at":"2026-12-22T12:00:00Z","build_version":"1.2.3","binary_path":"/opt/derby/derbyd","binary_sha256":"{sha}"}}"#,
+            socket.display()
+        );
+        fs::write(socket.with_file_name("local.json"), valid).unwrap();
+        let parsed = discover(&socket).unwrap();
+        assert_eq!(
+            parsed.binary_path.as_deref(),
+            Some(Path::new("/opt/derby/derbyd"))
+        );
+        assert_eq!(parsed.binary_sha256.as_deref(), Some(sha.as_str()));
+
+        for bad in ["A".repeat(64), "a".repeat(63), "g".repeat(64)] {
+            write_discovery(&socket, &format!(r#","binary_sha256":"{bad}""#));
+            assert!(matches!(discover(&socket), Err(Reason::DiscoveryInvalid)));
+        }
+    }
+
+    #[test]
+    fn terminate_process_stops_a_child() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        terminate_process(child.id()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if child.try_wait().unwrap().is_some() {
+                break;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                panic!("child still running after SIGTERM");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(terminate_process(0).is_err());
     }
 }

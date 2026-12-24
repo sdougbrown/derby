@@ -308,6 +308,36 @@ func TestLocalDiscoveryRefusal(t *testing.T) {
 	}
 }
 
+func TestLocalServeLoadsImplicitConfigAndFailsClosedOnExplicitMissing(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, ".config", "derby")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "local-service.json"), []byte(`{"schema_version":"derby.config.v1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte("not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lookup := testEnvLookup(map[string]string{"HOME": home})
+	path := localPath(t)
+	var logs bytes.Buffer
+	code := run(t.Context(), []string{"--home", home, "serve", "--local-socket", path}, io.Discard, &logs, lookup)
+	if code == 0 || !strings.Contains(logs.String(), "load config") {
+		t.Fatalf("invalid config.json: exit %d: %s", code, &logs)
+	}
+	logs.Reset()
+	missing := filepath.Join(home, "missing.json")
+	code = run(t.Context(), []string{"--home", home, "--config", missing, "serve", "--local-socket", path}, io.Discard, &logs, lookup)
+	if code == 0 || !strings.Contains(logs.String(), "load config") {
+		t.Fatalf("missing explicit config: exit %d: %s", code, &logs)
+	}
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatalf("socket created despite config failure: %v", err)
+	}
+}
+
 func TestServeLocal(t *testing.T) {
 	fixture := startPooServerFixture(t)
 	path, home := localPath(t), t.TempDir()
@@ -358,11 +388,19 @@ func TestServeLocal(t *testing.T) {
 		t.Fatal(err)
 	}
 	var fields map[string]any
-	if err := json.Unmarshal(data, &fields); err != nil || len(fields) != 6 || fields["version"] != float64(1) || fields["pid"] != float64(os.Getpid()) || fields["socket"] != path || fields["state_root"] != state || fields["build_version"] != "example" {
+	if err := json.Unmarshal(data, &fields); err != nil || len(fields) != 8 || fields["version"] != float64(1) || fields["pid"] != float64(os.Getpid()) || fields["socket"] != path || fields["state_root"] != state || fields["build_version"] != "example" {
 		t.Fatalf("unexpected discovery: %s", data)
 	}
 	if _, err := time.Parse(time.RFC3339, fields["started_at"].(string)); err != nil {
 		t.Fatal(err)
+	}
+	binaryPath, ok := fields["binary_path"].(string)
+	if !ok || !filepath.IsAbs(binaryPath) {
+		t.Fatalf("unexpected binary_path: %v", fields["binary_path"])
+	}
+	sha, ok := fields["binary_sha256"].(string)
+	if !ok || len(sha) != 64 || strings.ToLower(sha) != sha {
+		t.Fatalf("unexpected binary_sha256: %v", fields["binary_sha256"])
 	}
 	client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return new(net.Dialer).DialContext(ctx, "unix", path)

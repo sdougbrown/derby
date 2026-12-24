@@ -29,23 +29,26 @@ fn start(
     .open(&mut s);
     (s, rx)
 }
-fn local(installed: bool, running: bool) -> Local {
+fn local(running: bool) -> Local {
     Local {
         missing_binary: false,
         update_available: false,
         probe: LocalProbe {
-            installed,
+            installed: true,
             running,
+            version: running.then(|| "1.2.3".into()),
+            pid: running.then_some(4242),
+            endpoint: Some("unix:/run/derby/derbyd.sock".into()),
             ..Default::default()
         },
         error: None,
     }
 }
 
-fn outdated(installed: bool, running: bool) -> Local {
+fn outdated(running: bool) -> Local {
     Local {
         update_available: true,
-        ..local(installed, running)
+        ..local(running)
     }
 }
 fn ui(s: State) -> Runtime<State> {
@@ -67,7 +70,7 @@ fn wait(rx: &mpsc::Receiver<()>) {
 }
 
 #[test]
-fn local_boot_probes_before_reopening_the_active_place() {
+fn local_boot_ensures_the_active_place_without_waiting_for_a_click() {
     for running in [false, true] {
         let tmp = tempfile::tempdir().unwrap();
         let mut places = Places::new();
@@ -83,11 +86,16 @@ fn local_boot_probes_before_reopening_the_active_place() {
             .unwrap();
         places.set_active(Some(&HostId::local())).unwrap();
         store(tmp.path()).save(&places).unwrap();
-        let (mut s, wake) = start(tmp.path(), move |_| local(true, running));
+        let (tx, rx) = mpsc::channel();
+        let (mut s, wake) = start(tmp.path(), move |task| {
+            tx.send(task).unwrap();
+            local(running)
+        });
         assert!(s.model.status.is_none());
         wait(&wake);
         assert!(poll(&mut s));
         let rt = ui(s);
+        assert_eq!(rx.recv().unwrap(), Task::Ensure);
         assert_eq!(rt.find("host-trigger").is_some(), running);
         assert_eq!(rt.find("local-action").is_some(), !running);
         assert_eq!(rt.state.model.status.is_some(), running);
@@ -110,7 +118,7 @@ fn local_boot_moves_a_saved_place_to_the_configured_socket() {
         .unwrap();
     places.set_active(Some(&HostId::local())).unwrap();
     store(tmp.path()).save(&places).unwrap();
-    let (_s, _wake) = start(tmp.path(), |_| local(true, true));
+    let (_s, _wake) = start(tmp.path(), |_| local(true));
     assert_eq!(
         store(tmp.path()).load().unwrap().local().unwrap().endpoint,
         format!("unix:{}", tmp.path().join("derbyd.sock").display())
@@ -119,90 +127,101 @@ fn local_boot_moves_a_saved_place_to_the_configured_socket() {
 
 #[test]
 fn local_host_menu_opens_the_derby_config_file() {
-    let tmp = tempfile::tempdir().unwrap();
-    let config = tmp.path().join("local-service.json");
-    fs::write(&config, b"{}").unwrap();
-    let mut places = Places::new();
-    places
-        .upsert(
-            HostDescriptor::local(
-                HostId::local(),
-                "This computer",
-                &tmp.path().join("derbyd.sock"),
-            )
-            .unwrap(),
-        )
-        .unwrap();
-    places.set_active(Some(&HostId::local())).unwrap();
-    store(tmp.path()).save(&places).unwrap();
-    let (mut s, wake) = start(tmp.path(), |_| local(true, true));
-    wait(&wake);
-    assert!(poll(&mut s));
-    let mut rt = ui(s);
-    click(&mut rt, "host-trigger");
-    assert!(rt.find("host-config").is_some());
-    click(&mut rt, "host-config");
-    assert_eq!(
-        rt.take_path_requests(),
-        [rune::PathRequest {
-            path: config,
-            action: rune::PathAction::Open
-        }]
-    );
-}
-
-#[test]
-fn first_run_and_local_retry_wake_the_chooser_and_connect_only_on_success() {
-    for (installed, running, expected) in [
-        (false, false, Task::Install),
-        (true, false, Task::Start),
-        (true, true, Task::Check),
+    for (files, expected) in [
+        (&["local-service.json"][..], "local-service.json"),
+        (&["local-service.json", "config.json"][..], "config.json"),
     ] {
         let tmp = tempfile::tempdir().unwrap();
-        let (tx, rx) = mpsc::channel();
-        let attempts = std::sync::atomic::AtomicUsize::new(0);
-        let (s, wake) = start(tmp.path(), move |task| {
-            tx.send(task).unwrap();
-            match attempts.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
-                0 => local(installed, running),
-                1 => Local {
-                    error: Some("Service refused".into()),
-                    ..local(installed, running)
-                },
-                _ => local(true, true),
-            }
-        });
+        for name in files {
+            fs::write(tmp.path().join(name), b"{}").unwrap();
+        }
+        let config = tmp.path().join(expected);
+        let mut places = Places::new();
+        places
+            .upsert(
+                HostDescriptor::local(
+                    HostId::local(),
+                    "This computer",
+                    &tmp.path().join("derbyd.sock"),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        places.set_active(Some(&HostId::local())).unwrap();
+        store(tmp.path()).save(&places).unwrap();
+        let (mut s, wake) = start(tmp.path(), |_| local(true));
         wait(&wake);
+        assert!(poll(&mut s));
         let mut rt = ui(s);
-        assert!(rt.state.model.is_empty() && !store(tmp.path()).exists());
-        assert_eq!(rx.recv().unwrap(), Task::Check);
-        click(&mut rt, "local-action");
-        wait(&wake);
-        rt.frame(0.1);
-        assert_eq!(rx.recv().unwrap(), expected);
-        assert!(
-            rt.accessibility_json()
-                .to_string()
-                .contains("Service refused")
-        );
-        assert!(!store(tmp.path()).exists());
-        click(&mut rt, "local-check");
-        wait(&wake);
-        rt.frame(0.1);
-        assert_eq!(rx.recv().unwrap(), Task::Check);
-        click(&mut rt, "local-action");
-        wait(&wake);
-        rt.frame(0.1);
+        click(&mut rt, "host-trigger");
+        assert!(rt.find("host-config").is_some());
+        click(&mut rt, "host-config");
         assert_eq!(
-            store(tmp.path()).load().unwrap().active(),
-            Some(&HostId::local())
+            rt.take_path_requests(),
+            [rune::PathRequest {
+                path: config,
+                action: rune::PathAction::Open
+            }]
         );
-        assert!(rt.find("host-trigger").is_some());
     }
 }
 
 #[test]
-fn a_newer_bundled_binary_offers_an_update_before_connecting() {
+fn first_launch_auto_ensures_local_daemon_and_connects_only_on_success() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (tx, rx) = mpsc::channel();
+    let attempts = std::sync::atomic::AtomicUsize::new(0);
+    let (mut s, wake) = start(tmp.path(), move |task| {
+        tx.send(task).unwrap();
+        match attempts.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+            0 => local(false),
+            1 => Local {
+                error: Some("Service refused".into()),
+                ..local(false)
+            },
+            2 => local(false),
+            _ => local(true),
+        }
+    });
+    wait(&wake);
+    assert!(poll(&mut s));
+    let mut rt = ui(s);
+    assert_eq!(rx.recv().unwrap(), Task::Ensure);
+    assert!(rt.state.model.is_empty() && !store(tmp.path()).exists());
+    assert!(rt.find("host-trigger").is_none());
+    assert!(rt.find("local-action").is_some());
+    assert!(
+        rt.accessibility_json()
+            .to_string()
+            .contains("Start local daemon")
+    );
+    click(&mut rt, "local-action");
+    wait(&wake);
+    rt.frame(0.1);
+    assert_eq!(rx.recv().unwrap(), Task::Ensure);
+    assert!(
+        rt.accessibility_json()
+            .to_string()
+            .contains("Service refused")
+    );
+    assert!(!store(tmp.path()).exists());
+    click(&mut rt, "local-check");
+    wait(&wake);
+    rt.frame(0.1);
+    assert_eq!(rx.recv().unwrap(), Task::Check);
+    click(&mut rt, "local-action");
+    wait(&wake);
+    rt.frame(0.1);
+    assert_eq!(rx.recv().unwrap(), Task::Ensure);
+    assert_eq!(
+        store(tmp.path()).load().unwrap().active(),
+        Some(&HostId::local())
+    );
+    assert!(rt.find("host-trigger").is_some());
+}
+
+#[test]
+fn running_local_with_a_newer_binary_connects_and_offers_restart() {
     let tmp = tempfile::tempdir().unwrap();
     let mut places = Places::new();
     places
@@ -218,35 +237,40 @@ fn a_newer_bundled_binary_offers_an_update_before_connecting() {
     places.set_active(Some(&HostId::local())).unwrap();
     store(tmp.path()).save(&places).unwrap();
     let (tx, rx) = mpsc::channel();
-    let attempts = std::sync::atomic::AtomicUsize::new(0);
     let (mut s, wake) = start(tmp.path(), move |task| {
         tx.send(task).unwrap();
-        if attempts.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
-            outdated(true, true)
+        if task == Task::Restart {
+            local(true)
         } else {
-            local(true, true)
+            outdated(true)
         }
     });
     wait(&wake);
     assert!(poll(&mut s));
     let mut rt = ui(s);
-    assert_eq!(rx.recv().unwrap(), Task::Check);
-    assert!(rt.find("host-trigger").is_none());
-    assert!(rt.find("local-action").is_some());
-    assert!(
-        rt.accessibility_json()
-            .to_string()
-            .contains("Update available")
-    );
-    click(&mut rt, "local-action");
+    assert_eq!(rx.recv().unwrap(), Task::Ensure);
+    assert!(rt.find("host-trigger").is_some());
+    click(&mut rt, "host-trigger");
+    assert!(rt.find("host-restart").is_some());
+    click(&mut rt, "host-places");
     wait(&wake);
     rt.frame(0.1);
-    assert_eq!(rx.recv().unwrap(), Task::Update);
+    assert_eq!(rx.recv().unwrap(), Task::Check);
+    let tree = rt.accessibility_json().to_string();
+    assert!(tree.contains("Running · 1.2.3"));
+    assert!(tree.contains("PID 4242"));
+    assert!(tree.contains("/run/derby/derbyd.sock"));
+    assert!(tree.contains("Restart to update"));
+    assert!(rt.find("local-restart").is_some());
+    click(&mut rt, "local-restart");
+    wait(&wake);
+    rt.frame(0.1);
+    assert_eq!(rx.recv().unwrap(), Task::Restart);
     assert!(rt.find("host-trigger").is_some());
 }
 
 #[test]
-fn an_update_can_be_skipped_to_connect_to_the_running_service() {
+fn running_local_without_an_update_offers_a_plain_restart() {
     let tmp = tempfile::tempdir().unwrap();
     let mut places = Places::new();
     places
@@ -261,12 +285,17 @@ fn an_update_can_be_skipped_to_connect_to_the_running_service() {
         .unwrap();
     places.set_active(Some(&HostId::local())).unwrap();
     store(tmp.path()).save(&places).unwrap();
-    let (mut s, wake) = start(tmp.path(), |_| outdated(true, true));
+    let (mut s, wake) = start(tmp.path(), |_| local(true));
     wait(&wake);
     assert!(poll(&mut s));
     let mut rt = ui(s);
-    click(&mut rt, "local-connect");
-    assert!(rt.find("host-trigger").is_some());
+    click(&mut rt, "host-trigger");
+    click(&mut rt, "host-places");
+    wait(&wake);
+    rt.frame(0.1);
+    let tree = rt.accessibility_json().to_string();
+    assert!(tree.contains("Restart local daemon"));
+    assert!(!tree.contains("Restart to update"));
 }
 
 #[test]
@@ -274,7 +303,7 @@ fn corrupt_places_are_visible_and_cannot_be_overwritten_by_a_switch() {
     let tmp = tempfile::tempdir().unwrap();
     let store = store(tmp.path());
     fs::write(store.path(), b"bad").unwrap();
-    let (mut s, _) = start(tmp.path(), |_| local(false, false));
+    let (mut s, _) = start(tmp.path(), |_| local(false));
     switch_host(&mut s, server("127.0.0.1:0", &Places::new()));
     let rt = ui(s);
     assert!(
@@ -332,7 +361,7 @@ fn saved_switch_resets_transients_keeps_appearance_and_confirms_active_removal()
     }
     places.set_active(Some(&a.id)).unwrap();
     store.save(&places).unwrap();
-    let (mut s, _) = start(tmp.path(), |_| local(false, false));
+    let (mut s, _) = start(tmp.path(), |_| local(false));
     assert!(s.model.status.is_some());
     assert_eq!(s.active_host(), Some(&a.id));
     assert!(launch(&mut s).inactive.contains_key(&b.id));
@@ -399,7 +428,7 @@ fn conflicting_places_edit_preserves_the_live_host() {
     places.upsert(initial.clone()).unwrap();
     places.set_active(Some(&initial.id)).unwrap();
     store(tmp.path()).save(&places).unwrap();
-    let (mut s, _) = start(tmp.path(), |_| local(false, false));
+    let (mut s, _) = start(tmp.path(), |_| local(false));
     store(tmp.path()).save(&Places::new()).unwrap();
     switch_host(&mut s, server("127.0.0.1:1", &places));
     assert_eq!(s.active_host(), Some(&initial.id));
@@ -721,7 +750,7 @@ fn background_local_probe_never_dials_a_stopped_host_or_overrides_a_switch() {
         places.upsert(remote.clone()).unwrap();
         places.set_active(Some(&remote.id)).unwrap();
         store(tmp.path()).save(&places).unwrap();
-        let (mut s, wake) = start(tmp.path(), move |_| local(true, running));
+        let (mut s, wake) = start(tmp.path(), move |_| local(running));
         let other = server("127.0.0.1:1", &places);
         switch_host(&mut s, other.clone());
         drain_until(&mut s, &wake, |s| {
@@ -758,7 +787,7 @@ fn poll_drains_inactive_mailboxes_and_switching_never_reopens_the_journal() {
             .join(format!("{:x}", Sha256::digest(h.id.as_str())))
     };
     fs::write(dir(&bad), b"not a directory").unwrap();
-    let (mut s, wake) = start(tmp.path(), |_| local(false, false));
+    let (mut s, wake) = start(tmp.path(), |_| local(false));
     drain_until(&mut s, &wake, |s| {
         s.hosts()
             .all(|(_, m)| m.status.as_deref() != Some("Connecting"))

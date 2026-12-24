@@ -4,7 +4,9 @@ use std::path::PathBuf;
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
-pub use unix::{default_local_socket, local_host_name, local_installed, probe_local};
+pub use unix::{
+    default_local_socket, local_host_name, local_installed, probe_local, terminate_process,
+};
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LocalProbe {
@@ -14,6 +16,8 @@ pub struct LocalProbe {
     pub state_root: Option<PathBuf>,
     pub endpoint: Option<String>,
     pub pid: Option<u32>,
+    pub binary_path: Option<PathBuf>,
+    pub binary_sha256: Option<String>,
     pub reason: Option<LocalProbeReason>,
 }
 
@@ -76,4 +80,9 @@ pub fn local_host_name() -> Option<String> {
 #[cfg(not(unix))]
 pub fn probe_local(_: &std::path::Path) -> LocalProbe {
     probe_default_local()
+}
+
+#[cfg(not(unix))]
+pub fn terminate_process(_: u32) -> Result<(), String> {
+    Err("local daemon control unavailable on this platform".into())
 }

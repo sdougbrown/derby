@@ -61,9 +61,8 @@ fn local(l: &Launch, f: Frame) -> El {
     if let Some(job) = &l.pending {
         let status = match job.task {
             Task::Check => "Checking…",
-            Task::Start => "Starting Derby…",
-            Task::Install => "Installing Derby on this computer…",
-            Task::Update => "Updating Derby on this computer…",
+            Task::Ensure => "Starting Derby…",
+            Task::Restart => "Restarting Derby…",
         };
         return body.child(
             text(status)
@@ -77,37 +76,13 @@ fn local(l: &Launch, f: Frame) -> El {
         return body;
     };
     let p = &local.probe;
-    let (status, label, task) = if p.running && local.update_available {
-        (
-            format!(
-                "Update available · Running · {}",
-                p.version.as_deref().unwrap_or("Derby")
-            ),
-            "Update and connect",
-            Task::Update,
-        )
-    } else if p.running {
-        (
-            format!("Running · {}", p.version.as_deref().unwrap_or("Derby")),
-            "Connect",
-            Task::Check,
-        )
-    } else if p.installed {
-        (
-            "Installed, not running".into(),
-            if local.update_available {
-                "Update and start Derby"
-            } else {
-                "Start Derby"
-            },
-            Task::Start,
-        )
+    let reason = p
+        .reason
+        .filter(|r| !matches!(r, LocalProbeReason::DiscoveryMissing));
+    let status = if p.running {
+        format!("Running · {}", p.version.as_deref().unwrap_or("Derby"))
     } else {
-        (
-            "Not installed".into(),
-            "Install Derby on this computer",
-            Task::Install,
-        )
+        "Not running".to_owned()
     };
     body = body.child(
         text(status)
@@ -117,34 +92,37 @@ fn local(l: &Launch, f: Frame) -> El {
             .color(k.c.text_base)
             .wrap(),
     );
-    if let Some(root) = p.state_root.as_ref() {
-        body = body.child(
-            text(root.display().to_string())
-                .font(k.ty.mono)
-                .color(k.c.text_muted)
-                .truncate(),
-        );
+    if p.running {
+        let mut details = Vec::new();
+        if let Some(pid) = p.pid {
+            details.push(format!("PID {pid}"));
+        }
+        if let Some(socket) = p
+            .endpoint
+            .as_deref()
+            .map(|endpoint| endpoint.strip_prefix("unix:").unwrap_or(endpoint))
+        {
+            details.push(socket.to_owned());
+        }
+        if !details.is_empty() {
+            body = body.child(
+                text(details.join(" · "))
+                    .font(k.ty.mono)
+                    .color(k.c.text_muted)
+                    .truncate(),
+            );
+        }
     }
-    if task == Task::Install {
-        body = body.child(
-            text("Adds a service for your account using your existing poo settings and sessions.")
-                .font(k.ty.ui)
-                .color(k.c.text_muted)
-                .wrap(),
-        );
-    } else if local.update_available {
+    if local.update_available {
         body = body.child(
             text(
-                "This app includes a newer derbyd. Updating replaces the local service and restarts it, which may interrupt active runs.",
+                "This app includes a newer derbyd. Restarting replaces the running daemon and may interrupt active runs.",
             )
             .font(k.ty.ui)
             .color(k.c.text_muted)
             .wrap(),
         );
     }
-    let reason = p
-        .reason
-        .filter(|r| !matches!(r, LocalProbeReason::DiscoveryMissing));
     if let Some(r) = reason {
         body = body.child(warning(f, &r.to_string()));
     }
@@ -153,37 +131,48 @@ fn local(l: &Launch, f: Frame) -> El {
     }
     if local.missing_binary {
         body = body.child(warning(f, service::MISSING));
-    } else if reason != Some(LocalProbeReason::Unsupported) {
-        body = body.child(
-            action(f, "local-action", label, true, move |s, _| {
-                let l = launch(s);
-                match l.default_host() {
-                    Ok(host) => l.begin(task, Some(host)),
-                    Err(e) => l.message = Some(e),
-                }
-            })
-            .w_full(),
-        );
     }
-    if p.running && local.update_available && local.error.is_none() {
+    if p.running {
+        let label = if local.update_available {
+            "Restart to update"
+        } else {
+            "Restart local daemon"
+        };
         body = body.child(
             action(
                 f,
-                "local-connect",
-                "Connect without updating",
-                false,
-                |s, _| {
-                    let host = launch(s).default_host();
-                    match host {
-                        Ok(host) => super::connect(s, host),
-                        Err(e) => launch(s).message = Some(e),
+                "local-restart",
+                label,
+                local.update_available,
+                move |s, _| {
+                    let l = launch(s);
+                    match l.default_host() {
+                        Ok(host) => l.begin(Task::Restart, Some(host)),
+                        Err(e) => l.message = Some(e),
                     }
                 },
             )
             .w_full(),
         );
-    }
-    if !p.running || local.error.is_some() {
+    } else {
+        if !local.missing_binary && reason != Some(LocalProbeReason::Unsupported) {
+            body = body.child(
+                action(
+                    f,
+                    "local-action",
+                    "Start local daemon",
+                    true,
+                    move |s, _| {
+                        let l = launch(s);
+                        match l.default_host() {
+                            Ok(host) => l.begin(Task::Ensure, Some(host)),
+                            Err(e) => l.message = Some(e),
+                        }
+                    },
+                )
+                .w_full(),
+            );
+        }
         let retry = if reason.is_some() || local.error.is_some() {
             "Retry"
         } else {

@@ -192,7 +192,13 @@ impl Launch {
         s.launch = Some(Box::new(self));
         let Some(active) = active else {
             #[cfg(not(target_os = "ios"))]
-            launch(s).begin(Task::Check, None);
+            {
+                let l = launch(s);
+                match l.default_host() {
+                    Ok(host) => l.begin(Task::Ensure, Some(host)),
+                    Err(_) => l.begin(Task::Check, None),
+                }
+            }
             return;
         };
         switch_host(s, active.clone());
@@ -294,12 +300,11 @@ impl Launch {
 
     #[cfg_attr(target_os = "ios", allow(dead_code))]
     fn local_config_path(&self) -> Option<PathBuf> {
-        let path = self
-            .store
-            .as_ref()?
-            .path()
-            .with_file_name("local-service.json");
-        path.is_file().then_some(path)
+        let dir = self.store.as_ref()?.path().parent()?;
+        ["config.json", "local-service.json"]
+            .into_iter()
+            .map(|name| dir.join(name))
+            .find(|path| path.is_file())
     }
 }
 
@@ -314,7 +319,7 @@ fn switch_host(s: &mut State, host: HostDescriptor) {
     }
     let l = launch(s);
     l.page = Page::Chooser;
-    l.begin(Task::Check, Some(host));
+    l.begin(Task::Ensure, Some(host));
 }
 
 fn connect(s: &mut State, host: HostDescriptor) {
@@ -510,7 +515,7 @@ fn poll_launch(s: &mut State) -> bool {
         return changed;
     };
     let job = l.pending.take().unwrap();
-    let ready = local.probe.running && local.error.is_none() && !local.update_available;
+    let ready = local.probe.running && local.error.is_none();
     if let Some(host) = &job.connect
         && !ready
         && l.default_host().is_ok_and(|h| h.endpoint != host.endpoint)
@@ -574,7 +579,7 @@ pub(crate) fn remote_scene(s: &mut State) {
 pub(crate) fn working_scene(s: &mut State) {
     chooser_scene(s);
     launch(s).pending = Some(Pending {
-        task: Task::Install,
+        task: Task::Ensure,
         connect: None,
         result: mpsc::channel().1,
     });

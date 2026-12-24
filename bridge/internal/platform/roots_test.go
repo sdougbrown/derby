@@ -56,6 +56,40 @@ func TestResolveRootsAppliesOverrides(t *testing.T) {
 	}
 }
 
+func TestResolveLocalRootsDefaultsToDerbyV2AndHonorsOverrides(t *testing.T) {
+	t.Parallel()
+
+	home := filepath.Join(string(filepath.Separator), "home", "example")
+	roots, err := ResolveLocalRoots(home, lookupFromMap(map[string]string{
+		"XDG_CONFIG_HOME": "/xdg/config",
+	}))
+	if err != nil {
+		t.Fatalf("ResolveLocalRoots returned error: %v", err)
+	}
+	base := filepath.Join(home, ".derby-v2")
+	want := Roots{
+		Workspace: filepath.Join(home, "Code"),
+		Config:    filepath.Join(base, "config"),
+		State:     filepath.Join(base, "state"),
+		Backups:   filepath.Join(base, "backups"),
+		Cache:     filepath.Join(base, "cache"),
+		Log:       filepath.Join(base, "log"),
+	}
+	if roots != want {
+		t.Fatalf("ResolveLocalRoots = %#v, want %#v", roots, want)
+	}
+	override := filepath.Join(string(filepath.Separator), "tmp", "state")
+	roots, err = ResolveLocalRoots(home, lookupFromMap(map[string]string{
+		"DERBY_STATE_ROOT": override,
+	}))
+	if err != nil {
+		t.Fatalf("ResolveLocalRoots override returned error: %v", err)
+	}
+	if roots.State != override || roots.Log != want.Log {
+		t.Fatalf("ResolveLocalRoots override = %#v, want state %q and log %q", roots, override, want.Log)
+	}
+}
+
 func lookupFromMap(values map[string]string) LookupEnv {
 	return func(key string) (string, bool) {
 		value, ok := values[key]

@@ -1,15 +1,17 @@
-//! Local discovery and service commands. Only called by the launch worker.
+//! Local discovery and detached daemon startup. Only called by the launch worker.
 use derby_hosts::{
-    LocalProbe, PlacesStore, default_local_socket, local_installed, probe_default_local,
-    probe_local,
+    LocalProbe, PlacesStore, default_local_socket, probe_default_local, probe_local,
+    terminate_process,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
-    env, fs,
+    env,
+    ffi::OsString,
+    fs,
     io::{self, Read},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     sync::mpsc,
     thread,
     time::{Duration, Instant},
@@ -18,12 +20,11 @@ use std::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Task {
     Check,
-    Install,
-    Start,
-    Update,
+    Ensure,
+    Restart,
 }
 
-pub(super) const MISSING: &str = "Could not find derbyd. Set DERBY_DERYBD to its path, place derbyd beside Derby, or add it to PATH.";
+pub(super) const MISSING: &str = "Could not find derbyd. Set DERBY_DERBYD to its path, place derbyd beside Derby, or add it to PATH.";
 
 pub(super) struct Local {
     pub probe: LocalProbe,
@@ -33,125 +34,169 @@ pub(super) struct Local {
     pub error: Option<String>,
 }
 
-struct Configured {
-    socket: PathBuf,
-    config_root: Option<PathBuf>,
+fn config_path_in(dir: &Path) -> Option<PathBuf> {
+    ["config.json", "local-service.json"]
+        .into_iter()
+        .map(|name| dir.join(name))
+        .find(|path| path.is_file())
 }
 
 fn config_path() -> Option<PathBuf> {
-    Some(
-        PlacesStore::user()?
-            .path()
-            .with_file_name("local-service.json"),
-    )
+    let dir = PlacesStore::user()?.path().parent()?.to_path_buf();
+    config_path_in(&dir)
 }
 
-fn configured() -> Option<Configured> {
-    let config: Value = serde_json::from_slice(&fs::read(config_path()?).ok()?).ok()?;
+fn configured_socket_in(dir: &Path) -> Option<PathBuf> {
+    let config: Value = serde_json::from_slice(&fs::read(config_path_in(dir)?).ok()?).ok()?;
     let socket = PathBuf::from(config["service"]["local_socket"].as_str()?);
-    if !socket.is_absolute() {
-        return None;
-    }
-    let config_root = config["roots"]["config_root"]
-        .as_str()
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute());
-    Some(Configured {
-        socket,
-        config_root,
-    })
+    socket.is_absolute().then_some(socket)
+}
+
+fn configured_socket() -> Option<PathBuf> {
+    let dir = PlacesStore::user()?.path().parent()?.to_path_buf();
+    configured_socket_in(&dir)
 }
 
 #[cfg(not(target_os = "ios"))]
 pub(super) fn local_socket() -> Option<PathBuf> {
-    configured()
-        .map(|c| c.socket)
+    configured_socket().or_else(|| default_local_socket().ok())
+}
+
+fn target_socket(socket: Option<PathBuf>) -> Option<PathBuf> {
+    socket
+        .or_else(configured_socket)
         .or_else(|| default_local_socket().ok())
 }
 
-fn probe_local_service(socket: Option<PathBuf>) -> LocalProbe {
-    let configured = configured();
-    let target = socket.or_else(|| configured.as_ref().map(|c| c.socket.clone()));
-    let mut probe = target
-        .as_deref()
-        .map_or_else(probe_default_local, probe_local);
-    if let Some(config) = configured
-        && let Some(root) = config.config_root
-    {
-        probe.installed |= installed_in(&root);
-    }
-    probe
-}
-
-fn installed_in(root: &Path) -> bool {
-    let binary = root.join("service-v2/derbyd");
-    fs::symlink_metadata(&binary).is_ok_and(|meta| meta.is_file())
+fn probe_service(socket: Option<&Path>) -> LocalProbe {
+    socket.map_or_else(probe_default_local, probe_local)
 }
 
 pub(super) fn work(task: Task, socket: Option<PathBuf>) -> Local {
-    let error = if task == Task::Check {
-        None
-    } else {
-        start(task).err()
-    };
-    let started = Instant::now();
-    let deadline = started + Duration::from_secs(30);
-    // A service that was just restarted (for example by the desktop launcher)
-    // may take a moment to listen; let an installed service settle before
-    // asking the chooser to intervene.
-    let check_grace = started + Duration::from_secs(2);
-    loop {
-        let probe = probe_local_service(socket.clone());
-        if probe.running || error.is_some() {
-            return done(probe, error, false);
-        }
-        if task == Task::Check {
-            if !probe.installed || Instant::now() >= check_grace {
-                let missing_binary = !probe.installed && binary().is_none();
-                return done(probe, None, missing_binary);
-            }
-        } else if Instant::now() >= deadline {
-            return done(
-                probe,
-                Some("Derby did not become ready within 30 seconds.".into()),
-                false,
-            );
-        }
-        thread::sleep(Duration::from_millis(100));
+    let socket = target_socket(socket);
+    match task {
+        Task::Check => check(socket.as_deref()),
+        Task::Ensure => ensure(socket.as_deref()),
+        Task::Restart => restart(socket.as_deref()),
     }
 }
 
-fn done(probe: LocalProbe, error: Option<String>, missing_binary: bool) -> Local {
-    let update_available = probe.installed && update_available();
+fn check(socket: Option<&Path>) -> Local {
+    local_from_probe(probe_service(socket))
+}
+
+fn local_from_probe(probe: LocalProbe) -> Local {
+    let binary = binary();
+    let update_available = probe.running && local_update_available(&probe, binary.as_deref());
+    let missing_binary = !probe.running && binary.is_none();
     Local {
         probe,
-        error,
         missing_binary,
         update_available,
+        error: None,
     }
 }
 
-fn packaged_binary() -> Option<PathBuf> {
-    env::var_os("DERBY_DERYBD")
+fn failure(probe: LocalProbe, error: String) -> Local {
+    let mut local = local_from_probe(probe);
+    local.error = Some(error);
+    local
+}
+
+fn ensure(socket: Option<&Path>) -> Local {
+    let probe = probe_service(socket);
+    if probe.running {
+        return local_from_probe(probe);
+    }
+    let Some(socket) = socket.map(Path::to_path_buf) else {
+        return failure(probe, "No local socket path available".into());
+    };
+    let Some(binary) = binary() else {
+        let mut local = local_from_probe(probe);
+        local.missing_binary = true;
+        return local;
+    };
+    if let Err(error) = verify_binary(&binary) {
+        return failure(probe, error);
+    }
+    let (mut child, log) = match spawn_detached(&binary, &socket) {
+        Ok(spawned) => spawned,
+        Err(error) => return failure(probe, error),
+    };
+    let (started, error) = wait_for_health(&socket, &mut child, &log);
+    let mut local = local_from_probe(started);
+    local.error = error;
+    local
+}
+
+fn restart(socket: Option<&Path>) -> Local {
+    let probe = probe_service(socket);
+    if probe.running {
+        let Some(pid) = probe.pid else {
+            return failure(
+                probe,
+                "Cannot restart Derby: local discovery has no PID.".into(),
+            );
+        };
+        if let Err(error) = terminate_process(pid) {
+            return failure(probe, error);
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let current = probe_service(socket);
+            if !current.running {
+                break;
+            }
+            if Instant::now() >= deadline {
+                return failure(current, "Derby did not stop within 5 seconds.".into());
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+    ensure(socket)
+}
+
+fn binary() -> Option<PathBuf> {
+    binary_from(
+        env::var_os("DERBY_DERBYD"),
+        env::var_os("DERBY_DERYBD"),
+        env::current_exe().ok().map(|p| p.with_file_name("derbyd")),
+        env::var_os("PATH"),
+    )
+}
+
+fn binary_from(
+    derby: Option<OsString>,
+    legacy: Option<OsString>,
+    sibling: Option<PathBuf>,
+    path: Option<OsString>,
+) -> Option<PathBuf> {
+    derby
         .map(PathBuf::from)
         .into_iter()
-        .chain(env::current_exe().ok().map(|p| p.with_file_name("derbyd")))
-        .find(|p| {
-            p.metadata().is_ok_and(|m| {
-                m.is_file()
-                    && (!cfg!(unix) || {
-                        #[cfg(unix)]
-                        {
-                            use std::os::unix::fs::PermissionsExt;
-                            m.permissions().mode() & 0o111 != 0
-                        }
-                        #[cfg(not(unix))]
-                        {
-                            true
-                        }
-                    })
-            })
-        })
+        .chain(legacy.map(PathBuf::from))
+        .chain(sibling)
+        .chain(
+            env::split_paths(&path.unwrap_or_default())
+                .filter(|p| p.is_absolute())
+                .map(|p| p.join("derbyd")),
+        )
+        .filter_map(|p| p.canonicalize().ok())
+        .find(|p| is_executable_file(p))
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(meta) = path.metadata() else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o111 == 0 {
+            return false;
+        }
+    }
+    meta.is_file()
 }
 
 fn file_digest(path: &Path) -> Option<[u8; 32]> {
@@ -168,95 +213,22 @@ fn file_digest(path: &Path) -> Option<[u8; 32]> {
     Some(hash.finalize().into())
 }
 
-fn binaries_differ(bundled: &Path, managed: &Path) -> bool {
-    if let (Ok(a), Ok(b)) = (bundled.canonicalize(), managed.canonicalize())
-        && a == b
-    {
-        return false;
-    }
-    match (file_digest(bundled), file_digest(managed)) {
-        (Some(a), Some(b)) => a != b,
-        _ => false,
-    }
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn update_available() -> bool {
-    let Some(bundled) = packaged_binary() else {
+fn local_update_available(probe: &LocalProbe, binary: Option<&Path>) -> bool {
+    let Some(observed) = probe.binary_sha256.as_deref() else {
         return false;
     };
-    let Some(home) = env::home_dir().filter(|p| p.is_absolute()) else {
+    let Some(binary) = binary else {
         return false;
     };
-    let managed = managed_binary(
-        &home,
-        configured().as_ref(),
-        env::var_os("DERBY_CONFIG_ROOT").map(PathBuf::from),
-    );
-    managed.is_file() && binaries_differ(&bundled, &managed)
+    file_digest(binary).is_some_and(|digest| hex(&digest) != observed)
 }
 
-fn binary() -> Option<PathBuf> {
-    env::var_os("DERBY_DERYBD")
-        .map(PathBuf::from)
-        .into_iter()
-        .chain(env::current_exe().ok().map(|p| p.with_file_name("derbyd")))
-        .chain(
-            env::split_paths(&env::var_os("PATH").unwrap_or_default())
-                .filter(|p| p.is_absolute())
-                .map(|p| p.join("derbyd")),
-        )
-        .filter_map(|p| p.canonicalize().ok())
-        .find(|p| {
-            let Ok(m) = p.metadata() else { return false };
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                if m.permissions().mode() & 0o111 == 0 {
-                    return false;
-                }
-            }
-            m.is_file()
-        })
-}
-
-fn start(task: Task) -> Result<(), String> {
-    let home = env::home_dir()
-        .filter(|p| p.is_absolute())
-        .ok_or("No home directory")?;
-    let config = PlacesStore::user()
-        .ok_or("No config directory")?
-        .path()
-        .with_file_name("local-service.json");
-    let configured = configured();
-    let bin = binary()
-        .or_else(|| {
-            if task != Task::Start || (!local_installed() && !managed_installed(&config)) {
-                return None;
-            }
-            Some(managed_binary(
-                &home,
-                configured.as_ref(),
-                env::var_os("DERBY_CONFIG_ROOT").map(PathBuf::from),
-            ))
-        })
-        .ok_or(MISSING)?;
-    let socket = match configured {
-        Some(c) => c.socket,
-        None => default_local_socket().map_err(|e| e.to_string())?,
-    };
-    service(task, &home, &config, &socket, &bin, run)
-}
-
-fn service(
-    task: Task,
-    home: &Path,
-    config: &Path,
-    socket: &Path,
-    bin: &Path,
-    mut command: impl FnMut(&mut Command, Duration) -> Result<Vec<u8>, String>,
-) -> Result<(), String> {
-    let version = command(Command::new(bin).arg("version"), Duration::from_secs(10))?;
-    let has_peer_api_server = serde_json::from_slice::<Value>(&version)
+fn check_version_guard(version: &[u8]) -> Result<(), String> {
+    let has_peer_api_server = serde_json::from_slice::<Value>(version)
         .ok()
         .and_then(|v| v["has_peer_api_server"].as_bool())
         .ok_or("Cannot verify the derbyd PeerAPI guard.")?;
@@ -266,32 +238,99 @@ fn service(
                 .into(),
         );
     }
-    prepare(home, config, socket).map_err(|e| format!("{}: {e}", config.display()))?;
-    let installed = managed_installed(config);
-    let runtime = home.join(".run");
-    if socket.starts_with(&runtime) && !runtime.exists() {
-        private_dir(&runtime).map_err(|e| format!("{}: {e}", runtime.display()))?;
-    }
-    let mut cmd = Command::new(bin);
-    cmd.arg("--home")
-        .arg(home)
-        .arg("--config")
-        .arg(config)
-        .arg("service");
-    if task == Task::Update && !installed {
-        return Err("Derby is not installed on this computer".into());
-    }
-    if task == Task::Update || task == Task::Install || (task == Task::Start && installed) {
-        if installed {
-            cmd.args(["update", "--binary"]).arg(bin);
-        } else {
-            cmd.args(["install", "--binary"]).arg(bin);
-        }
-    } else {
-        cmd.arg("restart");
-    }
-    command(&mut cmd, Duration::from_secs(120))?;
     Ok(())
+}
+
+fn verify_binary(bin: &Path) -> Result<(), String> {
+    let version = run(Command::new(bin).arg("version"), Duration::from_secs(10))?;
+    check_version_guard(&version)
+}
+
+fn spawn_command(bin: &Path, home: &Path, socket: &Path, config: Option<&Path>) -> Command {
+    let mut command = Command::new(bin);
+    command.arg("--home").arg(home);
+    if let Some(config) = config {
+        command.arg("--config").arg(config);
+    }
+    command.arg("serve").arg("--local-socket").arg(socket);
+    command
+}
+
+fn open_log(path: &Path) -> io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(file)
+}
+
+fn spawn_detached(bin: &Path, socket: &Path) -> Result<(Child, PathBuf), String> {
+    let home = env::home_dir()
+        .filter(|p| p.is_absolute())
+        .ok_or("No home directory")?;
+    let base = home.join(".derby-v2");
+    private_dir(&base).map_err(|e| format!("{}: {e}", base.display()))?;
+    let log_dir = base.join("log");
+    private_dir(&log_dir).map_err(|e| format!("{}: {e}", log_dir.display()))?;
+    let socket_parent = socket.parent().ok_or("Invalid local socket path")?;
+    private_dir(socket_parent).map_err(|e| format!("{}: {e}", socket_parent.display()))?;
+    let log_path = log_dir.join("derbyd-local.log");
+    let log = open_log(&log_path).map_err(|e| format!("{}: {e}", log_path.display()))?;
+    let stderr = log
+        .try_clone()
+        .map_err(|e| format!("{}: {e}", log_path.display()))?;
+    let mut command = spawn_command(bin, &home, socket, config_path().as_deref());
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(log))
+        .stderr(Stdio::from(stderr));
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    let child = command
+        .spawn()
+        .map_err(|e| format!("Cannot start derbyd: {e}"))?;
+    Ok((child, log_path))
+}
+
+fn wait_for_health(socket: &Path, child: &mut Child, log: &Path) -> (LocalProbe, Option<String>) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let probe = probe_local(socket);
+        if probe.running {
+            return (probe, None);
+        }
+        if let Ok(Some(status)) = child.try_wait() {
+            return (
+                probe,
+                Some(format!(
+                    "derbyd exited before becoming ready ({status}). See {}",
+                    log.display()
+                )),
+            );
+        }
+        if Instant::now() >= deadline {
+            return (
+                probe,
+                Some(format!(
+                    "Derby did not become ready within 10 seconds. See {}",
+                    log.display()
+                )),
+            );
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
 }
 
 fn private_dir(dir: &Path) -> io::Result<()> {
@@ -311,108 +350,6 @@ fn private_dir(dir: &Path) -> io::Result<()> {
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
     }
     Ok(())
-}
-
-fn managed_binary(
-    home: &Path,
-    configured: Option<&Configured>,
-    override_root: Option<PathBuf>,
-) -> PathBuf {
-    let root = configured
-        .and_then(|c| c.config_root.clone())
-        .or_else(|| override_root.filter(|p| p.is_absolute()))
-        .unwrap_or_else(|| home.join(".derby-v2/config"));
-    root.join("service-v2/derbyd")
-}
-
-fn managed_installed(config: &Path) -> bool {
-    fs::read(config)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .and_then(|config| config["roots"]["config_root"].as_str().map(PathBuf::from))
-        .is_some_and(|root| root.join("service-v2/derbyd").is_file())
-}
-
-fn local_roots(home: &Path) -> Value {
-    let base = home.join(".derby-v2");
-    json!({
-        "config_root": base.join("config"),
-        "state_root": base.join("state"),
-        "backup_root": base.join("backups"),
-        "cache_root": base.join("cache"),
-        "log_root": base.join("log"),
-    })
-}
-
-fn canonical_socket(path: &Path) -> PathBuf {
-    let mut tail = Vec::new();
-    let mut current = path;
-    while !current.exists() {
-        if let Some(name) = current.file_name() {
-            tail.push(name.to_os_string());
-        }
-        match current.parent() {
-            Some(parent) => current = parent,
-            None => return path.to_path_buf(),
-        }
-    }
-    let mut resolved = fs::canonicalize(current).unwrap_or_else(|_| current.to_path_buf());
-    for part in tail.into_iter().rev() {
-        resolved.push(part);
-    }
-    resolved
-}
-
-fn write_config(dir: &Path, path: &Path, config: &Value, replace: bool) -> io::Result<()> {
-    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
-    serde_json::to_writer_pretty(&mut temp, config)?;
-    temp.as_file().sync_all()?;
-    if replace {
-        temp.persist(path).map(|_| ()).map_err(|e| e.error)
-    } else {
-        temp.persist_noclobber(path)
-            .map(|_| ())
-            .map_err(|e| e.error)
-    }
-}
-
-fn prepare(home: &Path, path: &Path, socket: &Path) -> io::Result<()> {
-    let dir = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    private_dir(dir)?;
-    private_dir(&home.join(".derby-v2"))?;
-    match fs::symlink_metadata(path) {
-        Ok(meta) => {
-            if !meta.is_file() {
-                return Err(io::Error::other("expected a regular file"));
-            }
-            let mut existing: Value = serde_json::from_slice(&fs::read(path)?)?;
-            let current = existing["service"]["local_socket"].as_str();
-            if current.is_none_or(|s| canonical_socket(Path::new(s)) != canonical_socket(socket)) {
-                return Err(io::Error::other(
-                    "different local socket; config left unchanged",
-                ));
-            }
-            let missing_roots = existing.get("roots").is_none();
-            let outdated = current != Some(&socket.to_string_lossy());
-            if missing_roots || outdated {
-                existing["service"]["local_socket"] = json!(socket);
-                if missing_roots {
-                    existing["roots"] = local_roots(home);
-                }
-                write_config(dir, path, &existing, true)?;
-            }
-            Ok(())
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            let mut config: Value = serde_json::from_str(include_str!(
-                "../../../../contracts/fixtures/config/valid/defaults.json"
-            ))?;
-            config["service"] = json!({"local_socket": socket});
-            config["roots"] = local_roots(home);
-            write_config(dir, path, &config, false)
-        }
-        Err(e) => Err(e),
-    }
 }
 
 // Keep draining after the cap so a noisy command can't block on either pipe.
@@ -478,237 +415,189 @@ fn run(cmd: &mut Command, timeout: Duration) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
-    #[test]
-    fn install_and_restart_use_private_config_and_literal_arguments() {
-        let dir = tempfile::tempdir().unwrap();
-        let home = dir.path();
-        let config = home.join("config/local-service.json");
-        let bin = home.join("a directory/derbyd");
-        let socket = home.join("runtime/derbyd.sock");
-        for task in [Task::Install, Task::Start] {
-            let mut calls = vec![];
-            service(task, home, &config, &socket, &bin, |cmd, _| {
-                assert_eq!(cmd.get_program(), bin);
-                calls.push(
-                    cmd.get_args()
-                        .map(|s| s.to_str().unwrap().to_owned())
-                        .collect::<Vec<_>>(),
-                );
-                Ok(br#"{"has_peer_api_server":false}"#.to_vec())
-            })
-            .unwrap();
-            let mut args = vec![
-                "--home",
-                home.to_str().unwrap(),
-                "--config",
-                config.to_str().unwrap(),
-                "service",
-            ];
-            if task == Task::Install {
-                args.extend(["install", "--binary", bin.to_str().unwrap()]);
-            } else {
-                args.push("restart");
-            }
-            assert_eq!(calls, [vec!["version"], args]);
-        }
-        let mut value: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
-        assert_eq!(
-            value.as_object_mut().unwrap().remove("service"),
-            Some(json!({"local_socket": socket}))
-        );
-        assert_eq!(
-            value.as_object_mut().unwrap().remove("roots"),
-            Some(local_roots(home))
-        );
-        let template: Value = serde_json::from_str(include_str!(
-            "../../../../contracts/fixtures/config/valid/defaults.json"
-        ))
-        .unwrap();
-        assert_eq!(value, template);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            assert_eq!(config.metadata().unwrap().mode() & 0o777, 0o600);
-            assert_eq!(
-                config.parent().unwrap().metadata().unwrap().mode() & 0o777,
-                0o700
-            );
-        }
+    #[cfg(unix)]
+    fn executable(path: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::write(path, "bin").unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
     }
 
     #[test]
-    fn prepare_repairs_a_generated_config_missing_v2_roots() {
+    fn binary_lookup_prefers_override_then_legacy_then_sibling_then_path() {
         let dir = tempfile::tempdir().unwrap();
-        let home = dir.path();
-        let dir = home.join("config");
-        fs::create_dir_all(&dir).unwrap();
-        let config = dir.join("local-service.json");
-        let socket = home.join("runtime/derbyd.sock");
-        let template: Value = serde_json::from_str(include_str!(
-            "../../../../contracts/fixtures/config/valid/defaults.json"
-        ))
-        .unwrap();
-        let mut old = template.clone();
-        old["service"] = json!({"local_socket": socket});
-        fs::write(&config, serde_json::to_vec(&old).unwrap()).unwrap();
-        prepare(home, &config, &socket).unwrap();
-        let repaired: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
-        assert_eq!(repaired["roots"], local_roots(home));
-        assert_eq!(repaired["service"]["local_socket"], json!(socket));
+        let override_bin = dir.path().join("override/derbyd");
+        let legacy_bin = dir.path().join("legacy/derbyd");
+        let sibling_bin = dir.path().join("sibling/derbyd");
+        let path_bin = dir.path().join("path/derbyd");
+        for bin in [&override_bin, &legacy_bin, &sibling_bin, &path_bin] {
+            fs::create_dir_all(bin.parent().unwrap()).unwrap();
+            executable(bin);
+        }
+        let canonical = |path: &Path| path.canonicalize().unwrap();
+        let lookup =
+            |derby: Option<OsString>, legacy: Option<OsString>, sibling: bool, path: PathBuf| {
+                binary_from(
+                    derby,
+                    legacy,
+                    sibling.then(|| sibling_bin.clone()),
+                    Some(OsString::from(path)),
+                )
+            };
+        assert_eq!(
+            lookup(
+                Some(override_bin.clone().into_os_string()),
+                Some(legacy_bin.clone().into_os_string()),
+                true,
+                dir.path().join("path"),
+            ),
+            Some(canonical(&override_bin))
+        );
+        assert_eq!(
+            lookup(
+                None,
+                Some(legacy_bin.clone().into_os_string()),
+                true,
+                dir.path().join("path"),
+            ),
+            Some(canonical(&legacy_bin))
+        );
+        assert_eq!(
+            lookup(None, None, true, dir.path().join("path")),
+            Some(canonical(&sibling_bin))
+        );
+        assert_eq!(
+            lookup(None, None, false, dir.path().join("path")),
+            Some(canonical(&path_bin))
+        );
+        assert_eq!(
+            binary_from(None, None, None, Some(OsString::from("relative/bin"))),
+            None
+        );
     }
 
     #[test]
-    fn installed_service_lookup_uses_prepared_roots() {
+    fn local_config_resolution_prefers_config_json_and_reads_socket() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("run/derbyd.sock");
+        assert_eq!(config_path_in(dir.path()), None);
+        fs::write(
+            dir.path().join("local-service.json"),
+            json!({"service": {"local_socket": socket}}).to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            config_path_in(dir.path()),
+            Some(dir.path().join("local-service.json"))
+        );
+        assert_eq!(configured_socket_in(dir.path()), Some(socket.clone()));
+        fs::write(
+            dir.path().join("config.json"),
+            json!({"service": {"local_socket": socket}}).to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            config_path_in(dir.path()),
+            Some(dir.path().join("config.json"))
+        );
+        fs::write(
+            dir.path().join("config.json"),
+            json!({"service": {"local_socket": "relative.sock"}}).to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            config_path_in(dir.path()),
+            Some(dir.path().join("config.json"))
+        );
+        assert_eq!(configured_socket_in(dir.path()), None);
+    }
+
+    #[test]
+    fn spawn_command_puts_global_flags_before_serve() {
         let home = Path::new("/home/me");
-        let configured = Configured {
-            socket: "/run/derbyd.sock".into(),
-            config_root: Some("/custom/config".into()),
+        let bin = Path::new("/opt/derby/derbyd");
+        let socket = Path::new("/run/derby/derbyd.sock");
+        let config = Path::new("/home/me/.config/derby/config.json");
+        let args = |command: Command| {
+            command
+                .get_args()
+                .map(|arg| arg.to_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
         };
         assert_eq!(
-            managed_binary(home, Some(&configured), Some("/env".into())),
-            PathBuf::from("/custom/config/service-v2/derbyd")
-        );
-        assert_eq!(
-            managed_binary(home, None, Some("/env".into())),
-            PathBuf::from("/env/service-v2/derbyd")
-        );
-        assert_eq!(
-            managed_binary(home, None, Some("relative".into())),
-            PathBuf::from("/home/me/.derby-v2/config/service-v2/derbyd")
-        );
-    }
-
-    #[test]
-    fn starting_an_installed_service_updates_its_binary() {
-        let dir = tempfile::tempdir().unwrap();
-        let home = dir.path();
-        let config = home.join("config/local-service.json");
-        fs::create_dir_all(config.parent().unwrap()).unwrap();
-        let socket = home.join("runtime/derbyd.sock");
-        let existing = json!({"service": {"local_socket": socket}, "roots": local_roots(home)});
-        fs::write(&config, serde_json::to_vec(&existing).unwrap()).unwrap();
-        let managed = home.join(".derby-v2/config/service-v2/derbyd");
-        fs::create_dir_all(managed.parent().unwrap()).unwrap();
-        fs::write(&managed, "").unwrap();
-        let bin = home.join("local/derbyd");
-        let mut calls = vec![];
-        service(Task::Start, home, &config, &socket, &bin, |cmd, _| {
-            calls.push(
-                cmd.get_args()
-                    .map(|s| s.to_str().unwrap().to_owned())
-                    .collect::<Vec<_>>(),
-            );
-            Ok(br#"{"has_peer_api_server":false}"#.to_vec())
-        })
-        .unwrap();
-        assert_eq!(calls.len(), 2);
-        assert_eq!(
-            calls[1],
+            args(spawn_command(bin, home, socket, None)),
             [
                 "--home",
-                home.to_str().unwrap(),
+                "/home/me",
+                "serve",
+                "--local-socket",
+                "/run/derby/derbyd.sock"
+            ]
+        );
+        assert_eq!(
+            args(spawn_command(bin, home, socket, Some(config))),
+            [
+                "--home",
+                "/home/me",
                 "--config",
-                config.to_str().unwrap(),
-                "service",
-                "update",
-                "--binary",
-                bin.to_str().unwrap(),
+                "/home/me/.config/derby/config.json",
+                "serve",
+                "--local-socket",
+                "/run/derby/derbyd.sock"
             ]
         );
     }
 
     #[test]
-    fn updating_an_installed_service_replaces_its_binary() {
-        let dir = tempfile::tempdir().unwrap();
-        let home = dir.path();
-        let config = home.join("config/local-service.json");
-        fs::create_dir_all(config.parent().unwrap()).unwrap();
-        let socket = home.join("runtime/derbyd.sock");
-        let existing = json!({"service": {"local_socket": socket}, "roots": local_roots(home)});
-        fs::write(&config, serde_json::to_vec(&existing).unwrap()).unwrap();
-        let managed = home.join(".derby-v2/config/service-v2/derbyd");
-        fs::create_dir_all(managed.parent().unwrap()).unwrap();
-        fs::write(&managed, "").unwrap();
-        let bin = home.join("local/derbyd");
-        let mut calls = vec![];
-        service(Task::Update, home, &config, &socket, &bin, |cmd, _| {
-            calls.push(
-                cmd.get_args()
-                    .map(|s| s.to_str().unwrap().to_owned())
-                    .collect::<Vec<_>>(),
-            );
-            Ok(br#"{"has_peer_api_server":false}"#.to_vec())
-        })
-        .unwrap();
-        assert_eq!(
-            calls[1],
-            [
-                "--home",
-                home.to_str().unwrap(),
-                "--config",
-                config.to_str().unwrap(),
-                "service",
-                "update",
-                "--binary",
-                bin.to_str().unwrap(),
-            ]
-        );
-        fs::remove_file(&managed).unwrap();
-        let error = service(Task::Update, home, &config, &socket, &bin, |_, _| {
-            Ok(br#"{"has_peer_api_server":false}"#.to_vec())
-        })
-        .unwrap_err();
-        assert!(error.contains("not installed"));
-    }
-
-    #[test]
-    fn service_binary_comparison_ignores_identical_or_shared_paths() {
-        let dir = tempfile::tempdir().unwrap();
-        let a = dir.path().join("a");
-        let b = dir.path().join("b");
-        fs::write(&a, "first").unwrap();
-        fs::write(&b, "first").unwrap();
-        assert!(!binaries_differ(&a, &a));
-        assert!(!binaries_differ(&a, &b));
-        fs::write(&b, "second").unwrap();
-        assert!(binaries_differ(&a, &b));
-    }
-
-    #[test]
-    fn unguarded_binary_and_conflicting_config_stop_before_install() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let config = root.join("local-service.json");
-        let attempt = |version: &str| {
-            service(
-                Task::Install,
-                root,
-                &config,
-                &root.join("socket"),
-                &root.join("bin"),
-                |cmd, _| {
-                    assert!(cmd.get_args().eq(["version"]));
-                    Ok(version.as_bytes().to_vec())
-                },
-            )
-        };
+    fn version_guard_requires_peer_api_server_to_be_off() {
+        assert!(check_version_guard(br#"{"has_peer_api_server":false}"#).is_ok());
         for version in [
             r#"{"has_peer_api_server":true}"#,
             "{}",
             "[false]",
             "not JSON",
         ] {
-            assert!(attempt(version).unwrap_err().contains("PeerAPI"));
-            assert!(!config.exists());
+            assert!(
+                check_version_guard(version.as_bytes())
+                    .unwrap_err()
+                    .contains("PeerAPI")
+            );
         }
-        let existing = br#"{"service":{"local_socket":"/other"}}"#;
-        fs::write(&config, existing).unwrap();
-        assert!(
-            attempt(r#"{"has_peer_api_server":false}"#)
-                .unwrap_err()
-                .contains(config.to_str().unwrap())
+    }
+
+    #[test]
+    fn update_available_compares_the_running_binary_sha256() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first");
+        let second = dir.path().join("second");
+        fs::write(&first, "first").unwrap();
+        fs::write(&second, "second").unwrap();
+        let digest = file_digest(&first).unwrap();
+        let mut probe = LocalProbe {
+            running: true,
+            binary_sha256: Some(hex(&digest)),
+            ..Default::default()
+        };
+        assert!(!local_update_available(&probe, Some(&first)));
+        assert!(local_update_available(&probe, Some(&second)));
+        probe.binary_sha256 = None;
+        assert!(!local_update_available(&probe, Some(&second)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_dir_enforces_owner_only_directory_and_rejects_symlinks() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a/b");
+        private_dir(&path).unwrap();
+        assert_eq!(
+            fs::symlink_metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o700
         );
-        assert_eq!(fs::read(&config).unwrap(), existing);
+        let link = dir.path().join("link");
+        symlink(&path, &link).unwrap();
+        assert!(private_dir(&link).is_err());
     }
 }

@@ -205,6 +205,24 @@ pub(crate) fn menu(s: &State, f: Frame) -> Option<El> {
                 .w_full(),
             );
         }
+        #[cfg(not(target_os = "ios"))]
+        if current.kind == derby_hosts::HostKind::Local {
+            let target = current.clone();
+            let label = if l.local.as_ref().is_some_and(|local| local.update_available) {
+                "Restart to update"
+            } else {
+                "Restart local daemon"
+            };
+            card = card.child(
+                action(f, "host-restart", label, false, move |s, _| {
+                    let l = launch(s);
+                    l.page = Page::Chooser;
+                    l.begin(Task::Restart, Some(target.clone()));
+                })
+                .role("menuitem")
+                .w_full(),
+            );
+        }
         card = card.child(el().h(1.0).w_full().fill(k.c.border_base));
         #[cfg(not(target_os = "ios"))]
         if l.places.local().is_none() {

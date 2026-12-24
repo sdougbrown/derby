@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -54,7 +55,18 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, lookupEnv
 	if len(remaining) == 1 && remaining[0] == "version" {
 		return writeJSON(stdout, map[string]bool{"has_peer_api_server": buildfeatures.HasPeerAPIServer})
 	}
-	cfg, err := config.Load(*configPath, *home, lookupEnv)
+	localServe := len(remaining) > 0 && remaining[0] == "serve" && usesLocalSocket(remaining[1:])
+	cfgPath := *configPath
+	if cfgPath == "" && localServe {
+		cfgPath = config.LocalConfigPath(*home, lookupEnv)
+	}
+	var cfg config.Config
+	var err error
+	if localServe {
+		cfg, err = config.LoadLocal(cfgPath, *home, lookupEnv)
+	} else {
+		cfg, err = config.Load(cfgPath, *home, lookupEnv)
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "load config: %v\n", err)
 		return 1
@@ -187,6 +199,24 @@ func writeJSON(w io.Writer, value any) int {
 
 func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "usage: derbyd [--home DIR] [--config FILE] [--version VERSION] <version|serve|projects|ledger|tasks|service|token|repair-permissions> ...")
+}
+
+// usesLocalSocket reports whether serve args select --local-socket before the
+// flag package stops at "--".
+func usesLocalSocket(args []string) bool {
+	for _, arg := range args {
+		if arg == "--" {
+			return false
+		}
+		if arg == "-" || !strings.HasPrefix(arg, "-") {
+			continue
+		}
+		name := strings.TrimLeft(arg, "-")
+		if name == "local-socket" || strings.HasPrefix(name, "local-socket=") {
+			return true
+		}
+	}
+	return false
 }
 
 func defaultHome(lookupEnv func(string) (string, bool)) string {

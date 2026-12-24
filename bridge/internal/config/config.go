@@ -307,12 +307,51 @@ func lookupValue(lookup platform.LookupEnv, key string) string {
 }
 
 func Load(path, home string, lookup platform.LookupEnv) (Config, error) {
+	return load(path, home, lookup, false)
+}
+
+// LoadLocal loads config for the local desktop daemon, defaulting roots to the
+// ~/.derby-v2 layout unless the config file or DERBY_*_ROOT env vars set them.
+func LoadLocal(path, home string, lookup platform.LookupEnv) (Config, error) {
+	return load(path, home, lookup, true)
+}
+
+// LocalConfigPath returns the first existing local desktop config file:
+// $XDG_CONFIG_HOME/derby/config.json, else local-service.json in the same
+// directory. An empty string means neither exists.
+func LocalConfigPath(home string, lookup platform.LookupEnv) string {
+	if lookup == nil {
+		lookup = os.LookupEnv
+	}
+	var dir string
+	if xdg, ok := lookup("XDG_CONFIG_HOME"); ok && filepath.IsAbs(strings.TrimSpace(xdg)) {
+		dir = filepath.Join(filepath.Clean(strings.TrimSpace(xdg)), "derby")
+	} else if cleaned := filepath.Clean(strings.TrimSpace(home)); filepath.IsAbs(cleaned) {
+		dir = filepath.Join(cleaned, ".config", "derby")
+	} else {
+		return ""
+	}
+	for _, name := range []string{"config.json", "local-service.json"} {
+		path := filepath.Join(dir, name)
+		if _, err := os.Stat(path); err == nil {
+			return path
+		}
+	}
+	return ""
+}
+
+func load(path, home string, lookup platform.LookupEnv, local bool) (Config, error) {
 	cfg, err := defaultConfig(home, lookup)
 	if err != nil {
 		return Config{}, err
 	}
 	if strings.TrimSpace(home) != "" {
-		roots, err := platform.ResolveRoots(home, lookup)
+		var roots platform.Roots
+		if local {
+			roots, err = platform.ResolveLocalRoots(home, lookup)
+		} else {
+			roots, err = platform.ResolveRoots(home, lookup)
+		}
 		if err != nil {
 			return Config{}, err
 		}
@@ -506,8 +545,8 @@ func decodeFileConfig(content []byte) (fileConfig, error) {
 		}
 		return fileConfig{}, err
 	}
-	if cfg.SchemaVersion == nil || cfg.Limits == nil || cfg.Pagination == nil || cfg.Validation == nil {
-		return fileConfig{}, fmt.Errorf("config file must include schema_version, limits, pagination, and validation")
+	if cfg.SchemaVersion == nil {
+		return fileConfig{}, fmt.Errorf("config file must include schema_version")
 	}
 	return cfg, nil
 }
@@ -576,9 +615,15 @@ func mergeFileConfig(base Config, overlay fileConfig) Config {
 			}
 		}
 	}
-	base.Limits = *overlay.Limits
-	base.Pagination = *overlay.Pagination
-	base.Validation = *overlay.Validation
+	if overlay.Limits != nil {
+		base.Limits = *overlay.Limits
+	}
+	if overlay.Pagination != nil {
+		base.Pagination = *overlay.Pagination
+	}
+	if overlay.Validation != nil {
+		base.Validation = *overlay.Validation
+	}
 	return base
 }
 
