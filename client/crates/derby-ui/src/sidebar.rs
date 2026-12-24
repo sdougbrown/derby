@@ -1,6 +1,9 @@
 use crate::{
     Frame, State,
-    model::{Action, ActiveView, Mode, Row, Section, SessionFilter, SessionStatus, session_status},
+    model::{
+        Action, ActiveView, Mode, Row, Section, SessionFilter, SessionStatus, room_status,
+        session_status,
+    },
 };
 use derby_hosts::{HostDescriptor, HostId};
 use derby_theme::{HEADING, Layout, TOUCH};
@@ -205,23 +208,6 @@ impl State {
         }
         true
     }
-}
-
-fn room_status(room: &derby_wire::derby::RoomSummary) -> SessionStatus {
-    if room.pending_permissions > 0 {
-        return SessionStatus::Waiting;
-    }
-    if room.turn_active {
-        return SessionStatus::Running;
-    }
-    if room
-        .heads
-        .iter()
-        .any(|head| head.status == derby_wire::derby::RoomHeadStatus::Errored)
-    {
-        return SessionStatus::Errored;
-    }
-    SessionStatus::LiveIdle
 }
 
 fn status_marker(

@@ -93,6 +93,23 @@ pub(crate) fn session_status(model: &Model, session: &Session) -> SessionStatus 
     SessionStatus::Idle
 }
 
+pub(crate) fn room_status(room: &derby_wire::derby::RoomSummary) -> SessionStatus {
+    if room.pending_permissions > 0 {
+        return SessionStatus::Waiting;
+    }
+    if room.turn_active {
+        return SessionStatus::Running;
+    }
+    if room
+        .heads
+        .iter()
+        .any(|head| head.status == derby_wire::derby::RoomHeadStatus::Errored)
+    {
+        return SessionStatus::Errored;
+    }
+    SessionStatus::LiveIdle
+}
+
 /// Sidebar urgency order: waiting first, then running/working, errored,
 /// live idle, idle.
 fn session_rank(status: SessionStatus, session: &Session) -> u8 {
@@ -1980,9 +1997,7 @@ impl Model {
         }
         self.selected = Some(id);
         self.mode = Mode::Browse;
-        if self.session_filter == SessionFilter::Active {
-            self.group();
-        }
+        self.group();
     }
     pub fn selected_room_id(&self) -> Option<&str> {
         self.selected_room.as_deref()
@@ -2097,15 +2112,13 @@ impl Model {
             {
                 continue;
             }
-            if self.session_filter == SessionFilter::Active
-                && self.selected_id() != Some(session.id.as_str())
-                && self.session_inactive(session, now_secs)
-            {
-                hidden_inactive += 1;
+            if !self.session_matches(session, &self.filter) {
+                continue;
             }
-            if !self.session_visible(session, now_secs)
-                || !self.session_matches(session, &self.filter)
-            {
+            if !self.session_visible(session, now_secs) {
+                if self.session_filter == SessionFilter::Active {
+                    hidden_inactive += 1;
+                }
                 continue;
             }
             sessions_by_section
@@ -2134,8 +2147,8 @@ impl Model {
         for room in room_list {
             let room_visible = match self.session_filter {
                 SessionFilter::All | SessionFilter::Active => true,
-                SessionFilter::Waiting => room.pending_permissions > 0,
-                SessionFilter::Running => room.turn_active,
+                SessionFilter::Waiting => room_status(&room) == SessionStatus::Waiting,
+                SessionFilter::Running => room_status(&room) == SessionStatus::Running,
             };
             if !room_visible {
                 continue;
@@ -3968,6 +3981,11 @@ mod tests {
         model.dispatch(SetSessionFilter(SessionFilter::Active));
         assert!(visible_ids(&model).contains(&"old".into()));
         assert!(!visible_ids(&model).contains(&"created_old".into()));
+        assert_eq!(model.hidden_inactive_count(), 1);
+
+        model.dispatch(Filter("no-match".into()));
+        assert_eq!(model.hidden_inactive_count(), 0);
+        model.dispatch(Filter("created_old".into()));
         assert_eq!(model.hidden_inactive_count(), 1);
     }
 
