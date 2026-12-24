@@ -988,14 +988,9 @@ impl Model {
     }
 
     fn session_inactive(&self, session: &Session, now_secs: i64) -> bool {
-        let quiet = !session.live
-            && !session.running
+        let quiet = session_status(self, session) == SessionStatus::Idle
             && session.active_jobs == 0
-            && session.active_feeds == 0
-            && !matches!(
-                session_status(self, session),
-                SessionStatus::Waiting | SessionStatus::Errored
-            );
+            && session.active_feeds == 0;
         if !quiet {
             return false;
         }
@@ -3952,6 +3947,10 @@ mod tests {
                     ..session("running")
                 },
                 Session {
+                    last_activity: Some(old),
+                    ..session("streaming")
+                },
+                Session {
                     active_jobs: 1,
                     last_activity: Some(old),
                     ..session("jobs")
@@ -3970,10 +3969,23 @@ mod tests {
         );
         open_ask(&mut model, "waiting");
         error_session(&mut model, "errored");
+        model
+            .transcript_mut("streaming")
+            .unwrap()
+            .entries
+            .push(crate::transcript::Entry::message("working", true));
         model.set_now_secs(Some(now));
         assert_eq!(
             visible_ids(&model),
-            vec!["waiting", "jobs", "running", "errored", "live", "fixture"]
+            vec![
+                "waiting",
+                "jobs",
+                "running",
+                "streaming",
+                "errored",
+                "live",
+                "fixture"
+            ]
         );
         assert_eq!(model.hidden_inactive_count(), 2);
 
@@ -3982,7 +3994,7 @@ mod tests {
         assert_eq!(model.hidden_inactive_count(), 1);
 
         model.dispatch(SetSessionFilter(SessionFilter::All));
-        assert_eq!(visible_ids(&model).len(), 8);
+        assert_eq!(visible_ids(&model).len(), 9);
         assert_eq!(model.hidden_inactive_count(), 0);
 
         model.dispatch(SetSessionFilter(SessionFilter::Active));
