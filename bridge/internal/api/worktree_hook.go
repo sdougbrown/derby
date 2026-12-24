@@ -75,7 +75,11 @@ func hookEnvironment() []string {
 	if err != nil || home == "" {
 		home = "/nonexistent"
 	}
-	return []string{"PATH=/usr/bin:/bin", "HOME=" + home, "LANG=C", "LC_ALL=C"}
+	path := os.Getenv("PATH")
+	if path == "" {
+		path = "/usr/bin:/bin"
+	}
+	return []string{"PATH=" + path, "HOME=" + home, "LANG=C", "LC_ALL=C"}
 }
 
 func sanitizeHookText(value string) string {

@@ -571,14 +571,18 @@ func (r *Runner) RemoveWorktree(ctx context.Context, mainRoot string, wt Worktre
 				return err
 			}
 			if code == 0 {
-				flag := "-d"
 				if force {
-					flag = "-D"
+					if _, err := r.run(ctx, mainRoot, 5*time.Second, 512, false, "branch", "-D", "--", current.Branch); err != nil {
+						return err
+					}
+					branchDeleted = true
+				} else {
+					branchCode, err := r.runExit(ctx, mainRoot, 5*time.Second, 512, "branch", "-d", "--", current.Branch)
+					if err != nil {
+						return err
+					}
+					branchDeleted = branchCode == 0
 				}
-				if _, err := r.run(ctx, mainRoot, 5*time.Second, 512, false, "branch", flag, "--", current.Branch); err != nil {
-					return err
-				}
-				branchDeleted = true
 			}
 		}
 		return nil

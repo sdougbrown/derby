@@ -464,6 +464,23 @@ func TestRunnerCreateAndRemoveWorktreeLifecycle(t *testing.T) {
 		t.Fatalf("deleted branch exists=%v err=%v", exists, err)
 	}
 
+	unmergedTarget := filepath.Join(base, "repo-unmerged")
+	unmerged, err := runner.CreateWorktree(ctx, root, unmergedTarget, "feat/unmerged", "")
+	if err != nil {
+		t.Fatalf("create unmerged candidate: %v", err)
+	}
+	gitCommand(t, unmergedTarget, "-c", "user.name=Derby Test", "-c", "user.email=derby@example.invalid", "commit", "-q", "--allow-empty", "-m", "unmerged commit")
+	if deleted, err := runner.RemoveWorktree(ctx, root, unmerged, false, true); err != nil || deleted {
+		t.Fatalf("clean unmerged remove deleted=%v err=%v", deleted, err)
+	}
+	if _, err := os.Stat(unmergedTarget); !os.IsNotExist(err) {
+		t.Fatalf("unmerged worktree path still present: %v", err)
+	}
+	if exists, err := runner.BranchExists(ctx, root, "feat/unmerged"); err != nil || !exists {
+		t.Fatalf("unmerged branch must remain without force exists=%v err=%v", exists, err)
+	}
+	gitCommand(t, root, "branch", "-D", "feat/unmerged")
+
 	dirtyTarget := filepath.Join(base, "repo-dirty")
 	dirty, err := runner.CreateWorktree(ctx, root, dirtyTarget, "feat/dirty", "")
 	if err != nil {
