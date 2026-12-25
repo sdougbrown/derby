@@ -1788,16 +1788,20 @@ fn explicit_attach_retries_a_blocked_session() {
     assert!(!c.session().subscribed());
     assert_eq!(c.session().fault(), Some(&Fault::ReplayGap));
 
-    // Clicking Retry calls Store::attach("s") and must issue a full re-attach.
+    // Clicking Retry calls Store::attach("s"). Because the server still holds
+    // this connection's subscription, Derby must detach first so live frames
+    // cannot interleave with the fresh full re-attach replay.
     let retry = c
         .store
         .attach("s")
         .expect("blocked session must allow explicit retry attach");
-    let attach = c.expect(
+    let detach = c.expect(
         vec![retry],
-        Method::SessionAttach,
+        Method::SessionDetach,
         json!({"session_id":"s"}),
     );
+    let commands = c.result(detach, json!({}));
+    let attach = c.expect(commands, Method::SessionAttach, json!({"session_id":"s"}));
     assert!(
         c.event(
             1,

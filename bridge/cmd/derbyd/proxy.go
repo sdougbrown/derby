@@ -309,6 +309,16 @@ type interceptEntry struct {
 	holdSession bool
 }
 
+type heldFrame struct {
+	line      []byte
+	serverKey string
+}
+
+type heldSessionQueue struct {
+	frames []heldFrame
+	bytes  int
+}
+
 type proxyConn struct {
 	p        *proxy
 	id       uint64
@@ -350,7 +360,7 @@ type proxyConn struct {
 	intercepts  map[string]interceptEntry
 
 	holdMu     sync.Mutex
-	heldEvents map[string][][]byte
+	heldEvents map[string]*heldSessionQueue
 
 	localWG sync.WaitGroup
 }
@@ -399,7 +409,7 @@ func newProxyConn(p *proxy, id uint64, ctx context.Context, cancel context.Cance
 		internalRequests: map[string]chan []byte{},
 		internalIDs:      map[string]time.Time{},
 		intercepts:       map[string]interceptEntry{},
-		heldEvents:       map[string][][]byte{},
+		heldEvents:       map[string]*heldSessionQueue{},
 	}
 }
 
@@ -513,14 +523,14 @@ func (c *proxyConn) routeUpstreamLine(line []byte) error {
 	}
 	switch {
 	case len(env.ID) > 0 && env.Method != "":
-		_, mintedRaw := c.mintServerRequest(env.ID)
+		serverKey, mintedRaw := c.mintServerRequest(env.ID)
 		rewritten, err := replaceID(line, mintedRaw)
 		if err != nil {
 			return err
 		}
-		return c.sendOrHoldSessionLine(env.Params, rewritten)
+		return c.sendOrHoldSessionLine(env.Params, rewritten, serverKey)
 	case env.Method != "":
-		return c.sendOrHoldSessionLine(env.Params, line)
+		return c.sendOrHoldSessionLine(env.Params, line, "")
 	default:
 		return c.sendLine(line)
 	}
@@ -1272,8 +1282,8 @@ func (c *proxyConn) clientCall(ctx context.Context, id json.RawMessage, method s
 	return c.clientCallWithOptions(ctx, id, method, params, false)
 }
 
-func (c *proxyConn) clientCallHoldingSession(ctx context.Context, id json.RawMessage, method string, params json.RawMessage) ([]byte, error) {
-	return c.clientCallWithOptions(ctx, id, method, params, true)
+func (c *proxyConn) clientCallHoldingSession(id json.RawMessage, method string, params json.RawMessage) ([]byte, error) {
+	return c.clientCallWithOptions(c.ctx, id, method, params, true)
 }
 
 func (c *proxyConn) clientCallWithOptions(ctx context.Context, id json.RawMessage, method string, params json.RawMessage, holdSession bool) ([]byte, error) {
@@ -1292,6 +1302,18 @@ func (c *proxyConn) clientCallWithOptions(ctx context.Context, id json.RawMessag
 		}
 		c.interceptMu.Unlock()
 		c.dropClientRequest(key)
+		if holdSession {
+			select {
+			case line := <-ch:
+				var env rpcEnvelope
+				if json.Unmarshal(line, &env) == nil && (len(env.Error) == 0 || isJSONNull(env.Error)) {
+					if sessionID, ok := gateSessionID(env.Result); ok && sessionID != "" {
+						c.dropHeldSessionEvents(sessionID)
+					}
+				}
+			default:
+			}
+		}
 	}
 	line, err := encodeRPCRequest(mintedRaw, method, params)
 	if err != nil {
@@ -1359,7 +1381,7 @@ func (c *proxyConn) deliverIntercept(key string, line []byte, env rpcEnvelope) b
 		if sessionID, ok := gateSessionID(env.Result); ok && sessionID != "" {
 			c.holdMu.Lock()
 			if _, exists := c.heldEvents[sessionID]; !exists {
-				c.heldEvents[sessionID] = nil
+				c.heldEvents[sessionID] = &heldSessionQueue{}
 			}
 			c.holdMu.Unlock()
 		}
@@ -1371,11 +1393,19 @@ func (c *proxyConn) deliverIntercept(key string, line []byte, env rpcEnvelope) b
 	return true
 }
 
-func (c *proxyConn) sendOrHoldSessionLine(params json.RawMessage, line []byte) error {
+func (c *proxyConn) sendOrHoldSessionLine(params json.RawMessage, line []byte, serverKey string) error {
 	if sessionID, ok := gateSessionID(params); ok && sessionID != "" {
 		c.holdMu.Lock()
-		if held, waiting := c.heldEvents[sessionID]; waiting {
-			c.heldEvents[sessionID] = append(held, append([]byte(nil), line...))
+		if q, waiting := c.heldEvents[sessionID]; waiting {
+			if len(q.frames)+1 > proxyQueueMessages || q.bytes+len(line) > proxyQueueBytes {
+				c.holdMu.Unlock()
+				return errors.New("proxy: held session event queue full")
+			}
+			q.frames = append(q.frames, heldFrame{
+				line:      append([]byte(nil), line...),
+				serverKey: serverKey,
+			})
+			q.bytes += len(line)
 			c.holdMu.Unlock()
 			return nil
 		}
@@ -1386,15 +1416,22 @@ func (c *proxyConn) sendOrHoldSessionLine(params json.RawMessage, line []byte) e
 
 func (c *proxyConn) publishHeldSessionResult(id json.RawMessage, sessionID string, result json.RawMessage) {
 	c.holdMu.Lock()
-	held, waiting := c.heldEvents[sessionID]
+	q, waiting := c.heldEvents[sessionID]
 	if waiting {
 		delete(c.heldEvents, sessionID)
 	}
-	c.gateRawResult(id, result)
-	for _, frame := range held {
-		_ = c.sendLine(frame)
+	err := c.gateRawResult(id, result)
+	if err == nil && q != nil {
+		for _, frame := range q.frames {
+			if err = c.sendLine(frame.line); err != nil {
+				break
+			}
+		}
 	}
 	c.holdMu.Unlock()
+	if err != nil {
+		c.stop()
+	}
 }
 
 func (c *proxyConn) dropHeldSessionEvents(sessionID string) {
@@ -1402,8 +1439,26 @@ func (c *proxyConn) dropHeldSessionEvents(sessionID string) {
 		return
 	}
 	c.holdMu.Lock()
+	q := c.heldEvents[sessionID]
 	delete(c.heldEvents, sessionID)
 	c.holdMu.Unlock()
+	if q == nil {
+		return
+	}
+	var keys []string
+	for _, frame := range q.frames {
+		if frame.serverKey != "" {
+			keys = append(keys, frame.serverKey)
+		}
+	}
+	if len(keys) == 0 {
+		return
+	}
+	c.idsMu.Lock()
+	for _, key := range keys {
+		delete(c.serverRequests, key)
+	}
+	c.idsMu.Unlock()
 }
 
 func (c *proxyConn) sendLine(line []byte) error {

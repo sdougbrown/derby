@@ -46,6 +46,7 @@ impl NewSessionValues {
             "placement".into(),
             json!(self.placement.as_deref().unwrap_or_default()),
         );
+        map.insert("placement_stale_notice".into(), json!(false));
         map.insert("agy_usage".into(), json!(false));
         map.insert("room_name".into(), json!(self.room_name));
         map.insert("room_dispatch".into(), json!(""));
@@ -166,13 +167,14 @@ impl NewSessionFormView {
     /// The stale-policy reason when placement is otherwise applicable for this
     /// mode/harness/host and blocked solely by a stale supervisor policy.
     pub fn placement_stale_reason(&self) -> Option<&str> {
-        let field = self.field("placement")?;
-        if !field.enabled && field.reasons.len() == 1 && field.reasons[0] == STALE_PLACEMENTS_REASON
+        if !self
+            .field("placement_stale_notice")
+            .is_some_and(|f| f.enabled)
         {
-            Some(field.reason.as_str())
-        } else {
-            None
+            return None;
         }
+        let reason = self.field("placement")?.reason.as_str();
+        (!reason.is_empty()).then_some(reason)
     }
 
     pub fn placement_section_visible(&self) -> bool {
@@ -378,7 +380,9 @@ mod tests {
         let after_session = form.evaluate(&session_values, &limited_session).unwrap();
         assert!(!after_session.harness_fair());
         assert!(!after_session.reasoning_fair());
-        assert!(!after_session.placement_fair());
+        assert!(!after_session.placement_enabled());
+        assert!(!after_session.model_input_enabled());
+        assert!(!after_session.agy_usage_visible());
         let session_fouls = form.play(&before_session, &after_session, &session_values);
         for field in ["harness", "reasoning", "placement"] {
             assert!(

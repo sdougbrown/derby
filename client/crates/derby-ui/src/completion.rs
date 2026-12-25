@@ -309,7 +309,16 @@ fn accept_for_new_session(state: &mut State, name: &str, dismiss: bool) -> bool 
 }
 
 pub(crate) fn new_session_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if event.mods.shift || event.mods.cmd || event.mods.ctrl || event.mods.alt {
+    if event.mods.shift
+        || event.mods.cmd
+        || event.mods.ctrl
+        || event.mods.alt
+        || s.model.mode() != crate::model::Mode::Browse
+        || s.menu_anchor.is_some()
+        || s.drawer
+        || s.model.new_draft.picker_open
+        || s.model.new_draft.creating
+    {
         return false;
     }
     let cur = current_for_edit(

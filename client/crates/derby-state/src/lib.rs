@@ -1284,7 +1284,23 @@ impl Store {
         {
             return Some(load_session(id));
         }
-        if session.uncertain_load.is_some() || matches!(session.phase, Phase::Blocked) {
+        if session.uncertain_load.is_some() {
+            return Some(reconcile_attach(id));
+        }
+        if matches!(session.phase, Phase::Blocked) {
+            if session.opened_by.is_some() {
+                session.opening = None;
+                session.seq = 0;
+                session.reconnect = false;
+                session.transcript = Transcript::default();
+                session.retire(Phase::Restarting);
+                return Some(request(
+                    Method::SessionDetach,
+                    poo::DetachParams {
+                        session_id: id.into(),
+                    },
+                ));
+            }
             return Some(reconcile_attach(id));
         }
         if !matches!(session.phase, Phase::Idle | Phase::Closed) {
@@ -1381,7 +1397,13 @@ impl Store {
                             return s.recover(&id, Recovery::ReplayGap);
                         }
                         return commands;
-                    } else if !self.sessions.contains_key(id) && self.has_pending_create() {
+                    } else if self.has_pending_create()
+                        && self.sessions.get(id).is_none_or(|s| {
+                            matches!(s.phase, Phase::Idle)
+                                && s.opening.is_none()
+                                && s.opened_by.is_none()
+                        })
+                    {
                         const MAX_PENDING_SESSIONS: usize = 8;
                         const MAX_PENDING_EVENTS: usize = 64;
                         if self.pending_create_events.contains_key(id)

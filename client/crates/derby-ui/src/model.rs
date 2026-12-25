@@ -859,7 +859,12 @@ impl Model {
             return false;
         };
         self.status = Some(next.status.label());
-        self.new_project = next.new_project.clone();
+        if self.new_project != next.new_project {
+            self.new_draft.worktree = NewSessionWorktree::Main;
+            self.new_draft.new_worktree_name = rune::TextEdit::default();
+            self.new_draft.new_worktree_branch = rune::TextEdit::default();
+            self.new_project = next.new_project.clone();
+        }
         self.notice = next.notice.clone();
         if matches!(
             next.status,
@@ -869,7 +874,7 @@ impl Model {
         }
         self.blocked = next.blocked;
         self.skills = next.editor.skills.clone();
-        if !self.skills.is_empty() {
+        if !self.skills.is_empty() && self.host_skills != self.skills {
             self.host_skills = self.skills.clone();
         }
         let changed = !std::sync::Arc::ptr_eq(&live.current.catalog, &next.catalog);
@@ -1537,30 +1542,39 @@ impl Model {
         let mut recheck = false;
         if !view.mode_fair() {
             self.new_draft.mode = NewSessionMode::Session;
+            self.new_draft.completion = Default::default();
             recheck = true;
         }
         if recheck {
             view = self.new_session_form();
             recheck = false;
         }
-        if self.new_harness != "poo"
-            && (!view.harness_fair()
-                || (self.new_draft.mode == NewSessionMode::Session && !view.harness_visible()))
-        {
-            self.new_harness = "poo".into();
-            recheck = true;
+        if !view.worktree_visible() && self.new_draft.worktree != NewSessionWorktree::Main {
+            self.new_draft.worktree = NewSessionWorktree::Main;
+            self.new_draft.new_worktree_name = rune::TextEdit::default();
+            self.new_draft.new_worktree_branch = rune::TextEdit::default();
         }
-        if recheck {
-            view = self.new_session_form();
+        if self.new_draft.mode == NewSessionMode::Session {
+            if self.new_harness != "poo" && (!view.harness_fair() || !view.harness_visible()) {
+                self.new_harness = "poo".into();
+                self.new_draft.completion = Default::default();
+                recheck = true;
+            }
+            if recheck {
+                view = self.new_session_form();
+            }
+            if !self.new_placement.is_empty()
+                && (!view.placement_enabled() || !view.placement_fair())
+            {
+                self.new_placement.clear();
+            }
+            if self.new_selected_reasoning().is_some()
+                && (!view.reasoning_enabled() || !view.reasoning_fair())
+            {
+                self.new_draft.harness_reasoning.remove(&self.new_harness);
+            }
         }
-        if !self.new_placement.is_empty() && (!view.placement_enabled() || !view.placement_fair()) {
-            self.new_placement.clear();
-        }
-        if self.new_selected_reasoning().is_some()
-            && (!view.reasoning_enabled() || !view.reasoning_fair())
-        {
-            self.new_draft.harness_reasoning.remove(&self.new_harness);
-        }
+        self.refresh_new_session_prompt();
     }
 
     fn selected_placement(&self) -> String {
@@ -1847,6 +1861,7 @@ impl Model {
 
     fn finish_new_session(&mut self) {
         self.new_draft.prompt = rune::TextEdit::default();
+        self.new_draft.completion = Default::default();
         self.new_draft.picker_open = false;
         self.new_draft.picker_target = None;
         self.new_draft.picker_search = rune::TextEdit::default();
@@ -2542,7 +2557,7 @@ impl Model {
             .is_some_and(|d| matches!(d.status(), crate::draft::Status::Sending));
         if let Some(live) = &self.live {
             let proj = &live.current.transcript;
-            if proj.limit_wait_until.is_some() {
+            if proj.limit_wait {
                 return Some("Waiting for rate limit");
             }
             if proj.active {
@@ -3051,11 +3066,13 @@ impl Model {
                 if self.new_draft.mode != mode {
                     self.new_draft.mode = mode;
                     self.new_draft.error = None;
+                    self.new_draft.completion = Default::default();
                     self.close_new_model_picker();
                 }
                 if mode == NewSessionMode::Room {
                     self.ensure_room_draft();
                 }
+                self.reconcile_new_session_form();
                 return;
             }
             SetNewSessionWorktree(worktree) => {
@@ -3694,10 +3711,11 @@ impl Model {
             {
                 let changed = self.new_harness != harness;
                 self.new_harness = harness;
-                self.reconcile_new_session_form();
                 if changed {
+                    self.new_draft.completion = Default::default();
                     self.close_new_model_picker();
                 }
+                self.reconcile_new_session_form();
                 let harness = self.new_harness.clone();
                 self.ensure_harness_catalog_for(&harness);
                 return;

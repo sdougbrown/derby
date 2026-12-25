@@ -86,6 +86,9 @@
       "default": "",
       "isEmpty": "string"
     },
+    "placement_stale_notice": {
+      "isEmpty": "boolean"
+    },
     "agy_usage": {
       "isEmpty": "boolean"
     },
@@ -208,30 +211,9 @@
         "op": "and",
         "exprs": [
           { "op": "eq", "field": "mode", "value": "session" },
-          { "op": "neq", "field": "harness", "value": "poo" },
-          {
-            "op": "not",
-            "expr": {
-              "op": "or",
-              "exprs": [
-                {
-                  "op": "and",
-                  "exprs": [
-                    { "op": "in", "field": "harness", "values": ["claude", "codex"] },
-                    { "op": "fieldInCond", "field": "harness", "condition": "available_harnesses" }
-                  ]
-                },
-                {
-                  "op": "and",
-                  "exprs": [
-                    { "op": "eq", "field": "harness", "value": "agy" },
-                    { "op": "fieldInCond", "field": "harness", "condition": "available_harnesses" },
-                    { "op": "cond", "condition": "agy_catalog_ready" }
-                  ]
-                }
-              ]
-            }
-          }
+          { "op": "eq", "field": "harness", "value": "agy" },
+          { "op": "fieldInCond", "field": "harness", "condition": "available_harnesses" },
+          { "op": "not", "expr": { "op": "cond", "condition": "agy_catalog_ready" } }
         ]
       },
       "reason": "Use the model picker instead of free-text input."
@@ -262,6 +244,7 @@
         "exprs": [
           { "op": "eq", "field": "mode", "value": "session" },
           { "op": "in", "field": "harness", "values": ["agy", "claude", "codex"] },
+          { "op": "fieldInCond", "field": "harness", "condition": "available_harnesses" },
           { "op": "cond", "condition": "has_placements" }
         ]
       },
@@ -281,12 +264,28 @@
     },
     {
       "type": "enabledWhen",
+      "field": "placement_stale_notice",
+      "when": {
+        "op": "and",
+        "exprs": [
+          { "op": "eq", "field": "mode", "value": "session" },
+          { "op": "in", "field": "harness", "values": ["agy", "claude", "codex"] },
+          { "op": "fieldInCond", "field": "harness", "condition": "available_harnesses" },
+          { "op": "cond", "condition": "has_placements" },
+          { "op": "cond", "condition": "placements_stale" }
+        ]
+      },
+      "reason": "Placements are current."
+    },
+    {
+      "type": "enabledWhen",
       "field": "agy_usage",
       "when": {
         "op": "and",
         "exprs": [
           { "op": "eq", "field": "mode", "value": "session" },
           { "op": "eq", "field": "harness", "value": "agy" },
+          { "op": "fieldInCond", "field": "harness", "condition": "available_harnesses" },
           { "op": "cond", "condition": "has_agy_usage" }
         ]
       },

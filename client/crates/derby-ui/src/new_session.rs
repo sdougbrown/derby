@@ -1384,6 +1384,7 @@ fn composer(s: &State, frame: Frame) -> El {
         .width(None)
         .auto_grow(1, max_rows)
         .wrap_anywhere()
+        .read_only(draft.creating)
         .on_edit(|s: &mut State| &mut s.model.new_draft.prompt)
         .on_change(|s: &mut State, _| s.model.refresh_new_session_prompt())
         .on_submit(|s: &mut State, _| s.model.send_new_session())

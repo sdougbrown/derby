@@ -1143,9 +1143,20 @@ func TestBindingSessionDirectory(t *testing.T) {
 
 func TestGateCreateHoldsSessionEventsUntilReplyIsSent(t *testing.T) {
 	root := t.TempDir()
-	bindings, err := store.OpenBindings(filepath.Join(t.TempDir(), "bindings.json"))
+	base, err := store.OpenBindings(filepath.Join(t.TempDir(), "bindings.json"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	inPublish := make(chan struct{})
+	releasePublish := make(chan struct{})
+	bindings := &hookBindings{
+		Bindings: base,
+		beforePublish: func(id string) {
+			if id == "s-order" {
+				close(inPublish)
+				<-releasePublish
+			}
+		},
 	}
 	gate := testGate(t, bindings, func() ([]projects.ProjectRecord, error) { return nil, nil }, root, "")
 	conn, ws := startGateProxy(t, gate)
@@ -1156,12 +1167,24 @@ func TestGateCreateHoldsSessionEventsUntilReplyIsSent(t *testing.T) {
 		t.Fatalf("upstream method = %q", method)
 	}
 
-	// Send the create reply and immediate seq 1 + seq 2 notifications back-to-back
-	// before bindings.Publish completes. The client must receive the create reply
-	// first, followed by seq 1 and seq 2 in order.
+	// Send the create reply, wait until finishPublication is blocked inside
+	// bindings.Publish, then send seq 1 + seq 2 notifications before releasing
+	// publication. The client must receive the create reply first, then seq 1, then seq 2.
 	conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"session_id":"s-order","opening":1}}`, reqID))
-	conn.send(t, `{"jsonrpc":"2.0","method":"event","params":{"type":"feed.started","session_id":"s-order","seq":1,"feed":"avenor-status","instance":"i1","attempt":1}}`)
-	conn.send(t, `{"jsonrpc":"2.0","method":"event","params":{"type":"run.started","session_id":"s-order","seq":2,"run_id":"r1","trigger":"prompt"}}`)
+	select {
+	case <-inPublish:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for bindings.Publish")
+	}
+	conn.send(t, `{"jsonrpc":"2.0","method":"event","params":{"type":"feed.started","session_id":"s-order","seq":1,"feed":"avenor-status","origin":"feed","attempt":1}}`)
+	conn.send(t, `{"jsonrpc":"2.0","method":"event","params":{"type":"run.started","session_id":"s-order","seq":2,"run_id":"r1","trigger":"prompt","prompt_hash":"abc"}}`)
+	// Also send an unrelated notification to prove upstreamPump read past both held events.
+	conn.send(t, `{"jsonrpc":"2.0","method":"event","params":{"type":"run.started","session_id":"other","seq":1,"run_id":"r0","trigger":"prompt","prompt_hash":"xyz"}}`)
+	otherFrame := decodeTestFrame(t, readWSFrame(t, ws))
+	if otherFrame.Method != "event" || !strings.Contains(string(otherFrame.Params), `"session_id":"other"`) {
+		t.Fatalf("expected unrelated session event while s-order is held, got %+v", otherFrame)
+	}
+	close(releasePublish)
 
 	first := decodeTestFrame(t, readWSFrame(t, ws))
 	if string(first.ID) != `"c1"` || first.Error != nil {

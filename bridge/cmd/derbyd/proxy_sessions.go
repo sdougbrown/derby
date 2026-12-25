@@ -669,7 +669,7 @@ func (g *sessionGate) handleCreate(c *proxyConn, id json.RawMessage, raw json.Ra
 		c.gateError(id, rpcErrorf(codeInternalError, "internal_error", "%s", err))
 		return
 	}
-	response, err := c.clientCallHoldingSession(c.ctx, id, "session/create", encoded)
+	response, err := c.clientCallHoldingSession(id, "session/create", encoded)
 	if err != nil {
 		g.publication.Unlock()
 		cleanupWorkspace(workspace)
@@ -720,7 +720,7 @@ func (g *sessionGate) handleFork(c *proxyConn, id json.RawMessage, raw json.RawM
 	}
 	g.publication.Lock()
 	parent, _ := g.bindings.Lookup(sourceID)
-	response, err := c.clientCallHoldingSession(c.ctx, id, "session/fork", encoded)
+	response, err := c.clientCallHoldingSession(id, "session/fork", encoded)
 	if err != nil {
 		g.publication.Unlock()
 		c.gateError(id, rpcErrorf(codeServerError, "service_unavailable", "%s", err))
@@ -1207,9 +1207,9 @@ func (c *proxyConn) gateErrorRaw(id json.RawMessage, rawError json.RawMessage) {
 	_ = c.sendLine(line)
 }
 
-func (c *proxyConn) gateRawResult(id json.RawMessage, result json.RawMessage) {
+func (c *proxyConn) gateRawResult(id json.RawMessage, result json.RawMessage) error {
 	if len(id) == 0 {
-		return
+		return nil
 	}
 	if len(result) == 0 {
 		result = json.RawMessage("null")
@@ -1220,5 +1220,5 @@ func (c *proxyConn) gateRawResult(id json.RawMessage, result json.RawMessage) {
 	line = append(line, `,"result":`...)
 	line = append(line, result...)
 	line = append(line, '}')
-	_ = c.sendLine(line)
+	return c.sendLine(line)
 }

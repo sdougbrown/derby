@@ -221,7 +221,7 @@ fn parse_user_message(raw: &str) -> UserMessage<'_> {
     let mut invoked = Vec::new();
 
     if let Some(before_close) = rest.strip_suffix("</mentioned_skills>")
-        && let Some((prefix, body)) = split_trailing_block(before_close, "<mentioned_skills>\n")
+        && let Some((prefix, body)) = split_trailing_mentioned_block(before_close)
     {
         for line in body.lines() {
             if let Some(after_bullet) = line.trim().strip_prefix("- [")
@@ -263,38 +263,92 @@ fn parse_user_message(raw: &str) -> UserMessage<'_> {
     }
 }
 
-fn split_trailing_block<'a>(text: &'a str, opener: &str) -> Option<(&'a str, &'a str)> {
-    if let Some(body) = text.strip_prefix(opener) {
-        return Some(("", body));
+fn split_trailing_mentioned_block(text: &str) -> Option<(&str, &str)> {
+    for opener in ["<mentioned_skills>\n", "<mentioned_skills>\r\n"] {
+        if let Some(body) = text.strip_prefix(opener) {
+            return Some(("", body));
+        }
     }
-    let sep = format!("\n\n{opener}");
-    let idx = text.rfind(&sep)?;
-    Some((&text[..idx], &text[idx + sep.len()..]))
+    let mut best: Option<(usize, usize)> = None;
+    for sep in [
+        "\n\n<mentioned_skills>\n",
+        "\r\n\r\n<mentioned_skills>\r\n",
+        "\n\n<mentioned_skills>\r\n",
+        "\r\n\r\n<mentioned_skills>\n",
+    ] {
+        if let Some(idx) = text.rfind(sep)
+            && best.is_none_or(|(best_idx, _)| idx > best_idx)
+        {
+            best = Some((idx, idx + sep.len()));
+        }
+    }
+    let (prefix_end, body_start) = best?;
+    Some((&text[..prefix_end], &text[body_start..]))
 }
 
+/// Match the trailing `</skill>` against its balanced `<skill name="..." location="...">`
+/// opener from right to left so multiple trailing skills and quoted `<skill>` examples in
+/// user prose or inside a skill body stay intact.
 fn split_trailing_skill_block(text: &str) -> Option<(&str, String)> {
-    // Check block start at index 0 first, then any `\n\n<skill ` boundary so an
-    // outer Poo `<skill ...>` wrapper wins even if the skill body quotes one.
-    if text.starts_with("<skill ")
-        && let Some(name) = parse_skill_opener(text)
-    {
-        return Some(("", name));
+    enum Token {
+        Open { prefix_end: usize, name: String },
+        Close,
     }
-    let mut offset = 0;
-    while let Some(rel) = text[offset..].find("\n\n<skill ") {
-        let sep_start = offset + rel;
-        let tag_start = sep_start + 2;
-        if let Some(name) = parse_skill_opener(&text[tag_start..]) {
-            return Some((&text[..sep_start], name));
+    let mut tokens: Vec<(usize, Token)> = Vec::new();
+    let mut pos = 0;
+    while pos < text.len() {
+        let rest = &text[pos..];
+        let at_block_boundary =
+            pos == 0 || text[..pos].ends_with("\n\n") || text[..pos].ends_with("\r\n\r\n");
+        if at_block_boundary
+            && rest.starts_with("<skill ")
+            && let Some(name) = parse_skill_opener(rest)
+        {
+            let prefix_end = if pos == 0 {
+                0
+            } else if text[..pos].ends_with("\r\n\r\n") {
+                pos - 4
+            } else {
+                pos - 2
+            };
+            tokens.push((pos, Token::Open { prefix_end, name }));
+            pos += "<skill ".len();
+            continue;
         }
-        offset = tag_start + "<skill ".len();
+        if rest.starts_with("</skill>") {
+            tokens.push((pos, Token::Close));
+            pos += "</skill>".len();
+            continue;
+        }
+        let next_open = rest[1..].find("<skill ").map(|i| pos + 1 + i);
+        let next_close = rest[1..].find("</skill>").map(|i| pos + 1 + i);
+        match (next_open, next_close) {
+            (Some(a), Some(b)) => pos = a.min(b),
+            (Some(a), None) => pos = a,
+            (None, Some(b)) => pos = b,
+            (None, None) => break,
+        }
+    }
+    let mut depth = 1usize;
+    for (_, token) in tokens.into_iter().rev() {
+        match token {
+            Token::Close => depth += 1,
+            Token::Open { prefix_end, name } => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((&text[..prefix_end], name));
+                }
+            }
+        }
     }
     None
 }
 
 fn parse_skill_opener(from_tag: &str) -> Option<String> {
-    let newline = from_tag.find('\n')?;
-    let line = from_tag[..newline].trim_end_matches('\r');
+    let line = match from_tag.find('\n') {
+        Some(newline) => from_tag[..newline].trim_end_matches('\r'),
+        None => from_tag.trim_end_matches('\r'),
+    };
     let attrs = line.strip_prefix("<skill ")?.strip_suffix('>')?;
     let name = parse_quoted_attr(attrs, "name")?;
     let _location = parse_quoted_attr(attrs, "location")?;
@@ -1347,6 +1401,66 @@ mod tests {
             UserMessage {
                 body: plain_prose,
                 skills: vec![],
+            }
+        );
+
+        let multiple = "/a /b\n\n<skill name=\"a\" location=\"/a\">\nA\n</skill>\n\n<skill name=\"b\" location=\"/b\">\nB\n</skill>";
+        assert_eq!(
+            parse_user_message(multiple),
+            UserMessage {
+                body: "/a /b",
+                skills: vec![
+                    UserSkill {
+                        kind: UserSkillKind::Invoked,
+                        name: "a".into(),
+                    },
+                    UserSkill {
+                        kind: UserSkillKind::Invoked,
+                        name: "b".into(),
+                    },
+                ],
+            }
+        );
+
+        let prose_with_example = "Example:\n\n<skill name=\"demo\" location=\"/x\">\nfoo\n</skill>\n\nNow review this.\n\n<skill name=\"review\" location=\"/y\">\nbar\n</skill>";
+        assert_eq!(
+            parse_user_message(prose_with_example),
+            UserMessage {
+                body: "Example:\n\n<skill name=\"demo\" location=\"/x\">\nfoo\n</skill>\n\nNow review this.",
+                skills: vec![UserSkill {
+                    kind: UserSkillKind::Invoked,
+                    name: "review".into(),
+                }],
+            }
+        );
+
+        let crlf = "/saddle-up\r\n\r\n<skill name=\"saddle-up\" location=\"/a\">\r\nBody\r\n</skill>\r\n\r\n<mentioned_skills>\r\n- [commit](/b)\r\n</mentioned_skills>";
+        assert_eq!(
+            parse_user_message(crlf),
+            UserMessage {
+                body: "/saddle-up",
+                skills: vec![
+                    UserSkill {
+                        kind: UserSkillKind::Invoked,
+                        name: "saddle-up".into(),
+                    },
+                    UserSkill {
+                        kind: UserSkillKind::Mentioned,
+                        name: "commit".into(),
+                    },
+                ],
+            }
+        );
+
+        let empty_body = "<skill name=\"empty\" location=\"/e\"></skill>";
+        assert_eq!(
+            parse_user_message(empty_body),
+            UserMessage {
+                body: "",
+                skills: vec![UserSkill {
+                    kind: UserSkillKind::Invoked,
+                    name: "empty".into(),
+                }],
             }
         );
     }
