@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -1163,9 +1164,11 @@ func TestPooHeadDriverSteerAndHandoffDigest(t *testing.T) {
 	if !driver.CanSteer(head) {
 		t.Fatal("pooHeadDriver.CanSteer = false, want true")
 	}
-	// Steer without active run returns not_found for fallback.
-	if err := driver.Steer(context.Background(), head, "hi"); err == nil {
-		t.Fatal("Steer without active run succeeded, want error")
+	// Steer without active run returns DataNotFound so Send falls back to starting a run.
+	err = driver.Steer(context.Background(), head, "hi")
+	var steerEngErr *room.EngineError
+	if !errors.As(err, &steerEngErr) || steerEngErr.DataCode != room.DataNotFound {
+		t.Fatalf("Steer without active run = %v, want *room.EngineError with data code %q", err, room.DataNotFound)
 	}
 	run := &pooActiveRun{key: roomHeadKey(head)}
 	driver.registerActive(run)

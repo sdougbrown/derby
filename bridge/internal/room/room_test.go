@@ -42,6 +42,7 @@ type scriptedDriver struct {
 	cancels   []Head
 	answers   []scriptedAnswer
 	binds     []string
+	closed    []string
 	handoffs  map[string]string
 	canSteer  func(Head) bool
 	steerFn   func(context.Context, Head, string) error
@@ -113,6 +114,19 @@ func (d *scriptedDriver) ReadSessionHandoff(_ context.Context, sessionID, _, _ s
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.handoffs[sessionID], nil
+}
+
+func (d *scriptedDriver) CloseHeadSession(_ context.Context, _, sessionID string) error {
+	d.mu.Lock()
+	d.closed = append(d.closed, sessionID)
+	d.mu.Unlock()
+	return nil
+}
+
+func (d *scriptedDriver) closedSnapshot() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]string(nil), d.closed...)
 }
 
 func (d *scriptedDriver) steerSnapshot() []scriptedSteer {
@@ -1457,14 +1471,18 @@ func TestRoomLateSteerFallsBackToStart(t *testing.T) {
 		<-release
 		return PromptResult{FinalText: "done", StopReason: "end_turn"}, nil
 	}
+	var mgr *Manager
+	var detail Detail
 	driver.steerFn = func(_ context.Context, _ Head, _ string) error {
 		// Simulate the run settling right as Steer hits poo.
 		close(release)
-		time.Sleep(30 * time.Millisecond)
+		waitRoom(t, mgr, detail.RoomID, "first run settled", func(p GetPage) bool {
+			return !p.Room.TurnActive
+		})
 		return notFoundError("run settled")
 	}
-	mgr := openTestManager(t, "", driver)
-	detail := createTestRoom(t, mgr, CreateRequest{Heads: []HeadSpec{{Name: "poo", Harness: HarnessPoo}}})
+	mgr = openTestManager(t, "", driver)
+	detail = createTestRoom(t, mgr, CreateRequest{Heads: []HeadSpec{{Name: "poo", Harness: HarnessPoo}}})
 	if _, err := mgr.Send(context.Background(), detail.RoomID, "first", []string{"poo"}); err != nil {
 		t.Fatalf("first send: %+v", err)
 	}
@@ -1660,5 +1678,36 @@ func TestRoomFollowUpQueuedDuringAbortTeardownStillDrains(t *testing.T) {
 	outputs := eventsByKind(page.Events, KindHeadOutput)
 	if !strings.Contains(outputs[1].Body, "after abort") {
 		t.Fatalf("second output = %+v, want after abort", outputs[1])
+	}
+}
+
+func TestAddHeadDisposesCreatedSessionWhenRoomDeletedInFlight(t *testing.T) {
+	driver := &scriptedDriver{}
+	mgr := openTestManager(t, "", driver)
+	detail := createTestRoom(t, mgr, CreateRequest{
+		Name:  "delete-race",
+		Heads: []HeadSpec{{Name: "a", Harness: HarnessPoo}},
+	})
+	inCreate := make(chan struct{})
+	resumeCreate := make(chan struct{})
+	driver.onCreate = func(_ string) {
+		close(inCreate)
+		<-resumeCreate
+	}
+	errCh := make(chan *EngineError, 1)
+	go func() {
+		_, _, err := mgr.AddHead(context.Background(), detail.RoomID, HeadSpec{Name: "b", Harness: HarnessCodex})
+		errCh <- err
+	}()
+	<-inCreate
+	if delErr := mgr.Delete(detail.RoomID); delErr != nil {
+		t.Fatalf("Delete: %+v", delErr)
+	}
+	close(resumeCreate)
+	if addErr := <-errCh; addErr == nil || addErr.DataCode != DataNotFound {
+		t.Fatalf("AddHead after Delete = %+v, want not_found", addErr)
+	}
+	if closed := driver.closedSnapshot(); len(closed) != 1 || closed[0] != "sess-2" {
+		t.Fatalf("closed orphaned sessions = %+v, want [sess-2]", closed)
 	}
 }

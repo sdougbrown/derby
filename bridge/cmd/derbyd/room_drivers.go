@@ -248,6 +248,19 @@ func (d compositeHeadDriver) ReadSessionHandoff(ctx context.Context, sessionID, 
 	return d.poo.ReadSessionHandoff(ctx, sessionID, harnessName, workingDir)
 }
 
+func (d compositeHeadDriver) CloseHeadSession(ctx context.Context, harnessName, sessionID string) error {
+	if strings.HasPrefix(sessionID, "av-") || room.IsAvenorHarness(harnessName) {
+		if d.avenor == nil {
+			return nil
+		}
+		return d.avenor.CloseHeadSession(ctx, harnessName, sessionID)
+	}
+	if d.poo == nil {
+		return nil
+	}
+	return d.poo.CloseHeadSession(ctx, harnessName, sessionID)
+}
+
 const (
 	handoffHistoryLimit = 200
 	handoffMaxBytes     = 12 << 10
@@ -995,6 +1008,28 @@ func (d *pooHeadDriver) ReadSessionHandoff(ctx context.Context, sessionID, harne
 	return formatSessionHandoff(sessionID, harnessName, workingDir, result.Items), nil
 }
 
+func (d *pooHeadDriver) CloseHeadSession(ctx context.Context, _, sessionID string) error {
+	if strings.TrimSpace(sessionID) == "" {
+		return nil
+	}
+	conn, err := d.dial(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if err := d.initialize(ctx, conn, false); err != nil {
+		return err
+	}
+	_, rerr, err := pooCall(ctx, conn, "session/close", map[string]any{"session_id": sessionID})
+	if err != nil {
+		return err
+	}
+	if rerr != nil {
+		return mapPooError(rerr, room.DataServiceUnavailable)
+	}
+	return nil
+}
+
 // avenorHeadDriver adapts in-process Avenor sessions to the room HeadDriver.
 type avenorHeadDriver struct {
 	engine   *harness.Manager
@@ -1458,4 +1493,19 @@ func (d *avenorHeadDriver) ReadSessionHandoff(_ context.Context, sessionID, harn
 		return "", err
 	}
 	return formatSessionHandoff(sessionID, harnessName, workingDir, parsed.Items), nil
+}
+
+func (d *avenorHeadDriver) CloseHeadSession(_ context.Context, _, sessionID string) error {
+	if d.engine == nil || strings.TrimSpace(sessionID) == "" {
+		return nil
+	}
+	params, err := json.Marshal(map[string]string{"session_id": sessionID})
+	if err != nil {
+		return err
+	}
+	_, rerr := d.engine.Dispatch("session/close", params, nil)
+	if rerr != nil {
+		return mapHarnessError(rerr)
+	}
+	return nil
 }

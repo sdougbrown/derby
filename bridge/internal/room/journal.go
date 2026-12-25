@@ -21,6 +21,34 @@ const (
 	journalFile    = "journal.ndjson"
 )
 
+// storedHead is the persisted head configuration written to meta.json.
+// Derived runtime fields (Steer, QueuedCount) live only on wire Head views.
+type storedHead struct {
+	Name       string `json:"name"`
+	SessionID  string `json:"session_id"`
+	Harness    string `json:"harness"`
+	Model      string `json:"model,omitempty"`
+	Reasoning  string `json:"reasoning,omitempty"`
+	Placement  string `json:"placement,omitempty"`
+	Role       string `json:"role,omitempty"`
+	Status     string `json:"status"`
+	ActiveTool string `json:"active_tool,omitempty"`
+}
+
+func (h storedHead) toHead() Head {
+	return Head{
+		Name:       h.Name,
+		SessionID:  h.SessionID,
+		Harness:    h.Harness,
+		Model:      h.Model,
+		Reasoning:  h.Reasoning,
+		Placement:  h.Placement,
+		Role:       h.Role,
+		Status:     h.Status,
+		ActiveTool: h.ActiveTool,
+	}
+}
+
 type roomMeta struct {
 	RoomID         string            `json:"room_id"`
 	Name           string            `json:"name"`
@@ -29,7 +57,7 @@ type roomMeta struct {
 	MaxDepth       int               `json:"max_depth"`
 	MaxAuto        int               `json:"max_auto"`
 	ParallelFanout bool              `json:"parallel_fanout"`
-	Heads          []Head            `json:"heads"`
+	Heads          []storedHead      `json:"heads"`
 	HandoffSeeds   map[string]string `json:"handoff_seeds,omitempty"`
 	CreatedAt      string            `json:"created_at"`
 	UpdatedAt      string            `json:"updated_at"`
