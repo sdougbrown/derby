@@ -431,17 +431,19 @@ func (r *Runner) BranchExists(ctx context.Context, root, branch string) (bool, e
 
 // CreateWorktree adds a linked worktree at targetPath, creating branch when it
 // does not exist locally and checking out the existing branch otherwise.
-func (r *Runner) CreateWorktree(ctx context.Context, mainRoot, targetPath, branch, baseRef string) (Worktree, error) {
+// The returned bool reports whether CreateWorktree created the branch.
+func (r *Runner) CreateWorktree(ctx context.Context, mainRoot, targetPath, branch, baseRef string) (Worktree, bool, error) {
 	if strings.TrimSpace(targetPath) == "" || !filepath.IsAbs(targetPath) {
-		return Worktree{}, ErrPathNotAllowed
+		return Worktree{}, false, ErrPathNotAllowed
 	}
 	targetPath = CanonicalWorktreePath(targetPath)
 	if branch == "" || strings.ContainsAny(branch, "\x00\r\n") || utf8.RuneCountInString(branch) > 200 {
-		return Worktree{}, ErrInvalidBranch
+		return Worktree{}, false, ErrInvalidBranch
 	}
 	if baseRef != "" && (!validRefSelector(baseRef) || utf8.RuneCountInString(baseRef) > 200) {
-		return Worktree{}, ErrInvalidRef
+		return Worktree{}, false, ErrInvalidRef
 	}
+	createdBranch := false
 	err := r.withProjectContext(ctx, mainRoot, func() error {
 		if code, err := r.runExit(ctx, mainRoot, 5*time.Second, 128, "check-ref-format", "--branch", branch); err != nil {
 			return err
@@ -481,21 +483,24 @@ func (r *Runner) CreateWorktree(ctx context.Context, mainRoot, targetPath, branc
 			args = append(args, baseRef)
 		}
 		_, err = r.run(ctx, mainRoot, 15*time.Second, maxGitStderr, false, args...)
+		if err == nil {
+			createdBranch = true
+		}
 		return err
 	})
 	if err != nil {
-		return Worktree{}, err
+		return Worktree{}, createdBranch, err
 	}
 	items, err := r.Worktrees(ctx, mainRoot)
 	if err != nil {
-		return Worktree{}, err
+		return Worktree{}, createdBranch, err
 	}
 	for _, item := range items {
 		if item.Path == targetPath {
-			return item, nil
+			return item, createdBranch, nil
 		}
 	}
-	return Worktree{}, ErrCommand
+	return Worktree{}, createdBranch, ErrCommand
 }
 
 // RemoveWorktree removes a linked worktree and optionally deletes its local

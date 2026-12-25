@@ -574,33 +574,58 @@ pub struct Model {
 #[derive(Clone, Debug)]
 struct NewWorktreeRequest {
     project_id: String,
-    name: String,
-    branch: Option<String>,
+    name: derby_wire::derby::GitCreateWorktreeParamsName,
+    branch: Option<derby_wire::derby::GitCreateWorktreeParamsBranch>,
 }
 
-fn validate_worktree_name(name: &str) -> Result<(), String> {
+fn validate_worktree_name(
+    name: &str,
+) -> Result<derby_wire::derby::GitCreateWorktreeParamsName, String> {
     if name.is_empty() {
         return Err("Enter a worktree name.".into());
     }
-    if name.chars().count() > 64 {
-        return Err("Worktree name must be 64 characters or fewer.".into());
+    if name.contains("..") {
+        return Err("Worktree name cannot contain ..".into());
     }
-    if name.contains("..") || name.contains('/') || name.contains('\\') {
-        return Err("Worktree name cannot contain .. or path separators.".into());
+    derby_wire::derby::GitCreateWorktreeParamsName::try_from(name).map_err(|_| {
+        "Worktree name must start with a letter or digit, use letters, digits, ., _, or -, and be 64 characters or fewer."
+            .into()
+    })
+}
+
+fn validate_worktree_branch(
+    branch: &str,
+) -> Result<Option<derby_wire::derby::GitCreateWorktreeParamsBranch>, String> {
+    if branch.is_empty() {
+        return Ok(None);
     }
-    let mut chars = name.chars();
-    let first = chars.next().expect("non-empty checked");
-    if !first.is_ascii_alphanumeric()
-        || !name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
-    {
-        return Err(
-            "Worktree name must start with a letter or digit and use letters, digits, ., _, or -."
-                .into(),
-        );
-    }
-    Ok(())
+    derby_wire::derby::GitCreateWorktreeParamsBranch::try_from(branch)
+        .map(Some)
+        .map_err(|_| "Branch name is too long.".into())
+}
+
+fn push_offline_worktree(project: &mut Project, request: &NewWorktreeRequest) -> String {
+    let id = unique_worktree_id(&project.work.worktrees);
+    let name = request.name.as_str();
+    let branch = request
+        .branch
+        .as_ref()
+        .map(|value| value.as_str().to_owned())
+        .unwrap_or_else(|| name.to_owned());
+    project.work.worktrees.push(crate::work::Worktree {
+        id: id.clone(),
+        name: format!("{}-{name}", request.project_id),
+        path_display: format!("~/_wt/{}-{name}", request.project_id),
+        branch: Some(branch),
+        head_sha: "0".repeat(40),
+        is_main: false,
+        dirty: false,
+        modified_count: 0,
+        untracked_count: 0,
+        merged: false,
+        prunable: false,
+    });
+    id
 }
 
 pub(crate) fn with_working_dir(action: Action, working_dir: String) -> Action {
@@ -1982,17 +2007,9 @@ impl Model {
             NewSessionWorktree::Main => Ok((project_id, None)),
             NewSessionWorktree::Existing(id) => Ok((format!("{project_id}:{id}"), None)),
             NewSessionWorktree::New => {
-                let name = self.new_draft.new_worktree_name.text.trim().to_owned();
-                validate_worktree_name(&name)?;
-                let branch = self.new_draft.new_worktree_branch.text.trim();
-                let branch = if branch.is_empty() {
-                    None
-                } else {
-                    if branch.chars().count() > 200 {
-                        return Err("Branch name is too long.".into());
-                    }
-                    Some(branch.to_owned())
-                };
+                let name = validate_worktree_name(self.new_draft.new_worktree_name.text.trim())?;
+                let branch =
+                    validate_worktree_branch(self.new_draft.new_worktree_branch.text.trim())?;
                 Ok((
                     project_id.clone(),
                     Some(NewWorktreeRequest {
@@ -2020,20 +2037,22 @@ impl Model {
         self.new_draft.worktree_error = None;
         if let Some(live) = &mut self.live {
             let host = live.manager.host(&live.id).unwrap();
-            if live.worktrees.start_create(
+            match live.worktrees.start_create(
                 host,
                 &request.project_id,
-                &request.name,
+                request.name.clone(),
                 request.branch.clone(),
                 crate::live::worktrees::Origin::NewSession(action),
             ) {
-                return;
+                Ok(()) => return,
+                Err(error) => {
+                    self.new_draft.creating = false;
+                    self.new_draft.worktree_creating = false;
+                    self.new_draft.error = Some(error.into());
+                    self.new_draft.worktree_error = self.new_draft.error.clone();
+                    return;
+                }
             }
-            self.new_draft.creating = false;
-            self.new_draft.worktree_creating = false;
-            self.new_draft.error = Some("A worktree change is already in progress.".into());
-            self.new_draft.worktree_error = self.new_draft.error.clone();
-            return;
         }
         let id = {
             let Some(project) = self.projects.get_mut(&request.project_id) else {
@@ -2043,31 +2062,7 @@ impl Model {
                 self.new_draft.worktree_error = self.new_draft.error.clone();
                 return;
             };
-            let mut n = project.work.worktrees.len();
-            let id = loop {
-                let candidate = format!("wt_local_{n:012x}");
-                if !project.work.worktrees.iter().any(|w| w.id == candidate) {
-                    break candidate;
-                }
-                n += 1;
-            };
-            project.work.worktrees.push(crate::work::Worktree {
-                id: id.clone(),
-                name: format!("{}-{}", request.project_id, request.name),
-                path_display: format!("~/_wt/{}-{}", request.project_id, request.name),
-                branch: request
-                    .branch
-                    .clone()
-                    .or_else(|| Some(request.name.clone())),
-                head_sha: "0".repeat(40),
-                is_main: false,
-                dirty: false,
-                modified_count: 0,
-                untracked_count: 0,
-                merged: false,
-                prunable: false,
-            });
-            id
+            push_offline_worktree(project, &request)
         };
         let working_dir = format!("{}:{}", request.project_id, id);
         self.new_draft.worktree_creating = false;
@@ -2120,33 +2115,43 @@ impl Model {
         let Some(project_id) = self.work_id.clone() else {
             return;
         };
-        let (name, branch) = match self.projects.get(&project_id) {
+        let (raw_name, raw_branch) = match self.projects.get(&project_id) {
             Some(project) => (
                 project.work.git.new_worktree.name.text.trim().to_owned(),
                 project.work.git.new_worktree.branch.text.trim().to_owned(),
             ),
             None => return,
         };
-        if let Err(error) = validate_worktree_name(&name) {
-            if let Some(project) = self.projects.get_mut(&project_id) {
-                project.work.git.new_worktree.error = Some(error);
+        let name = match validate_worktree_name(&raw_name) {
+            Ok(name) => name,
+            Err(error) => {
+                if let Some(project) = self.projects.get_mut(&project_id) {
+                    project.work.git.new_worktree.error = Some(error);
+                }
+                return;
             }
-            return;
-        }
-        if branch.chars().count() > 200 {
-            if let Some(project) = self.projects.get_mut(&project_id) {
-                project.work.git.new_worktree.error = Some("Branch name is too long.".into());
+        };
+        let branch = match validate_worktree_branch(&raw_branch) {
+            Ok(branch) => branch,
+            Err(error) => {
+                if let Some(project) = self.projects.get_mut(&project_id) {
+                    project.work.git.new_worktree.error = Some(error);
+                }
+                return;
             }
-            return;
-        }
-        let branch_option = (!branch.is_empty()).then_some(branch);
+        };
+        let request = NewWorktreeRequest {
+            project_id: project_id.clone(),
+            name,
+            branch,
+        };
         let started = if let Some(live) = &mut self.live {
             let host = live.manager.host(&live.id).unwrap();
             Some(live.worktrees.start_create(
                 host,
-                &project_id,
-                &name,
-                branch_option.clone(),
+                &request.project_id,
+                request.name.clone(),
+                request.branch.clone(),
                 crate::live::worktrees::Origin::Work,
             ))
         } else {
@@ -2156,30 +2161,16 @@ impl Model {
             return;
         };
         match started {
-            Some(true) => {
+            Some(Ok(())) => {
                 project.work.git.new_worktree.creating = true;
                 project.work.git.new_worktree.error = None;
             }
-            Some(false) => {
+            Some(Err(error)) => {
                 project.work.git.new_worktree.creating = false;
-                project.work.git.new_worktree.error =
-                    Some("A worktree change is already in progress.".into());
+                project.work.git.new_worktree.error = Some(error.into());
             }
             None => {
-                let id = unique_worktree_id(&project.work.worktrees);
-                project.work.worktrees.push(crate::work::Worktree {
-                    id,
-                    name: format!("{project_id}-{name}"),
-                    path_display: format!("~/_wt/{project_id}-{name}"),
-                    branch: branch_option.clone().or(Some(name)),
-                    head_sha: "0".repeat(40),
-                    is_main: false,
-                    dirty: false,
-                    modified_count: 0,
-                    untracked_count: 0,
-                    merged: false,
-                    prunable: false,
-                });
+                push_offline_worktree(project, &request);
                 project.work.git.new_worktree = Default::default();
             }
         }

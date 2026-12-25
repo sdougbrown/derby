@@ -108,15 +108,7 @@ func (s *CatalogService) CreateWorktree(ctx context.Context, projectID string, r
 	}
 	hook := strings.TrimSpace(s.config.Worktrees.PostCreateHook)
 	hookEnabled := runHook && hook != ""
-	createdBranch := false
-	if hookEnabled {
-		existed, err := runner.BranchExists(ctx, root, branch)
-		if err != nil {
-			return gitWorktreeView{}, mapWorktreeCreateError(err)
-		}
-		createdBranch = !existed
-	}
-	worktree, err := runner.CreateWorktree(ctx, root, target, branch, req.BaseRef)
+	worktree, createdBranch, err := runner.CreateWorktree(ctx, root, target, branch, req.BaseRef)
 	if err != nil {
 		return gitWorktreeView{}, mapWorktreeCreateError(err)
 	}

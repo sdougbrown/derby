@@ -418,9 +418,9 @@ func TestRunnerCreateAndRemoveWorktreeLifecycle(t *testing.T) {
 	base := filepath.Join(t.TempDir(), "wt-base")
 
 	target := filepath.Join(base, "repo-one")
-	created, err := runner.CreateWorktree(ctx, root, target, "feat/one", "")
-	if err != nil {
-		t.Fatalf("create worktree: %v", err)
+	created, createdBranch, err := runner.CreateWorktree(ctx, root, target, "feat/one", "")
+	if err != nil || !createdBranch {
+		t.Fatalf("create worktree: createdBranch=%v err=%v", createdBranch, err)
 	}
 	canonicalTarget := CanonicalWorktreePath(target)
 	if created.Path != canonicalTarget || created.Name != "repo-one" || created.Branch != "feat/one" || created.IsMain || created.Dirty || len(created.HeadSHA) != 40 {
@@ -429,20 +429,20 @@ func TestRunnerCreateAndRemoveWorktreeLifecycle(t *testing.T) {
 	if exists, err := runner.BranchExists(ctx, root, "feat/one"); err != nil || !exists {
 		t.Fatalf("branch exists=%v err=%v", exists, err)
 	}
-	if _, err := runner.CreateWorktree(ctx, root, target, "feat/two", ""); !errors.Is(err, ErrWorktreeConflict) {
+	if _, _, err := runner.CreateWorktree(ctx, root, target, "feat/two", ""); !errors.Is(err, ErrWorktreeConflict) {
 		t.Fatalf("existing target err=%v", err)
 	}
-	if _, err := runner.CreateWorktree(ctx, root, filepath.Join(base, "repo-two"), "feat/one", ""); !errors.Is(err, ErrWorktreeConflict) {
+	if _, _, err := runner.CreateWorktree(ctx, root, filepath.Join(base, "repo-two"), "feat/one", ""); !errors.Is(err, ErrWorktreeConflict) {
 		t.Fatalf("checked-out branch err=%v", err)
 	}
-	if _, err := runner.CreateWorktree(ctx, root, filepath.Join(base, "repo-bad"), "bad branch", ""); !errors.Is(err, ErrInvalidBranch) {
+	if _, _, err := runner.CreateWorktree(ctx, root, filepath.Join(base, "repo-bad"), "bad branch", ""); !errors.Is(err, ErrInvalidBranch) {
 		t.Fatalf("invalid branch err=%v", err)
 	}
 
 	gitCommand(t, root, "branch", "existing")
-	reused, err := runner.CreateWorktree(ctx, root, filepath.Join(base, "repo-existing"), "existing", "")
-	if err != nil {
-		t.Fatalf("existing branch worktree: %v", err)
+	reused, reusedCreated, err := runner.CreateWorktree(ctx, root, filepath.Join(base, "repo-existing"), "existing", "")
+	if err != nil || reusedCreated {
+		t.Fatalf("existing branch worktree: createdBranch=%v err=%v", reusedCreated, err)
 	}
 	if reused.Branch != "existing" || reused.ID == "" {
 		t.Fatalf("reused=%+v", reused)
@@ -465,7 +465,7 @@ func TestRunnerCreateAndRemoveWorktreeLifecycle(t *testing.T) {
 	}
 
 	unmergedTarget := filepath.Join(base, "repo-unmerged")
-	unmerged, err := runner.CreateWorktree(ctx, root, unmergedTarget, "feat/unmerged", "")
+	unmerged, _, err := runner.CreateWorktree(ctx, root, unmergedTarget, "feat/unmerged", "")
 	if err != nil {
 		t.Fatalf("create unmerged candidate: %v", err)
 	}
@@ -482,7 +482,7 @@ func TestRunnerCreateAndRemoveWorktreeLifecycle(t *testing.T) {
 	gitCommand(t, root, "branch", "-D", "feat/unmerged")
 
 	dirtyTarget := filepath.Join(base, "repo-dirty")
-	dirty, err := runner.CreateWorktree(ctx, root, dirtyTarget, "feat/dirty", "")
+	dirty, _, err := runner.CreateWorktree(ctx, root, dirtyTarget, "feat/dirty", "")
 	if err != nil {
 		t.Fatalf("create dirty candidate: %v", err)
 	}
@@ -508,7 +508,7 @@ func TestRunnerCreateAndRemoveWorktreeLifecycle(t *testing.T) {
 	}
 
 	pruneTarget := filepath.Join(base, "repo-prune")
-	pruned, err := runner.CreateWorktree(ctx, root, pruneTarget, "feat/prune", "")
+	pruned, _, err := runner.CreateWorktree(ctx, root, pruneTarget, "feat/prune", "")
 	if err != nil {
 		t.Fatalf("create prune candidate: %v", err)
 	}

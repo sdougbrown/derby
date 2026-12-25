@@ -53,22 +53,17 @@ impl Controller {
         &mut self,
         host: &LiveHost,
         project_id: &str,
-        name: &str,
-        branch: Option<String>,
+        name: wire::GitCreateWorktreeParamsName,
+        branch: Option<wire::GitCreateWorktreeParamsBranch>,
         origin: Origin,
-    ) -> bool {
+    ) -> Result<(), &'static str> {
         if self.create.is_some() {
-            return false;
+            return Err("A worktree change is already in progress.");
         }
-        let Ok(name) = wire::GitCreateWorktreeParamsName::try_from(name) else {
-            return false;
-        };
         let Ok(project_id_value) = wire::GitCreateWorktreeParamsProjectId::try_from(project_id)
         else {
-            return false;
+            return Err("Invalid project ID.");
         };
-        let branch =
-            branch.and_then(|value| wire::GitCreateWorktreeParamsBranch::try_from(value).ok());
         let pending = host.request(
             Method::GitCreateWorktree,
             wire::GitCreateWorktreeParams {
@@ -84,7 +79,7 @@ impl Controller {
             origin,
             pending,
         });
-        true
+        Ok(())
     }
 
     pub(crate) fn start_remove(

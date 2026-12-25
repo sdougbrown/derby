@@ -779,6 +779,7 @@ func TestLiveSessionCountInDirAndDirWithin(t *testing.T) {
 						"sessions": []map[string]any{
 							{"session_id": "s3", "working_dir": wt, "live": true},
 							{"session_id": "s2", "working_dir": sibling, "live": true},
+							{"session_id": "av-dup", "working_dir": wt, "live": true},
 						},
 						"has_more": true,
 					})
@@ -795,13 +796,36 @@ func TestLiveSessionCountInDirAndDirWithin(t *testing.T) {
 		}
 	}()
 
-	counter := liveSessionCountInDir(nil, sockPath, "test")
+	fs := avenortest.NewAt(t, filepath.Join(privateTestRoot(t), "avenor", "derby.sock"))
+	engine, err := harness.NewManager(context.Background(), harness.Options{StateRoot: privateTestRoot(t), Supervisor: &cmdEngineSupervisor{fs: fs}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	mustReadFixture(t, err)
+	t.Cleanup(func() { _ = engine.Close() })
+	liveWT, herr := engine.Create(t.Context(), harness.CreateRequest{Harness: harness.HarnessAgy, WorkingDir: wt}, nilHarnessTarget{})
+	if herr != nil {
+		t.Fatalf("engine.Create in wt: %+v", herr)
+	}
+	liveSibling, herr := engine.Create(t.Context(), harness.CreateRequest{Harness: harness.HarnessAgy, WorkingDir: sibling}, nilHarnessTarget{})
+	if herr != nil {
+		t.Fatalf("engine.Create in sibling: %+v", herr)
+	}
+	if _, herr := engine.Create(t.Context(), harness.CreateRequest{Harness: harness.HarnessAgy, WorkingDir: wt}, nilHarnessTarget{}); herr != nil {
+		t.Fatalf("engine.Create idle in wt: %+v", herr)
+	}
+	for _, sessionID := range []string{liveWT.SessionID, liveSibling.SessionID} {
+		promptRaw, err := json.Marshal(map[string]any{"session_id": sessionID, "text": "hi"})
+		mustReadFixture(t, err)
+		if _, herr := engine.Dispatch("run/prompt", promptRaw, nilHarnessTarget{}); herr != nil {
+			t.Fatalf("engine.Dispatch prompt %s: %+v", sessionID, herr)
+		}
+	}
+
+	counter := liveSessionCountInDir(engine, sockPath, "test")
 	count, err := counter(t.Context(), wt)
 	if err != nil {
 		t.Fatalf("liveSessionCountInDir: %v", err)
 	}
-	if count != 2 {
-		t.Fatalf("live count=%d want 2 (exact + nested, excluding sibling and live=false)", count)
+	if count != 3 {
+		t.Fatalf("live count=%d want 3 (2 poo + 1 live engine in-tree, excluding sibling, idle engine, live=false, and av- dup)", count)
 	}
 
 	// Unreachable socket fails closed rather than returning 0.

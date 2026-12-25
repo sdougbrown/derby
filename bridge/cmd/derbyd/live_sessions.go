@@ -45,6 +45,9 @@ func pooListLiveSessions(socket, version string) func(context.Context, string) (
 				return 0, err
 			}
 			for _, row := range page.Sessions {
+				if strings.HasPrefix(row.SessionID, "av-") {
+					continue
+				}
 				if row.Live != nil && !*row.Live {
 					continue
 				}
