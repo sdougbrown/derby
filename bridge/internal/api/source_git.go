@@ -420,6 +420,34 @@ func (s *CatalogService) resolveProjectRoot(ctx context.Context, snapshot stateS
 	return project, root, nil
 }
 
+// CachedWorktreePath returns a linked worktree's path from the short-lived
+// worktree index when warm and still present on disk, without scanning other
+// projects or invoking git. Callers fall back to live resolution on a miss.
+func (s *CatalogService) CachedWorktreePath(projectID, worktreeID string) (string, bool) {
+	now := s.now()
+	s.worktreeCacheMu.Lock()
+	defer s.worktreeCacheMu.Unlock()
+	if s.worktreeCacheAt.IsZero() || now.Sub(s.worktreeCacheAt) >= worktreeIndexTTL {
+		return "", false
+	}
+	for _, entry := range s.worktreeCache {
+		if entry.ProjectID != projectID {
+			continue
+		}
+		for _, item := range entry.Items {
+			if item.ID != worktreeID || item.Prunable {
+				continue
+			}
+			if info, err := os.Stat(item.Path); err == nil && info.IsDir() {
+				return item.Path, true
+			}
+			return "", false
+		}
+		return "", false
+	}
+	return "", false
+}
+
 func (s *CatalogService) resolveGitRoot(ctx context.Context, snapshot stateSnapshot, id, worktreeID string) (projects.ProjectRecord, string, *derbygit.Runner, *APIError) {
 	project, ok := projectByID(snapshot.Projects.Projects, id)
 	if !ok {

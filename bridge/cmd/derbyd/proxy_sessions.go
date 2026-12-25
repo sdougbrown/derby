@@ -52,9 +52,12 @@ type sessionGate struct {
 	beforeListLock func()
 	hiddenMu       sync.Mutex
 	hidden         map[string]struct{}
+	claimsMu       sync.Mutex
+	claimedDirs    map[string]int
 	sessionDirs    *sessionDirResolver
 	engine         *harness.Manager
 	worktrees      worktreeResolver
+	cachedWorktree func(projectID, worktreeID string) (string, bool)
 }
 
 const maxKnownDirs = 4096
@@ -510,6 +513,44 @@ func (g *sessionGate) projectRoot(id string) (string, *rpcError) {
 	return "", rpcErrorf(codeServerError, "not_found", "project not found")
 }
 
+// claimDir marks a resolved canonical working directory as having an in-flight
+// session/room creation so concurrent remove_worktree refuses with worktree_busy
+// even after gate.publication is released.
+func (g *sessionGate) claimDir(dir string) func() {
+	canonical := derbygit.CanonicalWorktreePath(dir)
+	g.claimsMu.Lock()
+	if g.claimedDirs == nil {
+		g.claimedDirs = map[string]int{}
+	}
+	g.claimedDirs[canonical]++
+	g.claimsMu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			g.claimsMu.Lock()
+			if g.claimedDirs[canonical] <= 1 {
+				delete(g.claimedDirs, canonical)
+			} else {
+				g.claimedDirs[canonical]--
+			}
+			g.claimsMu.Unlock()
+		})
+	}
+}
+
+func (g *sessionGate) claimedCountInDir(dir string) int {
+	target := derbygit.CanonicalWorktreePath(dir)
+	g.claimsMu.Lock()
+	defer g.claimsMu.Unlock()
+	count := 0
+	for claimed, n := range g.claimedDirs {
+		if dirWithin(claimed, target) {
+			count += n
+		}
+	}
+	return count
+}
+
 // resolveWorkingDir applies the session_create working_dir rules: "-" makes
 // an isolated workspace, a slug resolves to its registered canonical root,
 // "<project_id>:<worktree_id>" resolves to that project's linked worktree
@@ -537,6 +578,11 @@ func (g *sessionGate) resolveWorkingDir(workingDir string) (projectID, dir, work
 		}
 		if worktreeID == "main" {
 			return project, root, "", nil
+		}
+		if g.cachedWorktree != nil {
+			if path, ok := g.cachedWorktree(project, worktreeID); ok {
+				return project, path, "", nil
+			}
 		}
 		if g.worktrees == nil {
 			return "", "", "", rpcErrorf(codeServerError, "service_unavailable", "worktree resolver is unavailable")

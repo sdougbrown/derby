@@ -819,17 +819,25 @@ func TestLiveSessionCountInDirAndDirWithin(t *testing.T) {
 		}
 	}
 
-	counter := liveSessionCountInDir(engine, sockPath, "test")
+	gate, err := newSessionGate(mustBindings(t), func() ([]projects.ProjectRecord, error) { return nil, nil }, privateTestRoot(t), "", new(admissions))
+	mustReadFixture(t, err)
+	releaseClaim := gate.claimDir(sub)
+
+	counter := liveSessionCountInDir(engine, sockPath, "test", gate.claimedCountInDir)
 	count, err := counter(t.Context(), wt)
 	if err != nil {
 		t.Fatalf("liveSessionCountInDir: %v", err)
 	}
-	if count != 3 {
-		t.Fatalf("live count=%d want 3 (2 poo + 1 live engine in-tree, excluding sibling, idle engine, live=false, and av- dup)", count)
+	if count != 4 {
+		t.Fatalf("live count=%d want 4 (2 poo + 1 live engine + 1 active claim in-tree)", count)
+	}
+	releaseClaim()
+	if got := gate.claimedCountInDir(wt); got != 0 {
+		t.Fatalf("claimedCountInDir after release=%d want 0", got)
 	}
 
 	// Unreachable socket fails closed rather than returning 0.
-	broken := liveSessionCountInDir(nil, filepath.Join(t.TempDir(), "missing.sock"), "test")
+	broken := liveSessionCountInDir(nil, filepath.Join(t.TempDir(), "missing.sock"), "test", nil)
 	if _, err := broken(t.Context(), wt); err == nil {
 		t.Fatal("expected error when poo socket is unreachable")
 	}
@@ -866,6 +874,22 @@ func TestResolveWorkingDirSelectorEdges(t *testing.T) {
 	if _, _, _, rpcErr := nilResolverGate.resolveWorkingDir("derby:wt_0123456789ab"); rpcErr == nil || !strings.Contains(string(rpcErr.Data), `"service_unavailable"`) {
 		t.Fatalf("nil resolver selector: err=%+v", rpcErr)
 	}
+
+	// Catalog-backed cached resolver hits the warm index without touching git.
+	catalog := seedReadCatalog(t, cfg, root)
+	wt, apiErr := catalog.CreateWorktree(t.Context(), "derby", api.CreateWorktreeRequest{Name: "cached-sel"})
+	if apiErr != nil {
+		t.Fatalf("CreateWorktree: %+v", apiErr)
+	}
+	if _, apiErr := catalog.RegisteredWorktrees(t.Context()); apiErr != nil {
+		t.Fatalf("RegisteredWorktrees warm: %+v", apiErr)
+	}
+	cachedGate := testGate(t, mustBindings(t), listProjects, privateTestRoot(t), "")
+	cachedGate.cachedWorktree = catalog.CachedWorktreePath
+	pid, resolvedPath, _, rpcErr := cachedGate.resolveWorkingDir("derby:" + wt.ID)
+	if rpcErr != nil || pid != "derby" || resolvedPath != filepath.Join(cfg.Roots.WorkspaceRoot, "_wt", "derby-cached-sel") {
+		t.Fatalf("cached resolver => (%q,%q,%+v)", pid, resolvedPath, rpcErr)
+	}
 }
 
 func TestWorktreeCreateHookTimeoutRollsBack(t *testing.T) {
@@ -889,5 +913,68 @@ func TestWorktreeCreateHookTimeoutRollsBack(t *testing.T) {
 	mustReadFixture(t, err)
 	if exists, err := runner.BranchExists(t.Context(), root, "feat/timeout-wt"); err != nil || exists {
 		t.Fatalf("timed-out branch was not rolled back: exists=%v err=%v", exists, err)
+	}
+}
+
+func TestWorktreeCreateHookRejectsUnsafeHooks(t *testing.T) {
+	hookDir := t.TempDir()
+	marker := filepath.Join(hookDir, "ran.marker")
+	script := []byte("#!/bin/sh\necho ran > " + marker + "\n")
+
+	missingPath := filepath.Join(hookDir, "missing-hook.sh")
+
+	nonExecPath := filepath.Join(hookDir, "non-exec.sh")
+	mustReadFixture(t, os.WriteFile(nonExecPath, script, 0o600))
+
+	execTarget := filepath.Join(hookDir, "exec-target.sh")
+	mustReadFixture(t, os.WriteFile(execTarget, script, 0o700))
+	symlinkPath := filepath.Join(hookDir, "symlink-hook.sh")
+	mustReadFixture(t, os.Symlink(execTarget, symlinkPath))
+
+	worldWritablePath := filepath.Join(hookDir, "world-writable.sh")
+	mustReadFixture(t, os.WriteFile(worldWritablePath, script, 0o700))
+	mustReadFixture(t, os.Chmod(worldWritablePath, 0o777))
+
+	cases := []struct {
+		name     string
+		hookPath string
+		wantMsg  string
+	}{
+		{name: "missing", hookPath: missingPath, wantMsg: "no such file"},
+		{name: "non-executable", hookPath: nonExecPath, wantMsg: "executable regular file"},
+		{name: "symlink", hookPath: symlinkPath, wantMsg: "executable regular file"},
+		{name: "world-writable", hookPath: worldWritablePath, wantMsg: "executable regular file"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root, _ := readFixtureCheckout(t)
+			cfg := readFixtureConfig(t, root)
+			cfg.Worktrees.PostCreateHook = tc.hookPath
+			ext := derbyExtension{catalog: seedReadCatalog(t, cfg, root)}
+
+			wtName := "unsafe-" + tc.name
+			branch := "feat/" + wtName
+			_, rpcErr := dispatchWorktreeRPC(t, ext, "derby/git.create_worktree", map[string]any{
+				"project_id": "derby",
+				"name":       wtName,
+				"branch":     branch,
+			})
+			if rpcErr == nil || rpcDataCode(rpcErr.Data) != "service_unavailable" || !strings.Contains(rpcErr.Message, tc.wantMsg) {
+				t.Fatalf("%s create_worktree rpcErr=%+v want service_unavailable containing %q", tc.name, rpcErr, tc.wantMsg)
+			}
+			target := filepath.Join(cfg.Roots.WorkspaceRoot, "_wt", "derby-"+wtName)
+			if _, err := os.Stat(target); !os.IsNotExist(err) {
+				t.Fatalf("%s worktree was not rolled back: %v", tc.name, err)
+			}
+			runner, err := derbygit.NewReadRunner(cfg.Validation.Project.ForbiddenPathSegments, cfg.Validation.Project.ForbiddenPathPrefixes)
+			mustReadFixture(t, err)
+			if exists, err := runner.BranchExists(t.Context(), root, branch); err != nil || exists {
+				t.Fatalf("%s branch was not rolled back: exists=%v err=%v", tc.name, exists, err)
+			}
+			if _, err := os.Stat(marker); !os.IsNotExist(err) {
+				t.Fatalf("%s unsafe hook executed unexpectedly", tc.name)
+			}
+		})
 	}
 }

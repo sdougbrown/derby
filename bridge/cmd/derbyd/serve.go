@@ -179,6 +179,7 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 		if runner, runnerErr := derbygit.NewReadRunner(cfg.Validation.Project.ForbiddenPathSegments, cfg.Validation.Project.ForbiddenPathPrefixes); runnerErr == nil {
 			gate.worktrees = runner
 		}
+		gate.cachedWorktree = opened.CachedWorktreePath
 		policyPath, policyExplicit := nodePolicyPath(cfg.Avenor)
 		supervisor := &avenor.Supervisor{
 			StateRoot:      cfg.Roots.StateRoot,
@@ -230,7 +231,7 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 			room:              roomSurfaceValue,
 			catalogSurface:    newHarnessCatalogSurface(cfg.Avenor.SupervisorEnv),
 			sessionExists:     pooSessionExistsLookup(socket, version),
-			liveSessionsInDir: liveSessionCountInDir(engine, socket, version),
+			liveSessionsInDir: liveSessionCountInDir(engine, socket, version, gate.claimedCountInDir),
 			lockSessionCreation: func() func() {
 				gate.publication.Lock()
 				return gate.publication.Unlock

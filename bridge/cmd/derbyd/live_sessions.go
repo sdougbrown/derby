@@ -70,13 +70,16 @@ func pooListLiveSessions(socket, version string) func(context.Context, string) (
 	}
 }
 
-// liveSessionCountInDir counts live sessions from the Avenor harness engine and
-// the poo server for one canonical worktree directory.
-func liveSessionCountInDir(engine *harness.Manager, socket, version string) func(context.Context, string) (int, error) {
+// liveSessionCountInDir counts live sessions from the Avenor harness engine,
+// active creation claims, and the poo server for one canonical worktree directory.
+func liveSessionCountInDir(engine *harness.Manager, socket, version string, claimedInDir func(string) int) func(context.Context, string) (int, error) {
 	pooLookup := pooListLiveSessions(socket, version)
 	return func(ctx context.Context, canonicalDir string) (int, error) {
 		target := derbygit.CanonicalWorktreePath(canonicalDir)
 		count := 0
+		if claimedInDir != nil {
+			count += claimedInDir(target)
+		}
 		if engine != nil {
 			for _, row := range engine.ListRows() {
 				if !row.Live || row.WorkingDir == "" {
