@@ -54,6 +54,16 @@ pub enum Section {
     Status,
     Branches,
     Log,
+    Worktrees,
+}
+
+impl Git {
+    pub(crate) fn clear(&mut self) {
+        *self = Self {
+            section: self.section,
+            ..Self::default()
+        };
+    }
 }
 
 fn current(s: &mut State) -> Option<&mut Git> {
@@ -73,22 +83,35 @@ pub(super) fn view(panel: Panel, project: &Project) -> El {
     };
     let git = &project.work.git;
     let k = panel.frame.k;
-    let sections = [
+    let mut sections = vec![
         (Section::Status, "Status"),
         (Section::Branches, "Branches"),
         (Section::Log, "Log"),
     ];
+    if !project.work.worktrees.is_empty() {
+        sections.push((Section::Worktrees, "Worktrees"));
+    }
+    let active = if git.section == Section::Worktrees && project.work.worktrees.is_empty() {
+        Section::Status
+    } else {
+        git.section
+    };
+    let selected_index = sections
+        .iter()
+        .position(|(section, _)| *section == active)
+        .unwrap_or(0);
+    let tab_sections = sections.clone();
     let (tabs, body) = Tabs::new("git")
         .label("Git views")
         .tablist(row().radius(k.radius.md).fill(k.c.layer_01).px(2.0).py(2.0))
-        .selected(git.section as usize)
+        .selected(selected_index)
         .on_select_tx(move |s: &mut State, index, _, _| {
             if let Some(git) = current(s) {
-                git.section = sections[index].0;
+                git.section = tab_sections[index].0;
             }
         })
-        .tabs(sections.map(|(section, label)| {
-            let selected = git.section == section;
+        .tabs(sections.into_iter().map(|(section, label)| {
+            let selected = active == section;
             let key = format!("git-{}", label.to_lowercase());
             let mut trigger = row()
                 .key(&key)
@@ -123,6 +146,7 @@ pub(super) fn view(panel: Panel, project: &Project) -> El {
                 },
                 Section::Branches => view.list(&project.id, "branches", view.branches(git)),
                 Section::Log => view.list(&project.id, "log", view.log(git, &project.work.fetch)),
+                Section::Worktrees => view.list(&project.id, "worktrees", view.worktrees(project)),
             })
         }))
         .build_parts();
@@ -208,6 +232,73 @@ impl View {
                     f(git, tx);
                 }
             })
+    }
+
+    fn worktrees(&self, project: &Project) -> El {
+        let k = self.panel.frame.k;
+        let work = &project.work;
+        if work.worktrees.is_empty() {
+            return self.panel.meta("No worktrees available");
+        }
+        let header = self
+            .panel
+            .line()
+            .child(self.panel.heading("Worktrees").grow(1.0))
+            .child(self.panel.meta("Read-only"));
+        let rows = work.worktrees.iter().map(|worktree| {
+            let selected = match work.worktree_id.as_deref() {
+                None => worktree.is_main,
+                Some(id) => worktree.id == id,
+            };
+            let is_main = worktree.is_main;
+            let target = (!is_main).then(|| worktree.id.clone());
+            let mut line = self
+                .panel
+                .line()
+                .key(format!("worktree-{}", worktree.id))
+                .role("button")
+                .label(&worktree.name)
+                .a11y_selected(selected)
+                .focusable(true)
+                .press_on_return()
+                .focus_ring(1.0, -1.0, k.c.bg_accent)
+                .hover_fill(k.c.hover)
+                .child(self.code(&worktree.name).grow(1.0).min_w(0.0).truncate());
+            if let Some(branch) = &worktree.branch {
+                line = line.child(self.panel.meta(branch));
+            } else {
+                line = line.child(self.panel.meta("detached"));
+            }
+            if worktree.is_main {
+                line = line.child(self.panel.marker("main", self.style.current));
+            }
+            if worktree.merged {
+                line = line.child(self.panel.marker("merged", self.style.clean));
+            }
+            if worktree.prunable {
+                line = line.child(self.panel.marker("prunable", self.style.dirty));
+            }
+            let counts = if worktree.dirty {
+                format!(
+                    "dirty ({} mod, {} untracked)",
+                    worktree.modified_count, worktree.untracked_count
+                )
+            } else {
+                "clean".to_owned()
+            };
+            line.child(self.panel.meta(&counts).shrink()).on_press(
+                move |s: &mut State, _tx: &mut Tx| {
+                    if let Some(work) = s.model.work_mut() {
+                        work.select_worktree(target.clone());
+                    }
+                },
+            )
+        });
+        col()
+            .w_full()
+            .child(header)
+            .child(self.panel.rule())
+            .children(rows)
     }
 
     fn failure(&self, error: &ReadError, retry: impl Fn(&mut Git, &mut Tx) + 'static) -> El {

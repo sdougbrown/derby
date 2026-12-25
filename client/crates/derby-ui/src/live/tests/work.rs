@@ -446,6 +446,72 @@ fn project_session_and_host_changes_retire_the_previous_generation() {
     q.finish(next);
 }
 
+#[test]
+fn worktrees_live_fetch_populates_models_and_switcher_controls() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::at_width(&dir, 960.);
+    p.set_worktrees(json!([
+        {
+            "id": "main",
+            "name": "derby",
+            "path_display": "~/Code/derby",
+            "branch": "main",
+            "head_sha": "1111111111111111111111111111111111111111",
+            "is_main": true,
+            "dirty": false,
+            "modified_count": 0,
+            "untracked_count": 0,
+            "merged": false,
+            "prunable": false
+        },
+        {
+            "id": "wt_abcdef012345",
+            "name": "derby-feat",
+            "path_display": "~/Code/_wt/derby-feat",
+            "branch": "feat/worktrees",
+            "head_sha": "2222222222222222222222222222222222222222",
+            "is_main": false,
+            "dirty": true,
+            "modified_count": 2,
+            "untracked_count": 1,
+            "merged": false,
+            "prunable": false
+        }
+    ]));
+    p.initialize();
+    p.fixture("projects.list");
+    p.reply("session/list", json!({"sessions":[],"has_more":false}));
+    p.until(&mut ui, |m| m.project(Some("derby")).is_some());
+
+    click(&mut ui, "work-derby");
+    let _overview = p.take();
+    click(&mut ui, "tab-git");
+    p.fixture("git.status");
+    p.until(&mut ui, |m| {
+        m.project(Some("derby"))
+            .is_some_and(|proj| proj.work.worktrees.len() == 2)
+    });
+    let worktrees = &ui.state.model.project(Some("derby")).unwrap().work.worktrees;
+    assert_eq!(worktrees[0].id, "main");
+    assert!(worktrees[0].is_main);
+    assert!(!worktrees[0].dirty);
+    assert_eq!(worktrees[1].id, "wt_abcdef012345");
+    assert_eq!(worktrees[1].branch.as_deref(), Some("feat/worktrees"));
+    assert!(!worktrees[1].is_main);
+    assert!(worktrees[1].dirty);
+    assert_eq!(worktrees[1].modified_count, 2);
+    assert_eq!(worktrees[1].untracked_count, 1);
+    assert!(!worktrees[1].merged);
+    assert!(!worktrees[1].prunable);
+    p.settled(&mut ui);
+    assert!(ui.find("worktree-switcher").is_some());
+    assert!(ui.find("git-worktrees").is_some());
+    click(&mut ui, "git-worktrees");
+    p.settled(&mut ui);
+    assert!(shows(&ui, "feat/worktrees") && shows(&ui, "derby-feat"));
+    p.finish(ui);
+}
+
 fn next(p: &Peer, ui: &mut Ui) -> Value {
     let start = Instant::now();
     loop {

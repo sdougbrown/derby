@@ -44,6 +44,7 @@ fn count(
         start(
             host,
             project_id,
+            work.worktree_id.clone(),
             work,
             &v,
             token.map(|v| wire::PageToken(v.to_string())),
@@ -91,6 +92,7 @@ pub(super) fn apply(
             return Ok(Some(start(
                 host,
                 project_id,
+                work.worktree_id.clone(),
                 work,
                 &View::Ledger(None),
                 None,

@@ -620,6 +620,9 @@ fn plain_session(id: &str, title: &str) -> Session {
         terminal: false,
         created_at: None,
         last_activity: None,
+        worktree_id: None,
+        worktree_name: None,
+        worktree_gone: false,
     }
 }
 

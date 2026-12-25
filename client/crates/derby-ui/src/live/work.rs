@@ -124,6 +124,7 @@ enum View {
     Automations,
     Source(source::View),
     Git(git::View),
+    Worktrees,
 }
 
 impl View {
@@ -134,7 +135,10 @@ impl View {
             Tab::Tasks => Self::Tasks,
             Tab::Automations => Self::Automations,
             Tab::Source => Self::Source(source::View::current(&work.source)?),
-            Tab::Git => Self::Git(git::View::current(&work.git)),
+            Tab::Git => match git::View::current(&work.git) {
+                Some(view) => Self::Git(view),
+                None => Self::Worktrees,
+            },
         })
     }
 }
@@ -142,13 +146,21 @@ impl View {
 fn start(
     host: &LiveHost,
     project_id: String,
+    worktree_id: Option<String>,
     work: &mut Work,
     view: &View,
     page_token: Option<wire::PageToken>,
 ) -> Pending {
     match view {
-        View::Source(route) => source::start(host, project_id, &mut work.source, route, page_token),
-        View::Git(route) => git::start(host, project_id, route, page_token),
+        View::Source(route) => source::start(
+            host,
+            project_id,
+            worktree_id,
+            &mut work.source,
+            route,
+            page_token,
+        ),
+        View::Git(route) => git::start(host, project_id, worktree_id, route, page_token),
         View::Overview => {
             work.activity = Some(crate::work::Activity::default());
             host.request(Method::ProjectsGet, wire::ProjectsGetParams { project_id })
@@ -184,13 +196,21 @@ fn start(
                 page_size: None,
             },
         ),
+        View::Worktrees => unreachable!("worktrees uses Controller::worktrees_pending"),
     }
+}
+
+pub(super) fn wire_worktree_id<T: TryFrom<String>>(value: Option<String>) -> Option<T> {
+    value.and_then(|value| T::try_from(value).ok())
 }
 
 #[derive(Default)]
 pub(crate) struct Controller {
-    current: Option<(String, View)>,
+    current: Option<(String, Option<String>, View)>,
     pending: Option<Pending>,
+    worktrees_pending: Option<Pending>,
+    worktrees_project: Option<String>,
+    worktrees_failed: bool,
     token: Option<String>,
 }
 
@@ -201,57 +221,107 @@ impl Controller {
             *self = Self::default();
             return false;
         };
-        let work = &mut project.work;
-        let changed = self
-            .current
-            .as_ref()
-            .is_none_or(|(id, last)| id != &project.id || last != &view);
-        if changed || matches!(work.fetch, Fetch::Refresh | Fetch::More(_)) {
+        let worktree_id = project.work.worktree_id.clone();
+        let changed = self.current.as_ref().is_none_or(|(id, worktree, last)| {
+            id != &project.id || worktree != &worktree_id || last != &view
+        });
+        let mut updated = false;
+        if changed || matches!(project.work.fetch, Fetch::Refresh | Fetch::More(_)) {
             let previous = self
                 .current
                 .as_ref()
-                .filter(|(id, _)| id == &project.id)
-                .map(|(_, v)| v);
+                .filter(|(id, _, _)| id == &project.id)
+                .map(|(_, _, v)| v);
             // Only a Save press in this file may submit. A displaced ticket has an unknown outcome.
             if let View::Source(source::View::Save(path)) = &view
                 && !matches!(previous, Some(View::Source(source::View::File(last))) if last==path)
             {
-                let editor = work.source.editor.as_mut().unwrap();
+                let editor = project.work.source.editor.as_mut().unwrap();
                 editor.saving = false;
                 editor.error = Some(crate::work::source::PatchError::ExecutionUncertain);
                 self.pending = None;
-                self.current = View::current(work).map(|v| (project.id.clone(), v));
-                work.fetch = Fetch::Ready;
+                self.current = View::current(&project.work)
+                    .map(|v| (project.id.clone(), worktree_id.clone(), v));
+                project.work.fetch = Fetch::Ready;
                 return true;
             }
             if view == View::Ledger(None) && matches!(previous, Some(View::Ledger(Some(_)))) {
-                self.current = Some((project.id.clone(), view));
+                self.current = Some((project.id.clone(), worktree_id.clone(), view));
                 self.pending = None;
-                work.fetch = Fetch::Ready;
+                project.work.fetch = Fetch::Ready;
                 return true;
             }
-            self.token = match &work.fetch {
+            let entering_project = self.worktrees_project.as_deref() != Some(project.id.as_str());
+            let retrying_worktrees = view == View::Worktrees
+                && (matches!(project.work.fetch, Fetch::Refresh)
+                    || (self.worktrees_failed && self.worktrees_pending.is_none()));
+            if entering_project || retrying_worktrees {
+                self.worktrees_pending = Some(host.request(
+                    Method::GitWorktrees,
+                    wire::GitWorktreesParams {
+                        project_id: project.id.clone(),
+                    },
+                ));
+                self.worktrees_project = Some(project.id.clone());
+                self.worktrees_failed = false;
+            }
+            if view == View::Worktrees {
+                self.pending = None;
+                self.token = None;
+                self.current = Some((project.id.clone(), worktree_id, view));
+                project.work.fetch = if self.worktrees_pending.is_some() {
+                    Fetch::Loading
+                } else {
+                    Fetch::Ready
+                };
+                return true;
+            }
+            self.token = match &project.work.fetch {
                 Fetch::More(token) if !changed => Some(token.clone()),
                 _ => None,
             };
             self.pending = Some(start(
                 host,
                 project.id.clone(),
-                work,
+                worktree_id.clone(),
+                &mut project.work,
                 &view,
                 self.token.clone().map(wire::PageToken),
             ));
-            self.current = Some((project.id.clone(), view));
-            work.fetch = Fetch::Loading;
+            self.current = Some((project.id.clone(), worktree_id, view));
+            project.work.fetch = Fetch::Loading;
             return true;
         }
+        if let Some(reply) = self.worktrees_pending.as_mut().and_then(Pending::poll) {
+            self.worktrees_pending = None;
+            match reply {
+                Ok(CallResult::GitWorktrees(p)) => {
+                    self.worktrees_failed = false;
+                    project.work.worktrees = git::worktree_models(p.items);
+                    if view == View::Worktrees {
+                        project.work.fetch = Fetch::Ready;
+                    }
+                }
+                Err(error) => {
+                    self.worktrees_failed = true;
+                    if view == View::Worktrees {
+                        project.work.fetch = Fetch::Failed(error.read(), None);
+                    }
+                }
+                _ => {
+                    self.worktrees_failed = true;
+                }
+            }
+            updated = true;
+        }
         let Some(reply) = self.pending.as_mut().and_then(Pending::poll) else {
-            return false;
+            return updated;
         };
         self.pending = None;
         let result = match &view {
-            View::Git(route) => reply
-                .and_then(|r| git::apply(&mut project.work.git, route, r, self.token.is_some())),
+            View::Git(route) => {
+                reply.and_then(|r| git::apply(&mut project.work, route, r, self.token.is_some()))
+            }
             View::Source(route) => {
                 source::apply(&mut project.work.source, route, reply, self.token.is_some())
             }
@@ -264,7 +334,8 @@ impl Controller {
                 if work.tab == Tab::Source
                     && work.source.editor.as_ref().is_some_and(|e| !e.refreshing) =>
             {
-                self.current = View::current(work).map(|v| (project.id.clone(), v));
+                self.current =
+                    View::current(work).map(|v| (project.id.clone(), work.worktree_id.clone(), v));
                 work.fetch = Fetch::Ready;
             }
             Ok(None) if View::current(work).as_ref() != Some(&view) => {

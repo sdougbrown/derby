@@ -299,3 +299,115 @@ func TestRunnerRefusesSymlinkGitMetadataAndInitialRepository(t *testing.T) {
 		t.Fatalf("snapshot=%+v err=%v", snapshot, err)
 	}
 }
+
+func TestRunnerWorktreesParsesStatusMergedDetachedAndPrunable(t *testing.T) {
+	root, runner := gitRepository(t)
+	canonicalRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := t.TempDir()
+	linked := filepath.Join(parent, "linked")
+	detached := filepath.Join(parent, "detached")
+	gone := filepath.Join(parent, "gone")
+	gitCommand(t, root, "worktree", "add", "-q", "-b", "feat/linked", linked)
+	if err := os.WriteFile(filepath.Join(linked, "linked.txt"), []byte("linked\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitCommand(t, linked, "add", "linked.txt")
+	gitCommand(t, linked, "-c", "user.name=Derby Test", "-c", "user.email=derby@example.invalid", "commit", "-q", "-m", "linked work")
+	linkedHead := strings.TrimSpace(gitCommand(t, linked, "rev-parse", "HEAD"))
+	gitCommand(t, root, "worktree", "add", "-q", "--detach", detached, "HEAD")
+	gitCommand(t, root, "worktree", "add", "-q", "-b", "feat/gone", gone, "HEAD")
+	if err := os.WriteFile(filepath.Join(linked, "tracked.txt"), []byte("base\nlinked\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(linked, "staged.txt"), []byte("staged\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitCommand(t, linked, "add", "staged.txt")
+	if err := os.WriteFile(filepath.Join(linked, "untracked.txt"), []byte("new\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(gone); err != nil {
+		t.Fatal(err)
+	}
+
+	items, err := runner.Worktrees(t.Context(), root)
+	if err != nil {
+		t.Fatalf("worktrees: %v", err)
+	}
+	if len(items) != 4 {
+		t.Fatalf("items=%+v", items)
+	}
+	isMain, isLinked, isDetached, isGone := -1, -1, -1, -1
+	for i, item := range items {
+		switch {
+		case item.IsMain:
+			isMain = i
+		case item.Name == "linked":
+			isLinked = i
+		case item.Name == "detached":
+			isDetached = i
+		case item.Name == "gone":
+			isGone = i
+		}
+	}
+	if isMain < 0 || isLinked < 0 || isDetached < 0 || isGone < 0 {
+		t.Fatalf("items=%+v", items)
+	}
+	main := items[isMain]
+	if main.ID != "main" || main.Path != canonicalRoot || main.Name != filepath.Base(canonicalRoot) || main.Branch != "main" || len(main.HeadSHA) != 40 || main.Dirty || main.Merged || main.Prunable {
+		t.Fatalf("main=%+v", main)
+	}
+	canonicalLinked, err := filepath.EvalSymlinks(linked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkedItem := items[isLinked]
+	if linkedItem.ID != WorktreeID(canonicalLinked, false) || !strings.HasPrefix(linkedItem.ID, "wt_") || len(linkedItem.ID) != len("wt_")+12 {
+		t.Fatalf("linked id=%q want=%q", linkedItem.ID, WorktreeID(canonicalLinked, false))
+	}
+	if linkedItem.Path != canonicalLinked || linkedItem.Branch != "feat/linked" || linkedItem.HeadSHA != linkedHead || !linkedItem.Dirty || linkedItem.ModifiedCount != 2 || linkedItem.UntrackedCount != 1 || linkedItem.Merged || linkedItem.Prunable {
+		t.Fatalf("linked=%+v", linkedItem)
+	}
+	detachedItem := items[isDetached]
+	if detachedItem.Branch != "" || detachedItem.HeadSHA != strings.TrimSpace(gitCommand(t, root, "rev-parse", "main")) || !detachedItem.Merged || detachedItem.Dirty || detachedItem.Prunable {
+		t.Fatalf("detached=%+v", detachedItem)
+	}
+	goneItem := items[isGone]
+	if !goneItem.Prunable || goneItem.Dirty || goneItem.ModifiedCount != 0 || goneItem.UntrackedCount != 0 || goneItem.Merged {
+		t.Fatalf("gone=%+v", goneItem)
+	}
+
+	resolved, err := runner.ResolveWorktree(t.Context(), root, linkedItem.ID)
+	if err != nil || resolved.Path != canonicalLinked || resolved.IsMain {
+		t.Fatalf("resolve linked=%+v err=%v", resolved, err)
+	}
+	mainResolved, err := runner.ResolveWorktree(t.Context(), root, "main")
+	if err != nil || !mainResolved.IsMain || mainResolved.Path != canonicalRoot {
+		t.Fatalf("resolve main=%+v err=%v", mainResolved, err)
+	}
+	emptyResolved, err := runner.ResolveWorktree(t.Context(), root, "")
+	if err != nil || !emptyResolved.IsMain || emptyResolved.Path != canonicalRoot {
+		t.Fatalf("resolve empty=%+v err=%v", emptyResolved, err)
+	}
+	if _, err := runner.ResolveWorktree(t.Context(), root, "wt_000000000000"); !errors.Is(err, ErrWorktreeNotFound) {
+		t.Fatalf("unknown resolve err=%v", err)
+	}
+	if _, err := runner.ResolveWorktree(t.Context(), root, goneItem.ID); !errors.Is(err, ErrWorktreeNotFound) {
+		t.Fatalf("prunable resolve err=%v", err)
+	}
+	// Verify locked worktrees (both with and without --reason) still parse cleanly.
+	gitCommand(t, root, "worktree", "lock", "--reason", "testing lock reason", linked)
+	lockedItems, err := runner.Worktrees(t.Context(), root)
+	if err != nil || len(lockedItems) != 4 {
+		t.Fatalf("locked with reason worktrees len=%d err=%v", len(lockedItems), err)
+	}
+	gitCommand(t, root, "worktree", "unlock", linked)
+	gitCommand(t, root, "worktree", "lock", linked)
+	lockedItems, err = runner.Worktrees(t.Context(), root)
+	if err != nil || len(lockedItems) != 4 {
+		t.Fatalf("locked worktrees len=%d err=%v", len(lockedItems), err)
+	}
+}

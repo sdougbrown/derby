@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -90,12 +92,36 @@ type gitLogEntryView struct {
 	Subject     string `json:"subject"`
 }
 
-func (s *CatalogService) ListSource(ctx context.Context, id, relative string, page PageQuery) (listView[sourceEntryView], *APIError) {
+type gitWorktreeView struct {
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	PathDisplay    string `json:"path_display"`
+	Branch         string `json:"branch,omitempty"`
+	HeadSHA        string `json:"head_sha"`
+	IsMain         bool   `json:"is_main"`
+	Dirty          bool   `json:"dirty"`
+	ModifiedCount  int    `json:"modified_count"`
+	UntrackedCount int    `json:"untracked_count"`
+	Merged         bool   `json:"merged"`
+	Prunable       bool   `json:"prunable"`
+}
+
+type gitWorktreeListView struct {
+	Items []gitWorktreeView `json:"items"`
+}
+
+type ProjectWorktrees struct {
+	ProjectID string
+	RootPath  string
+	Items     []derbygit.Worktree
+}
+
+func (s *CatalogService) ListSource(ctx context.Context, id, worktreeID, relative string, page PageQuery) (listView[sourceEntryView], *APIError) {
 	snapshot, apiErr := s.readSnapshot(ctx)
 	if apiErr != nil {
 		return listView[sourceEntryView]{}, apiErr
 	}
-	_, browser, apiErr := s.openProjectBrowser(snapshot, id)
+	browser, apiErr := s.openProjectBrowser(ctx, snapshot, id, worktreeID)
 	if apiErr != nil {
 		return listView[sourceEntryView]{}, apiErr
 	}
@@ -121,7 +147,7 @@ func (s *CatalogService) ListSource(ctx context.Context, id, relative string, pa
 	return listView[sourceEntryView]{Items: items, Page: pageMetaView{PageSize: pageSize, NextPageToken: next}}, nil
 }
 
-func (s *CatalogService) ReadSource(ctx context.Context, id, relative string) (sourceFileView, *APIError) {
+func (s *CatalogService) ReadSource(ctx context.Context, id, worktreeID, relative string) (sourceFileView, *APIError) {
 	snapshot, apiErr := s.readSnapshot(ctx)
 	if apiErr != nil {
 		return sourceFileView{}, apiErr
@@ -129,7 +155,7 @@ func (s *CatalogService) ReadSource(ctx context.Context, id, relative string) (s
 	if relative == "" {
 		return sourceFileView{}, sourceInvalidRequest("path is required")
 	}
-	_, browser, apiErr := s.openProjectBrowser(snapshot, id)
+	browser, apiErr := s.openProjectBrowser(ctx, snapshot, id, worktreeID)
 	if apiErr != nil {
 		return sourceFileView{}, apiErr
 	}
@@ -152,15 +178,15 @@ func (s *CatalogService) CheckRequestBudget(size int) *APIError {
 	return nil
 }
 
-func (s *CatalogService) SearchSource(ctx context.Context, id string, request SearchSourceRequest) (searchResultView, *APIError) {
+func (s *CatalogService) SearchSource(ctx context.Context, id, worktreeID string, request SearchSourceRequest) (searchResultView, *APIError) {
 	snapshot, apiErr := s.readSnapshot(ctx)
 	if apiErr != nil {
 		return searchResultView{}, apiErr
 	}
-	return s.searchSource(ctx, snapshot, id, request)
+	return s.searchSource(ctx, snapshot, id, worktreeID, request)
 }
 
-func (s *CatalogService) searchSource(ctx context.Context, snapshot stateSnapshot, id string, request SearchSourceRequest) (searchResultView, *APIError) {
+func (s *CatalogService) searchSource(ctx context.Context, snapshot stateSnapshot, id, worktreeID string, request SearchSourceRequest) (searchResultView, *APIError) {
 	if (request.Mode != "literal" && request.Mode != "regex") || request.Query == "" || utf8.RuneCountInString(request.Query) > 4096 || !utf8.ValidString(request.Query) {
 		return searchResultView{}, sourceInvalidRequest("invalid search request")
 	}
@@ -180,7 +206,7 @@ func (s *CatalogService) searchSource(ctx context.Context, snapshot stateSnapsho
 			return searchResultView{}, &APIError{Status: http.StatusUnprocessableEntity, Code: "invalid_search_pattern", Message: "file glob is invalid"}
 		}
 	}
-	_, browser, apiErr := s.openProjectBrowser(snapshot, id)
+	browser, apiErr := s.openProjectBrowser(ctx, snapshot, id, worktreeID)
 	if apiErr != nil {
 		return searchResultView{}, apiErr
 	}
@@ -256,16 +282,16 @@ func collectSearchMatches(ctx context.Context, file source.TextFile, query strin
 	return true
 }
 
-func (s *CatalogService) GitStatus(ctx context.Context, id string) (gitStatusView, *APIError) {
+func (s *CatalogService) GitStatus(ctx context.Context, id, worktreeID string) (gitStatusView, *APIError) {
 	snapshot, apiErr := s.readSnapshot(ctx)
 	if apiErr != nil {
 		return gitStatusView{}, apiErr
 	}
-	project, runner, apiErr := s.projectGitRunner(snapshot, id)
+	_, root, runner, apiErr := s.resolveGitRoot(ctx, snapshot, id, worktreeID)
 	if apiErr != nil {
 		return gitStatusView{}, apiErr
 	}
-	status, err := runner.Status(ctx, project.RootPath)
+	status, err := runner.Status(ctx, root)
 	if err != nil {
 		return gitStatusView{}, mapGitError(err, true)
 	}
@@ -280,7 +306,7 @@ func (s *CatalogService) GitStatus(ctx context.Context, id string) (gitStatusVie
 	return gitStatusView{Head: gitHeadView{Branch: status.Head.Branch, CommitSHA: status.Head.CommitSHA, Dirty: status.Head.Dirty}, Staged: staged, Unstaged: unstaged, Untracked: append([]string{}, status.Untracked...)}, nil
 }
 
-func (s *CatalogService) GitDiff(ctx context.Context, id string, scope string, path *string) (gitDiffView, *APIError) {
+func (s *CatalogService) GitDiff(ctx context.Context, id, worktreeID, scope string, path *string) (gitDiffView, *APIError) {
 	snapshot, apiErr := s.readSnapshot(ctx)
 	if apiErr != nil {
 		return gitDiffView{}, apiErr
@@ -295,27 +321,27 @@ func (s *CatalogService) GitDiff(ctx context.Context, id string, scope string, p
 			return gitDiffView{}, sourceInvalidRequest("path must not be empty")
 		}
 	}
-	project, runner, apiErr := s.projectGitRunner(snapshot, id)
+	_, root, runner, apiErr := s.resolveGitRoot(ctx, snapshot, id, worktreeID)
 	if apiErr != nil {
 		return gitDiffView{}, apiErr
 	}
-	diff, err := runner.Diff(ctx, project.RootPath, scope, relative)
+	diff, err := runner.Diff(ctx, root, scope, relative)
 	if err != nil {
 		return gitDiffView{}, mapGitError(err, true)
 	}
 	return gitDiffView{Scope: diff.Scope, Path: diff.Path, HeadSHA: diff.HeadSHA, Text: diff.Text, Truncated: diff.Truncated}, nil
 }
 
-func (s *CatalogService) GitBranches(ctx context.Context, id string) (gitBranchListView, *APIError) {
+func (s *CatalogService) GitBranches(ctx context.Context, id, worktreeID string) (gitBranchListView, *APIError) {
 	snapshot, apiErr := s.readSnapshot(ctx)
 	if apiErr != nil {
 		return gitBranchListView{}, apiErr
 	}
-	project, runner, apiErr := s.projectGitRunner(snapshot, id)
+	_, root, runner, apiErr := s.resolveGitRoot(ctx, snapshot, id, worktreeID)
 	if apiErr != nil {
 		return gitBranchListView{}, apiErr
 	}
-	branches, err := runner.Branches(ctx, project.RootPath)
+	branches, err := runner.Branches(ctx, root)
 	if err != nil {
 		return gitBranchListView{}, mapGitError(err, false)
 	}
@@ -326,7 +352,7 @@ func (s *CatalogService) GitBranches(ctx context.Context, id string) (gitBranchL
 	return gitBranchListView{Current: branches.Current, Items: items}, nil
 }
 
-func (s *CatalogService) GitLog(ctx context.Context, id string, page PageQuery) (listView[gitLogEntryView], *APIError) {
+func (s *CatalogService) GitLog(ctx context.Context, id, worktreeID string, page PageQuery) (listView[gitLogEntryView], *APIError) {
 	snapshot, apiErr := s.readSnapshot(ctx)
 	if apiErr != nil {
 		return listView[gitLogEntryView]{}, apiErr
@@ -335,11 +361,11 @@ func (s *CatalogService) GitLog(ctx context.Context, id string, page PageQuery) 
 	if apiErr != nil {
 		return listView[gitLogEntryView]{}, apiErr
 	}
-	project, runner, apiErr := s.projectGitRunner(snapshot, id)
+	_, root, runner, apiErr := s.resolveGitRoot(ctx, snapshot, id, worktreeID)
 	if apiErr != nil {
 		return listView[gitLogEntryView]{}, apiErr
 	}
-	entries, _, err := runner.Log(ctx, project.RootPath, start, pageSize+1)
+	entries, _, err := runner.Log(ctx, root, start, pageSize+1)
 	if err != nil {
 		return listView[gitLogEntryView]{}, mapGitError(err, false)
 	}
@@ -355,34 +381,235 @@ func (s *CatalogService) GitLog(ctx context.Context, id string, page PageQuery) 
 	return listView[gitLogEntryView]{Items: items, Page: pageMetaView{PageSize: pageSize, NextPageToken: next}}, nil
 }
 
-func (s *CatalogService) openProjectBrowser(snapshot stateSnapshot, id string) (projects.ProjectRecord, *source.Browser, *APIError) {
-	project, ok := projectByID(snapshot.Projects.Projects, id)
-	if !ok {
-		return projects.ProjectRecord{}, nil, notFoundError("project not found")
-	}
-	if !registeredRoot(project) {
-		return projects.ProjectRecord{}, nil, &APIError{Status: http.StatusUnprocessableEntity, Code: "path_not_allowed", Message: "project root identity is unavailable"}
-	}
-	browser, err := source.Open(project.RootPath, s.config.Validation.Project.ForbiddenPathSegments, s.config.Validation.Project.ForbiddenPathPrefixes, s.config.Limits.Source.MaxTextFileBytes)
-	if err != nil {
-		return projects.ProjectRecord{}, nil, mapSourceError(err)
-	}
-	return project, browser, nil
+func (s *CatalogService) openProjectBrowser(ctx context.Context, snapshot stateSnapshot, id, worktreeID string) (*source.Browser, *APIError) {
+	browser, _, apiErr := s.openProjectBrowserWithRoot(ctx, snapshot, id, worktreeID)
+	return browser, apiErr
 }
-func (s *CatalogService) projectGitRunner(snapshot stateSnapshot, id string) (projects.ProjectRecord, *derbygit.Runner, *APIError) {
+
+func (s *CatalogService) openProjectBrowserWithRoot(ctx context.Context, snapshot stateSnapshot, id, worktreeID string) (*source.Browser, string, *APIError) {
+	_, root, apiErr := s.resolveProjectRoot(ctx, snapshot, id, worktreeID)
+	if apiErr != nil {
+		return nil, "", apiErr
+	}
+	browser, err := source.Open(root, s.config.Validation.Project.ForbiddenPathSegments, s.config.Validation.Project.ForbiddenPathPrefixes, s.config.Limits.Source.MaxTextFileBytes)
+	if err != nil {
+		return nil, "", mapSourceError(err)
+	}
+	return browser, root, nil
+}
+
+func (s *CatalogService) resolveProjectRoot(ctx context.Context, snapshot stateSnapshot, id, worktreeID string) (projects.ProjectRecord, string, *APIError) {
 	project, ok := projectByID(snapshot.Projects.Projects, id)
 	if !ok {
-		return projects.ProjectRecord{}, nil, notFoundError("project not found")
+		return projects.ProjectRecord{}, "", notFoundError("project not found")
 	}
 	if !registeredRoot(project) {
-		return projects.ProjectRecord{}, nil, notFoundError("Git data not found")
+		return projects.ProjectRecord{}, "", notFoundError("project root is unavailable")
 	}
+	if worktreeID == "" || worktreeID == "main" {
+		return project, project.RootPath, nil
+	}
+	runner, apiErr := s.gitReadRunner()
+	if apiErr != nil {
+		return projects.ProjectRecord{}, "", apiErr
+	}
+	root, apiErr := s.resolveWorktreePath(ctx, snapshot, runner, project, worktreeID)
+	if apiErr != nil {
+		return projects.ProjectRecord{}, "", apiErr
+	}
+	return project, root, nil
+}
+
+func (s *CatalogService) resolveGitRoot(ctx context.Context, snapshot stateSnapshot, id, worktreeID string) (projects.ProjectRecord, string, *derbygit.Runner, *APIError) {
+	project, ok := projectByID(snapshot.Projects.Projects, id)
+	if !ok {
+		return projects.ProjectRecord{}, "", nil, notFoundError("project not found")
+	}
+	if !registeredRoot(project) {
+		return projects.ProjectRecord{}, "", nil, notFoundError("project root is unavailable")
+	}
+	runner, apiErr := s.gitReadRunner()
+	if apiErr != nil {
+		return projects.ProjectRecord{}, "", nil, apiErr
+	}
+	if worktreeID == "" || worktreeID == "main" {
+		return project, project.RootPath, runner, nil
+	}
+	root, apiErr := s.resolveWorktreePath(ctx, snapshot, runner, project, worktreeID)
+	if apiErr != nil {
+		return projects.ProjectRecord{}, "", nil, apiErr
+	}
+	return project, root, runner, nil
+}
+
+func (s *CatalogService) resolveWorktreePath(ctx context.Context, snapshot stateSnapshot, runner *derbygit.Runner, project projects.ProjectRecord, worktreeID string) (string, *APIError) {
+	if indexed, apiErr := s.registeredWorktreesFromSnapshot(ctx, snapshot); apiErr == nil {
+		for _, entry := range indexed {
+			if entry.ProjectID != project.ProjectID {
+				continue
+			}
+			for _, item := range entry.Items {
+				if item.ID != worktreeID || item.Prunable {
+					continue
+				}
+				if info, err := os.Stat(item.Path); err == nil && info.IsDir() {
+					return item.Path, nil
+				}
+				break
+			}
+			break
+		}
+	}
+	worktree, err := runner.ResolveWorktree(ctx, project.RootPath, worktreeID)
+	if err != nil {
+		if errors.Is(err, derbygit.ErrWorktreeNotFound) {
+			return "", notFoundError("worktree not found")
+		}
+		return "", mapGitError(err, false)
+	}
+	return worktree.Path, nil
+}
+
+func (s *CatalogService) gitReadRunner() (*derbygit.Runner, *APIError) {
 	runner, err := derbygit.NewReadRunner(s.config.Validation.Project.ForbiddenPathSegments, s.config.Validation.Project.ForbiddenPathPrefixes)
 	if err != nil {
-		return projects.ProjectRecord{}, nil, notFoundError("Git data not found")
+		return nil, notFoundError("Git data not found")
 	}
-	return project, runner, nil
+	return runner, nil
 }
+
+func (s *CatalogService) GitWorktrees(ctx context.Context, id string) (gitWorktreeListView, *APIError) {
+	if id == "" {
+		return gitWorktreeListView{}, sourceInvalidRequest("project_id is required")
+	}
+	snapshot, apiErr := s.readSnapshot(ctx)
+	if apiErr != nil {
+		return gitWorktreeListView{}, apiErr
+	}
+	_, root, runner, apiErr := s.resolveGitRoot(ctx, snapshot, id, "")
+	if apiErr != nil {
+		return gitWorktreeListView{}, apiErr
+	}
+	worktrees, err := runner.Worktrees(ctx, root)
+	if err != nil {
+		return gitWorktreeListView{}, mapGitError(err, true)
+	}
+	items := make([]gitWorktreeView, 0, len(worktrees))
+	for _, worktree := range worktrees {
+		items = append(items, gitWorktreeView{
+			ID:             worktree.ID,
+			Name:           worktree.Name,
+			PathDisplay:    displayPath(worktree.Path),
+			Branch:         worktree.Branch,
+			HeadSHA:        worktree.HeadSHA,
+			IsMain:         worktree.IsMain,
+			Dirty:          worktree.Dirty,
+			ModifiedCount:  worktree.ModifiedCount,
+			UntrackedCount: worktree.UntrackedCount,
+			Merged:         worktree.Merged,
+			Prunable:       worktree.Prunable,
+		})
+	}
+	return gitWorktreeListView{Items: items}, nil
+}
+
+const worktreeIndexTTL = 5 * time.Second
+
+func cloneProjectWorktrees(in []ProjectWorktrees) []ProjectWorktrees {
+	out := make([]ProjectWorktrees, len(in))
+	for i := range in {
+		out[i] = ProjectWorktrees{
+			ProjectID: in[i].ProjectID,
+			RootPath:  in[i].RootPath,
+			Items:     append([]derbygit.Worktree(nil), in[i].Items...),
+		}
+	}
+	return out
+}
+
+// InvalidateWorktrees drops the short-lived worktree index cache so the next
+// bindings enrichment observes newly registered projects or worktree changes.
+func (s *CatalogService) InvalidateWorktrees() {
+	s.worktreeCacheMu.Lock()
+	s.worktreeCacheAt = time.Time{}
+	s.worktreeCacheSig = ""
+	s.worktreeCache = nil
+	s.worktreeCacheMu.Unlock()
+}
+
+func worktreeCacheSignature(records []projects.ProjectRecord) string {
+	var b strings.Builder
+	for _, project := range records {
+		b.WriteString(project.ProjectID)
+		b.WriteByte('=')
+		b.WriteString(project.RootPath)
+		if info, err := os.Stat(filepath.Join(project.RootPath, ".git", "worktrees")); err == nil {
+			b.WriteByte('@')
+			b.WriteString(strconv.FormatInt(info.ModTime().UnixNano(), 10))
+		}
+		b.WriteByte(';')
+	}
+	return b.String()
+}
+
+func (s *CatalogService) RegisteredWorktrees(ctx context.Context) ([]ProjectWorktrees, *APIError) {
+	snapshot, apiErr := s.readSnapshot(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	return s.registeredWorktreesFromSnapshot(ctx, snapshot)
+}
+
+func (s *CatalogService) registeredWorktreesFromSnapshot(ctx context.Context, snapshot stateSnapshot) ([]ProjectWorktrees, *APIError) {
+	sig := worktreeCacheSignature(snapshot.Projects.Projects)
+	now := s.now()
+	s.worktreeCacheMu.Lock()
+	if !s.worktreeCacheAt.IsZero() && s.worktreeCacheSig == sig && now.Sub(s.worktreeCacheAt) < worktreeIndexTTL {
+		cached := cloneProjectWorktrees(s.worktreeCache)
+		s.worktreeCacheMu.Unlock()
+		return cached, nil
+	}
+	s.worktreeCacheMu.Unlock()
+
+	runner, err := derbygit.NewReadRunner(s.config.Validation.Project.ForbiddenPathSegments, s.config.Validation.Project.ForbiddenPathPrefixes)
+	if err != nil {
+		return nil, notFoundError("Git data not found")
+	}
+	projects := make([]ProjectWorktrees, 0, len(snapshot.Projects.Projects))
+	for _, project := range snapshot.Projects.Projects {
+		if !registeredRoot(project) {
+			continue
+		}
+		entry := ProjectWorktrees{ProjectID: project.ProjectID, RootPath: project.RootPath}
+		if items, err := runner.ListWorktrees(ctx, project.RootPath); err == nil {
+			entry.Items = items
+		}
+		projects = append(projects, entry)
+	}
+	s.worktreeCacheMu.Lock()
+	s.worktreeCacheAt = s.now()
+	s.worktreeCacheSig = sig
+	s.worktreeCache = cloneProjectWorktrees(projects)
+	s.worktreeCacheMu.Unlock()
+	return projects, nil
+}
+
+func displayPath(value string) string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return value
+	}
+	home = filepath.Clean(home)
+	clean := filepath.Clean(value)
+	if clean == home {
+		return "~"
+	}
+	if strings.HasPrefix(clean, home+string(filepath.Separator)) {
+		return "~/" + filepath.ToSlash(strings.TrimPrefix(clean, home+string(filepath.Separator)))
+	}
+	return value
+}
+
 func mapSourceError(err error) *APIError {
 	switch {
 	case errors.Is(err, source.ErrNotFound):

@@ -502,7 +502,16 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                         .radius(k.radius.md)
                         .fill(c.layer_01)
                 });
-            let has_label = harness_label.is_some();
+            let worktree_label = session.worktree_name.as_deref().map(|name| {
+                text(name)
+                    .key(format!("worktree-label-{id}"))
+                    .font(k.ty.small_medium)
+                    .color(c.text_muted)
+                    .px(4.0)
+                    .radius(k.radius.md)
+                    .fill(c.layer_01)
+            });
+            let has_label = harness_label.is_some() || worktree_label.is_some();
             let has_trailing =
                 toggle.is_some() || has_label || activity.is_some() || marker.is_some();
             let mut trailing = row().center_y().gap(4.0);
@@ -510,6 +519,9 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                 trailing = trailing.child(toggle);
             }
             if let Some(label) = harness_label {
+                trailing = trailing.child(label);
+            }
+            if let Some(label) = worktree_label {
                 trailing = trailing.child(label);
             }
             if let Some(activity) = activity {

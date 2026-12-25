@@ -67,6 +67,13 @@ pub struct Source {
 }
 
 impl Source {
+    pub(crate) fn clear(&mut self) {
+        *self = Self {
+            live: self.live,
+            ..Self::default()
+        };
+    }
+
     pub fn search(&mut self) {
         self.due = None;
         if self.live {

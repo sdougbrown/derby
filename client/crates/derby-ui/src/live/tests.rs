@@ -101,6 +101,7 @@ struct Peer {
     /// Requests read while looking for another one still need their replies.
     defer: std::cell::RefCell<std::collections::VecDeque<Value>>,
     models: std::cell::RefCell<Value>,
+    worktrees: std::cell::RefCell<Value>,
     wake: mpsc::Receiver<()>,
     thread: std::thread::JoinHandle<()>,
 }
@@ -158,6 +159,7 @@ impl Peer {
                         {"name": "gemini-flash", "model_id": "gemini-flash", "ops": ["chat"]}
                     ]
                 })),
+                worktrees: std::cell::RefCell::new(json!({"items": []})),
                 wake,
                 thread,
             },
@@ -165,6 +167,9 @@ impl Peer {
     }
     fn set_catalog(&self, models: Value) {
         *self.models.borrow_mut() = json!({"models": models});
+    }
+    fn set_worktrees(&self, items: Value) {
+        *self.worktrees.borrow_mut() = json!({"items": items});
     }
     fn background(&self, msg: &Value) -> bool {
         msg["method"] == "models/list"
@@ -178,6 +183,14 @@ impl Peer {
         self.put(json!({"jsonrpc": "2.0", "id": msg["id"], "result": result}));
         true
     }
+    fn answer_worktrees(&self, msg: &Value) -> bool {
+        if msg["method"] != "derby/git.worktrees" {
+            return false;
+        }
+        let result = self.worktrees.borrow().clone();
+        self.put(json!({"jsonrpc": "2.0", "id": msg["id"], "result": result}));
+        true
+    }
     fn put(&self, v: Value) {
         assert!(self.inbox.push(Inbound::Text(v.to_string())))
     }
@@ -188,7 +201,7 @@ impl Peer {
             } else {
                 self.frames.recv_timeout(WAIT).expect("no outgoing RPC")
             };
-            if self.answer_background(&msg) {
+            if self.answer_background(&msg) || self.answer_worktrees(&msg) {
                 continue;
             }
             return msg;
@@ -199,10 +212,16 @@ impl Peer {
         loop {
             let found = {
                 let mut known = self.defer.borrow_mut();
-                if let Some(index) = known.iter().position(|msg| self.background(msg)) {
+                if let Some(index) = known.iter().position(|msg| {
+                    self.background(msg)
+                        || (method != "derby/git.worktrees"
+                            && msg["method"] == "derby/git.worktrees")
+                }) {
                     let msg = known.remove(index).unwrap();
                     drop(known);
-                    self.answer_background(&msg);
+                    if !self.answer_background(&msg) {
+                        self.answer_worktrees(&msg);
+                    }
                     continue;
                 }
                 known
@@ -214,7 +233,9 @@ impl Peer {
                 return msg;
             }
             let msg = self.frames.recv_timeout(WAIT).expect("no outgoing RPC");
-            if self.answer_background(&msg) {
+            if self.answer_background(&msg)
+                || (method != "derby/git.worktrees" && self.answer_worktrees(&msg))
+            {
                 continue;
             }
             if msg["method"] == method {
@@ -231,7 +252,7 @@ impl Peer {
             pending.push(msg);
         }
         for msg in pending {
-            if !self.answer_background(&msg) {
+            if !self.answer_background(&msg) && !self.answer_worktrees(&msg) {
                 out.push(msg);
             }
         }
@@ -253,10 +274,16 @@ impl Peer {
         loop {
             let known = {
                 let mut known = self.defer.borrow_mut();
-                if let Some(index) = known.iter().position(|msg| self.background(msg)) {
+                if let Some(index) = known.iter().position(|msg| {
+                    self.background(msg)
+                        || (method != "derby/git.worktrees"
+                            && msg["method"] == "derby/git.worktrees")
+                }) {
                     let msg = known.remove(index).unwrap();
                     drop(known);
-                    self.answer_background(&msg);
+                    if !self.answer_background(&msg) {
+                        self.answer_worktrees(&msg);
+                    }
                     continue;
                 }
                 known
@@ -269,6 +296,9 @@ impl Peer {
             }
             match self.frames.try_recv() {
                 Ok(msg) if self.answer_background(&msg) => continue,
+                Ok(msg) if method != "derby/git.worktrees" && self.answer_worktrees(&msg) => {
+                    continue;
+                }
                 Ok(msg) if msg["method"] == method => return msg,
                 Ok(msg) => self.defer.borrow_mut().push_back(msg),
                 Err(_) => {
@@ -3165,6 +3195,129 @@ fn session_list_rfc3339_timestamps_hide_old_idle_sessions_until_all_chip_clicked
     assert!(ui.find("session-old_created").is_some());
     assert_eq!(ui.state.model.hidden_inactive_count(), 0);
 
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
+fn sidebar_bindings_populate_worktree_metadata_chip_filter_and_auto_hide() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.initialize();
+    p.reply(
+        "derby/projects.list",
+        json!({"items":[{"id":"atlas","name":"Atlas","source_path_display":"~/Code/atlas","created_at":"2026-12-13T17:00:00Z","updated_at":"2026-12-13T17:00:00Z"}],"page":{"page_size":50}}),
+    );
+    p.reply(
+        "session/list",
+        json!({"sessions":[
+            {"session_id":"wt","mode":"logged","name":"Worktree work","created_at":"today","open":true,"working_dir":"/w/linked"},
+            {"session_id":"gone","mode":"logged","name":"Gone worktree","created_at":"today","open":true,"working_dir":"/w/gone"}
+        ],"has_more":false}),
+    );
+    p.reply(
+        "derby/conversations.bindings",
+        json!({"bindings":[
+            {"session_id":"wt","project_id":"atlas","worktree_id":"wt_0123456789ab","worktree_name":"poo-limit-reset"},
+            {"session_id":"gone","project_id":"atlas","worktree_id":"wt_abcdef012345","worktree_name":"old-branch","worktree_gone":true}
+        ]}),
+    );
+    p.until(&mut ui, |m| m.session("wt").is_some());
+    ui.frame(0.3);
+    let wt = ui.state.model.session("wt").unwrap();
+    assert_eq!(wt.worktree_id.as_deref(), Some("wt_0123456789ab"));
+    assert_eq!(wt.worktree_name.as_deref(), Some("poo-limit-reset"));
+    assert!(!wt.worktree_gone);
+    assert_eq!(wt.project_id.as_deref(), Some("atlas"));
+    assert!(
+        ui.state
+            .model
+            .session("gone")
+            .is_some_and(|s| s.worktree_gone)
+    );
+    assert!(ui.find("worktree-label-wt").is_some());
+    assert!(
+        ui.accessibility_json()
+            .to_string()
+            .contains("poo-limit-reset")
+    );
+    assert!(ui.find("session-wt").is_some());
+    assert!(
+        ui.find("session-gone").is_none(),
+        "gone worktree session should hide immediately"
+    );
+    ui.update(|s, _| {
+        s.model
+            .dispatch(crate::model::Action::Filter("poo-limit".into()))
+    });
+    ui.frame(0.3);
+    assert!(ui.find("session-wt").is_some());
+    ui.update(|s, _| {
+        s.model
+            .dispatch(crate::model::Action::Filter("old-branch".into()))
+    });
+    ui.frame(0.3);
+    assert!(ui.find("session-wt").is_none());
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
+fn work_inherits_selected_session_worktree_and_forwards_it_to_git_and_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.initialize();
+    p.reply(
+        "derby/projects.list",
+        json!({"items":[{"id":"atlas","name":"Atlas","source_path_display":"~/Code/atlas","created_at":"2026-12-13T17:00:00Z","updated_at":"2026-12-13T17:00:00Z"}],"page":{"page_size":50}}),
+    );
+    p.reply(
+        "session/list",
+        json!({"sessions":[{"session_id":"s","mode":"logged","name":"Worktree session","created_at":"today","open":true,"working_dir":"/w/linked"}],"has_more":false}),
+    );
+    p.reply(
+        "derby/conversations.bindings",
+        json!({"bindings":[{"session_id":"s","project_id":"atlas","worktree_id":"wt_0123456789ab","worktree_name":"poo-limit-reset"}]}),
+    );
+    p.until(&mut ui, |m| m.session("s").is_some());
+    ui.update(|s, _| s.model.dispatch(crate::model::Action::Select("s".into())));
+    ui.frame(0.3);
+    ui.update(|s, _| s.model.dispatch(crate::model::Action::ShowWork));
+    ui.frame(1.0);
+    assert_eq!(
+        ui.state
+            .model
+            .work_project()
+            .unwrap()
+            .work
+            .worktree_id
+            .as_deref(),
+        Some("wt_0123456789ab")
+    );
+    ui.update(|s, _| {
+        let work = s.model.work_mut().unwrap();
+        work.tab = crate::work::Tab::Git;
+        work.git.section = crate::work::git::Section::Status;
+        work.fetch = crate::work::Fetch::Ready;
+    });
+    ui.frame(1.0);
+    let status = p.wait_pump(&mut ui, "derby/git.status");
+    assert_eq!(status["params"]["project_id"], "atlas");
+    assert_eq!(status["params"]["worktree_id"], "wt_0123456789ab");
+    p.answer(
+        &status,
+        json!({"head":{"branch":"poo-limit-reset","commit_sha":"a".repeat(40),"dirty":false},"staged":[],"unstaged":[],"untracked":[]}),
+    );
+    ui.frame(0.3);
+    ui.update(|s, _| {
+        s.model.work_mut().unwrap().tab = crate::work::Tab::Source;
+    });
+    ui.frame(1.0);
+    let list = p.wait_pump(&mut ui, "derby/source.list");
+    assert_eq!(list["params"]["project_id"], "atlas");
+    assert_eq!(list["params"]["worktree_id"], "wt_0123456789ab");
+    p.answer(&list, json!({"items":[],"page":{"page_size":50}}));
+    ui.frame(0.3);
     drop(ui);
     p.thread.join().unwrap();
 }

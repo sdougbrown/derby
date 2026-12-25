@@ -147,6 +147,7 @@ func (s *CatalogService) RegisterProject(projectID, rootPath, name string) (proj
 		}
 		return projects.ProjectRecord{}, errors.Join(err, cleanupErr)
 	}
+	s.InvalidateWorktrees()
 	return record, nil
 }
 

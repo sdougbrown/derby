@@ -1655,6 +1655,19 @@
         },
         "room_id": {
           "$ref": "#/$defs/RoomId"
+        },
+        "worktree_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "worktree_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "worktree_gone": {
+          "type": "boolean"
         }
       }
     },
@@ -1854,6 +1867,9 @@
         },
         {
           "$ref": "#/$defs/GitLogRequest"
+        },
+        {
+          "$ref": "#/$defs/GitWorktreesRequest"
         },
         {
           "$ref": "#/$defs/ProjectsRegisterRequest"
@@ -2230,6 +2246,12 @@
         "project_id": {
           "type": "string",
           "description": "Registered project ID. Malformed or unregistered IDs are not_found."
+        },
+        "worktree_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Optional linked worktree ID from derby/git.worktrees. Omitted, empty or \"main\" targets the project root; unknown or prunable IDs are not_found."
         }
       }
     },
@@ -2306,6 +2328,12 @@
         },
         "path": {
           "type": "string"
+        },
+        "worktree_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Optional linked worktree ID from derby/git.worktrees. Omitted, empty or \"main\" targets the project root; unknown or prunable IDs are not_found."
         }
       }
     },
@@ -2413,6 +2441,12 @@
         },
         "page_token": {
           "$ref": "#/$defs/PageToken"
+        },
+        "worktree_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Optional linked worktree ID from derby/git.worktrees. Omitted, empty or \"main\" targets the project root; unknown or prunable IDs are not_found."
         }
       },
       "description": "Filter before slicing. Default page size 50, reduced by lower configured default/max; hard maximum 100. Bad size is invalid_request."
@@ -2503,6 +2537,12 @@
         "project_id": {
           "type": "string",
           "description": "Registered project ID. Malformed or unregistered IDs are not_found."
+        },
+        "worktree_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Optional linked worktree ID from derby/git.worktrees. Omitted, empty or \"main\" targets the project root; unknown or prunable IDs are not_found."
         }
       }
     },
@@ -2583,6 +2623,135 @@
             "$ref": "#/$defs/RelativePath"
           },
           "maxItems": 5000
+        }
+      }
+    },
+    "GitWorktree": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "path_display",
+        "head_sha",
+        "is_main",
+        "dirty",
+        "modified_count",
+        "untracked_count",
+        "merged",
+        "prunable"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "\"main\" for the primary checkout; \"wt_<12-hex-sha256-of-canonical-path>\" for a linked worktree."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "path_display": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "branch": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "description": "Short branch name when on a branch; omitted for a detached HEAD."
+        },
+        "head_sha": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Commit SHA, or empty for an unborn repository."
+        },
+        "is_main": {
+          "type": "boolean"
+        },
+        "dirty": {
+          "type": "boolean"
+        },
+        "modified_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "untracked_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "merged": {
+          "type": "boolean",
+          "description": "True for a non-main worktree whose HEAD is an ancestor of the project's default branch."
+        },
+        "prunable": {
+          "type": "boolean",
+          "description": "True when Git reports the worktree prunable or its directory is missing."
+        }
+      }
+    },
+    "GitWorktreesErrorCode": {
+      "type": "string",
+      "enum": [
+        "invalid_request",
+        "not_found",
+        "capability_unavailable",
+        "service_unavailable"
+      ]
+    },
+    "GitWorktreesParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project_id"
+      ],
+      "properties": {
+        "project_id": {
+          "type": "string",
+          "description": "Registered project ID. An empty ID is invalid_request; malformed or unregistered IDs are not_found."
+        }
+      }
+    },
+    "GitWorktreesRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/git.worktrees"
+        },
+        "params": {
+          "$ref": "#/$defs/GitWorktreesParams"
+        }
+      },
+      "description": "List bounded worktrees for a registered project from git worktree list --porcelain; 5 s read-command budget. No remote fetch."
+    },
+    "GitWorktreesResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GitWorktree"
+          }
         }
       }
     },
@@ -3349,6 +3518,12 @@
         },
         "page_token": {
           "$ref": "#/$defs/PageToken"
+        },
+        "worktree_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Optional linked worktree ID from derby/git.worktrees. Omitted, empty or \"main\" targets the project root; unknown or prunable IDs are not_found."
         }
       },
       "description": "Filter before slicing. Default page size 50, reduced by lower configured default/max; hard maximum 100. Bad size is invalid_request."
@@ -3439,6 +3614,12 @@
         },
         "idempotency_key": {
           "$ref": "#/$defs/IdempotencyKey"
+        },
+        "worktree_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Optional linked worktree ID from derby/git.worktrees. Omitted, empty or \"main\" targets the project root; unknown or prunable IDs are not_found."
         }
       }
     },
@@ -3525,6 +3706,12 @@
         },
         "path": {
           "type": "string"
+        },
+        "worktree_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Optional linked worktree ID from derby/git.worktrees. Omitted, empty or \"main\" targets the project root; unknown or prunable IDs are not_found."
         }
       }
     },
@@ -3630,6 +3817,12 @@
         "project_id": {
           "type": "string",
           "description": "Registered project ID. Malformed or unregistered IDs are not_found."
+        },
+        "worktree_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Optional linked worktree ID from derby/git.worktrees. Omitted, empty or \"main\" targets the project root; unknown or prunable IDs are not_found."
         }
       }
     },
@@ -3749,6 +3942,9 @@
             },
             {
               "$ref": "#/$defs/GitLogResult"
+            },
+            {
+              "$ref": "#/$defs/GitWorktreesResult"
             },
             {
               "$ref": "#/$defs/ProjectSummary"
@@ -5298,6 +5494,18 @@
         },
         "error_code": {
           "$ref": "#/$defs/GitLogErrorCode"
+        }
+      },
+      "derby/git.worktrees": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/GitWorktreesParams"
+        },
+        "result": {
+          "$ref": "#/$defs/GitWorktreesResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/GitWorktreesErrorCode"
         }
       },
       "derby/projects.register": {

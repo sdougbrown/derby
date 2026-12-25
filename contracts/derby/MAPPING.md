@@ -51,6 +51,18 @@ Baseline: `contracts/openapi.yaml` at Derby `7b584c2`; native surface: poo v0.27
 | `listProjectGitBranches` | `GET /api/v1/projects/{projectId}/git/branches` | `derby/git.branches` | `BranchesWorkDetached` — Bounded local refs and detached `HEAD`; no page or remote fetch. `V:2176–2212`; `api/source_git.go:330–350,428–435`; `git/runner.go:161–186`. |
 | `listProjectGitLog` | `GET /api/v1/projects/{projectId}/git/log` | `derby/git.log` | `GitLogPagesWithLookahead` — **P**; page+1 determines next token; sanitize subject and author, no unbounded log. `V:2214–2259`; `api/source_git.go:353–383`; `git/runner.go:189–208,387–407`. |
 
+## Worktrees (2026-12)
+
+Git worktrees are read-only views of their parent registered project; they are never separate projects. Git (`git worktree list --porcelain`) is the source of truth for a registered project's linked worktrees.
+
+| Method | Reads | Writes | Refusals |
+|---|---|---|---|
+| `derby/git.worktrees` | bounded worktree rows for one registered project, with branch/HEAD, dirty counts, merged and prunable state | — | `invalid_request`, `not_found`, `capability_unavailable`, `service_unavailable` |
+
+`GitWorktree.id` is `main` for the primary checkout and `wt_<12-hex-sha256-of-canonical-path>` for a linked worktree. `derby/git.status`, `derby/git.diff`, `derby/git.branches`, `derby/git.log`, `derby/source.list`, `derby/source.read`, `derby/source.search` and `derby/source.patch` accept an optional `worktree_id`; omitted, empty or `main` targets the project root, while unknown or prunable IDs are `not_found`. `derby/source.patch`'s canonical request hash includes `worktree_id`, and its lock and patch root follow the resolved worktree.
+
+`derby/conversations.bindings` rows carry optional `worktree_id`, `worktree_name` and `worktree_gone` so sessions in linked worktrees group under their parent project and sessions whose worktree was pruned or removed can hide immediately.
+
 ## Removed: approvals (2026-12-14)
 
 Derby is a client for native poo sessions: agent tool calls use poo’s `permission/ask` (`allow` or `deny`), and paddock handles optional sandboxing. Derby adds no second decision layer; the owner’s direct optimistic `derby/source.patch` remains.

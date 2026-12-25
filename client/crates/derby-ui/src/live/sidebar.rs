@@ -458,6 +458,9 @@ impl Sidebar {
                                 b.harness,
                                 b.placement.map(|p| p.to_string()),
                                 b.room_id.map(|r| r.to_string()),
+                                b.worktree_id.map(|w| w.to_string()),
+                                b.worktree_name.map(|w| w.to_string()),
+                                b.worktree_gone.unwrap_or(false),
                             ),
                         )
                     })
@@ -467,18 +470,39 @@ impl Sidebar {
                     if j.saved().hidden.contains(&id) {
                         continue;
                     }
-                    let (project_id, harness, placement, room_id, terminal) = match visible.get(&id)
-                    {
-                        Some((project_id, harness, placement, room_id)) => (
+                    let (
+                        project_id,
+                        harness,
+                        placement,
+                        room_id,
+                        worktree_id,
+                        worktree_name,
+                        worktree_gone,
+                        terminal,
+                    ) = match visible.get(&id) {
+                        Some((
+                            project_id,
+                            harness,
+                            placement,
+                            room_id,
+                            worktree_id,
+                            worktree_name,
+                            worktree_gone,
+                        )) => (
                             project_id.clone(),
                             *harness,
                             placement.clone(),
                             room_id.clone(),
+                            worktree_id.clone(),
+                            worktree_name.clone(),
+                            *worktree_gone,
                             false,
                         ),
                         None => match matching_project(&self.building.projects, &row.working_dir) {
-                            Some(project_id) => (Some(project_id), None, None, None, false),
-                            None => (None, None, None, None, true),
+                            Some(project_id) => {
+                                (Some(project_id), None, None, None, None, None, false, false)
+                            }
+                            None => (None, None, None, None, None, None, false, true),
                         },
                     };
                     let can_fork = row.mode == "logged"
@@ -511,6 +535,9 @@ impl Sidebar {
                             terminal,
                             created_at,
                             last_activity,
+                            worktree_id,
+                            worktree_name,
+                            worktree_gone,
                         },
                     );
                 }

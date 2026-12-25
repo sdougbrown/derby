@@ -43,6 +43,7 @@ impl View {
 pub(super) fn start(
     host: &LiveHost,
     project_id: String,
+    worktree: Option<String>,
     source: &mut Source,
     view: &View,
     page_token: Option<wire::PageToken>,
@@ -60,6 +61,7 @@ pub(super) fn start(
                     path: Some(path.clone()),
                     page_token,
                     page_size: None,
+                    worktree_id: super::wire_worktree_id(worktree),
                 },
             )
         }
@@ -72,6 +74,7 @@ pub(super) fn start(
                 wire::SourceReadParams {
                     project_id,
                     path: path.clone(),
+                    worktree_id: super::wire_worktree_id(worktree),
                 },
             )
         }
@@ -88,6 +91,7 @@ pub(super) fn start(
                 query: query.clone(),
                 mode: if *regex { "regex" } else { "literal" }.into(),
                 file_glob: (!glob.is_empty()).then(|| glob.clone()),
+                worktree_id: super::wire_worktree_id(worktree),
             },
         ),
         View::Save(_) => {
@@ -100,6 +104,7 @@ pub(super) fn start(
                     original_sha256: patch.original_sha256.clone(),
                     new_text: patch.new_text.clone(),
                     idempotency_key: wire::IdempotencyKey(patch.idempotency_key.clone()),
+                    worktree_id: super::wire_worktree_id(worktree),
                 },
             )
         }

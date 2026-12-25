@@ -40,6 +40,10 @@ type CatalogService struct {
 	now               func() time.Time
 	paths             statePaths
 	mu                sync.RWMutex
+	worktreeCacheMu   sync.Mutex
+	worktreeCacheAt   time.Time
+	worktreeCacheSig  string
+	worktreeCache     []ProjectWorktrees
 	uploadSweepCancel context.CancelFunc
 	uploadSweepDone   <-chan struct{}
 	uploadSweepErr    error

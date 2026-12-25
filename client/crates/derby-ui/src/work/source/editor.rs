@@ -62,6 +62,7 @@ pub(crate) enum Confirm {
     Leave(Action),
     Menu(String, String),
     Tab(Tab),
+    Worktree(Option<String>, String),
     Reload,
     Replace,
 }
@@ -342,6 +343,13 @@ fn confirm(s: &mut State, frame: Frame, tx: &mut Tx) {
             s.model.work_mut().unwrap().tab = tab;
             tx.focus_when_shown(tab.key(), true);
             tx.scroll_into_view(tab.key());
+        }
+        Confirm::Worktree(target, key) => {
+            source.editor = None;
+            if let Some(work) = s.model.work_mut() {
+                work.select_worktree(target);
+            }
+            tx.focus_when_shown(key, true);
         }
         Confirm::Leave(action) => {
             source.editor = None;

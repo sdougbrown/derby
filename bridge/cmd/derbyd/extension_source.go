@@ -9,28 +9,31 @@ import (
 )
 
 type sourceSearchParams struct {
-	ProjectID *string `json:"project_id"`
-	Mode      *string `json:"mode"`
-	Query     *string `json:"query"`
-	Path      *string `json:"path"`
-	FileGlob  *string `json:"file_glob"`
+	ProjectID  *string `json:"project_id"`
+	WorktreeID *string `json:"worktree_id"`
+	Mode       *string `json:"mode"`
+	Query      *string `json:"query"`
+	Path       *string `json:"path"`
+	FileGlob   *string `json:"file_glob"`
 }
 
 var sourceReads = map[string]readMethod{
 	"derby/source.list": readWithParams(func(ctx context.Context, catalog *api.CatalogService, p struct {
-		ProjectID *string `json:"project_id"`
-		Path      string  `json:"path"`
-		PageSize  *int64  `json:"page_size"`
-		PageToken string  `json:"page_token"`
+		ProjectID  *string `json:"project_id"`
+		WorktreeID *string `json:"worktree_id"`
+		Path       string  `json:"path"`
+		PageSize   *int64  `json:"page_size"`
+		PageToken  string  `json:"page_token"`
 	}) (any, *rpcError) {
 		if p.ProjectID == nil {
 			return missingReadParam("project_id")
 		}
-		return readReply(catalog.ListSource(ctx, *p.ProjectID, p.Path, catalog.PublishedPage(p.PageSize, p.PageToken)))
+		return readReply(catalog.ListSource(ctx, *p.ProjectID, worktreeID(p.WorktreeID), p.Path, catalog.PublishedPage(p.PageSize, p.PageToken)))
 	}),
 	"derby/source.read": readWithParams(func(ctx context.Context, catalog *api.CatalogService, p struct {
-		ProjectID *string `json:"project_id"`
-		Path      *string `json:"path"`
+		ProjectID  *string `json:"project_id"`
+		WorktreeID *string `json:"worktree_id"`
+		Path       *string `json:"path"`
 	}) (any, *rpcError) {
 		if p.ProjectID == nil {
 			return missingReadParam("project_id")
@@ -38,7 +41,7 @@ var sourceReads = map[string]readMethod{
 		if p.Path == nil {
 			return missingReadParam("path")
 		}
-		return readReply(catalog.ReadSource(ctx, *p.ProjectID, *p.Path))
+		return readReply(catalog.ReadSource(ctx, *p.ProjectID, worktreeID(p.WorktreeID), *p.Path))
 	}),
 	"derby/source.search": dispatchSourceSearch,
 }
@@ -64,7 +67,7 @@ func dispatchSourceSearch(ctx context.Context, catalog *api.CatalogService, raw 
 	if err := catalog.CheckRequestBudget(compact.Len()); err != nil {
 		return readReply(nil, err)
 	}
-	return readReply(catalog.SearchSource(ctx, *p.ProjectID, api.SearchSourceRequest{
+	return readReply(catalog.SearchSource(ctx, *p.ProjectID, worktreeID(p.WorktreeID), api.SearchSourceRequest{
 		Mode: *p.Mode, Query: *p.Query, Path: p.Path, FileGlob: p.FileGlob,
 	}))
 }
@@ -72,6 +75,7 @@ func dispatchSourceSearch(ctx context.Context, catalog *api.CatalogService, raw 
 func dispatchSourcePatch(ctx context.Context, catalog *api.CatalogService, raw json.RawMessage) (any, *rpcError) {
 	var p struct {
 		ProjectID      *string `json:"project_id"`
+		WorktreeID     *string `json:"worktree_id"`
 		Path           *string `json:"path"`
 		OriginalSHA256 *string `json:"original_sha256"`
 		NewText        *string `json:"new_text"`
@@ -86,7 +90,7 @@ func dispatchSourcePatch(ctx context.Context, catalog *api.CatalogService, raw j
 	if err := checkWriteBudget(catalog, raw); err != nil {
 		return readReply(nil, err)
 	}
-	return mutationResult(catalog.PatchSource(ctx, *p.ProjectID, *p.Key, api.PatchSourceFileRequest{Path: *p.Path, OriginalSHA256: *p.OriginalSHA256, NewText: *p.NewText}))
+	return mutationResult(catalog.PatchSource(ctx, *p.ProjectID, *p.Key, api.PatchSourceFileRequest{Path: *p.Path, OriginalSHA256: *p.OriginalSHA256, NewText: *p.NewText, WorktreeID: worktreeID(p.WorktreeID)}))
 }
 
 func checkWriteBudget(catalog *api.CatalogService, raw json.RawMessage) *api.APIError {

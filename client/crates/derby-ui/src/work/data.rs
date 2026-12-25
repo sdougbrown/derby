@@ -16,9 +16,44 @@ pub struct Work {
     pub automations: Pages<Automation>,
     pub source: super::source::Source,
     pub git: super::git::Git,
+    pub worktrees: Vec<Worktree>,
+    pub worktree_id: Option<String>,
 }
 
-#[derive(Clone, Debug, Default)]
+impl Work {
+    pub fn select_worktree(&mut self, id: Option<String>) {
+        let id = id.filter(|value| value != "main");
+        if self.worktree_id == id {
+            return;
+        }
+        if self.source.editor.as_ref().is_some_and(|e| e.saving) {
+            return;
+        }
+        self.worktree_id = id;
+        self.git.clear();
+        self.source.clear();
+        if self.fetch != Fetch::Fixture {
+            self.fetch = Fetch::Refresh;
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Worktree {
+    pub id: String,
+    pub name: String,
+    pub path_display: String,
+    pub branch: Option<String>,
+    pub head_sha: String,
+    pub is_main: bool,
+    pub dirty: bool,
+    pub modified_count: u64,
+    pub untracked_count: u64,
+    pub merged: bool,
+    pub prunable: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum Fetch {
     #[default]
     Fixture,
@@ -93,7 +128,7 @@ pub struct Automation {
     pub status: Option<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum ReadError {
     NotFound(String),
     InvalidPagination(String),
@@ -170,5 +205,56 @@ impl<T> Pages<T> {
                 "This page is no longer available.".into(),
             ));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::work::{
+        git::Section,
+        source::{Editor, SourceRead},
+    };
+
+    #[test]
+    fn select_worktree_preserves_in_flight_save_and_resets_idle_state() {
+        let mut work = Work {
+            fetch: Fetch::Ready,
+            ..Work::default()
+        };
+        work.source.live = true;
+        work.source.selected = Some("README.md".into());
+        let mut editor = Editor::new(
+            SourceRead {
+                path: "README.md".into(),
+                preview_text: "old".into(),
+                sha256: "abc".into(),
+                size_bytes: 3,
+                line_count: Some(1),
+                media_type: "text/markdown".into(),
+                truncated: false,
+                updated_at: None,
+            },
+            None,
+        );
+        editor.saving = true;
+        work.source.editor = Some(editor);
+        work.git.section = Section::Branches;
+        work.git.expanded = Some("abc123".into());
+
+        work.select_worktree(Some("wt-1".into()));
+        assert_eq!(work.worktree_id, None);
+        assert!(work.source.editor.as_ref().is_some_and(|e| e.saving));
+        assert_eq!(work.fetch, Fetch::Ready);
+
+        work.source.editor.as_mut().unwrap().saving = false;
+        work.select_worktree(Some("wt-1".into()));
+        assert_eq!(work.worktree_id.as_deref(), Some("wt-1"));
+        assert!(work.source.live);
+        assert!(work.source.editor.is_none());
+        assert!(work.source.selected.is_none());
+        assert_eq!(work.git.section, Section::Branches);
+        assert!(work.git.expanded.is_none());
+        assert_eq!(work.fetch, Fetch::Refresh);
     }
 }
