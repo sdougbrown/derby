@@ -147,10 +147,21 @@ func NewManager(ctx context.Context, opts Options) (*Manager, error) {
 		return nil, fmt.Errorf("room manager: read rooms: %w", err)
 	}
 	for _, entry := range entries {
-		if !entry.IsDir() || !ValidRoomID(entry.Name()) {
+		if !entry.IsDir() {
 			continue
 		}
 		dir := filepath.Join(roomsDir, entry.Name())
+		if id, staging := strings.CutPrefix(entry.Name(), creatingPrefix); staging && ValidRoomID(id) {
+			if err := os.RemoveAll(dir); err != nil {
+				logger.Warn("room: clean up interrupted creation", "room", id, "error", err)
+			} else {
+				logger.Debug("room: removed interrupted creation", "room", id)
+			}
+			continue
+		}
+		if !ValidRoomID(entry.Name()) {
+			continue
+		}
 		meta, err := readRoomMeta(dir)
 		if err != nil {
 			cancel()
@@ -359,6 +370,34 @@ func (m *Manager) Unwatch(target Target) {
 	}
 }
 
+// The staging directory reserves the ID while head creation runs without the lock.
+func (m *Manager) stageRoom() (string, string, *EngineError) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return "", "", serviceUnavailableError("room manager is closed")
+	}
+	for i := 0; i < 32; i++ {
+		id := m.newID()
+		if !ValidRoomID(id) || m.rooms[id] != nil {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(m.roomsDir, id)); err == nil {
+			continue
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", "", serviceUnavailableError("check room directory: %v", err)
+		}
+		dir := filepath.Join(m.roomsDir, creatingPrefix+id)
+		if err := createRoomDir(dir); errors.Is(err, os.ErrExist) {
+			continue
+		} else if err != nil {
+			return "", "", serviceUnavailableError("create room directory: %v", err)
+		}
+		return id, dir, nil
+	}
+	return "", "", serviceUnavailableError("could not allocate a room id")
+}
+
 // Create validates, creates head sessions, and persists a new room.
 func (m *Manager) Create(ctx context.Context, req CreateRequest) (Detail, *EngineError) {
 	name := strings.TrimSpace(req.Name)
@@ -407,40 +446,17 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (Detail, *Engin
 			return Detail{}, invalidParamsError("head %q harness must be %q, %q, %q, or %q", spec.Name, HarnessPoo, HarnessAgy, HarnessClaude, HarnessCodex)
 		}
 	}
-	m.mu.RLock()
-	closed := m.closed
-	m.mu.RUnlock()
-	if closed {
-		return Detail{}, serviceUnavailableError("room manager is closed")
+	roomID, stagingDir, stageErr := m.stageRoom()
+	if stageErr != nil {
+		return Detail{}, stageErr
 	}
-	roomID := ""
-	for i := 0; i < 32; i++ {
-		candidate := m.newID()
-		if !ValidRoomID(candidate) {
-			continue
+	defer func() {
+		if stagingDir != "" {
+			if err := os.RemoveAll(stagingDir); err != nil {
+				m.logger.Warn("room: clean up failed creation", "room", roomID, "error", err)
+			}
 		}
-		m.mu.RLock()
-		_, exists := m.rooms[candidate]
-		m.mu.RUnlock()
-		if exists {
-			continue
-		}
-		if _, err := os.Stat(filepath.Join(m.roomsDir, candidate)); err == nil {
-			continue
-		}
-		roomID = candidate
-		break
-	}
-	if roomID == "" {
-		return Detail{}, serviceUnavailableError("could not allocate a room id")
-	}
-	roomDir := filepath.Join(m.roomsDir, roomID)
-	if err := createRoomDir(roomDir); err != nil {
-		return Detail{}, serviceUnavailableError("create room directory: %v", err)
-	}
-	cleanup := func() {
-		_ = os.RemoveAll(roomDir)
-	}
+	}()
 	heads := make([]Head, 0, len(req.Heads))
 	for _, spec := range req.Heads {
 		head := Head{
@@ -455,18 +471,15 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (Detail, *Engin
 		if spec.SessionID != "" {
 			harnessName, _, err := m.driver.ValidateExistingSession(ctx, spec.SessionID)
 			if err != nil {
-				cleanup()
 				return Detail{}, asEngineError(err, DataUnavailable)
 			}
 			if harnessName == "" {
 				harnessName = spec.Harness
 			}
 			if !ValidHarness(harnessName) {
-				cleanup()
 				return Detail{}, invalidParamsError("head %q harness must be %q, %q, %q, or %q", spec.Name, HarnessPoo, HarnessAgy, HarnessClaude, HarnessCodex)
 			}
 			if spec.Harness != "" && spec.Harness != harnessName {
-				cleanup()
 				return Detail{}, invalidParamsError("head %q harness %q does not match session harness %q", spec.Name, spec.Harness, harnessName)
 			}
 			head.Harness = harnessName
@@ -479,11 +492,9 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (Detail, *Engin
 		} else {
 			sessionID, err := m.driver.CreateHead(ctx, workingDir, req.ProjectID, roomID, spec)
 			if err != nil {
-				cleanup()
 				return Detail{}, asEngineError(err, DataUnavailable)
 			}
 			if sessionID == "" {
-				cleanup()
 				return Detail{}, serviceUnavailableError("head driver returned no session id for %q", spec.Name)
 			}
 			head.SessionID = sessionID
@@ -503,22 +514,21 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (Detail, *Engin
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}
-	if err := writeRoomMeta(roomDir, &meta); err != nil {
-		cleanup()
+	if err := writeRoomMeta(stagingDir, &meta); err != nil {
 		return Detail{}, serviceUnavailableError("write room metadata: %v", err)
 	}
-	journal, events, counts, nextSeq, err := openRoomJournal(roomDir)
-	if err != nil {
-		cleanup()
-		return Detail{}, serviceUnavailableError("open room journal: %v", err)
-	}
-	actor := newRoomActor(m, roomDir, meta, journal, events, counts, nextSeq)
+	roomDir := filepath.Join(m.roomsDir, roomID)
+	actor := newRoomActor(m, roomDir, meta, newRoomJournal(roomDir), []Event{}, map[string]int{}, 1)
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
-		cleanup()
 		return Detail{}, serviceUnavailableError("room manager is closed")
 	}
+	if err := os.Rename(stagingDir, roomDir); err != nil {
+		m.mu.Unlock()
+		return Detail{}, serviceUnavailableError("publish room: %v", err)
+	}
+	stagingDir = ""
 	m.rooms[roomID] = actor
 	m.mu.Unlock()
 	actor.mu.Lock()

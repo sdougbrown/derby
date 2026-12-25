@@ -31,6 +31,7 @@ type scriptedDriver struct {
 	creates   []HeadSpec
 	valid     map[string]struct{ Harness, WorkingDir string }
 	createErr map[string]error
+	onCreate  func(roomID string)
 	prompts   []scriptedPrompt
 	cancels   []Head
 	answers   []scriptedAnswer
@@ -39,7 +40,10 @@ type scriptedDriver struct {
 	answerFn  func(Head, string, string) (bool, error)
 }
 
-func (d *scriptedDriver) CreateHead(_ context.Context, _, _, _ string, spec HeadSpec) (string, error) {
+func (d *scriptedDriver) CreateHead(_ context.Context, _, _, roomID string, spec HeadSpec) (string, error) {
+	if d.onCreate != nil {
+		d.onCreate(roomID)
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.creates = append(d.creates, spec)
@@ -244,6 +248,72 @@ func headPrompt(prompts []scriptedPrompt, name string, index int) (string, bool)
 		seen++
 	}
 	return "", false
+}
+
+func TestCreateReservesRoomIDWithoutPublishingDuringHeadCreation(t *testing.T) {
+	root := t.TempDir()
+	driver := &scriptedDriver{}
+	const first = "rm-01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	const second = "rm-01ARZ3NDEKTSV4RRFFQ69G5FAW"
+	mgr := openTestManager(t, root, driver, func(opts *Options) {
+		attempts := 0
+		opts.NewID = func() string {
+			attempts++
+			if attempts <= 2 {
+				return first
+			}
+			return second
+		}
+	})
+	req := CreateRequest{Heads: []HeadSpec{{Name: "a", Harness: HarnessPoo}}}
+	driver.onCreate = func(id string) {
+		driver.onCreate = nil
+		if _, err := os.Lstat(filepath.Join(root, "rooms", id)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("room visible before the head was created: %v", err)
+		}
+		if other := createTestRoom(t, mgr, req); other.RoomID == id {
+			t.Fatalf("overlapping create reused %s", id)
+		}
+	}
+	createTestRoom(t, mgr, req)
+	if rooms := mgr.List(); len(rooms) != 2 {
+		t.Fatalf("rooms after overlapping creates = %+v, want two", rooms)
+	}
+}
+
+func TestNewManagerCleansInterruptedCreationAndLoadsPublishedRooms(t *testing.T) {
+	root := t.TempDir()
+	mgr := openTestManager(t, root, &scriptedDriver{})
+	detail := createTestRoom(t, mgr, CreateRequest{Heads: []HeadSpec{{Name: "a", Harness: HarnessPoo}}})
+	if err := mgr.Close(); err != nil {
+		t.Fatal(err)
+	}
+	staging := filepath.Join(root, "rooms", ".creating-rm-01ARZ3NDEKTSV4RRFFQ69G5FAV")
+	if err := os.Mkdir(staging, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staging, "meta.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reopened := openTestManager(t, root, &scriptedDriver{})
+	if rooms := reopened.List(); len(rooms) != 1 || rooms[0].RoomID != detail.RoomID {
+		t.Fatalf("rooms after restart = %+v, want only %s", rooms, detail.RoomID)
+	}
+	if _, err := os.Lstat(staging); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("staging directory was not removed: %v", err)
+	}
+}
+
+func TestNewManagerRejectsPublishedRoomWithoutMetadata(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "rooms", "rm-01ARZ3NDEKTSV4RRFFQ69G5FAV")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := NewManager(context.Background(), Options{StateRoot: root, Driver: &scriptedDriver{}})
+	if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "meta.json") {
+		t.Fatalf("NewManager error = %v, want missing meta.json", err)
+	}
 }
 
 func TestJournalRecoveryDropsTornTailAndRestoresCounters(t *testing.T) {
