@@ -1140,3 +1140,39 @@ func TestBindingSessionDirectory(t *testing.T) {
 		}
 	}
 }
+
+func TestGateCreateHoldsSessionEventsUntilReplyIsSent(t *testing.T) {
+	root := t.TempDir()
+	bindings, err := store.OpenBindings(filepath.Join(t.TempDir(), "bindings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := testGate(t, bindings, func() ([]projects.ProjectRecord, error) { return nil, nil }, root, "")
+	conn, ws := startGateProxy(t, gate)
+
+	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"c1","method":"session/create","params":{"working_dir":"-"}}`)
+	reqID, method, _ := decodeGateRequest(t, awaitUpstreamWrite(t, conn))
+	if method != "session/create" {
+		t.Fatalf("upstream method = %q", method)
+	}
+
+	// Send the create reply and immediate seq 1 + seq 2 notifications back-to-back
+	// before bindings.Publish completes. The client must receive the create reply
+	// first, followed by seq 1 and seq 2 in order.
+	conn.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"session_id":"s-order","opening":1}}`, reqID))
+	conn.send(t, `{"jsonrpc":"2.0","method":"event","params":{"type":"feed.started","session_id":"s-order","seq":1,"feed":"avenor-status","instance":"i1","attempt":1}}`)
+	conn.send(t, `{"jsonrpc":"2.0","method":"event","params":{"type":"run.started","session_id":"s-order","seq":2,"run_id":"r1","trigger":"prompt"}}`)
+
+	first := decodeTestFrame(t, readWSFrame(t, ws))
+	if string(first.ID) != `"c1"` || first.Error != nil {
+		t.Fatalf("first frame = %+v, want session/create reply for c1", first)
+	}
+	second := decodeTestFrame(t, readWSFrame(t, ws))
+	if second.Method != "event" || !strings.Contains(string(second.Params), `"seq":1`) {
+		t.Fatalf("second frame = %+v, want seq 1 event", second)
+	}
+	third := decodeTestFrame(t, readWSFrame(t, ws))
+	if third.Method != "event" || !strings.Contains(string(third.Params), `"seq":2`) {
+		t.Fatalf("third frame = %+v, want seq 2 event", third)
+	}
+}

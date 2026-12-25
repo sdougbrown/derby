@@ -16,7 +16,7 @@ import (
 	"sync"
 )
 
-const e2ePooVersion = "v0.34.1"
+const e2ePooVersion = "v0.36.0"
 
 type scriptedToolCall struct {
 	Name      string

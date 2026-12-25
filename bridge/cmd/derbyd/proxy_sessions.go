@@ -669,7 +669,7 @@ func (g *sessionGate) handleCreate(c *proxyConn, id json.RawMessage, raw json.Ra
 		c.gateError(id, rpcErrorf(codeInternalError, "internal_error", "%s", err))
 		return
 	}
-	response, err := c.clientCall(c.ctx, id, "session/create", encoded)
+	response, err := c.clientCallHoldingSession(c.ctx, id, "session/create", encoded)
 	if err != nil {
 		g.publication.Unlock()
 		cleanupWorkspace(workspace)
@@ -720,7 +720,7 @@ func (g *sessionGate) handleFork(c *proxyConn, id json.RawMessage, raw json.RawM
 	}
 	g.publication.Lock()
 	parent, _ := g.bindings.Lookup(sourceID)
-	response, err := c.clientCall(c.ctx, id, "session/fork", encoded)
+	response, err := c.clientCallHoldingSession(c.ctx, id, "session/fork", encoded)
 	if err != nil {
 		g.publication.Unlock()
 		c.gateError(id, rpcErrorf(codeServerError, "service_unavailable", "%s", err))
@@ -817,6 +817,12 @@ func (g *sessionGate) finishPublication(c *proxyConn, id json.RawMessage, respon
 		c.gateError(id, rpcErrorf(codeServerError, "service_unavailable", "session response named no session"))
 		return
 	}
+	published := false
+	defer func() {
+		if !published {
+			c.dropHeldSessionEvents(sessionID)
+		}
+	}()
 	if strings.HasPrefix(sessionID, "av-") {
 		cleanupWorkspace(workspace)
 		closeParams, _ := json.Marshal(map[string]string{"session_id": sessionID})
@@ -840,7 +846,8 @@ func (g *sessionGate) finishPublication(c *proxyConn, id json.RawMessage, respon
 		c.gateError(id, rpcErrorf(codeServerError, "service_unavailable", "publish session binding: %v", errors.Join(err, hideErr)))
 		return
 	}
-	c.gateRawResult(id, env.Result)
+	published = true
+	c.publishHeldSessionResult(id, sessionID, env.Result)
 }
 
 func (g *sessionGate) handleList(c *proxyConn, id json.RawMessage, raw json.RawMessage) {
