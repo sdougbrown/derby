@@ -1,0 +1,2064 @@
+{
+  "bounds": [
+    0.0,
+    0.0,
+    1280.0,
+    800.0
+  ],
+  "children": [
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1280.0,
+        800.0
+      ],
+      "children": [
+        {
+          "bounds": [
+            0.0,
+            0.0,
+            1227.0,
+            775.0
+          ],
+          "children": [
+            {
+              "bounds": [
+                0.0,
+                0.0,
+                1227.0,
+                775.0
+              ],
+              "children": [
+                {
+                  "bounds": [
+                    0.0,
+                    0.0,
+                    288.0,
+                    775.0
+                  ],
+                  "children": [
+                    {
+                      "bounds": [
+                        0.0,
+                        0.0,
+                        288.0,
+                        775.0
+                      ],
+                      "children": [
+                        {
+                          "bounds": [
+                            0.0,
+                            0.0,
+                            288.0,
+                            48.0
+                          ],
+                          "key": "sidebar-titlebar",
+                          "role": "group"
+                        },
+                        {
+                          "bounds": [
+                            0.0,
+                            48.0,
+                            288.0,
+                            727.0
+                          ],
+                          "children": [
+                            {
+                              "bounds": [
+                                0.0,
+                                48.0,
+                                288.0,
+                                727.0
+                              ],
+                              "children": [
+                                {
+                                  "bounds": [
+                                    0.0,
+                                    48.0,
+                                    288.0,
+                                    52.0
+                                  ],
+                                  "children": [
+                                    {
+                                      "bounds": [
+                                        8.0,
+                                        60.0,
+                                        272.0,
+                                        32.0
+                                      ],
+                                      "children": [
+                                        {
+                                          "bounds": [
+                                            16.0,
+                                            66.0,
+                                            220.0,
+                                            20.0
+                                          ],
+                                          "name": "Sessions",
+                                          "role": "label"
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "expand"
+                                          ],
+                                          "bounds": [
+                                            240.0,
+                                            60.0,
+                                            32.0,
+                                            32.0
+                                          ],
+                                          "description": "Filter sessions",
+                                          "key": "open-filter",
+                                          "name": "Filter sessions",
+                                          "role": "button",
+                                          "states": [
+                                            "collapsed"
+                                          ]
+                                        }
+                                      ],
+                                      "key": "sessions-header-bar",
+                                      "role": "group"
+                                    }
+                                  ],
+                                  "key": "sidebar-header",
+                                  "role": "group"
+                                },
+                                {
+                                  "actions": [
+                                    "scroll-up",
+                                    "scroll-down",
+                                    "set-scroll-offset"
+                                  ],
+                                  "bounds": [
+                                    0.0,
+                                    100.0,
+                                    288.0,
+                                    675.0
+                                  ],
+                                  "children": [
+                                    {
+                                      "actions": [
+                                        "scroll-into-view"
+                                      ],
+                                      "bounds": [
+                                        0.0,
+                                        100.0,
+                                        288.0,
+                                        280.0
+                                      ],
+                                      "children": [
+                                        {
+                                          "actions": [
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            8.0,
+                                            100.0,
+                                            272.0,
+                                            28.0
+                                          ],
+                                          "children": [
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "collapse",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                8.0,
+                                                100.0,
+                                                28.0,
+                                                28.0
+                                              ],
+                                              "key": "project-atlas",
+                                              "name": "atlas sessions, 4",
+                                              "role": "button",
+                                              "states": [
+                                                "expanded"
+                                              ]
+                                            },
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                36.0,
+                                                100.0,
+                                                212.0,
+                                                28.0
+                                              ],
+                                              "children": [
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    239.0,
+                                                    104.0,
+                                                    9.1,
+                                                    20.0
+                                                  ],
+                                                  "name": "4",
+                                                  "role": "label"
+                                                }
+                                              ],
+                                              "key": "work-atlas",
+                                              "name": "Open work for atlas",
+                                              "role": "button"
+                                            },
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "expand",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                248.0,
+                                                100.0,
+                                                32.0,
+                                                28.0
+                                              ],
+                                              "hasPopup": "menu",
+                                              "key": "project-actions-atlas",
+                                              "name": "Project actions",
+                                              "role": "button",
+                                              "states": [
+                                                "collapsed"
+                                              ]
+                                            }
+                                          ],
+                                          "key": "group-atlas",
+                                          "role": "group"
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "context-menu",
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            8.0,
+                                            128.0,
+                                            272.0,
+                                            28.0
+                                          ],
+                                          "key": "session-a",
+                                          "name": "Index the route table",
+                                          "position": 2,
+                                          "role": "list-item",
+                                          "states": [
+                                            "unselected"
+                                          ]
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "context-menu",
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            8.0,
+                                            156.0,
+                                            272.0,
+                                            28.0
+                                          ],
+                                          "key": "session-b",
+                                          "name": "Review cache invalidation",
+                                          "position": 3,
+                                          "role": "list-item",
+                                          "states": [
+                                            "unselected"
+                                          ]
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "context-menu",
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            8.0,
+                                            184.0,
+                                            272.0,
+                                            28.0
+                                          ],
+                                          "key": "session-c",
+                                          "name": "Update the setup guide",
+                                          "position": 4,
+                                          "role": "list-item",
+                                          "states": [
+                                            "unselected"
+                                          ]
+                                        },
+                                        {
+                                          "actions": [
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            8.0,
+                                            212.0,
+                                            272.0,
+                                            28.0
+                                          ],
+                                          "children": [
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "expand",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                8.0,
+                                                212.0,
+                                                24.0,
+                                                28.0
+                                              ],
+                                              "key": "room-expand-rm-01ARZ3NDEKTSV4RRFFQ69G5FA0",
+                                              "name": "Expand Rollout room agents",
+                                              "role": "button",
+                                              "states": [
+                                                "collapsed"
+                                              ]
+                                            },
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                32.0,
+                                                212.0,
+                                                248.0,
+                                                28.0
+                                              ],
+                                              "key": "room-select-rm-01ARZ3NDEKTSV4RRFFQ69G5FA0",
+                                              "name": "Session Rollout room, 2 agents (poo, agy), Waiting, ~/Code/atlas",
+                                              "role": "button"
+                                            }
+                                          ],
+                                          "key": "room-rm-01ARZ3NDEKTSV4RRFFQ69G5FA0",
+                                          "role": "group"
+                                        },
+                                        {
+                                          "actions": [
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            8.0,
+                                            240.0,
+                                            272.0,
+                                            28.0
+                                          ],
+                                          "children": [
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "collapse",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                8.0,
+                                                240.0,
+                                                28.0,
+                                                28.0
+                                              ],
+                                              "key": "project-quarry",
+                                              "name": "quarry sessions, 1",
+                                              "role": "button",
+                                              "states": [
+                                                "expanded"
+                                              ]
+                                            },
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                36.0,
+                                                240.0,
+                                                212.0,
+                                                28.0
+                                              ],
+                                              "children": [
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    242.3,
+                                                    244.0,
+                                                    5.7,
+                                                    20.0
+                                                  ],
+                                                  "name": "1",
+                                                  "role": "label"
+                                                }
+                                              ],
+                                              "key": "work-quarry",
+                                              "name": "Open work for quarry",
+                                              "role": "button"
+                                            },
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "expand",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                248.0,
+                                                240.0,
+                                                32.0,
+                                                28.0
+                                              ],
+                                              "hasPopup": "menu",
+                                              "key": "project-actions-quarry",
+                                              "name": "Project actions",
+                                              "role": "button",
+                                              "states": [
+                                                "collapsed"
+                                              ]
+                                            }
+                                          ],
+                                          "key": "group-quarry",
+                                          "role": "group"
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "context-menu",
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            8.0,
+                                            268.0,
+                                            272.0,
+                                            28.0
+                                          ],
+                                          "key": "session-d",
+                                          "name": "Trace a flaky migration",
+                                          "position": 7,
+                                          "role": "list-item",
+                                          "states": [
+                                            "unselected"
+                                          ]
+                                        },
+                                        {
+                                          "actions": [
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            8.0,
+                                            296.0,
+                                            272.0,
+                                            28.0
+                                          ],
+                                          "children": [
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "collapse",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                8.0,
+                                                296.0,
+                                                28.0,
+                                                28.0
+                                              ],
+                                              "key": "project-tide",
+                                              "name": "tide sessions, 0",
+                                              "role": "button",
+                                              "states": [
+                                                "expanded"
+                                              ]
+                                            },
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                36.0,
+                                                296.0,
+                                                212.0,
+                                                28.0
+                                              ],
+                                              "children": [
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    239.2,
+                                                    300.0,
+                                                    8.8,
+                                                    20.0
+                                                  ],
+                                                  "name": "0",
+                                                  "role": "label"
+                                                }
+                                              ],
+                                              "key": "work-tide",
+                                              "name": "Open work for tide",
+                                              "role": "button"
+                                            },
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "expand",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                248.0,
+                                                296.0,
+                                                32.0,
+                                                28.0
+                                              ],
+                                              "hasPopup": "menu",
+                                              "key": "project-actions-tide",
+                                              "name": "Project actions",
+                                              "role": "button",
+                                              "states": [
+                                                "collapsed"
+                                              ]
+                                            }
+                                          ],
+                                          "key": "group-tide",
+                                          "role": "group"
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "collapse",
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            8.0,
+                                            324.0,
+                                            272.0,
+                                            28.0
+                                          ],
+                                          "key": "unbound",
+                                          "name": "Isolated, 1",
+                                          "role": "button",
+                                          "states": [
+                                            "expanded"
+                                          ]
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "context-menu",
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            8.0,
+                                            352.0,
+                                            272.0,
+                                            28.0
+                                          ],
+                                          "key": "session-g",
+                                          "name": "Check shell startup time",
+                                          "position": 10,
+                                          "role": "list-item",
+                                          "states": [
+                                            "unselected"
+                                          ]
+                                        }
+                                      ],
+                                      "key": "sidebar-list",
+                                      "name": "Sessions",
+                                      "role": "list",
+                                      "setSize": 10
+                                    }
+                                  ],
+                                  "key": "sidebar-scroll",
+                                  "role": "scroll-view",
+                                  "scroll": [
+                                    0.0,
+                                    0.0,
+                                    0.0
+                                  ],
+                                  "states": [
+                                    "clips"
+                                  ]
+                                }
+                              ],
+                              "key": "sidebar",
+                              "role": "group"
+                            }
+                          ],
+                          "key": "pane-body",
+                          "role": "group"
+                        }
+                      ],
+                      "key": "pane-content",
+                      "role": "group"
+                    },
+                    {
+                      "actions": [
+                        "focus",
+                        "increment",
+                        "decrement",
+                        "set-value"
+                      ],
+                      "bounds": [
+                        282.0,
+                        0.0,
+                        6.0,
+                        775.0
+                      ],
+                      "key": "sidebar-grip",
+                      "name": "Resize sessions",
+                      "range": [
+                        288.0,
+                        220.0,
+                        380.0,
+                        8.0
+                      ],
+                      "role": "splitter"
+                    }
+                  ],
+                  "key": "sidebar-pane",
+                  "name": "Sidebar",
+                  "role": "region"
+                },
+                {
+                  "bounds": [
+                    288.0,
+                    0.0,
+                    939.0,
+                    775.0
+                  ],
+                  "children": [
+                    {
+                      "bounds": [
+                        288.0,
+                        0.0,
+                        939.0,
+                        48.0
+                      ],
+                      "children": [
+                        {
+                          "bounds": [
+                            288.0,
+                            0.0,
+                            939.0,
+                            48.0
+                          ],
+                          "children": [
+                            {
+                              "bounds": [
+                                737.3,
+                                14.0,
+                                40.4,
+                                20.0
+                              ],
+                              "key": "title",
+                              "name": "Derby",
+                              "role": "label"
+                            }
+                          ],
+                          "key": "center",
+                          "role": "group"
+                        },
+                        {
+                          "bounds": [
+                            300.0,
+                            24.0,
+                            0.0,
+                            0.0
+                          ],
+                          "key": "leading",
+                          "role": "group"
+                        },
+                        {
+                          "bounds": [
+                            1215.0,
+                            24.0,
+                            0.0,
+                            0.0
+                          ],
+                          "key": "trailing",
+                          "role": "group"
+                        }
+                      ],
+                      "key": "toolbar",
+                      "name": "Derby",
+                      "role": "toolbar"
+                    },
+                    {
+                      "bounds": [
+                        288.0,
+                        48.0,
+                        939.0,
+                        727.0
+                      ],
+                      "children": [
+                        {
+                          "bounds": [
+                            288.0,
+                            48.0,
+                            939.0,
+                            727.0
+                          ],
+                          "children": [
+                            {
+                              "bounds": [
+                                288.0,
+                                48.0,
+                                939.0,
+                                727.0
+                              ],
+                              "children": [
+                                {
+                                  "bounds": [
+                                    288.0,
+                                    48.0,
+                                    939.0,
+                                    52.0
+                                  ],
+                                  "children": [
+                                    {
+                                      "bounds": [
+                                        308.0,
+                                        64.0,
+                                        590.1,
+                                        20.0
+                                      ],
+                                      "key": "room-title",
+                                      "name": "Rollout room",
+                                      "role": "label"
+                                    },
+                                    {
+                                      "bounds": [
+                                        906.1,
+                                        59.0,
+                                        66.1,
+                                        30.0
+                                      ],
+                                      "children": [
+                                        {
+                                          "bounds": [
+                                            933.1,
+                                            64.0,
+                                            31.1,
+                                            20.0
+                                          ],
+                                          "name": "atlas",
+                                          "role": "label"
+                                        }
+                                      ],
+                                      "key": "room-location",
+                                      "role": "group"
+                                    },
+                                    {
+                                      "actions": [
+                                        "click",
+                                        "focus",
+                                        "expand"
+                                      ],
+                                      "bounds": [
+                                        980.2,
+                                        59.0,
+                                        79.4,
+                                        30.0
+                                      ],
+                                      "hasPopup": "dialog",
+                                      "key": "room-agents-trigger",
+                                      "name": "Agents: 2 agents",
+                                      "role": "button",
+                                      "states": [
+                                        "collapsed"
+                                      ]
+                                    },
+                                    {
+                                      "actions": [
+                                        "click",
+                                        "focus",
+                                        "expand"
+                                      ],
+                                      "bounds": [
+                                        1067.6,
+                                        59.0,
+                                        99.4,
+                                        30.0
+                                      ],
+                                      "children": [
+                                        {
+                                          "bounds": [
+                                            1076.6,
+                                            64.0,
+                                            81.4,
+                                            20.0
+                                          ],
+                                          "name": "+ Add agent",
+                                          "role": "label"
+                                        }
+                                      ],
+                                      "key": "room-add-head",
+                                      "name": "Add agent",
+                                      "role": "button",
+                                      "states": [
+                                        "collapsed"
+                                      ]
+                                    },
+                                    {
+                                      "actions": [
+                                        "click",
+                                        "focus",
+                                        "expand"
+                                      ],
+                                      "bounds": [
+                                        1175.0,
+                                        60.0,
+                                        32.0,
+                                        28.0
+                                      ],
+                                      "hasPopup": "menu",
+                                      "key": "room-actions",
+                                      "name": "Session actions",
+                                      "role": "button",
+                                      "states": [
+                                        "collapsed"
+                                      ]
+                                    }
+                                  ],
+                                  "key": "room-header",
+                                  "role": "group"
+                                },
+                                {
+                                  "bounds": [
+                                    288.0,
+                                    100.0,
+                                    939.0,
+                                    675.0
+                                  ],
+                                  "children": [
+                                    {
+                                      "bounds": [
+                                        389.5,
+                                        100.0,
+                                        736.0,
+                                        655.0
+                                      ],
+                                      "children": [
+                                        {
+                                          "actions": [
+                                            "focus",
+                                            "scroll-up",
+                                            "scroll-down",
+                                            "set-scroll-offset"
+                                          ],
+                                          "bounds": [
+                                            389.5,
+                                            100.0,
+                                            736.0,
+                                            523.0
+                                          ],
+                                          "children": [
+                                            {
+                                              "actions": [
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                389.5,
+                                                57.0,
+                                                736.0,
+                                                66.0
+                                              ],
+                                              "children": [
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    401.5,
+                                                    67.0,
+                                                    49.9,
+                                                    16.0
+                                                  ],
+                                                  "children": [
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        408.5,
+                                                        69.0,
+                                                        35.9,
+                                                        12.0
+                                                      ],
+                                                      "name": "human",
+                                                      "role": "label"
+                                                    }
+                                                  ],
+                                                  "key": "room-event-1-author",
+                                                  "role": "group"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    1085.3,
+                                                    69.0,
+                                                    28.3,
+                                                    12.0
+                                                  ],
+                                                  "name": "12:00",
+                                                  "role": "label"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    401.5,
+                                                    89.0,
+                                                    712.0,
+                                                    24.0
+                                                  ],
+                                                  "children": [
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        401.5,
+                                                        89.0,
+                                                        712.0,
+                                                        24.0
+                                                      ],
+                                                      "key": "b0",
+                                                      "name": "Plan the rollout for the new cache.",
+                                                      "role": "label"
+                                                    }
+                                                  ],
+                                                  "key": "room-event-1-body",
+                                                  "role": "group"
+                                                }
+                                              ],
+                                              "key": "room-event-1",
+                                              "name": "human message",
+                                              "role": "article"
+                                            },
+                                            {
+                                              "actions": [
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                389.5,
+                                                139.0,
+                                                736.0,
+                                                66.0
+                                              ],
+                                              "children": [
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    401.5,
+                                                    149.0,
+                                                    59.7,
+                                                    16.0
+                                                  ],
+                                                  "children": [
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        425.5,
+                                                        151.0,
+                                                        28.7,
+                                                        12.0
+                                                      ],
+                                                      "name": "alpha",
+                                                      "role": "label"
+                                                    }
+                                                  ],
+                                                  "key": "room-event-2-author",
+                                                  "role": "group"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    1087.8,
+                                                    151.0,
+                                                    25.8,
+                                                    12.0
+                                                  ],
+                                                  "name": "12:01",
+                                                  "role": "label"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    401.5,
+                                                    171.0,
+                                                    712.0,
+                                                    24.0
+                                                  ],
+                                                  "children": [
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        401.5,
+                                                        171.0,
+                                                        712.0,
+                                                        24.0
+                                                      ],
+                                                      "key": "b0",
+                                                      "name": "I’ll inspect the build first.",
+                                                      "role": "label"
+                                                    }
+                                                  ],
+                                                  "key": "room-event-2-body",
+                                                  "role": "group"
+                                                }
+                                              ],
+                                              "key": "room-event-2",
+                                              "name": "alpha message",
+                                              "role": "article"
+                                            },
+                                            {
+                                              "actions": [
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                389.5,
+                                                221.0,
+                                                736.0,
+                                                86.0
+                                              ],
+                                              "children": [
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    401.5,
+                                                    231.0,
+                                                    41.1,
+                                                    16.0
+                                                  ],
+                                                  "children": [
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        408.5,
+                                                        233.0,
+                                                        27.1,
+                                                        12.0
+                                                      ],
+                                                      "name": "room",
+                                                      "role": "label"
+                                                    }
+                                                  ],
+                                                  "key": "room-event-3-author",
+                                                  "role": "group"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    448.6,
+                                                    233.0,
+                                                    10.5,
+                                                    12.0
+                                                  ],
+                                                  "name": "→",
+                                                  "role": "label"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    463.1,
+                                                    232.0,
+                                                    46.1,
+                                                    14.0
+                                                  ],
+                                                  "children": [
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        469.1,
+                                                        233.0,
+                                                        34.1,
+                                                        12.0
+                                                      ],
+                                                      "name": "@beta",
+                                                      "role": "label"
+                                                    }
+                                                  ],
+                                                  "key": "room-event-3-target-beta",
+                                                  "role": "group"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    515.3,
+                                                    232.0,
+                                                    86.4,
+                                                    14.0
+                                                  ],
+                                                  "key": "room-event-3-depth",
+                                                  "name": "round 1 · react",
+                                                  "role": "label"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    1085.5,
+                                                    233.0,
+                                                    28.0,
+                                                    12.0
+                                                  ],
+                                                  "name": "12:02",
+                                                  "role": "label"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    401.5,
+                                                    253.0,
+                                                    712.0,
+                                                    14.0
+                                                  ],
+                                                  "children": [
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        401.5,
+                                                        253.0,
+                                                        58.8,
+                                                        14.0
+                                                      ],
+                                                      "children": [
+                                                        {
+                                                          "actions": [
+                                                            "scroll-into-view"
+                                                          ],
+                                                          "bounds": [
+                                                            407.5,
+                                                            254.0,
+                                                            46.8,
+                                                            12.0
+                                                          ],
+                                                          "name": "ask-peer",
+                                                          "role": "label"
+                                                        }
+                                                      ],
+                                                      "key": "room-event-3-token-0",
+                                                      "role": "group"
+                                                    }
+                                                  ],
+                                                  "key": "room-event-3-tokens",
+                                                  "role": "group"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    401.5,
+                                                    273.0,
+                                                    712.0,
+                                                    24.0
+                                                  ],
+                                                  "children": [
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        401.5,
+                                                        273.0,
+                                                        712.0,
+                                                        24.0
+                                                      ],
+                                                      "key": "b0",
+                                                      "name": "Round 1: @beta please review the plan.",
+                                                      "role": "label"
+                                                    }
+                                                  ],
+                                                  "key": "room-event-3-body",
+                                                  "role": "group"
+                                                }
+                                              ],
+                                              "key": "room-event-3",
+                                              "name": "room message",
+                                              "role": "article"
+                                            },
+                                            {
+                                              "actions": [
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                389.5,
+                                                323.0,
+                                                736.0,
+                                                56.0
+                                              ],
+                                              "children": [
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    401.5,
+                                                    333.0,
+                                                    41.1,
+                                                    16.0
+                                                  ],
+                                                  "children": [
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        408.5,
+                                                        335.0,
+                                                        27.1,
+                                                        12.0
+                                                      ],
+                                                      "name": "room",
+                                                      "role": "label"
+                                                    }
+                                                  ],
+                                                  "key": "room-event-4-author",
+                                                  "role": "group"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    448.6,
+                                                    334.0,
+                                                    97.9,
+                                                    14.0
+                                                  ],
+                                                  "key": "room-event-4-depth",
+                                                  "name": "round 1 · answer",
+                                                  "role": "label"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    1085.4,
+                                                    335.0,
+                                                    28.1,
+                                                    12.0
+                                                  ],
+                                                  "name": "12:03",
+                                                  "role": "label"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    401.5,
+                                                    355.0,
+                                                    712.0,
+                                                    14.0
+                                                  ],
+                                                  "children": [
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        401.5,
+                                                        355.0,
+                                                        37.0,
+                                                        14.0
+                                                      ],
+                                                      "children": [
+                                                        {
+                                                          "actions": [
+                                                            "scroll-into-view"
+                                                          ],
+                                                          "bounds": [
+                                                            407.5,
+                                                            356.0,
+                                                            25.0,
+                                                            12.0
+                                                          ],
+                                                          "name": "pass",
+                                                          "role": "label"
+                                                        }
+                                                      ],
+                                                      "key": "room-event-4-token-0",
+                                                      "role": "group"
+                                                    }
+                                                  ],
+                                                  "key": "room-event-4-tokens",
+                                                  "role": "group"
+                                                }
+                                              ],
+                                              "key": "room-event-4",
+                                              "name": "room message",
+                                              "role": "article"
+                                            },
+                                            {
+                                              "actions": [
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                389.5,
+                                                395.0,
+                                                736.0,
+                                                98.0
+                                              ],
+                                              "children": [
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    401.5,
+                                                    408.0,
+                                                    59.7,
+                                                    16.0
+                                                  ],
+                                                  "children": [
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        425.5,
+                                                        410.0,
+                                                        28.7,
+                                                        12.0
+                                                      ],
+                                                      "name": "alpha",
+                                                      "role": "label"
+                                                    }
+                                                  ],
+                                                  "key": "room-stream-alpha-author",
+                                                  "role": "group"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    1071.5,
+                                                    405.0,
+                                                    42.0,
+                                                    22.0
+                                                  ],
+                                                  "children": [
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        1077.5,
+                                                        406.0,
+                                                        30.0,
+                                                        20.0
+                                                      ],
+                                                      "name": "bash",
+                                                      "role": "label"
+                                                    }
+                                                  ],
+                                                  "key": "room-stream-alpha-tool",
+                                                  "name": "Tool: bash",
+                                                  "role": "status",
+                                                  "states": [
+                                                    "live-polite"
+                                                  ]
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    401.5,
+                                                    433.0,
+                                                    712.0,
+                                                    24.0
+                                                  ],
+                                                  "children": [
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        401.5,
+                                                        433.0,
+                                                        712.0,
+                                                        24.0
+                                                      ],
+                                                      "key": "b0",
+                                                      "name": "Running the test suite…",
+                                                      "role": "label"
+                                                    }
+                                                  ],
+                                                  "key": "room-stream-alpha-body",
+                                                  "role": "group"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    401.5,
+                                                    463.0,
+                                                    712.0,
+                                                    20.0
+                                                  ],
+                                                  "children": [
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        401.5,
+                                                        467.0,
+                                                        12.0,
+                                                        12.0
+                                                      ],
+                                                      "name": "Loading",
+                                                      "role": "progress-indicator"
+                                                    },
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        419.5,
+                                                        463.0,
+                                                        54.9,
+                                                        20.0
+                                                      ],
+                                                      "name": "Working",
+                                                      "role": "label"
+                                                    }
+                                                  ],
+                                                  "key": "room-stream-alpha-working",
+                                                  "name": "Working",
+                                                  "role": "status",
+                                                  "states": [
+                                                    "live-polite"
+                                                  ]
+                                                }
+                                              ],
+                                              "key": "room-stream-alpha",
+                                              "name": "alpha message",
+                                              "role": "article"
+                                            },
+                                            {
+                                              "actions": [
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                389.5,
+                                                509.0,
+                                                736.0,
+                                                114.0
+                                              ],
+                                              "children": [
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    401.5,
+                                                    524.0,
+                                                    37.3,
+                                                    16.0
+                                                  ],
+                                                  "children": [
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        408.5,
+                                                        526.0,
+                                                        23.3,
+                                                        12.0
+                                                      ],
+                                                      "name": "beta",
+                                                      "role": "label"
+                                                    }
+                                                  ],
+                                                  "key": "room-permission-ask-1-head",
+                                                  "role": "group"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    446.8,
+                                                    522.0,
+                                                    616.7,
+                                                    20.0
+                                                  ],
+                                                  "name": "requests permission",
+                                                  "role": "label"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    1071.5,
+                                                    521.0,
+                                                    42.0,
+                                                    22.0
+                                                  ],
+                                                  "children": [
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        1077.5,
+                                                        522.0,
+                                                        30.0,
+                                                        20.0
+                                                      ],
+                                                      "name": "bash",
+                                                      "role": "label"
+                                                    }
+                                                  ],
+                                                  "key": "room-permission-ask-1-tool",
+                                                  "role": "group"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    401.5,
+                                                    551.0,
+                                                    712.0,
+                                                    20.0
+                                                  ],
+                                                  "key": "room-permission-ask-1-summary",
+                                                  "name": "Run the test suite",
+                                                  "role": "label"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "click",
+                                                    "focus",
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    978.1,
+                                                    579.0,
+                                                    62.6,
+                                                    32.0
+                                                  ],
+                                                  "key": "room-permission-ask-1-deny",
+                                                  "name": "Deny",
+                                                  "role": "button"
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "click",
+                                                    "focus",
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    1048.7,
+                                                    579.0,
+                                                    64.8,
+                                                    32.0
+                                                  ],
+                                                  "key": "room-permission-ask-1-allow",
+                                                  "name": "Allow",
+                                                  "role": "button"
+                                                }
+                                              ],
+                                              "key": "room-permission-ask-1",
+                                              "name": "beta requests permission for bash",
+                                              "role": "group"
+                                            }
+                                          ],
+                                          "key": "room-stream",
+                                          "name": "Session stream",
+                                          "role": "region",
+                                          "scroll": [
+                                            0.0,
+                                            53.0,
+                                            53.0
+                                          ],
+                                          "states": [
+                                            "clips"
+                                          ]
+                                        },
+                                        {
+                                          "bounds": [
+                                            389.5,
+                                            633.0,
+                                            736.0,
+                                            122.0
+                                          ],
+                                          "children": [
+                                            {
+                                              "actions": [
+                                                "scroll-up",
+                                                "scroll-down",
+                                                "set-scroll-offset"
+                                              ],
+                                              "bounds": [
+                                                389.5,
+                                                633.0,
+                                                736.0,
+                                                36.0
+                                              ],
+                                              "children": [
+                                                {
+                                                  "actions": [
+                                                    "click",
+                                                    "focus",
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    397.5,
+                                                    641.0,
+                                                    35.0,
+                                                    28.0
+                                                  ],
+                                                  "key": "room-target-all",
+                                                  "name": "Target: All agents",
+                                                  "role": "button",
+                                                  "states": [
+                                                    "selected"
+                                                  ]
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "click",
+                                                    "focus",
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    436.5,
+                                                    641.0,
+                                                    90.5,
+                                                    28.0
+                                                  ],
+                                                  "children": [
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        507.0,
+                                                        649.0,
+                                                        12.0,
+                                                        12.0
+                                                      ],
+                                                      "name": "Working",
+                                                      "role": "status",
+                                                      "states": [
+                                                        "live-polite"
+                                                      ]
+                                                    }
+                                                  ],
+                                                  "key": "room-target-alpha",
+                                                  "name": "Target: alpha, working",
+                                                  "role": "button",
+                                                  "states": [
+                                                    "unselected"
+                                                  ]
+                                                },
+                                                {
+                                                  "actions": [
+                                                    "click",
+                                                    "focus",
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    531.0,
+                                                    641.0,
+                                                    83.7,
+                                                    28.0
+                                                  ],
+                                                  "children": [
+                                                    {
+                                                      "actions": [
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        594.7,
+                                                        649.0,
+                                                        12.0,
+                                                        12.0
+                                                      ],
+                                                      "name": "Waiting for permission",
+                                                      "role": "status",
+                                                      "states": [
+                                                        "live-polite"
+                                                      ]
+                                                    }
+                                                  ],
+                                                  "key": "room-target-beta",
+                                                  "name": "Target: beta, waiting for permission",
+                                                  "role": "button",
+                                                  "states": [
+                                                    "unselected"
+                                                  ]
+                                                }
+                                              ],
+                                              "key": "room-targets",
+                                              "name": "Target agent",
+                                              "role": "scroll-view",
+                                              "scroll": [
+                                                0.0,
+                                                0.0,
+                                                0.0
+                                              ],
+                                              "states": [
+                                                "clips"
+                                              ]
+                                            },
+                                            {
+                                              "bounds": [
+                                                389.5,
+                                                669.0,
+                                                736.0,
+                                                46.0
+                                              ],
+                                              "children": [
+                                                {
+                                                  "actions": [
+                                                    "scroll-up",
+                                                    "scroll-down",
+                                                    "set-scroll-offset"
+                                                  ],
+                                                  "bounds": [
+                                                    400.5,
+                                                    680.0,
+                                                    714.0,
+                                                    24.0
+                                                  ],
+                                                  "children": [
+                                                    {
+                                                      "actions": [
+                                                        "click",
+                                                        "focus",
+                                                        "set-value",
+                                                        "replace-selected-text",
+                                                        "set-text-selection",
+                                                        "scroll-into-view"
+                                                      ],
+                                                      "bounds": [
+                                                        400.5,
+                                                        680.0,
+                                                        714.0,
+                                                        24.0
+                                                      ],
+                                                      "description": "Enter sends. Shift+Enter or Ctrl+J adds a line. Alt+Up/Down switches agent.",
+                                                      "key": "input",
+                                                      "name": "Message",
+                                                      "placeholder": "Message everyone",
+                                                      "role": "multiline-text-input",
+                                                      "value": ""
+                                                    }
+                                                  ],
+                                                  "key": "scroll",
+                                                  "role": "scroll-view",
+                                                  "scroll": [
+                                                    0.0,
+                                                    0.0,
+                                                    0.0
+                                                  ],
+                                                  "states": [
+                                                    "clips"
+                                                  ]
+                                                }
+                                              ],
+                                              "key": "room-input",
+                                              "role": "group"
+                                            },
+                                            {
+                                              "bounds": [
+                                                397.5,
+                                                725.0,
+                                                600.0,
+                                                12.0
+                                              ],
+                                              "key": "room-composer-hint",
+                                              "name": "Steers alpha. Queues for beta.",
+                                              "role": "label"
+                                            },
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus"
+                                              ],
+                                              "bounds": [
+                                                1005.5,
+                                                715.0,
+                                                112.0,
+                                                32.0
+                                              ],
+                                              "key": "room-stop",
+                                              "name": "Stop all",
+                                              "role": "button"
+                                            }
+                                          ],
+                                          "key": "room-composer",
+                                          "name": "Composer",
+                                          "role": "group"
+                                        }
+                                      ],
+                                      "key": "room-body",
+                                      "role": "group"
+                                    }
+                                  ],
+                                  "key": "room-pane",
+                                  "role": "group"
+                                }
+                              ],
+                              "key": "main",
+                              "name": "Session",
+                              "role": "group"
+                            }
+                          ],
+                          "key": "main-pane",
+                          "role": "main"
+                        }
+                      ],
+                      "key": "main-row",
+                      "role": "group"
+                    }
+                  ],
+                  "key": "main-column",
+                  "role": "group"
+                }
+              ],
+              "key": "split",
+              "role": "group"
+            },
+            {
+              "actions": [
+                "click",
+                "focus",
+                "collapse"
+              ],
+              "bounds": [
+                88.0,
+                12.0,
+                24.0,
+                24.0
+              ],
+              "description": "Hide sidebar",
+              "key": "sidebar-toggle",
+              "name": "Hide sidebar",
+              "role": "button",
+              "shortcut": "Ctrl+Shift+B",
+              "states": [
+                "expanded"
+              ]
+            }
+          ],
+          "key": "shell",
+          "role": "group"
+        },
+        {
+          "bounds": [
+            1228.0,
+            0.0,
+            52.0,
+            775.0
+          ],
+          "children": [
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                1234.0,
+                8.0,
+                40.0,
+                40.0
+              ],
+              "description": "Sessions across projects",
+              "key": "nav-sessions",
+              "name": "Sessions",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                1234.0,
+                52.0,
+                40.0,
+                40.0
+              ],
+              "description": "Avenor conversations, groups and workflows",
+              "key": "nav-overview",
+              "name": "Overview",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                1234.0,
+                96.0,
+                40.0,
+                40.0
+              ],
+              "description": "Project work",
+              "key": "nav-work",
+              "name": "Work",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                1234.0,
+                140.0,
+                40.0,
+                40.0
+              ],
+              "description": "Nodes, places and appearance",
+              "key": "nav-nodes",
+              "name": "Nodes",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                1234.0,
+                727.0,
+                40.0,
+                40.0
+              ],
+              "description": "Start a new session",
+              "key": "nav-new",
+              "name": "New session",
+              "role": "button"
+            }
+          ],
+          "key": "nav-rail",
+          "name": "Main navigation",
+          "role": "navigation"
+        },
+        {
+          "bounds": [
+            0.0,
+            776.0,
+            1280.0,
+            24.0
+          ],
+          "children": [
+            {
+              "bounds": [
+                12.0,
+                778.0,
+                1147.2,
+                20.0
+              ],
+              "name": "",
+              "role": "label"
+            },
+            {
+              "bounds": [
+                1181.2,
+                778.0,
+                86.8,
+                20.0
+              ],
+              "name": "Offline · local",
+              "role": "label"
+            }
+          ],
+          "name": "Workspace",
+          "role": "status",
+          "states": [
+            "live-polite"
+          ]
+        }
+      ],
+      "key": "kit-root",
+      "role": "group"
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1.0,
+        1.0
+      ],
+      "role": "status",
+      "states": [
+        "live-polite"
+      ]
+    }
+  ],
+  "name": "Derby",
+  "role": "window"
+}
