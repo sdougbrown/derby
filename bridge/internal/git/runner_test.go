@@ -422,7 +422,7 @@ func TestRunnerCreateAndRemoveWorktreeLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create worktree: %v", err)
 	}
-	canonicalTarget := canonicalWorktreePath(target)
+	canonicalTarget := CanonicalWorktreePath(target)
 	if created.Path != canonicalTarget || created.Name != "repo-one" || created.Branch != "feat/one" || created.IsMain || created.Dirty || len(created.HeadSHA) != 40 {
 		t.Fatalf("created=%+v", created)
 	}

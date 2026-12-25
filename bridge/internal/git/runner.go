@@ -435,7 +435,7 @@ func (r *Runner) CreateWorktree(ctx context.Context, mainRoot, targetPath, branc
 	if strings.TrimSpace(targetPath) == "" || !filepath.IsAbs(targetPath) {
 		return Worktree{}, ErrPathNotAllowed
 	}
-	targetPath = canonicalWorktreePath(targetPath)
+	targetPath = CanonicalWorktreePath(targetPath)
 	if branch == "" || strings.ContainsAny(branch, "\x00\r\n") || utf8.RuneCountInString(branch) > 200 {
 		return Worktree{}, ErrInvalidBranch
 	}
@@ -505,7 +505,7 @@ func (r *Runner) RemoveWorktree(ctx context.Context, mainRoot string, wt Worktre
 	if wt.IsMain {
 		return false, ErrWorktreeConflict
 	}
-	canonical := canonicalWorktreePath(wt.Path)
+	canonical := CanonicalWorktreePath(wt.Path)
 	branchDeleted := false
 	err := r.withProjectContext(ctx, mainRoot, func() error {
 		entries, err := r.readWorktreeEntries(ctx, mainRoot)

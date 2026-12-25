@@ -231,6 +231,10 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 			catalogSurface:    newHarnessCatalogSurface(cfg.Avenor.SupervisorEnv),
 			sessionExists:     pooSessionExistsLookup(socket, version),
 			liveSessionsInDir: liveSessionCountInDir(engine, socket, version),
+			lockSessionCreation: func() func() {
+				gate.publication.Lock()
+				return gate.publication.Unlock
+			},
 		}, version)
 		p.gate = gate
 		p.avenor = &avenorRouter{engine: engine, gate: gate, bindings: bindings, requests: requests}

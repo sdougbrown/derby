@@ -120,9 +120,9 @@ func dispatchGitRemoveWorktree(ctx context.Context, d derbyExtension, raw json.R
 	}
 	force := p.Force != nil && *p.Force
 	deleteBranch := p.DeleteBranch != nil && *p.DeleteBranch
-	if d.gate != nil {
-		d.gate.publication.Lock()
-		defer d.gate.publication.Unlock()
+	if d.lockSessionCreation != nil {
+		unlock := d.lockSessionCreation()
+		defer unlock()
 	}
 	result, apiErr := d.catalog.RemoveWorktree(ctx, *p.ProjectID, *p.WorktreeID, force, deleteBranch, d.liveSessionsInDir)
 	if apiErr != nil {

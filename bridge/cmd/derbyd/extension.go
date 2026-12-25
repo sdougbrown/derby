@@ -176,18 +176,19 @@ func isJSONNull(raw json.RawMessage) bool {
 }
 
 type derbyExtension struct {
-	bindings          *store.Bindings
-	requests          *admissions
-	catalog           *api.CatalogService
-	avenor            *avenorSurface
-	engine            *harness.Manager
-	room              *roomSurface
-	catalogSurface    *harnessCatalogSurface
-	node              *nodeSurface
-	sessionDir        func(context.Context, string) string
-	sessionExists     func(context.Context, string) (bool, error)
-	harnessAvailable  func() bool
-	liveSessionsInDir func(context.Context, string) (int, error)
+	bindings            *store.Bindings
+	requests            *admissions
+	catalog             *api.CatalogService
+	avenor              *avenorSurface
+	engine              *harness.Manager
+	room                *roomSurface
+	catalogSurface      *harnessCatalogSurface
+	node                *nodeSurface
+	sessionDir          func(context.Context, string) string
+	sessionExists       func(context.Context, string) (bool, error)
+	harnessAvailable    func() bool
+	liveSessionsInDir   func(context.Context, string) (int, error)
+	lockSessionCreation func() func()
 }
 
 var catalogReads = []map[string]readMethod{projectReads, sourceReads, gitReads}

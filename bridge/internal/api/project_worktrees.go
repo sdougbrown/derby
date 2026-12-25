@@ -98,7 +98,7 @@ func (s *CatalogService) CreateWorktree(ctx context.Context, projectID string, r
 	if apiErr != nil {
 		return gitWorktreeView{}, apiErr
 	}
-	_, root, _, apiErr := s.resolveProjectRoot(ctx, snapshot, projectID, "")
+	_, root, apiErr := s.resolveProjectRoot(ctx, snapshot, projectID, "")
 	if apiErr != nil {
 		return gitWorktreeView{}, apiErr
 	}
@@ -157,7 +157,7 @@ func (s *CatalogService) RemoveWorktree(ctx context.Context, projectID, worktree
 	if apiErr != nil {
 		return removeWorktreeView{}, apiErr
 	}
-	_, root, _, apiErr := s.resolveProjectRoot(ctx, snapshot, projectID, "")
+	_, root, apiErr := s.resolveProjectRoot(ctx, snapshot, projectID, "")
 	if apiErr != nil {
 		return removeWorktreeView{}, apiErr
 	}
