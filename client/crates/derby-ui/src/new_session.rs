@@ -2,8 +2,9 @@
 //! controls above it. No session exists on the host until the first prompt.
 use crate::{
     Frame, State,
-    chat_room::{self, ComposerHandlers, ComposerProps, ParticipantChip, ParticipantStatus},
-    model::{Action, ActiveView, ModelPickerTarget, NewSessionMode, NewSessionWorktree},
+    chat_room::{ParticipantChip, ParticipantStatus},
+    model::{Action, ActiveView, ModelPickerTarget, NewSessionWorktree},
+    room_target::{self, EffectiveTarget, RoomTarget},
 };
 use derby_theme::{COLUMN, ComposerStyle, HEADING, PickerStyle, on_yellow, yellow};
 use rune::{
@@ -317,18 +318,62 @@ fn host_section(s: &State, frame: Frame) -> El {
     }
 }
 
+fn add_agent_button(frame: Frame, key: &str) -> El {
+    let k = frame.k;
+    let c = &k.c;
+    row()
+        .key(key)
+        .role("button")
+        .label("Add agent")
+        .description("Add another agent to start a multi-agent session")
+        .focusable(true)
+        .press_on_return()
+        .h(frame.layout.target(24.0))
+        .px(8.0)
+        .center_y()
+        .radius(k.radius.md)
+        .border(1.0, c.border_base)
+        .hover_fill(c.hover)
+        .focus_ring(2.0, -1.0, c.bg_accent)
+        .child(
+            text("+ Add agent")
+                .font(k.ty.small_medium)
+                .color(c.text_base),
+        )
+        .on_press(|s: &mut State, _tx: &mut Tx| {
+            s.model.dispatch(Action::AddRoomHeadDraft);
+        })
+}
+
 fn harness_section(
     s: &State,
     frame: Frame,
     form: &derby_state::new_session_form::NewSessionFormView,
 ) -> Option<El> {
     if !form.harness_visible() {
+        if form.add_agent_visible() && !form.multi_agent_sections_visible() {
+            return Some(
+                row()
+                    .key("new-agent-header")
+                    .w_full()
+                    .center_y()
+                    .child(section_label(frame, "AGENT").grow(1.0))
+                    .child(add_agent_button(frame, "new-session-add-agent")),
+            );
+        }
         return None;
     }
     let choices = s.model.harness_choices()?;
     let k = frame.k;
     let c = &k.c;
     let height = frame.layout.target(28.0);
+    let mut header = row()
+        .w_full()
+        .center_y()
+        .child(section_label(frame, "HARNESS").grow(1.0));
+    if form.add_agent_visible() {
+        header = header.child(add_agent_button(frame, "new-session-add-agent"));
+    }
     let mut choices_row = row()
         .key("harness-choice")
         .role("group")
@@ -380,7 +425,7 @@ fn harness_section(
             .key("new-harness-section")
             .w_full()
             .gap(6.0)
-            .child(section_label(frame, "HARNESS"))
+            .child(header)
             .child(choices_row),
     )
 }
@@ -451,71 +496,11 @@ fn model_trigger(s: &State, frame: Frame) -> El {
     )
 }
 
-fn mode_toggle(
-    s: &State,
-    frame: Frame,
-    form: &derby_state::new_session_form::NewSessionFormView,
-) -> Option<El> {
-    if !form.mode_toggle_visible() {
-        return None;
-    }
-    let k = frame.k;
-    let c = &k.c;
-    let height = frame.layout.target(28.0);
-    let current = s.model.new_draft.mode;
-    let item = |mode: NewSessionMode, key: &'static str, label: &'static str| -> El {
-        let active = current == mode;
-        row()
-            .key(key)
-            .role("button")
-            .label(label)
-            .a11y_selected(active)
-            .focusable(true)
-            .press_on_return()
-            .h(height)
-            .px(12.0)
-            .center_y()
-            .radius(k.radius.md)
-            .border(1.0, if active { c.bg_accent } else { c.border_base })
-            .hover_fill(c.hover)
-            .fill(if active {
-                c.layer_01
-            } else {
-                Color::TRANSPARENT
-            })
-            .child(
-                text(label)
-                    .font(if active { k.ty.ui_medium } else { k.ty.ui })
-                    .color(if active { c.text_base } else { c.text_muted }),
-            )
-            .on_press(move |s: &mut State, _tx: &mut Tx| {
-                s.model.dispatch(Action::SetNewSessionMode(mode));
-            })
-    };
-    Some(
-        col()
-            .key("new-mode-section")
-            .w_full()
-            .gap(6.0)
-            .child(section_label(frame, "MODE"))
-            .child(
-                row()
-                    .key("new-session-mode")
-                    .role("group")
-                    .label("Session or room")
-                    .w_full()
-                    .gap(4.0)
-                    .child(item(NewSessionMode::Session, "new-mode-session", "Session"))
-                    .child(item(NewSessionMode::Room, "new-mode-room", "Room")),
-            ),
-    )
-}
-
 fn room_name_section(s: &State, frame: Frame) -> El {
     let k = frame.k;
     let input = TextInput::new(&s.model.new_draft.room.name)
-        .label("Room name")
-        .placeholder("Room name (optional — defaults from prompt)")
+        .label("Session name")
+        .placeholder("Session name (optional — defaults from prompt)")
         .width(None)
         .height(frame.layout.target(32.0))
         .on_edit(|s: &mut State| &mut s.model.new_draft.room.name)
@@ -525,7 +510,7 @@ fn room_name_section(s: &State, frame: Frame) -> El {
         .key("new-room-name-section")
         .w_full()
         .gap(6.0)
-        .child(section_label(frame, "ROOM"))
+        .child(section_label(frame, "SESSION"))
         .child(input)
 }
 
@@ -541,9 +526,9 @@ fn room_dispatch_section(s: &State, frame: Frame) -> El {
             .role("button")
             .label(label)
             .description(if parallel {
-                "Every head answers each round"
+                "Every agent answers each round"
             } else {
-                "Heads relay the turn between them"
+                "Agents relay the turn between them"
             })
             .a11y_selected(active)
             .focusable(true)
@@ -592,8 +577,8 @@ fn room_head_card(s: &State, frame: Frame, index: usize) -> El {
     let chip_height = frame.layout.target(26.0);
     let head = &s.model.new_draft.room.heads[index];
     let name_input = TextInput::new(&head.name)
-        .label(format!("Head {} name", index + 1))
-        .placeholder("Head name")
+        .label(format!("Agent {} name", index + 1))
+        .placeholder("Agent name")
         .width(None)
         .height(height)
         .on_edit_opt(move |s: &mut State| {
@@ -604,6 +589,7 @@ fn room_head_card(s: &State, frame: Frame, index: usize) -> El {
                 .get_mut(index)
                 .map(|head| &mut head.name)
         })
+        .on_change(|s: &mut State, _| s.model.refresh_new_session_prompt())
         .build(k)
         .key(format!("new-room-head-{index}-name"));
     let mut header = row()
@@ -612,24 +598,28 @@ fn room_head_card(s: &State, frame: Frame, index: usize) -> El {
         .center_y()
         .child(name_input.grow(1.0).min_w(0.0).shrink());
     if s.model.new_draft.room.heads.len() > 1 {
-        header = header.child(
-            row()
-                .key(format!("new-room-head-{index}-remove"))
-                .role("button")
-                .label(format!("Remove head {}", index + 1))
-                .focusable(true)
-                .press_on_return()
-                .h(height)
-                .px(8.0)
-                .center()
-                .radius(k.radius.md)
-                .border(1.0, c.border_base)
+        let can_remove = !s.model.new_draft.creating;
+        let mut remove = row()
+            .key(format!("new-room-head-{index}-remove"))
+            .role("button")
+            .label(format!("Remove agent {}", index + 1))
+            .focusable(can_remove)
+            .press_on_return()
+            .disabled(!can_remove)
+            .h(height)
+            .px(8.0)
+            .center()
+            .radius(k.radius.md)
+            .border(1.0, c.border_base)
+            .child(text("Remove").font(k.ty.ui).color(c.text_muted));
+        if can_remove {
+            remove = remove
                 .hover_fill(c.hover)
-                .child(text("Remove").font(k.ty.ui).color(c.text_muted))
                 .on_press(move |s: &mut State, _tx: &mut Tx| {
                     s.model.dispatch(Action::RemoveRoomHeadDraft(index));
-                }),
-        );
+                });
+        }
+        header = header.child(remove);
     }
     let mut card = col()
         .key(format!("new-room-head-{index}"))
@@ -653,7 +643,7 @@ fn room_head_card(s: &State, frame: Frame, index: usize) -> El {
             row()
                 .key(format!("new-room-head-{index}-harness-{choice}"))
                 .role("button")
-                .label(format!("Head {} harness: {choice}", index + 1))
+                .label(format!("Agent {} harness: {choice}", index + 1))
                 .a11y_selected(active)
                 .focusable(true)
                 .press_on_return()
@@ -692,11 +682,11 @@ fn room_head_card(s: &State, frame: Frame, index: usize) -> El {
         frame,
         ModelPickerTarget::RoomHead(index),
         &format!("new-room-head-{index}-model"),
-        "Choose the model for this head",
+        "Choose the model for this agent",
     );
     card = card.child(controls.child(row().grow(1.0).min_w(180.0).shrink().child(model)));
     let role_input = TextInput::new(&head.role)
-        .label(format!("Head {} role", index + 1))
+        .label(format!("Agent {} role", index + 1))
         .placeholder("Role (optional), e.g. reviewer")
         .width(None)
         .height(height)
@@ -946,15 +936,15 @@ fn room_heads_section(s: &State, frame: Frame) -> El {
         .key("new-room-heads")
         .w_full()
         .gap(8.0)
-        .child(section_label(frame, "HEADS"));
+        .child(section_label(frame, "AGENTS"));
     for index in 0..count {
         section = section.child(room_head_card(s, frame, index));
     }
-    let can_add = count < 32;
+    let can_add = count < 32 && !s.model.new_draft.creating;
     let mut add = row()
         .key("new-room-add-head")
         .role("button")
-        .label("Add head")
+        .label("Add agent")
         .focusable(can_add)
         .press_on_return()
         .disabled(!can_add)
@@ -964,7 +954,7 @@ fn room_heads_section(s: &State, frame: Frame) -> El {
         .gap(6.0)
         .radius(k.radius.md)
         .border(1.0, c.border_base)
-        .child(text("+ Add head").font(k.ty.ui).color(if can_add {
+        .child(text("+ Add agent").font(k.ty.ui).color(if can_add {
             c.text_base
         } else {
             c.text_muted
@@ -1262,16 +1252,13 @@ fn config_card(s: &State, frame: Frame) -> El {
         .radius(k.radius.lg)
         .padding(16.0)
         .gap(16.0);
-    if let Some(toggle) = mode_toggle(s, frame, &form) {
-        card = card.child(toggle);
-    }
     card = card
         .child(host_section(s, frame))
         .child(location_section(s, frame));
     if let Some(worktree) = worktree_section(s, frame, &form) {
         card = card.child(worktree);
     }
-    if form.room_sections_visible() {
+    if form.multi_agent_sections_visible() {
         card = card
             .child(room_name_section(s, frame))
             .child(room_dispatch_section(s, frame))
@@ -1443,6 +1430,9 @@ fn composer(s: &State, frame: Frame) -> El {
 }
 
 fn room_composer(s: &State, frame: Frame) -> El {
+    let k = frame.k;
+    let c = &k.c;
+    let style = ComposerStyle::new(k, frame.touch);
     let draft = &s.model.new_draft;
     let max_rows = if frame.height < 320.0 {
         1
@@ -1478,43 +1468,287 @@ fn room_composer(s: &State, frame: Frame) -> El {
                 subtitle,
                 role: (!role.is_empty()).then(|| format!("{role} (#{})", index + 1)),
                 status,
+                steer: head.harness == "poo",
+                queued_count: 0,
                 active_tool: None,
-                clickable: false,
+                clickable: true,
             })
         })
         .collect();
-    let sendable =
-        !draft.prompt.text.trim().is_empty() && !draft.creating && !draft.prompt.is_composing();
-    chat_room::composer(
-        frame,
-        ComposerProps {
-            key_prefix: "new-session",
-            label: "Prompt",
-            placeholder: "Ask anything to start a room…",
-            hint: "Enter to send · Shift+Enter for a new line",
-            edit: &draft.prompt,
-            participants: &participants,
-            selected_targets: &draft.room.targets,
-            send_enabled: sendable,
-            busy: draft.creating,
-            turn_active: false,
-            allow_stop: false,
-            read_only: false,
-            max_rows,
-        },
-        ComposerHandlers {
-            on_edit_opt: Box::new(|s| Some(&mut s.model.new_draft.prompt)),
-            toggle_target: Box::new(|s, name| {
+    let agent_names: Vec<String> = participants.iter().map(|p| p.name.clone()).collect();
+    let pills: Vec<_> = draft.prompt.pills().map(|(r, _)| r).collect();
+    let effective = room_target::effective_target(
+        &draft.prompt.text,
+        &agent_names,
+        &pills,
+        &draft.room.target,
+        &draft.room.skipped_mentions,
+    );
+    let presentation = room_target::present_composer(
+        &draft.prompt,
+        &participants,
+        &draft.room.target,
+        &draft.room.skipped_mentions,
+        false,
+    );
+    let spans = room_target::highlight_spans(
+        &draft.prompt,
+        k,
+        s.model.new_session_skills(),
+        &agent_names,
+        &draft.room.skipped_mentions,
+    );
+    let chip_height = if frame.layout == derby_theme::Layout::Wide {
+        28.0
+    } else {
+        44.0
+    };
+    let all_selected = matches!(effective, EffectiveTarget::All);
+    let mut chips = row()
+        .key("new-session-targets")
+        .role("group")
+        .label("Target agent")
+        .w_full()
+        .gap(4.0)
+        .px(8.0)
+        .pt(8.0)
+        .center_y()
+        .scroll_x()
+        .child(
+            row()
+                .key("new-session-target-all")
+                .role("button")
+                .label("Target: All agents")
+                .a11y_selected(all_selected)
+                .focusable(true)
+                .press_on_return()
+                .h(chip_height)
+                .px(9.0)
+                .center_y()
+                .shrink()
+                .radius(k.radius.md)
+                .border(
+                    1.0,
+                    if all_selected {
+                        c.bg_accent
+                    } else {
+                        Color::TRANSPARENT
+                    },
+                )
+                .fill(if all_selected {
+                    c.bg_accent.alpha(0.14)
+                } else {
+                    Color::TRANSPARENT
+                })
+                .hover_fill(c.hover)
+                .focus_ring(2.0, -1.0, c.bg_accent)
+                .child(text("All").font(k.ty.ui_medium).color(if all_selected {
+                    c.text_base
+                } else {
+                    c.text_muted
+                }))
+                .on_press(|s: &mut State, _tx: &mut Tx| {
+                    s.model
+                        .dispatch(Action::SelectNewRoomTarget(RoomTarget::All));
+                }),
+        );
+    for (index, participant) in participants.iter().enumerate() {
+        let selected = match &effective {
+            EffectiveTarget::All => false,
+            EffectiveTarget::Agents(names) => names
+                .iter()
+                .any(|n| n.eq_ignore_ascii_case(&participant.name)),
+        };
+        let target_name = participant.name.clone();
+        let mut chip = row()
+            .key(format!("new-session-target-{index}"))
+            .role("button")
+            .label(format!("Target: {}", participant.name))
+            .a11y_selected(selected)
+            .focusable(true)
+            .press_on_return()
+            .h(chip_height)
+            .px(8.0)
+            .gap(6.0)
+            .center_y()
+            .shrink()
+            .radius(k.radius.md)
+            .border(
+                1.0,
+                if selected {
+                    c.bg_accent
+                } else {
+                    Color::TRANSPARENT
+                },
+            )
+            .fill(if selected {
+                c.bg_accent.alpha(0.14)
+            } else {
+                Color::TRANSPARENT
+            })
+            .hover_fill(c.hover)
+            .focus_ring(2.0, -1.0, c.bg_accent);
+        if let Some(harness) = participant.harness.as_deref() {
+            chip = chip.child(
+                icon(crate::icons::harness_icon(harness), 14.0)
+                    .color(if selected { c.text_base } else { c.text_muted })
+                    .a11y_hidden(),
+            );
+        }
+        chip = chip
+            .child(
+                text(&participant.name)
+                    .font(k.ty.ui_medium)
+                    .color(if selected { c.text_base } else { c.text_muted })
+                    .shrink(),
+            )
+            .child(crate::room::status_slot(frame, participant.status))
+            .on_press(move |s: &mut State, _tx: &mut Tx| {
                 s.model
-                    .dispatch(Action::ToggleNewRoomTarget(name.to_owned()));
-            }),
-            insert_mention: Box::new(|s, name| {
-                s.model
-                    .dispatch(Action::InsertNewRoomMention(name.to_owned()));
-            }),
-            send: Box::new(|s| s.model.send_new_session()),
-            stop: None,
-        },
+                    .dispatch(Action::SelectNewRoomTarget(RoomTarget::Agent(
+                        target_name.clone(),
+                    )));
+            });
+        chips = chips.child(chip);
+    }
+    let sendable = presentation.has_content && !draft.creating && !draft.prompt.is_composing();
+    let mut field_kit = k.clone();
+    field_kit.c.text_faint = c.text_muted;
+    let field = TextArea::new(&draft.prompt)
+        .plain()
+        .spans(spans)
+        .label("Prompt")
+        .description("Enter sends. Shift+Enter or Ctrl+J adds a line. Alt+Up/Down switches agent.")
+        .on_key_preview(|s: &mut State, event, tx: &mut Tx| {
+            if crate::completion::new_session_key(s, event, tx) {
+                return true;
+            }
+            if event.mods.alt && !event.mods.ctrl && !event.mods.cmd && !event.mods.shift {
+                match event.key {
+                    Key::Down => {
+                        s.model.dispatch(Action::CycleNewRoomTarget(true));
+                        return true;
+                    }
+                    Key::Up => {
+                        s.model.dispatch(Action::CycleNewRoomTarget(false));
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
+            if !(event.mods.ctrl || event.mods.cmd) {
+                return false;
+            }
+            let j = match &event.key {
+                Key::Command(ch) => ch.eq_ignore_ascii_case(&'j'),
+                Key::Text(text) => text.eq_ignore_ascii_case("j") || text == "\n",
+                _ => false,
+            };
+            if j {
+                s.model.new_draft.prompt.insert("\n");
+                s.model.refresh_new_session_prompt();
+                return true;
+            }
+            false
+        })
+        .placeholder(&presentation.placeholder)
+        .width(None)
+        .auto_grow(1, max_rows)
+        .wrap_anywhere()
+        .read_only(draft.creating)
+        .on_edit(|s: &mut State| &mut s.model.new_draft.prompt)
+        .on_change(|s: &mut State, _| s.model.refresh_new_session_prompt())
+        .on_submit(move |s: &mut State, _| {
+            if sendable {
+                s.model.send_new_session();
+            }
+        })
+        .build(&field_kit)
+        .min_h(style.target)
+        .key("new-session-input");
+    let send_btn = if draft.creating {
+        row()
+            .key("new-session-send")
+            .role("status")
+            .label("Creating session")
+            .busy(true)
+            .w(112.0)
+            .h(style.target)
+            .center()
+            .radius(k.radius.md)
+            .fill(yellow())
+            .child(Spinner::new().size(16.0).color(on_yellow()).build(k))
+    } else {
+        let mut button = row()
+            .key("new-session-send")
+            .role("button")
+            .label("Send")
+            .description("Create the multi-agent session and send this prompt")
+            .focusable(sendable)
+            .press_on_return()
+            .disabled(!sendable)
+            .w(112.0)
+            .h(style.target)
+            .px(12.0)
+            .center()
+            .gap(6.0)
+            .radius(k.radius.md)
+            .focus_ring(2.0, -1.0, c.bg_accent)
+            .child(icon(&crate::icons::ARROW_UPWARD, 16.0).color(if sendable {
+                on_yellow()
+            } else {
+                c.text_muted
+            }))
+            .child(text("Send").font(k.ty.ui_medium).color(if sendable {
+                on_yellow()
+            } else {
+                c.text_muted
+            }));
+        if sendable {
+            button = button
+                .fill(yellow())
+                .hover(c.hover)
+                .press(c.pressed)
+                .on_press(|s: &mut State, _tx: &mut Tx| s.model.send_new_session());
+        } else {
+            button = button.border(1.0, style.border);
+        }
+        button
+    };
+    let mut panel = col()
+        .key("new-composer")
+        .role("group")
+        .label("Composer")
+        .w_full()
+        .fill(style.field)
+        .radius(k.radius.lg)
+        .border(
+            1.0,
+            if draft.prompt.focused {
+                style.focus
+            } else {
+                style.border
+            },
+        );
+    if frame.height >= 320.0 && !(frame.compact() && frame.height < 500.0) {
+        panel = panel.child(chips);
+    }
+    panel.child(field).child(
+        row()
+            .w_full()
+            .px(8.0)
+            .pb(8.0)
+            .gap(8.0)
+            .center_y()
+            .child(
+                text("Enter to send · Alt+↑↓ to switch agent")
+                    .font(k.ty.small)
+                    .color(c.text_muted)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .truncate(),
+            )
+            .child(send_btn),
     )
 }
 
@@ -1549,12 +1783,15 @@ fn navigate(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 
 pub(crate) fn popover(s: &State, frame: Frame) -> Option<El> {
     let view = s.model.view();
-    if !(view == ActiveView::NewSession || view == ActiveView::Room)
+    if !(view == ActiveView::NewSession || view == ActiveView::Room || view == ActiveView::Session)
         || !s.model.new_draft.picker_open
     {
         return None;
     }
     let target = s.model.new_draft.picker_target?;
+    if view == ActiveView::Session && target != ModelPickerTarget::SessionPromote {
+        return None;
+    }
     if !s.model.new_model_picker_available_for(target) {
         return None;
     }
@@ -1574,6 +1811,7 @@ pub(crate) fn popover(s: &State, frame: Frame) -> Option<El> {
         ModelPickerTarget::Session => "new-model-picker".to_owned(),
         ModelPickerTarget::RoomHead(index) => format!("new-room-head-{index}-model"),
         ModelPickerTarget::RoomAddHead => "room-add-head-model".to_owned(),
+        ModelPickerTarget::SessionPromote => "session-promote-model".to_owned(),
     };
     let anchor = focus_return.clone();
     let is_harness = picker_harness != "poo";
@@ -1771,7 +2009,7 @@ pub fn view(s: &State, frame: Frame) -> El {
     if let Some(error) = error_notice(s, frame) {
         column = column.child(error);
     }
-    column = column.child(if s.model.new_draft.mode == NewSessionMode::Room {
+    column = column.child(if s.model.new_session_is_multi_agent() {
         room_composer(s, frame)
     } else {
         composer(s, frame)

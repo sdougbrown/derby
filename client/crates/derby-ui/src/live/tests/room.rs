@@ -350,9 +350,7 @@ fn create_room_and_send_creates_watches_and_sends_the_first_prompt() {
     initialize_rooms(&p, &mut ui, json!([]));
     ui.update(|s, _| {
         s.model.dispatch(crate::model::Action::ShowNewSession);
-        s.model.dispatch(crate::model::Action::SetNewSessionMode(
-            crate::model::NewSessionMode::Room,
-        ));
+        s.model.dispatch(crate::model::Action::AddRoomHeadDraft);
         s.model.new_draft.prompt = rune::TextEdit::new("Plan the rollout");
         s.model.send_new_session();
     });
@@ -362,9 +360,9 @@ fn create_room_and_send_creates_watches_and_sends_the_first_prompt() {
     assert_eq!(create["params"]["parallel_fanout"], false);
     let heads = create["params"]["heads"].as_array().unwrap();
     assert_eq!(heads.len(), 2);
-    assert_eq!(heads[0]["name"], "alpha");
+    assert_eq!(heads[0]["name"], "poo");
     assert_eq!(heads[0]["harness"], "poo");
-    assert_eq!(heads[1]["name"], "beta");
+    assert_eq!(heads[1]["name"], "poo-2");
     assert_eq!(heads[1]["harness"], "poo");
     p.answer(&create, json!({"room": detail(false, json!([]))}));
 
@@ -373,7 +371,7 @@ fn create_room_and_send_creates_watches_and_sends_the_first_prompt() {
     let send = p.wait_pump(&mut ui, "derby/room.send");
     assert_eq!(
         send["params"],
-        json!({"room_id": ROOM_ID, "text": "Plan the rollout"})
+        json!({"room_id": ROOM_ID, "text": "Plan the rollout", "targets": ["poo", "poo-2"]})
     );
     p.answer(
         &get,
@@ -410,9 +408,7 @@ fn create_room_refusal_clears_pending_and_surfaces_the_error() {
     initialize_rooms(&p, &mut ui, json!([]));
     ui.update(|s, _| {
         s.model.dispatch(crate::model::Action::ShowNewSession);
-        s.model.dispatch(crate::model::Action::SetNewSessionMode(
-            crate::model::NewSessionMode::Room,
-        ));
+        s.model.dispatch(crate::model::Action::AddRoomHeadDraft);
         s.model.new_draft.prompt = rune::TextEdit::new("Plan the rollout");
         s.model.send_new_session();
     });

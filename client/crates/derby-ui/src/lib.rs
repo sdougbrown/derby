@@ -24,6 +24,7 @@ mod overview;
 #[cfg(not(target_arch = "wasm32"))]
 mod paste_file;
 mod room;
+mod room_target;
 pub mod settings;
 mod sidebar;
 mod silks;
@@ -483,13 +484,13 @@ fn main_pane(s: &State, frame: Frame) -> El {
                     .map(|room| (room_id.to_owned(), room.name.clone()))
             })
             .map(|(room_id, name)| {
-                let label = format!("← Room: {name}");
-                let accessible = label.clone();
+                let label = format!("← {name}");
+                let accessible = format!("Return to multi-agent session: {name}");
                 row()
                     .key("back-to-room")
                     .role("button")
                     .label(&accessible)
-                    .description("Return to the room")
+                    .description("Return to multi-agent session")
                     .focusable(true)
                     .press_on_return()
                     .h(28.0)
@@ -509,6 +510,47 @@ fn main_pane(s: &State, frame: Frame) -> El {
                         s.perform(frame, Action::SelectRoom(room_id.clone()), tx)
                     })
             });
+        let add_agent =
+            (s.model.room_capability().is_some() && session.room_id.is_none()).then(|| {
+                let enabled = !s.model.working();
+                let open = s.model.session_promote.open;
+                let mut btn = row()
+                    .key("session-add-agent")
+                    .role("button")
+                    .label("Add agent")
+                    .description(if enabled {
+                        "Add another agent to this session"
+                    } else {
+                        "Stop the current run before adding an agent"
+                    })
+                    .expanded(open)
+                    .focusable(enabled)
+                    .press_on_return()
+                    .disabled(!enabled)
+                    .h(28.0)
+                    .px(8.0)
+                    .center_y()
+                    .radius(k.radius.md)
+                    .border(1.0, if open { k.c.bg_accent } else { k.c.border_base })
+                    .child(
+                        text("+ Add agent")
+                            .font(k.ty.small_medium)
+                            .color(if enabled {
+                                k.c.text_base
+                            } else {
+                                k.c.text_muted
+                            }),
+                    );
+                if enabled {
+                    btn = btn
+                        .hover_fill(k.c.hover)
+                        .focus_ring(2.0, -1.0, k.c.bg_accent)
+                        .on_press(|s: &mut State, _: &mut Tx| {
+                            s.model.dispatch(Action::ToggleSessionAddAgent);
+                        });
+                }
+                btn
+            });
         let mut header = row()
             .key("session-header")
             .h(52.0)
@@ -525,6 +567,9 @@ fn main_pane(s: &State, frame: Frame) -> El {
             );
         if let Some(link) = back_link {
             header = header.child(link);
+        }
+        if let Some(btn) = add_agent {
+            header = header.child(btn);
         }
         let header = header
             .child(if frame.chips_in_header() {
@@ -574,6 +619,9 @@ fn main_pane(s: &State, frame: Frame) -> El {
         );
     }
     let mut body = col().h_full().w_full().max_w(derby_theme::COLUMN).gap(14.0);
+    if s.model.session_promote.open && !s.model.working() && session.room_id.is_none() {
+        body = body.child(room::promote_bar(s, frame));
+    }
     body = match conversation::run_view(s, frame) {
         Some(inspector) => body.child(inspector),
         None => body
@@ -611,6 +659,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     overlay(s, frame, &mut layer);
     layer.extend(settings::popover(s, frame));
     layer.extend(new_session::popover(s, frame));
+    layer.extend(room::popover(s, frame));
     layer.extend(completion::popover(s, frame));
     work::source::confirmation(s, frame, &mut layer);
     frame.build(s, main_pane(s, frame), layer)

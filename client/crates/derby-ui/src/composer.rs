@@ -509,7 +509,13 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
     let label = mode.map_or("Send", MessageMode::label);
     let enabled = draft.sendable();
     let (send_fill, send_border, send_icon) = if primary && enabled {
-        (Some(derby_theme::yellow()), false, derby_theme::on_yellow())
+        match mode {
+            None => (Some(derby_theme::yellow()), false, derby_theme::on_yellow()),
+            Some(MessageMode::Steer) => (Some(k.c.bg_accent), false, k.c.submit_fg),
+            Some(MessageMode::FollowUp | MessageMode::Interrupt) => {
+                (Some(k.c.bg_base), true, k.c.text_base)
+            }
+        }
     } else if enabled {
         (Some(k.c.bg_base), true, k.c.text_base)
     } else {

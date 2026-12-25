@@ -46,6 +46,8 @@ pub struct ParticipantChip {
     pub subtitle: Option<String>,
     pub role: Option<String>,
     pub status: ParticipantStatus,
+    pub steer: bool,
+    pub queued_count: u64,
     pub active_tool: Option<String>,
     pub clickable: bool,
 }
@@ -93,8 +95,8 @@ pub fn roster_strip(
         .gap(6.0)
         .flex_wrap()
         .center_y();
-    for participant in participants {
-        let accent = derby_theme::participant_color(k, &participant.name);
+    for (index, participant) in participants.iter().enumerate() {
+        let accent = derby_theme::participant_color_at(k, index);
         let mut label = format!(
             "{}, {}",
             participant.name,
@@ -273,7 +275,10 @@ fn highlight_mentions(body: &str, names: &[String]) -> String {
                 }
                 if prev_ok && j > i + 1 {
                     let name: String = chars[i + 1..j].iter().collect();
-                    if names.iter().any(|candidate| candidate == &name) {
+                    if names
+                        .iter()
+                        .any(|candidate| candidate.eq_ignore_ascii_case(&name))
+                    {
                         out.push('`');
                         out.push('@');
                         out.push_str(&name);
@@ -297,13 +302,13 @@ pub fn message_card(frame: Frame, style: &TranscriptStyle, card: MessageCard<'_>
     let (author_color, author_fill) = match card.author_kind {
         MessageAuthor::Human => (c.submit_fg, c.bg_accent),
         MessageAuthor::Participant => {
-            let color = derby_theme::participant_color(k, card.author);
+            let color = crate::room_target::roster_color(k, card.participants, card.author);
             (color, color.alpha(0.14))
         }
         MessageAuthor::System => (c.text_muted, c.pressed),
     };
     let border = if card.streaming {
-        derby_theme::participant_color(k, card.author).alpha(0.5)
+        crate::room_target::roster_color(k, card.participants, card.author).alpha(0.5)
     } else {
         c.border_base
     };
@@ -335,7 +340,7 @@ pub fn message_card(frame: Frame, style: &TranscriptStyle, card: MessageCard<'_>
             .center_y()
             .child(text("→").font(k.ty.small).color(c.text_muted));
         for target in card.targets {
-            let color = derby_theme::participant_color(k, target);
+            let color = crate::room_target::roster_color(k, card.participants, target);
             targets = targets.child(
                 row()
                     .key(format!("{}-target-{target}", card.key))
@@ -407,6 +412,11 @@ pub fn message_card(frame: Frame, style: &TranscriptStyle, card: MessageCard<'_>
         .border(1.0, border)
         .child(header);
     let (body, tokens) = strip_room_tokens(card.body);
+    let parsed_user = (card.author_kind == MessageAuthor::Human)
+        .then(|| crate::conversation::parse_user_message(&body));
+    let display_body = parsed_user
+        .as_ref()
+        .map_or(body.as_str(), |parsed| parsed.body);
     if !tokens.is_empty() {
         let mut tokens_row = row()
             .key(format!("{}-tokens", card.key))
@@ -427,8 +437,8 @@ pub fn message_card(frame: Frame, style: &TranscriptStyle, card: MessageCard<'_>
         }
         message = message.child(tokens_row);
     }
-    if !body.is_empty() {
-        let highlighted = highlight_mentions(&body, card.participants);
+    if !display_body.is_empty() {
+        let highlighted = highlight_mentions(display_body, card.participants);
         message = message.child(
             Markdown::borrowed()
                 .style(style.markdown.clone())
@@ -441,6 +451,15 @@ pub fn message_card(frame: Frame, style: &TranscriptStyle, card: MessageCard<'_>
                 .key(format!("{}-body", card.key)),
         );
     }
+    if let Some(parsed) = &parsed_user
+        && !parsed.skills.is_empty()
+    {
+        message = message.child(crate::conversation::skill_chips(
+            k,
+            &format!("{}-skill", card.key),
+            &parsed.skills,
+        ));
+    }
     if card.streaming {
         message = message.child(
             row()
@@ -452,7 +471,11 @@ pub fn message_card(frame: Frame, style: &TranscriptStyle, card: MessageCard<'_>
                 .child(
                     Spinner::new()
                         .size(12.0)
-                        .color(derby_theme::participant_color(k, card.author))
+                        .color(crate::room_target::roster_color(
+                            k,
+                            card.participants,
+                            card.author,
+                        ))
                         .build(k),
                 )
                 .child(text("Working").font(k.ty.ui).color(c.text_muted)),
@@ -467,6 +490,7 @@ pub struct PermissionCard<'a> {
     pub head: &'a str,
     pub tool: &'a str,
     pub summary: &'a str,
+    pub participants: &'a [String],
 }
 
 /// An inline permission card with Allow and Deny actions.
@@ -479,7 +503,7 @@ pub fn permission_card(
     let k = frame.k;
     let c = &k.c;
     let answer: SharedSelect = Rc::new(on_answer);
-    let accent = derby_theme::participant_color(k, card.head);
+    let accent = crate::room_target::roster_color(k, card.participants, card.head);
     let button = |key: String, label: &'static str, decision: &'static str| {
         let answer = Rc::clone(&answer);
         row()
@@ -700,13 +724,13 @@ pub fn composer(frame: Frame, props: ComposerProps<'_>, handlers: ComposerHandle
         !read_only,
         move |s| all_toggle(s, ""),
     ));
-    for participant in props.participants {
+    for (index, participant) in props.participants.iter().enumerate() {
         if participant.name.trim().is_empty() {
             continue;
         }
         let name = participant.name.clone();
         let active = props.selected_targets.contains(&name);
-        let accent = derby_theme::participant_color(k, &name);
+        let accent = derby_theme::participant_color_at(k, index);
         let toggle = Rc::clone(&toggle_target);
         targets = targets.child(target_chip(
             frame,
@@ -726,10 +750,11 @@ pub fn composer(frame: Frame, props: ComposerProps<'_>, handlers: ComposerHandle
         && let Some(query) = mention_query(&props.edit.text)
     {
         let query_lower = query.to_lowercase();
-        let matches: Vec<&ParticipantChip> = props
+        let matches: Vec<(usize, &ParticipantChip)> = props
             .participants
             .iter()
-            .filter(|participant| {
+            .enumerate()
+            .filter(|(_, participant)| {
                 !participant.name.trim().is_empty()
                     && participant.name.to_lowercase().starts_with(&query_lower)
             })
@@ -745,10 +770,10 @@ pub fn composer(frame: Frame, props: ComposerProps<'_>, handlers: ComposerHandle
                 .center_y()
                 .px(8.0)
                 .pt(4.0);
-            for participant in matches {
+            for (index, participant) in matches {
                 let name = participant.name.clone();
                 let insert = Rc::clone(&insert_mention);
-                let accent = derby_theme::participant_color(k, &name);
+                let accent = derby_theme::participant_color_at(k, index);
                 let mut mention = row()
                     .key(format!("{prefix}-mention-{}", participant.id))
                     .role("button")

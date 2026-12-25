@@ -702,6 +702,7 @@ pub fn room_scene(s: &mut State) {
             "model": "deepseek-v4",
             "role": "implementer",
             "status": "working",
+            "steer": true,
             "active_tool": "bash"
         },
         {
@@ -851,6 +852,7 @@ pub const SCENES: &[Scene] = &[
     ("new-session-placement-stale", new_session_placement_stale),
     ("new-session-empty-placements", new_session_empty_placements),
     ("agy-composer", agy_composer),
+    ("room-session", room_scene),
     ("sidebar-harness", sidebar_harness),
     ("sidebar-harness-placement", sidebar_harness_placement),
     ("model-picker", model_picker),

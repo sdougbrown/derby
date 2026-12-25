@@ -615,7 +615,7 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
             let Some(room) = model.room_summary(id) else {
                 return row()
                     .key(group.key(format!("room-{id}")))
-                    .child(text("Room").font(k.ty.ui).color(c.text_muted));
+                    .child(text("Session").font(k.ty.ui).color(c.text_muted));
             };
             let selected = current
                 && model.view() == ActiveView::Room
@@ -627,9 +627,9 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                 .key(group.key(format!("room-expand-{id}")))
                 .role("button")
                 .label(if expanded {
-                    format!("Collapse {} heads", room.name)
+                    format!("Collapse {} agents", room.name)
                 } else {
-                    format!("Expand {} heads", room.name)
+                    format!("Expand {} agents", room.name)
                 })
                 .expanded(expanded)
                 .focusable(true)
@@ -657,9 +657,19 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                 });
             let head_count = room.heads.len().max(room.head_count as usize);
             let head_label = if head_count == 1 {
-                "1 head".to_owned()
+                "1 agent".to_owned()
             } else {
-                format!("{head_count} heads")
+                format!("{head_count} agents")
+            };
+            let harnesses: Vec<String> = room
+                .heads
+                .iter()
+                .map(|head| head.harness.to_string())
+                .collect();
+            let harness_summary = if harnesses.is_empty() {
+                head_label.clone()
+            } else {
+                format!("{head_label} ({})", harnesses.join(", "))
             };
             let status = room_status(room);
             let state_label = match status {
@@ -672,9 +682,32 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
             let select_host = owner.clone();
             let select_id = id.clone();
             let accessible = format!(
-                "Room {}, {}, {}, {}",
-                room.name, head_label, state_label, room.working_dir
+                "Session {}, {}, {}, {}",
+                room.name, harness_summary, state_label, room.working_dir
             );
+            let mut marks = row().gap(3.0).center_y().shrink();
+            if room.heads.is_empty() {
+                marks = marks.child(
+                    icon(&crate::icons::GROUPS, 13.0)
+                        .color(c.text_muted)
+                        .a11y_hidden(),
+                );
+            } else {
+                for head in room.heads.iter().take(3) {
+                    marks = marks.child(
+                        icon(crate::icons::harness_icon(&head.harness.to_string()), 13.0)
+                            .color(if selected { c.text_base } else { c.text_muted })
+                            .a11y_hidden(),
+                    );
+                }
+                if head_count > 3 {
+                    marks = marks.child(
+                        text(format!("+{}", head_count - 3))
+                            .font(k.ty.small_medium)
+                            .color(c.text_muted),
+                    );
+                }
+            }
             let select = row()
                 .key(group.key(format!("room-select-{id}")))
                 .role("button")
@@ -689,7 +722,7 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                 .gap(6.0)
                 .radius(k.radius.md)
                 .hover_fill(c.hover)
-                .child(icon(&crate::icons::GROUPS, 14.0).color(c.bg_accent))
+                .child(marks)
                 .child(
                     text(&room.name)
                         .font(k.ty.ui_medium)
@@ -697,16 +730,6 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                         .grow(1.0)
                         .min_w(0.0)
                         .truncate(),
-                )
-                .child(
-                    text(head_count.to_string())
-                        .font(k.ty.small_medium)
-                        .color(c.text_muted)
-                        .px(5.0)
-                        .py(1.0)
-                        .radius(k.radius.md)
-                        .fill(c.layer_01)
-                        .border(1.0, c.border_base),
                 )
                 .children(status_marker(
                     k,
@@ -746,7 +769,6 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
             let selected = current
                 && model.view() == ActiveView::Session
                 && model.selected_id() == Some(session_id.as_str());
-            let color = derby_theme::participant_color(k, &head.name.to_string());
             let meta = match head.model.as_deref().filter(|model| !model.is_empty()) {
                 Some(model) => format!("{} · {model}", head.harness),
                 None => head.harness.to_string(),
@@ -805,7 +827,7 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                 })
                 .child(
                     icon(crate::icons::harness_icon(&head.harness.to_string()), 13.0)
-                        .color(color)
+                        .color(if selected { c.text_base } else { c.text_muted })
                         .a11y_hidden(),
                 )
                 .child(

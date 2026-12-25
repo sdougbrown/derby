@@ -195,27 +195,27 @@ fn status(k: &Kit, label: &str, color: Color, active: bool) -> El {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum UserSkillKind {
+pub(crate) enum UserSkillKind {
     Invoked,
     Mentioned,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct UserSkill {
-    kind: UserSkillKind,
-    name: String,
+pub(crate) struct UserSkill {
+    pub(crate) kind: UserSkillKind,
+    pub(crate) name: String,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct UserMessage<'a> {
-    body: &'a str,
-    skills: Vec<UserSkill>,
+pub(crate) struct UserMessage<'a> {
+    pub(crate) body: &'a str,
+    pub(crate) skills: Vec<UserSkill>,
 }
 
 /// Extract trailing `<skill name="..." location="...">...</skill>` and
 /// `<mentioned_skills>...</mentioned_skills>` blocks emitted by Poo so the
 /// transcript shows compact skill chips instead of the expanded SKILL.md text.
-fn parse_user_message(raw: &str) -> UserMessage<'_> {
+pub(crate) fn parse_user_message(raw: &str) -> UserMessage<'_> {
     let mut rest = raw.trim_end();
     let mut mentioned = Vec::new();
     let mut invoked = Vec::new();
@@ -401,6 +401,34 @@ fn parse_quoted_attr(attrs: &str, key: &str) -> Option<String> {
     None
 }
 
+pub(crate) fn skill_chips(k: &Kit, key_prefix: &str, skills: &[UserSkill]) -> El {
+    let c = &k.c;
+    let mut chips = row().w_full().gap(6.0).scroll_x();
+    for (idx, skill) in skills.iter().enumerate() {
+        let prefix = match skill.kind {
+            UserSkillKind::Invoked => "skill:",
+            UserSkillKind::Mentioned => "mentioned:",
+        };
+        chips = chips.child(
+            row()
+                .key(format!("{key_prefix}-{idx}"))
+                .role("status")
+                .label(format!("{prefix} {}", skill.name))
+                .h(22.0)
+                .px(8.0)
+                .radius(k.radius.md)
+                .fill(c.layer_01)
+                .border(1.0, c.border_base)
+                .center_y()
+                .gap(4.0)
+                .shrink()
+                .child(text(prefix).font(k.ty.small).color(c.text_muted))
+                .child(text(&skill.name).font(k.ty.small_medium).color(c.text_base)),
+        );
+    }
+    chips
+}
+
 fn run_pill(k: &Kit, state: RunState) -> El {
     let c = &k.c;
     let mut pill = row()
@@ -453,32 +481,11 @@ impl Card<'_> {
                     );
                 }
                 if !parsed.skills.is_empty() {
-                    let mut chips = row().w_full().gap(6.0).scroll_x();
-                    for (idx, skill) in parsed.skills.iter().enumerate() {
-                        let prefix = match skill.kind {
-                            UserSkillKind::Invoked => "skill:",
-                            UserSkillKind::Mentioned => "mentioned:",
-                        };
-                        chips = chips.child(
-                            row()
-                                .key(format!("user-skill-{}-{idx}", self.index))
-                                .role("status")
-                                .label(format!("{prefix} {}", skill.name))
-                                .h(22.0)
-                                .px(8.0)
-                                .radius(k.radius.md)
-                                .fill(c.layer_01)
-                                .border(1.0, c.border_base)
-                                .center_y()
-                                .gap(4.0)
-                                .shrink()
-                                .child(text(prefix).font(k.ty.small).color(c.text_muted))
-                                .child(
-                                    text(&skill.name).font(k.ty.small_medium).color(c.text_base),
-                                ),
-                        );
-                    }
-                    content = content.child(chips);
+                    content = content.child(skill_chips(
+                        k,
+                        &format!("user-skill-{}", self.index),
+                        &parsed.skills,
+                    ));
                 }
                 row()
                     .w_full()
