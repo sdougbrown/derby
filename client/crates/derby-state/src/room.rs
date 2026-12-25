@@ -47,7 +47,6 @@ pub struct WatchedRoom {
     pub next_seq: i64,
     pub has_more: bool,
     pub streams: BTreeMap<String, RoomHeadStream>,
-    pub sending: bool,
     pub error: Option<String>,
 }
 
@@ -59,7 +58,6 @@ impl WatchedRoom {
             next_seq: 0,
             has_more: false,
             streams: BTreeMap::new(),
-            sending: false,
             error: None,
         }
     }
@@ -114,9 +112,6 @@ impl Rooms {
         let entry = self.send_outcomes.entry(room_id.to_owned()).or_default();
         entry.seq = entry.seq.saturating_add(1);
         entry.error = Some(message);
-        if let Some(watched) = self.watched_mut(room_id) {
-            watched.sending = false;
-        }
     }
 
     fn watched_mut(&mut self, room_id: &str) -> Option<&mut WatchedRoom> {
@@ -383,9 +378,6 @@ impl Store {
         if !targets.is_empty() {
             params.insert("targets".into(), json!(targets));
         }
-        if let Some(watched) = self.rooms.watched_mut(room_id) {
-            watched.sending = true;
-        }
         request(Method::RoomSend, Value::Object(params))
     }
 
@@ -535,7 +527,6 @@ impl Store {
                     entry.seq = entry.seq.saturating_add(1);
                     entry.error = None;
                     if let Some(watched) = self.rooms.watched_mut(&room_id) {
-                        watched.sending = false;
                         watched.error = None;
                         let seq = result.event.seq.get() as i64;
                         merge_events(&mut watched.events, [result.event], false);

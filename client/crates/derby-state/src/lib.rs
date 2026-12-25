@@ -971,7 +971,6 @@ impl Store {
             let (room_id, after_seq) = {
                 let watched = self.rooms.watched.as_mut().unwrap();
                 watched.streams.clear();
-                watched.sending = false;
                 (watched.detail.room_id.to_string(), watched.next_seq)
             };
             commands.push(self.request_room_list());

@@ -4324,7 +4324,6 @@ fn watched_from_summary(summary: &derby_wire::derby::RoomSummary) -> derby_state
         next_seq: 0,
         has_more: false,
         streams: BTreeMap::new(),
-        sending: false,
         error: None,
     }
 }
@@ -4521,7 +4520,6 @@ impl Model {
             next_seq: 1,
             has_more: false,
             streams: BTreeMap::new(),
-            sending: false,
             error: None,
         });
         self.room_view.reset(Some(room_id.clone()));

@@ -810,7 +810,6 @@ pub fn room_scene(s: &mut State) {
         next_seq: 4,
         has_more: false,
         streams,
-        sending: false,
         error: None,
     });
     model.open_fixture_room(ROOM_ID);

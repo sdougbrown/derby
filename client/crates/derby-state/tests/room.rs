@@ -502,7 +502,7 @@ fn room_stream_buffers_text_and_tools_until_the_durable_event() {
         params,
         &json!({"room_id": ROOM_ID, "text": "Follow up", "targets": ["lead"]})
     );
-    assert!(store.watched_room().unwrap().sending);
+    assert!(store.room_send_outcomes().get(ROOM_ID).is_none());
     let id = submit(&mut store, &mut pending, connection, &send);
     resolve(
         &mut pending,
@@ -511,8 +511,10 @@ fn room_stream_buffers_text_and_tools_until_the_durable_event() {
         id,
         json!({"event": event(3, "human_input", "human", "Follow up")}),
     );
+    let outcome = store.room_send_outcomes().get(ROOM_ID).unwrap();
+    assert_eq!(outcome.seq, 1);
+    assert_eq!(outcome.error, None);
     let watched = store.watched_room().unwrap();
-    assert!(!watched.sending);
     assert_eq!(watched.next_seq, 3);
     assert_eq!(
         watched
@@ -718,7 +720,6 @@ fn reconnect_clears_streams_and_catches_up_after_seq() {
     );
     let watched = store.watched_room().unwrap();
     assert!(watched.streams.is_empty(), "stale streams cleared");
-    assert!(!watched.sending);
 
     let mut pending = PendingCalls::default();
     let id = submit(&mut store, &mut pending, connection, &commands[0]);
@@ -816,7 +817,6 @@ fn room_refusals_surface_on_catalog_and_watched_room() {
         "room has an active turn",
     );
     let watched = store.watched_room().unwrap();
-    assert!(!watched.sending);
     assert_eq!(watched.error, None);
     let outcome = store.room_send_outcomes().get(ROOM_ID).unwrap();
     assert_eq!(outcome.seq, 1);
@@ -898,17 +898,16 @@ fn room_refusals_surface_on_catalog_and_watched_room() {
 }
 
 #[test]
-fn disconnect_fails_pending_room_send_and_clears_sending() {
+fn disconnect_fails_pending_room_send_and_records_outcome() {
     let (mut store, connection, mut pending) = setup_watched();
 
     let send = store.request_room_send(ROOM_ID, "Hold on", &[]);
     let _id = submit(&mut store, &mut pending, connection, &send);
-    assert!(store.watched_room().unwrap().sending);
+    assert!(store.room_send_outcomes().get(ROOM_ID).is_none());
 
     store.disconnected(connection);
 
     let watched = store.watched_room().unwrap();
-    assert!(!watched.sending);
     assert_eq!(watched.error, None);
     let outcome = store.room_send_outcomes().get(ROOM_ID).unwrap();
     assert_eq!(outcome.seq, 1);
@@ -941,7 +940,6 @@ fn fail_room_send_shares_monotonic_seq_with_store_sends() {
     );
 
     let watched = store.watched_room().unwrap();
-    assert!(!watched.sending);
     assert_eq!(watched.error, None);
     let outcome = store.room_send_outcomes().get(ROOM_ID).unwrap();
     assert_eq!(outcome.seq, 3);
