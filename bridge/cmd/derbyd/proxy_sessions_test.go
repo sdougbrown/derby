@@ -1199,3 +1199,67 @@ func TestGateCreateHoldsSessionEventsUntilReplyIsSent(t *testing.T) {
 		t.Fatalf("third frame = %+v, want seq 2 event", third)
 	}
 }
+
+func TestDeliverInterceptCancelDoesNotOrphanHeldEvents(t *testing.T) {
+	connCtx, stopConn := context.WithCancel(context.Background())
+	defer stopConn()
+
+	uconn := &fakeUpstreamConn{
+		wrote:   make(chan []byte, 1),
+		toProxy: make(chan []byte, 1),
+		closed:  make(chan struct{}),
+	}
+	c := newProxyConn(&proxy{}, 1, connCtx, stopConn, nil, uconn, newByteQueue(proxyQueueMessages, proxyQueueBytes))
+
+	for i := 0; i < 200; i++ {
+		sessionID := fmt.Sprintf("s-race-%d", i)
+		callCtx, cancelCall := context.WithCancel(connCtx)
+		replyLine := []byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":"ignored","result":{"session_id":%q}}`, sessionID))
+		var env rpcEnvelope
+		if err := json.Unmarshal(replyLine, &env); err != nil {
+			t.Fatal(err)
+		}
+
+		done := make(chan error, 1)
+		go func() {
+			_, err := c.clientCallWithOptions(callCtx, json.RawMessage(fmt.Sprintf(`"req-%d"`, i)), "session/create", json.RawMessage(`{}`), true)
+			done <- err
+		}()
+
+		rawReq := <-uconn.wrote
+		reqID, _, _ := decodeGateRequest(t, rawReq)
+		var mintedKey string
+		if err := json.Unmarshal(reqID, &mintedKey); err != nil {
+			t.Fatal(err)
+		}
+
+		// Race caller cancellation against deliverIntercept.
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			cancelCall()
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			c.deliverIntercept(mintedKey, replyLine, env)
+		}()
+		close(start)
+		wg.Wait()
+
+		err := <-done
+		if err == nil {
+			// Caller received the reply and owns releasing the held queue.
+			c.dropHeldSessionEvents(sessionID)
+		}
+		c.holdMu.Lock()
+		_, orphaned := c.heldEvents[sessionID]
+		c.holdMu.Unlock()
+		if orphaned {
+			t.Fatalf("iteration %d: heldEvents[%q] orphaned after err=%v", i, sessionID, err)
+		}
+	}
+}

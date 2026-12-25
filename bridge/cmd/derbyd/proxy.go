@@ -1297,12 +1297,14 @@ func (c *proxyConn) clientCallWithOptions(ctx context.Context, id json.RawMessag
 	c.interceptMu.Unlock()
 	cleanup := func() {
 		c.interceptMu.Lock()
+		deleted := false
 		if entry, ok := c.intercepts[key]; ok && entry.ch == ch {
 			delete(c.intercepts, key)
+			deleted = true
 		}
 		c.interceptMu.Unlock()
 		c.dropClientRequest(key)
-		if holdSession {
+		if holdSession && !deleted {
 			select {
 			case line := <-ch:
 				var env rpcEnvelope
@@ -1370,13 +1372,11 @@ func (c *proxyConn) deliverInternalResponse(id json.RawMessage, line []byte) boo
 func (c *proxyConn) deliverIntercept(key string, line []byte, env rpcEnvelope) bool {
 	c.interceptMu.Lock()
 	entry, ok := c.intercepts[key]
-	if ok {
-		delete(c.intercepts, key)
-	}
-	c.interceptMu.Unlock()
 	if !ok {
+		c.interceptMu.Unlock()
 		return false
 	}
+	delete(c.intercepts, key)
 	if entry.holdSession && (len(env.Error) == 0 || isJSONNull(env.Error)) {
 		if sessionID, ok := gateSessionID(env.Result); ok && sessionID != "" {
 			c.holdMu.Lock()
@@ -1390,6 +1390,7 @@ func (c *proxyConn) deliverIntercept(key string, line []byte, env rpcEnvelope) b
 	case entry.ch <- append([]byte(nil), line...):
 	default:
 	}
+	c.interceptMu.Unlock()
 	return true
 }
 
