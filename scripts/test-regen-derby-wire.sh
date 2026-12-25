@@ -6,7 +6,7 @@ mkdir -p .cache
 tmp="$(mktemp -d "$PWD/.cache/test-regen-derby-wire.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp"/{scripts,client/.tools/bin,contracts/poo,contracts/derby}
-cp scripts/regen-derby-wire.sh "$tmp/scripts/"
+cp scripts/regen-derby-wire.sh scripts/shared-cache-env.sh "$tmp/scripts/"
 cp contracts/poo/poo-protocol-v1.schema.json "$tmp/contracts/poo/"
 cp contracts/derby/derby-addendum-v1.schema.json "$tmp/contracts/derby/"
 cat >"$tmp/client/.tools/bin/cargo-typify" <<'EOF'
@@ -21,6 +21,8 @@ else
 fi
 EOF
 chmod +x "$tmp/client/.tools/bin/cargo-typify"
+export DERBY_CACHE_ROOT="$tmp"
+export DERBY_TOOLS_DIR="$tmp/client/.tools"
 export TYPIFY_FIXTURE="$tmp/raw.rs"
 export TYPIFY_DERBY_FIXTURE="$tmp/derby-raw.rs"
 output="$tmp/client/crates/derby-wire/src/generated/poo.rs"
