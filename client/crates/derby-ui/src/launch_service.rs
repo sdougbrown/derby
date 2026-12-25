@@ -87,7 +87,7 @@ fn check(socket: Option<&Path>) -> Local {
 
 fn local_from_probe(probe: LocalProbe) -> Local {
     let binary = binary();
-    let update_available = probe.running && local_update_available(&probe, binary.as_deref());
+    let update_available = local_update_available(&probe, binary.as_deref());
     let missing_binary = !probe.running && binary.is_none();
     Local {
         probe,
@@ -218,13 +218,16 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn local_update_available(probe: &LocalProbe, binary: Option<&Path>) -> bool {
-    let Some(observed) = probe.binary_sha256.as_deref() else {
+    if !probe.running {
         return false;
-    };
-    let Some(binary) = binary else {
-        return false;
-    };
-    file_digest(binary).is_some_and(|digest| hex(&digest) != observed)
+    }
+    // Older daemons predate digest reporting and need a restart too.
+    binary.and_then(file_digest).is_some_and(|digest| {
+        probe
+            .binary_sha256
+            .as_ref()
+            .is_none_or(|observed| hex(&digest) != *observed)
+    })
 }
 
 fn check_version_guard(version: &[u8]) -> Result<(), String> {
@@ -581,8 +584,13 @@ mod tests {
         };
         assert!(!local_update_available(&probe, Some(&first)));
         assert!(local_update_available(&probe, Some(&second)));
-        probe.binary_sha256 = None;
+        probe.running = false;
         assert!(!local_update_available(&probe, Some(&second)));
+        probe.running = true;
+        probe.binary_sha256 = None;
+        assert!(local_update_available(&probe, Some(&second)));
+        assert!(!local_update_available(&probe, None));
+        assert!(!local_update_available(&probe, Some(dir.path())));
     }
 
     #[cfg(unix)]
