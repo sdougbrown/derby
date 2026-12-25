@@ -546,11 +546,15 @@ fn stream(
         let key = format!("room-event-{}", event.seq);
         let timestamp = event.at.format("%H:%M").to_string();
         let mode = event.mode.as_ref().map(|mode| mode.to_string());
-        let author_harness = detail
-            .heads
-            .iter()
-            .find(|head| head.name.as_str() == event.author.as_str())
-            .map(|head| head.harness.to_string());
+        let author_harness = (event.kind == derby_wire::derby::RoomEventKind::HeadOutput)
+            .then(|| {
+                detail
+                    .heads
+                    .iter()
+                    .find(|head| head.name.as_str() == event.author.as_str())
+                    .map(|head| head.harness.to_string())
+            })
+            .flatten();
         let card = MessageCard {
             key: &key,
             author: &event.author,

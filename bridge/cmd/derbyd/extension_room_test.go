@@ -1084,6 +1084,14 @@ func TestRoomRemoveHeadAndPerHeadAbortRPC(t *testing.T) {
 	if err := json.Unmarshal(rawAbort, &aborted); err != nil || aborted.Aborted {
 		t.Fatalf("idle room.abort(head) = %s (%v)", rawAbort, err)
 	}
+
+	emptyHeadAbort, _ := json.Marshal(map[string]any{
+		"room_id": created.Room.RoomID,
+		"head":    "",
+	})
+	if _, rerr := ext.Dispatch("derby/room.abort", emptyHeadAbort, nil); rerr == nil || rerr.Code != codeInvalidParams {
+		t.Fatalf("room.abort(head=\"\") = %+v, want invalid_params", rerr)
+	}
 }
 
 func TestPooHeadDriverSteerAndHandoffDigest(t *testing.T) {
@@ -1180,5 +1188,20 @@ func TestPooHeadDriverSteerAndHandoffDigest(t *testing.T) {
 		if !strings.Contains(digest, want) {
 			t.Errorf("digest missing %q:\n%s", want, digest)
 		}
+	}
+	if got := mapPooDataCode("not_running"); got != room.DataNotFound {
+		t.Fatalf("mapPooDataCode(not_running) = %q, want %q", got, room.DataNotFound)
+	}
+	longItems := make([]handoffHistoryItem, 0, 30)
+	for i := 0; i < 30; i++ {
+		longItems = append(longItems, handoffHistoryItem{
+			Seq:  int64(i + 1),
+			Role: "user",
+			Text: strings.Repeat("é", 400),
+		})
+	}
+	bounded := formatSessionHandoff("sess-long", room.HarnessPoo, "/tmp/repo", longItems)
+	if len(bounded) > handoffMaxBytes {
+		t.Fatalf("formatSessionHandoff len = %d, exceeds %d", len(bounded), handoffMaxBytes)
 	}
 }

@@ -216,19 +216,20 @@ func NewManager(ctx context.Context, opts Options) (*Manager, error) {
 
 func newRoomActor(m *Manager, dir string, meta roomMeta, journal *roomJournal, events []Event, counts map[string]int, nextSeq int64) *roomActor {
 	return &roomActor{
-		mgr:           m,
-		dir:           dir,
-		journal:       journal,
-		meta:          meta,
-		events:        events,
-		counts:        counts,
-		nextSeq:       nextSeq,
-		activeRuns:    map[string]*headRun{},
-		relayReserved: map[string]*relayGroup{},
-		queues:        map[string][]queuedFollowUp{},
-		addingHeads:   map[string]struct{}{},
-		pendingAsks:   map[string]PendingAsk{},
-		subs:          map[Target]struct{}{},
+		mgr:               m,
+		dir:               dir,
+		journal:           journal,
+		meta:              meta,
+		events:            events,
+		counts:            counts,
+		nextSeq:           nextSeq,
+		activeRuns:        map[string]*headRun{},
+		activeTurnCancels: map[*turnLaunch]context.CancelFunc{},
+		relayReserved:     map[string]*relayGroup{},
+		queues:            map[string][]queuedFollowUp{},
+		addingHeads:       map[string]struct{}{},
+		pendingAsks:       map[string]PendingAsk{},
+		subs:              map[Target]struct{}{},
 	}
 }
 
@@ -287,20 +288,21 @@ type roomActor struct {
 	dir     string
 	journal *roomJournal
 
-	mu              sync.Mutex
-	notifyMu        sync.Mutex
-	meta            roomMeta
-	events          []Event
-	counts          map[string]int
-	nextSeq         int64
-	activeTurns     int
-	activeRuns      map[string]*headRun
-	relayReserved   map[string]*relayGroup
-	queues          map[string][]queuedFollowUp
-	addingHeads     map[string]struct{}
-	pendingAsks     map[string]PendingAsk
-	pendingAskOrder []string
-	subs            map[Target]struct{}
+	mu                sync.Mutex
+	notifyMu          sync.Mutex
+	meta              roomMeta
+	events            []Event
+	counts            map[string]int
+	nextSeq           int64
+	activeTurns       int
+	activeRuns        map[string]*headRun
+	activeTurnCancels map[*turnLaunch]context.CancelFunc
+	relayReserved     map[string]*relayGroup
+	queues            map[string][]queuedFollowUp
+	addingHeads       map[string]struct{}
+	pendingAsks       map[string]PendingAsk
+	pendingAskOrder   []string
+	subs              map[Target]struct{}
 }
 
 func (m *Manager) driverCanSteer(head Head) bool {
@@ -623,11 +625,38 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (Detail, *Engin
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}
+	stagedEvents := []Event{}
+	stagedCounts := map[string]int{}
+	stagedNextSeq := int64(1)
+	if len(handoffs) > 0 {
+		stagedJournal := newRoomJournal(stagingDir)
+		meta.HandoffSeeds = map[string]string{}
+		for _, handoff := range handoffs {
+			prefix := authorPrefix(KindSystem, AuthorSystem)
+			count := stagedCounts[prefix] + 1
+			ev := Event{
+				ID:     prefix + strconv.Itoa(count),
+				Seq:    stagedNextSeq,
+				At:     now,
+				Author: AuthorSystem,
+				Kind:   KindSystem,
+				Body:   handoff.body,
+				Depth:  0,
+			}
+			if err := stagedJournal.append(ev); err != nil {
+				return Detail{}, serviceUnavailableError("append handoff seed: %v", err)
+			}
+			stagedCounts[prefix] = count
+			stagedNextSeq++
+			stagedEvents = append(stagedEvents, ev)
+			meta.HandoffSeeds[ev.ID] = handoff.sessionID
+		}
+	}
 	if err := writeRoomMeta(stagingDir, &meta); err != nil {
 		return Detail{}, serviceUnavailableError("write room metadata: %v", err)
 	}
 	roomDir := filepath.Join(m.roomsDir, roomID)
-	actor := newRoomActor(m, roomDir, meta, newRoomJournal(roomDir), []Event{}, map[string]int{}, 1)
+	actor := newRoomActor(m, roomDir, meta, newRoomJournal(roomDir), stagedEvents, stagedCounts, stagedNextSeq)
 	m.mu.RLock()
 	closed := m.closed
 	m.mu.RUnlock()
@@ -667,29 +696,6 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (Detail, *Engin
 				m.logger.Warn("room: bind attached session", "room", roomID, "session", sessionID, "error", bindErr)
 			}
 		}
-	}
-	if len(handoffs) > 0 {
-		actor.mu.Lock()
-		seeded := false
-		for _, handoff := range handoffs {
-			ev, appendErr := actor.appendEventLocked(KindSystem, AuthorSystem, handoff.body, nil, nil, 0, "", "", nil)
-			if appendErr != nil {
-				m.logger.Warn("room: append handoff seed", "room", roomID, "session", handoff.sessionID, "error", appendErr)
-				continue
-			}
-			if actor.meta.HandoffSeeds == nil {
-				actor.meta.HandoffSeeds = map[string]string{}
-			}
-			actor.meta.HandoffSeeds[ev.ID] = handoff.sessionID
-			seeded = true
-		}
-		if seeded {
-			actor.meta.UpdatedAt = m.clock().UTC().Format(time.RFC3339)
-			if saveErr := writeRoomMeta(actor.dir, &actor.meta); saveErr != nil {
-				m.logger.Warn("room: write handoff metadata", "room", roomID, "error", saveErr)
-			}
-		}
-		actor.mu.Unlock()
 	}
 	actor.mu.Lock()
 	detail := actor.detailLocked()
@@ -871,6 +877,7 @@ func (m *Manager) RemoveHead(_ context.Context, roomID, headName string) (Detail
 	}
 	target := actor.meta.Heads[idx]
 	if actor.activeRuns[target.Name] != nil || actor.relayReserved[target.Name] != nil ||
+		len(actor.queues[target.Name]) > 0 ||
 		target.Status == StatusWorking || target.Status == StatusWaiting {
 		actor.mu.Unlock()
 		return Detail{}, busyError("head %q is active; stop it first", target.Name)
@@ -897,6 +904,8 @@ func (m *Manager) RemoveHead(_ context.Context, roomID, headName string) (Detail
 }
 
 type turnLaunch struct {
+	ctx       context.Context
+	cancel    context.CancelFunc
 	parallel  bool
 	preRuns   map[string]*headRun
 	relay     *relayGroup
@@ -930,33 +939,64 @@ func (m *Manager) Send(ctx context.Context, roomID, text string, targets []strin
 	}
 	var steerCandidates []Head
 	for _, name := range resolved {
-		if actor.activeRuns[name] != nil {
-			if head, ok := actor.headLocked(name); ok && m.driverCanSteer(head) {
-				steerCandidates = append(steerCandidates, head)
+		head, ok := actor.headLocked(name)
+		if !ok {
+			continue
+		}
+		if actor.activeRuns[name] != nil && m.driverCanSteer(head) {
+			steerCandidates = append(steerCandidates, head)
+			continue
+		}
+		if actor.activeRuns[name] != nil || actor.relayReserved[name] != nil || len(actor.queues[name]) > 0 {
+			if len(actor.queues[name]) >= maxQueuedFollowUps {
+				actor.mu.Unlock()
+				return Event{}, busyError("head %q follow-up queue is full", name)
 			}
 		}
 	}
 	actor.mu.Unlock()
 
 	steered := map[string]bool{}
+	var steeredOrder []string
+	recordDeliveredSteers := func() {
+		if len(steeredOrder) == 0 {
+			return
+		}
+		actor.mu.Lock()
+		if !actor.meta.Deleted {
+			deliveries := make([]SendDelivery, 0, len(steeredOrder))
+			for _, name := range steeredOrder {
+				deliveries = append(deliveries, SendDelivery{Head: name, Action: DeliverySteered})
+			}
+			if ev, appErr := actor.appendEventLocked(KindHumanInput, AuthorHuman, text, steeredOrder, nil, 0, "", "", deliveries); appErr == nil {
+				actor.mu.Unlock()
+				actor.broadcast(EventHuman, EventNotification{RoomID: roomID, Event: ev})
+				return
+			}
+		}
+		actor.mu.Unlock()
+	}
 	if len(steerCandidates) > 0 {
 		if steerer, ok := m.driver.(headSteerer); ok {
 			for _, head := range steerCandidates {
 				steerErr := steerer.Steer(ctx, head, text)
 				if steerErr == nil {
 					steered[head.Name] = true
+					steeredOrder = append(steeredOrder, head.Name)
 					continue
 				}
 				engErr := asEngineError(steerErr, DataUnavailable)
 				if engErr.DataCode == DataNotFound || engErr.DataCode == DataUnavailable {
 					continue
 				}
+				recordDeliveredSteers()
 				return Event{}, engErr
 			}
 		}
 	}
 
 	if !m.beginTurn() {
+		recordDeliveredSteers()
 		return Event{}, serviceUnavailableError("room manager is closed")
 	}
 	launched := false
@@ -977,15 +1017,17 @@ func (m *Manager) Send(ctx context.Context, roomID, text string, targets []strin
 	for _, name := range resolved {
 		if _, ok := actor.headLocked(name); !ok {
 			actor.mu.Unlock()
+			recordDeliveredSteers()
 			return Event{}, notFoundError("head %q not found", name)
 		}
 		if steered[name] {
 			deliveries = append(deliveries, SendDelivery{Head: name, Action: DeliverySteered})
 			continue
 		}
-		if actor.activeRuns[name] != nil || actor.relayReserved[name] != nil {
+		if actor.activeRuns[name] != nil || actor.relayReserved[name] != nil || len(actor.queues[name]) > 0 {
 			if len(actor.queues[name]) >= maxQueuedFollowUps {
 				actor.mu.Unlock()
+				recordDeliveredSteers()
 				return Event{}, busyError("head %q follow-up queue is full", name)
 			}
 			finalQueue = append(finalQueue, name)
@@ -1009,24 +1051,28 @@ func (m *Manager) Send(ctx context.Context, roomID, text string, targets []strin
 	}
 	var launch *turnLaunch
 	if len(finalStart) > 0 {
+		turnCtx, turnCancel := context.WithCancel(m.rootCtx)
 		actor.activeTurns++
 		parallel := actor.meta.ParallelFanout || len(finalStart) == 1
 		launch = &turnLaunch{
+			ctx:       turnCtx,
+			cancel:    turnCancel,
 			parallel:  parallel,
 			targets:   finalStart,
 			addressed: addressedDirectly,
 		}
+		actor.activeTurnCancels[launch] = turnCancel
 		if parallel {
 			launch.preRuns = make(map[string]*headRun, len(finalStart))
 			for _, name := range finalStart {
 				head, _ := actor.headLocked(name)
-				run := newHeadRun(m.rootCtx, head)
+				run := newHeadRun(turnCtx, head)
 				actor.activeRuns[name] = run
 				actor.setHeadStatusLocked(name, StatusWorking, "")
 				launch.preRuns[name] = run
 			}
 		} else {
-			rg := newRelayGroup(m.rootCtx)
+			rg := newRelayGroup(turnCtx)
 			launch.relay = rg
 			for _, name := range finalStart {
 				actor.relayReserved[name] = rg
@@ -1102,6 +1148,9 @@ func (a *roomActor) abortTurn(headName string) (bool, []Head, *EngineError) {
 		return aborted, heads, nil
 	}
 	aborted := a.activeTurns > 0 || len(a.activeRuns) > 0 || len(a.relayReserved) > 0
+	for _, cancel := range a.activeTurnCancels {
+		cancel()
+	}
 	heads := make([]Head, 0, len(a.activeRuns))
 	for _, head := range a.meta.Heads {
 		if run := a.activeRuns[head.Name]; run != nil {
@@ -1201,6 +1250,9 @@ func (m *Manager) Delete(roomID string) *EngineError {
 		return notFoundError("room %q not found", roomID)
 	}
 	var active []Head
+	for _, cancel := range actor.activeTurnCancels {
+		cancel()
+	}
 	for _, head := range actor.meta.Heads {
 		if run := actor.activeRuns[head.Name]; run != nil {
 			run.aborted.Store(true)
@@ -1317,8 +1369,17 @@ func (a *roomActor) setHeadStatusLocked(name, status, activeTool string) bool {
 	return false
 }
 
+func (a *roomActor) hasQueuedLocked() bool {
+	for _, q := range a.queues {
+		if len(q) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *roomActor) turnActiveLocked() bool {
-	return a.activeTurns > 0 || len(a.activeRuns) > 0 || len(a.relayReserved) > 0
+	return a.activeTurns > 0 || len(a.activeRuns) > 0 || len(a.relayReserved) > 0 || a.hasQueuedLocked()
 }
 
 func (a *roomActor) activeHeadsLocked() []string {
@@ -1586,7 +1647,7 @@ func (a *roomActor) runTurn(launch *turnLaunch, humanEvent Event) {
 	}
 	a.appendGovernor(fmt.Sprintf("fanout -> %s (%s)", strings.Join(launch.targets, ", "), label), 0)
 	settled, aborted := a.runInitialRound(launch, humanEvent)
-	if aborted || a.mgr.rootCtx.Err() != nil {
+	if aborted || launch.ctx.Err() != nil {
 		a.appendGovernor("aborted", 0)
 		return
 	}
@@ -1602,7 +1663,7 @@ func (a *roomActor) runTurn(launch *turnLaunch, humanEvent Event) {
 	depth := 0
 	budget := maxAuto
 	for {
-		if a.mgr.rootCtx.Err() != nil {
+		if launch.ctx.Err() != nil {
 			a.appendGovernor("aborted", depth)
 			return
 		}
@@ -1643,10 +1704,10 @@ func (a *roomActor) runTurn(launch *turnLaunch, humanEvent Event) {
 		reactedTo[decision.SpeakerEventID] = true
 		budget -= len(idleTargets)
 		nextDepth := depth + 1
-		roundSettled, roundAborted := a.runReactRound(speaker, idleTargets, decision.Mode, nextDepth, []string{speaker.ID, humanEvent.ID}, decision.Parallel)
+		roundSettled, roundAborted := a.runReactRound(launch.ctx, speaker, idleTargets, decision.Mode, nextDepth, []string{speaker.ID, humanEvent.ID}, decision.Parallel)
 		settled = append(settled, roundSettled...)
 		depth = nextDepth
-		if roundAborted || a.mgr.rootCtx.Err() != nil {
+		if roundAborted || launch.ctx.Err() != nil {
 			a.appendGovernor("aborted", depth)
 			return
 		}
@@ -1665,7 +1726,7 @@ func (a *roomActor) filterIdleHeads(names []string) []string {
 		if _, ok := a.headLocked(name); !ok {
 			continue
 		}
-		if a.activeRuns[name] != nil || a.relayReserved[name] != nil {
+		if a.activeRuns[name] != nil || a.relayReserved[name] != nil || len(a.queues[name]) > 0 {
 			continue
 		}
 		out = append(out, name)
@@ -1693,6 +1754,10 @@ func (a *roomActor) finishTurn(launch *turnLaunch) {
 	a.mu.Lock()
 	roomID := a.meta.RoomID
 	if launch != nil {
+		delete(a.activeTurnCancels, launch)
+		if launch.cancel != nil {
+			launch.cancel()
+		}
 		for name, run := range launch.preRuns {
 			if a.activeRuns[name] == run {
 				delete(a.activeRuns, name)
@@ -1758,14 +1823,10 @@ func (a *roomActor) runInitialRound(launch *turnLaunch, humanEvent Event) ([]Act
 				defer wg.Done()
 				act, aborted := a.activateOne(preRun, head, prompt, ModeAnswer, 0, []string{humanEvent.ID})
 				out := []Activation{act}
-				if aborted {
+				extra, qAborted := a.drainHeadQueue(head.Name)
+				out = append(out, extra...)
+				if aborted || qAborted {
 					anyAborted.Store(true)
-				} else {
-					extra, qAborted := a.drainHeadQueue(head.Name)
-					out = append(out, extra...)
-					if qAborted {
-						anyAborted.Store(true)
-					}
 				}
 				results[index] = out
 			}(i, heads[i], prompts[i], run)
@@ -1810,16 +1871,9 @@ func (a *roomActor) runInitialRound(launch *turnLaunch, humanEvent Event) ([]Act
 		prompt := FanoutPrompt(proj, head, events, trigger, addressed)
 		act, headAborted := a.activateOne(run, head, prompt, ModeAnswer, 0, parents)
 		settled = append(settled, act)
-		if headAborted {
-			if rg.ctx.Err() != nil {
-				aborted = true
-				break
-			}
-			continue
-		}
 		extra, qAborted := a.drainHeadQueue(head.Name)
 		settled = append(settled, extra...)
-		if qAborted && rg.ctx.Err() != nil {
+		if (headAborted || qAborted) && rg.ctx.Err() != nil {
 			aborted = true
 			break
 		}
@@ -1856,7 +1910,7 @@ func (a *roomActor) reserveHeadRun(parent context.Context, name string) (*headRu
 		return nil, Head{}, false
 	}
 	head, ok := a.headLocked(name)
-	if !ok || a.activeRuns[name] != nil {
+	if !ok || a.activeRuns[name] != nil || a.relayReserved[name] != nil || len(a.queues[name]) > 0 {
 		return nil, Head{}, false
 	}
 	run := newHeadRun(parent, head)
@@ -1876,7 +1930,7 @@ func (a *roomActor) popQueuedFollowUp(name string) (*headRun, Head, queuedFollow
 		return nil, Head{}, queuedFollowUp{}, false
 	}
 	head, ok := a.headLocked(name)
-	if !ok || a.activeRuns[name] != nil {
+	if !ok || a.activeRuns[name] != nil || a.relayReserved[name] != nil {
 		return nil, Head{}, queuedFollowUp{}, false
 	}
 	item := q[0]
@@ -1893,10 +1947,11 @@ func (a *roomActor) popQueuedFollowUp(name string) (*headRun, Head, queuedFollow
 
 func (a *roomActor) drainHeadQueue(name string) ([]Activation, bool) {
 	var settled []Activation
+	anyAborted := false
 	for {
 		run, head, item, ok := a.popQueuedFollowUp(name)
 		if !ok {
-			return settled, false
+			return settled, anyAborted
 		}
 		proj := a.projectionSnapshot()
 		events := a.eventsSnapshot()
@@ -1904,13 +1959,13 @@ func (a *roomActor) drainHeadQueue(name string) ([]Activation, bool) {
 		act, aborted := a.activateOne(run, head, prompt, ModeAnswer, 0, []string{item.event.ID})
 		settled = append(settled, act)
 		if aborted {
-			return settled, true
+			anyAborted = true
 		}
 	}
 }
 
-func (a *roomActor) runReactRound(trigger Event, targets []string, mode string, depth int, parents []string, parallel bool) ([]Activation, bool) {
-	if a.mgr.rootCtx.Err() != nil {
+func (a *roomActor) runReactRound(turnCtx context.Context, trigger Event, targets []string, mode string, depth int, parents []string, parallel bool) ([]Activation, bool) {
+	if turnCtx.Err() != nil {
 		return nil, true
 	}
 	proj := a.projectionSnapshot()
@@ -1920,7 +1975,7 @@ func (a *roomActor) runReactRound(trigger Event, targets []string, mode string, 
 		heads := make([]Head, len(targets))
 		prompts := make([]string, len(targets))
 		for i, name := range targets {
-			run, head, ok := a.reserveHeadRun(a.mgr.rootCtx, name)
+			run, head, ok := a.reserveHeadRun(turnCtx, name)
 			if !ok {
 				continue
 			}
@@ -1940,14 +1995,10 @@ func (a *roomActor) runReactRound(trigger Event, targets []string, mode string, 
 				defer wg.Done()
 				act, aborted := a.activateOne(run, head, prompt, mode, depth, parents)
 				out := []Activation{act}
-				if aborted {
+				extra, qAborted := a.drainHeadQueue(head.Name)
+				out = append(out, extra...)
+				if aborted || qAborted {
 					anyAborted.Store(true)
-				} else {
-					extra, qAborted := a.drainHeadQueue(head.Name)
-					out = append(out, extra...)
-					if qAborted {
-						anyAborted.Store(true)
-					}
 				}
 				results[index] = out
 			}(i, runs[i], heads[i], prompts[i])
@@ -1961,9 +2012,9 @@ func (a *roomActor) runReactRound(trigger Event, targets []string, mode string, 
 	}
 	settled := make([]Activation, 0, len(targets))
 	for _, name := range targets {
-		run, head, ok := a.reserveHeadRun(a.mgr.rootCtx, name)
+		run, head, ok := a.reserveHeadRun(turnCtx, name)
 		if !ok {
-			if a.mgr.rootCtx.Err() != nil {
+			if turnCtx.Err() != nil {
 				return settled, true
 			}
 			continue
@@ -1973,12 +2024,9 @@ func (a *roomActor) runReactRound(trigger Event, targets []string, mode string, 
 		prompt := PeerPrompt(proj, head, events, trigger)
 		act, aborted := a.activateOne(run, head, prompt, mode, depth, parents)
 		settled = append(settled, act)
-		if aborted {
-			return settled, true
-		}
 		extra, qAborted := a.drainHeadQueue(head.Name)
 		settled = append(settled, extra...)
-		if qAborted {
+		if aborted || qAborted {
 			return settled, true
 		}
 	}
@@ -1997,6 +2045,23 @@ func headFromSlice(heads []Head, name string) (Head, bool) {
 func (a *roomActor) activateOne(run *headRun, head Head, prompt, mode string, depth int, parents []string) (Activation, bool) {
 	a.mu.Lock()
 	roomID := a.meta.RoomID
+	if run.aborted.Load() || run.ctx.Err() != nil || a.meta.Deleted {
+		if a.activeRuns[head.Name] == run {
+			delete(a.activeRuns, head.Name)
+		}
+		run.cancel()
+		a.clearPendingAsksForHeadLocked(head.Name)
+		a.setHeadStatusLocked(head.Name, StatusIdle, "")
+		a.mu.Unlock()
+		a.emitState()
+		return Activation{
+			Participant: head.Name,
+			Mode:        mode,
+			Depth:       depth,
+			StopReason:  "aborted",
+			Blocked:     true,
+		}, true
+	}
 	a.setHeadStatusLocked(head.Name, StatusWorking, "")
 	a.mu.Unlock()
 	a.emitState()

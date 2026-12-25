@@ -252,8 +252,8 @@ func dispatchRoomSend(ctx context.Context, surface *roomSurface, raw json.RawMes
 }
 
 type roomAbortParams struct {
-	RoomID string `json:"room_id"`
-	Head   string `json:"head"`
+	RoomID string  `json:"room_id"`
+	Head   *string `json:"head"`
 }
 
 func dispatchRoomAbort(ctx context.Context, surface *roomSurface, raw json.RawMessage, _ notifier) (any, *rpcError) {
@@ -264,7 +264,14 @@ func dispatchRoomAbort(ctx context.Context, surface *roomSurface, raw json.RawMe
 	if surface == nil || surface.manager == nil {
 		return nil, rpcErrorf(codeServerError, "unavailable", "rooms are unavailable")
 	}
-	aborted, abortErr := surface.manager.Abort(ctx, params.RoomID, params.Head)
+	head := ""
+	if params.Head != nil {
+		if *params.Head == "" {
+			return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "invalid head name %q", "")
+		}
+		head = *params.Head
+	}
+	aborted, abortErr := surface.manager.Abort(ctx, params.RoomID, head)
 	if abortErr != nil {
 		return nil, roomRPCError(abortErr)
 	}

@@ -334,7 +334,9 @@ fn harness_section(
         .role("group")
         .label("Harness")
         .w_full()
-        .gap(4.0);
+        .gap(4.0)
+        .flex_wrap()
+        .center_y();
     for choice in choices {
         let active = s.model.new_harness() == choice;
         let target = choice.clone();

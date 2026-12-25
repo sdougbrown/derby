@@ -93,7 +93,7 @@ func mapPooDataCode(code string) string {
 	switch code {
 	case "invalid_params", "unknown_field", "invalid_settings", "unsupported_mode":
 		return room.DataInvalidParams
-	case "session_not_found", "run_not_found":
+	case "session_not_found", "run_not_found", "not_running":
 		return room.DataNotFound
 	case "busy", "submission_conflict":
 		return room.DataBusy
@@ -265,17 +265,25 @@ type handoffHistoryItem struct {
 }
 
 func truncateHandoffUTF8(s string, maxBytes int) string {
-	if maxBytes <= 0 || len(s) <= maxBytes {
-		if maxBytes <= 0 {
-			return ""
-		}
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
 		return s
 	}
-	cut := maxBytes
+	const ellipsis = "…"
+	if maxBytes <= len(ellipsis) {
+		cut := maxBytes
+		for cut > 0 && !utf8.RuneStart(s[cut]) {
+			cut--
+		}
+		return s[:cut]
+	}
+	cut := maxBytes - len(ellipsis)
 	for cut > 0 && !utf8.RuneStart(s[cut]) {
 		cut--
 	}
-	return strings.TrimRight(s[:cut], " \t\n\r") + "…"
+	return strings.TrimRight(s[:cut], " \t\n\r") + ellipsis
 }
 
 // formatSessionHandoff builds a bounded deterministic context digest from
@@ -331,7 +339,8 @@ func formatSessionHandoff(sessionID, harnessName, workingDir string, items []han
 	if len(compactions) > 0 {
 		header.WriteString("\nPrior compaction:\n" + compactions[len(compactions)-1])
 	}
-	budget := handoffMaxBytes - header.Len()
+	const recentHeader = "\nRecent turns:\n"
+	budget := handoffMaxBytes - header.Len() - len(recentHeader)
 	if budget <= 0 {
 		return truncateHandoffUTF8(header.String(), handoffMaxBytes)
 	}
@@ -339,10 +348,13 @@ func formatSessionHandoff(sessionID, harnessName, workingDir string, items []han
 	used := 0
 	for i := len(turns) - 1; i >= 0; i-- {
 		line := turns[i]
-		need := len(line) + 1
+		need := len(line)
+		if len(selected) > 0 {
+			need++
+		}
 		if used+need > budget {
 			if len(selected) == 0 && budget > 16 {
-				selected = append(selected, truncateHandoffUTF8(line, budget-1))
+				selected = append(selected, truncateHandoffUTF8(line, budget))
 			}
 			break
 		}
@@ -353,7 +365,7 @@ func formatSessionHandoff(sessionID, harnessName, workingDir string, items []han
 		selected[i], selected[j] = selected[j], selected[i]
 	}
 	if len(selected) > 0 {
-		header.WriteString("\nRecent turns:\n")
+		header.WriteString(recentHeader)
 		header.WriteString(strings.Join(selected, "\n"))
 	}
 	return truncateHandoffUTF8(header.String(), handoffMaxBytes)
@@ -1338,6 +1350,9 @@ func (d *avenorHeadDriver) Prompt(ctx context.Context, head room.Head, prompt st
 	})
 	if err != nil {
 		return room.PromptResult{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return room.PromptResult{FinalText: target.finalText(), StopReason: "aborted", Blocked: true}, err
 	}
 	result, rerr := d.engine.Dispatch("run/prompt", promptParams, target)
 	if rerr != nil {

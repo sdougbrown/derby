@@ -1607,3 +1607,58 @@ func TestRoomAttachedSessionHandoffSeedsPeerButSkipsSourceHead(t *testing.T) {
 		t.Fatalf("peer head codex missing handoff seed:\n%s", promptCodex)
 	}
 }
+
+func TestRoomFollowUpQueuedDuringAbortTeardownStillDrains(t *testing.T) {
+	driver := &scriptedDriver{}
+	started := make(chan int, 4)
+	abortedSeen := make(chan struct{})
+	finishTeardown := make(chan struct{})
+	var mu sync.Mutex
+	calls := 0
+	driver.behavior = func(ctx context.Context, _ *scriptedDriver, _ Head, prompt string, _ HeadCallbacks) (PromptResult, error) {
+		mu.Lock()
+		calls++
+		n := calls
+		mu.Unlock()
+		started <- n
+		if n == 1 {
+			<-ctx.Done()
+			close(abortedSeen)
+			<-finishTeardown
+			return PromptResult{FinalText: "aborted partial"}, ctx.Err()
+		}
+		return PromptResult{FinalText: "ran: " + prompt, StopReason: "end_turn"}, nil
+	}
+	mgr := openTestManager(t, "", driver)
+	detail := createTestRoom(t, mgr, CreateRequest{
+		Name:  "teardown",
+		Heads: []HeadSpec{{Name: "codex", Harness: HarnessCodex}},
+	})
+	if _, err := mgr.Send(context.Background(), detail.RoomID, "first", []string{"codex"}); err != nil {
+		t.Fatalf("first send: %+v", err)
+	}
+	<-started
+	if aborted, err := mgr.Abort(context.Background(), detail.RoomID, "codex"); err != nil || !aborted {
+		t.Fatalf("Abort: %v, %+v", aborted, err)
+	}
+	<-abortedSeen
+	// Queue a new follow-up while the aborted run is still tearing down.
+	ev, err := mgr.Send(context.Background(), detail.RoomID, "after abort", []string{"codex"})
+	if err != nil {
+		t.Fatalf("send during teardown: %+v", err)
+	}
+	if len(ev.Deliveries) != 1 || ev.Deliveries[0].Action != DeliveryQueued {
+		t.Fatalf("teardown send delivery = %+v, want queued", ev.Deliveries)
+	}
+	close(finishTeardown)
+	if n := <-started; n != 2 {
+		t.Fatalf("second run call index = %d, want 2", n)
+	}
+	page := waitRoom(t, mgr, detail.RoomID, "follow-up drained after abort", func(p GetPage) bool {
+		return !p.Room.TurnActive && p.Room.Heads[0].QueuedCount == 0 && len(eventsByKind(p.Events, KindHeadOutput)) == 2
+	})
+	outputs := eventsByKind(page.Events, KindHeadOutput)
+	if !strings.Contains(outputs[1].Body, "after abort") {
+		t.Fatalf("second output = %+v, want after abort", outputs[1])
+	}
+}
