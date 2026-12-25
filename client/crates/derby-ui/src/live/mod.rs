@@ -713,7 +713,7 @@ fn pump<L: Link, T: Transfer>(
             promoting_room: room.promoting,
             room_promote_error: room.promote_error.clone(),
             room_promote_error_seq: room.promote_error_seq,
-            last_created_room_id: room.last_created_room_id.clone(),
+            last_created_room_id: driver.store().last_created_room().1.map(str::to_owned),
             form: selected
                 .as_ref()
                 .map(|id| settings::project(driver.store(), id, &composer.actions))

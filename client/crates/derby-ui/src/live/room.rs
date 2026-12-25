@@ -80,7 +80,6 @@ pub(super) struct Room {
     pub promoting: bool,
     pub promote_error: Option<String>,
     pub promote_error_seq: u64,
-    pub last_created_room_id: Option<String>,
 }
 
 impl Room {
@@ -321,19 +320,16 @@ impl Room {
             }),
         };
         match result {
-            Ok(()) => {
-                self.last_created_room_id = Some(room_id);
-                match pending.origin {
-                    PendingOrigin::CreateAndSend { .. } => {
-                        self.creating = false;
-                        self.create_error = None;
-                    }
-                    PendingOrigin::Promote => {
-                        self.promoting = false;
-                        self.promote_error = None;
-                    }
+            Ok(()) => match pending.origin {
+                PendingOrigin::CreateAndSend { .. } => {
+                    self.creating = false;
+                    self.create_error = None;
                 }
-            }
+                PendingOrigin::Promote => {
+                    self.promoting = false;
+                    self.promote_error = None;
+                }
+            },
             Err(_) => self.pending = Some(pending),
         }
     }
