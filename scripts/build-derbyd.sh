@@ -7,7 +7,7 @@ output=${1:?usage: scripts/build-derbyd.sh OUTPUT}
 scripts/build-derby-web.sh
 web=bridge/cmd/derbyd/web
 rm -rf "$web"
-cp -R "$CARGO_TARGET_DIR/derby-web" "$web"
+cp -R client/target/derby-web "$web"
 python3 - "$web" <<'PY'
 from hashlib import sha256
 from pathlib import Path
