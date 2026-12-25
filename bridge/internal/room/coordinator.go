@@ -90,10 +90,11 @@ type Manager struct {
 	rootCtx     context.Context
 	cancel      context.CancelFunc
 
-	mu     sync.RWMutex
-	rooms  map[string]*roomActor
-	closed bool
-	wg     sync.WaitGroup
+	mu         sync.RWMutex
+	rooms      map[string]*roomActor
+	stagingIDs map[string]struct{}
+	closed     bool
+	wg         sync.WaitGroup
 }
 
 // NewManager opens existing non-deleted rooms and prepares the room store.
@@ -142,6 +143,7 @@ func NewManager(ctx context.Context, opts Options) (*Manager, error) {
 		rootCtx:     rootCtx,
 		cancel:      cancel,
 		rooms:       map[string]*roomActor{},
+		stagingIDs:  map[string]struct{}{},
 	}
 	entries, err := os.ReadDir(roomsDir)
 	if err != nil {
@@ -372,28 +374,53 @@ func (m *Manager) Unwatch(target Target) {
 	}
 }
 
-// The staging directory reserves the ID while head creation runs without the lock.
-func (m *Manager) stageRoom() (string, string, *EngineError) {
+func (m *Manager) reserveRoomID() (string, *EngineError) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
-		return "", "", serviceUnavailableError("room manager is closed")
+		return "", serviceUnavailableError("room manager is closed")
 	}
+	id := m.newID()
+	if !ValidRoomID(id) || m.rooms[id] != nil {
+		return "", nil
+	}
+	if _, staged := m.stagingIDs[id]; staged {
+		return "", nil
+	}
+	m.stagingIDs[id] = struct{}{}
+	return id, nil
+}
+
+func (m *Manager) releaseRoomID(id string) {
+	m.mu.Lock()
+	delete(m.stagingIDs, id)
+	m.mu.Unlock()
+}
+
+// The staging directory reserves the ID on disk while head creation runs without holding m.mu across I/O.
+func (m *Manager) stageRoom() (string, string, *EngineError) {
 	for i := 0; i < 32; i++ {
-		id := m.newID()
-		if !ValidRoomID(id) || m.rooms[id] != nil {
+		id, err := m.reserveRoomID()
+		if err != nil {
+			return "", "", err
+		}
+		if id == "" {
 			continue
 		}
-		if _, err := os.Lstat(filepath.Join(m.roomsDir, id)); err == nil {
+		if _, statErr := os.Lstat(filepath.Join(m.roomsDir, id)); statErr == nil {
+			m.releaseRoomID(id)
 			continue
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return "", "", serviceUnavailableError("check room directory: %v", err)
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			m.releaseRoomID(id)
+			return "", "", serviceUnavailableError("check room directory: %v", statErr)
 		}
 		dir := filepath.Join(m.roomsDir, creatingPrefix+id)
-		if err := createRoomDir(dir); errors.Is(err, os.ErrExist) {
+		if mkErr := createRoomDir(dir); errors.Is(mkErr, os.ErrExist) {
+			m.releaseRoomID(id)
 			continue
-		} else if err != nil {
-			return "", "", serviceUnavailableError("create room directory: %v", err)
+		} else if mkErr != nil {
+			m.releaseRoomID(id)
+			return "", "", serviceUnavailableError("create room directory: %v", mkErr)
 		}
 		return id, dir, nil
 	}
@@ -452,11 +479,15 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (Detail, *Engin
 	if stageErr != nil {
 		return Detail{}, stageErr
 	}
+	reservedID := roomID
 	defer func() {
 		if stagingDir != "" {
 			if err := os.RemoveAll(stagingDir); err != nil {
 				m.logger.Warn("room: clean up failed creation", "room", roomID, "error", err)
 			}
+		}
+		if reservedID != "" {
+			m.releaseRoomID(reservedID)
 		}
 	}()
 	heads := make([]Head, 0, len(req.Heads))
@@ -518,25 +549,36 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (Detail, *Engin
 	}
 	roomDir := filepath.Join(m.roomsDir, roomID)
 	actor := newRoomActor(m, roomDir, meta, newRoomJournal(roomDir), []Event{}, map[string]int{}, 1)
-	m.mu.Lock()
-	if m.closed {
-		m.mu.Unlock()
+	m.mu.RLock()
+	closed := m.closed
+	m.mu.RUnlock()
+	if closed {
 		return Detail{}, serviceUnavailableError("room manager is closed")
 	}
 	if err := os.Rename(stagingDir, roomDir); err != nil {
-		m.mu.Unlock()
 		return Detail{}, serviceUnavailableError("publish room: %v", err)
 	}
 	if err := platform.SyncDir(m.roomsDir); err != nil {
 		if os.Rename(roomDir, stagingDir) != nil {
 			stagingDir = ""
 		}
-		m.mu.Unlock()
 		return Detail{}, serviceUnavailableError("sync rooms directory: %v", err)
 	}
-	stagingDir = ""
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		if os.Rename(roomDir, stagingDir) == nil {
+			_ = platform.SyncDir(m.roomsDir)
+		} else {
+			stagingDir = ""
+		}
+		return Detail{}, serviceUnavailableError("room manager is closed")
+	}
+	delete(m.stagingIDs, roomID)
 	m.rooms[roomID] = actor
 	m.mu.Unlock()
+	reservedID = ""
+	stagingDir = ""
 	if binder, ok := m.driver.(sessionRoomBinder); ok {
 		for _, sessionID := range attachedSessions {
 			if bindErr := binder.BindSessionToRoom(sessionID, roomID); bindErr != nil {
