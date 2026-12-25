@@ -16,11 +16,12 @@ const (
 
 // Projection bounds and names the room context injected into one head.
 type Projection struct {
-	RoomName   string
-	WorkingDir string
-	Heads      []Head
-	MaxEvents  int
-	MaxBytes   int
+	RoomName     string
+	WorkingDir   string
+	Heads        []Head
+	HandoffSeeds map[string]string
+	MaxEvents    int
+	MaxBytes     int
 }
 
 // FanoutPrompt builds the prompt for a head's answer activation.
@@ -99,6 +100,9 @@ func contextChannel(proj Projection, self Head, events []Event, triggerID string
 	candidates := make([]candidate, 0, len(events))
 	for _, ev := range events {
 		if ev.Kind == KindGovernor {
+			continue
+		}
+		if ev.Kind == KindSystem && self.SessionID != "" && proj.HandoffSeeds[ev.ID] == self.SessionID {
 			continue
 		}
 		if ev.Kind == KindHeadOutput && ev.Author == self.Name && ev.ID != triggerID {

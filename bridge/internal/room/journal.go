@@ -22,17 +22,18 @@ const (
 )
 
 type roomMeta struct {
-	RoomID         string `json:"room_id"`
-	Name           string `json:"name"`
-	ProjectID      string `json:"project_id,omitempty"`
-	WorkingDir     string `json:"working_dir"`
-	MaxDepth       int    `json:"max_depth"`
-	MaxAuto        int    `json:"max_auto"`
-	ParallelFanout bool   `json:"parallel_fanout"`
-	Heads          []Head `json:"heads"`
-	CreatedAt      string `json:"created_at"`
-	UpdatedAt      string `json:"updated_at"`
-	Deleted        bool   `json:"deleted,omitempty"`
+	RoomID         string            `json:"room_id"`
+	Name           string            `json:"name"`
+	ProjectID      string            `json:"project_id,omitempty"`
+	WorkingDir     string            `json:"working_dir"`
+	MaxDepth       int               `json:"max_depth"`
+	MaxAuto        int               `json:"max_auto"`
+	ParallelFanout bool              `json:"parallel_fanout"`
+	Heads          []Head            `json:"heads"`
+	HandoffSeeds   map[string]string `json:"handoff_seeds,omitempty"`
+	CreatedAt      string            `json:"created_at"`
+	UpdatedAt      string            `json:"updated_at"`
+	Deleted        bool              `json:"deleted,omitempty"`
 }
 
 type roomJournal struct {

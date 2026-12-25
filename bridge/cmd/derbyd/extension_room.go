@@ -13,6 +13,7 @@ const (
 	roomCreateMethod           = "derby/room.create"
 	roomGetMethod              = "derby/room.get"
 	roomAddHeadMethod          = "derby/room.add_head"
+	roomRemoveHeadMethod       = "derby/room.remove_head"
 	roomSendMethod             = "derby/room.send"
 	roomAbortMethod            = "derby/room.abort"
 	roomAnswerPermissionMethod = "derby/room.answer_permission"
@@ -48,6 +49,7 @@ var roomReads = map[string]roomMethod{
 var roomWrites = map[string]roomMethod{
 	roomCreateMethod:           dispatchRoomCreate,
 	roomAddHeadMethod:          dispatchRoomAddHead,
+	roomRemoveHeadMethod:       dispatchRoomRemoveHead,
 	roomSendMethod:             dispatchRoomSend,
 	roomAbortMethod:            dispatchRoomAbort,
 	roomAnswerPermissionMethod: dispatchRoomAnswerPermission,
@@ -203,6 +205,28 @@ func dispatchRoomAddHead(ctx context.Context, surface *roomSurface, raw json.Raw
 	}{Room: detail, Head: head}, nil
 }
 
+type roomRemoveHeadParams struct {
+	RoomID string `json:"room_id"`
+	Head   string `json:"head"`
+}
+
+func dispatchRoomRemoveHead(ctx context.Context, surface *roomSurface, raw json.RawMessage, _ notifier) (any, *rpcError) {
+	var params roomRemoveHeadParams
+	if err := decodeParams(raw, &params); err != nil {
+		return nil, paramsError(err)
+	}
+	if surface == nil || surface.manager == nil {
+		return nil, rpcErrorf(codeServerError, "unavailable", "rooms are unavailable")
+	}
+	detail, removeErr := surface.manager.RemoveHead(ctx, params.RoomID, params.Head)
+	if removeErr != nil {
+		return nil, roomRPCError(removeErr)
+	}
+	return struct {
+		Room room.Detail `json:"room"`
+	}{Room: detail}, nil
+}
+
 type roomSendParams struct {
 	RoomID  string   `json:"room_id"`
 	Text    string   `json:"text"`
@@ -222,12 +246,14 @@ func dispatchRoomSend(ctx context.Context, surface *roomSurface, raw json.RawMes
 		return nil, roomRPCError(sendErr)
 	}
 	return struct {
-		Event room.Event `json:"event"`
-	}{Event: event}, nil
+		Event      room.Event          `json:"event"`
+		Deliveries []room.SendDelivery `json:"deliveries,omitempty"`
+	}{Event: event, Deliveries: event.Deliveries}, nil
 }
 
 type roomAbortParams struct {
 	RoomID string `json:"room_id"`
+	Head   string `json:"head"`
 }
 
 func dispatchRoomAbort(ctx context.Context, surface *roomSurface, raw json.RawMessage, _ notifier) (any, *rpcError) {
@@ -238,7 +264,7 @@ func dispatchRoomAbort(ctx context.Context, surface *roomSurface, raw json.RawMe
 	if surface == nil || surface.manager == nil {
 		return nil, rpcErrorf(codeServerError, "unavailable", "rooms are unavailable")
 	}
-	aborted, abortErr := surface.manager.Abort(ctx, params.RoomID)
+	aborted, abortErr := surface.manager.Abort(ctx, params.RoomID, params.Head)
 	if abortErr != nil {
 		return nil, roomRPCError(abortErr)
 	}

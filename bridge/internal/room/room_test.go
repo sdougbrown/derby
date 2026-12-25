@@ -25,6 +25,11 @@ type scriptedAnswer struct {
 	Decision string
 }
 
+type scriptedSteer struct {
+	Head Head
+	Text string
+}
+
 type scriptedDriver struct {
 	mu        sync.Mutex
 	nextSess  int
@@ -33,9 +38,13 @@ type scriptedDriver struct {
 	createErr map[string]error
 	onCreate  func(roomID string)
 	prompts   []scriptedPrompt
+	steers    []scriptedSteer
 	cancels   []Head
 	answers   []scriptedAnswer
 	binds     []string
+	handoffs  map[string]string
+	canSteer  func(Head) bool
+	steerFn   func(context.Context, Head, string) error
 	behavior  func(context.Context, *scriptedDriver, Head, string, HeadCallbacks) (PromptResult, error)
 	answerFn  func(Head, string, string) (bool, error)
 }
@@ -80,6 +89,36 @@ func (d *scriptedDriver) BindSessionToRoom(sessionID, roomID string) error {
 	d.binds = append(d.binds, sessionID+"@"+roomID)
 	d.mu.Unlock()
 	return nil
+}
+
+func (d *scriptedDriver) CanSteer(head Head) bool {
+	if d.canSteer != nil {
+		return d.canSteer(head)
+	}
+	return head.Harness == HarnessPoo
+}
+
+func (d *scriptedDriver) Steer(ctx context.Context, head Head, text string) error {
+	d.mu.Lock()
+	d.steers = append(d.steers, scriptedSteer{Head: head, Text: text})
+	fn := d.steerFn
+	d.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, head, text)
+	}
+	return nil
+}
+
+func (d *scriptedDriver) ReadSessionHandoff(_ context.Context, sessionID, _, _ string) (string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.handoffs[sessionID], nil
+}
+
+func (d *scriptedDriver) steerSnapshot() []scriptedSteer {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]scriptedSteer(nil), d.steers...)
 }
 
 func (d *scriptedDriver) Cancel(_ context.Context, head Head) error {
@@ -831,7 +870,7 @@ func TestRoomAbortAndDeadlineCancelActiveHead(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatal("head never started")
 		}
-		aborted, abortErr := mgr.Abort(context.Background(), detail.RoomID)
+		aborted, abortErr := mgr.Abort(context.Background(), detail.RoomID, "")
 		if abortErr != nil || !aborted {
 			t.Fatalf("Abort = %v, %+v", aborted, abortErr)
 		}
@@ -852,7 +891,7 @@ func TestRoomAbortAndDeadlineCancelActiveHead(t *testing.T) {
 		if page.Room.TurnActive || len(page.Room.ActiveHeads) != 0 {
 			t.Fatalf("room after abort = %+v", page.Room)
 		}
-		if again, err := mgr.Abort(context.Background(), detail.RoomID); err != nil || again {
+		if again, err := mgr.Abort(context.Background(), detail.RoomID, ""); err != nil || again {
 			t.Fatalf("second Abort = %v, %+v", again, err)
 		}
 	})
@@ -1065,7 +1104,7 @@ func TestRoomAddHeadDeleteRestartAndWatcherCleanup(t *testing.T) {
 		return false
 	})
 
-	// AddHead refuses while a turn is active.
+	// AddHead succeeds while another head is working.
 	started := make(chan struct{}, 1)
 	driver.behavior = func(ctx context.Context, _ *scriptedDriver, _ Head, _ string, _ HeadCallbacks) (PromptResult, error) {
 		select {
@@ -1075,7 +1114,7 @@ func TestRoomAddHeadDeleteRestartAndWatcherCleanup(t *testing.T) {
 		<-ctx.Done()
 		return PromptResult{}, ctx.Err()
 	}
-	if _, err := mgr.Send(context.Background(), roomID, "block", nil); err != nil {
+	if _, err := mgr.Send(context.Background(), roomID, "block", []string{"a"}); err != nil {
 		t.Fatalf("Send: %+v", err)
 	}
 	select {
@@ -1083,10 +1122,10 @@ func TestRoomAddHeadDeleteRestartAndWatcherCleanup(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("blocking turn never started")
 	}
-	if _, _, err := mgr.AddHead(context.Background(), roomID, HeadSpec{Name: "busy", Harness: HarnessPoo}); err == nil || err.DataCode != DataBusy {
-		t.Fatalf("AddHead during turn = %+v, want busy", err)
+	if _, _, err := mgr.AddHead(context.Background(), roomID, HeadSpec{Name: "midturn", Harness: HarnessPoo}); err != nil {
+		t.Fatalf("AddHead during active run = %+v, want success", err)
 	}
-	if _, err := mgr.Abort(context.Background(), roomID); err != nil {
+	if _, err := mgr.Abort(context.Background(), roomID, ""); err != nil {
 		t.Fatalf("Abort: %+v", err)
 	}
 	waitRoom(t, mgr, roomID, "abort before unsubscribe", func(page GetPage) bool { return !page.Room.TurnActive })
@@ -1297,5 +1336,274 @@ func TestRoomCreateWithRoomIDValidationAndErrorMapping(t *testing.T) {
 	entries, readErr := os.ReadDir(filepath.Join(root, "rooms"))
 	if readErr != nil || len(entries) != 0 {
 		t.Fatalf("rooms dir after failed create = %v (%v)", entries, readErr)
+	}
+}
+
+func TestRoomConcurrentSendSteerFollowUpAndPerHeadAbort(t *testing.T) {
+	driver := &scriptedDriver{}
+	startedA := make(chan struct{}, 2)
+	releaseA := make(chan struct{})
+	startedB := make(chan struct{}, 4)
+	releaseB1 := make(chan struct{})
+	var bCount int
+	var bMu sync.Mutex
+	driver.behavior = func(ctx context.Context, _ *scriptedDriver, head Head, prompt string, _ HeadCallbacks) (PromptResult, error) {
+		switch head.Name {
+		case "poo":
+			startedA <- struct{}{}
+			select {
+			case <-releaseA:
+				return PromptResult{FinalText: "poo done", StopReason: "end_turn"}, nil
+			case <-ctx.Done():
+				return PromptResult{FinalText: "poo partial"}, ctx.Err()
+			}
+		case "codex":
+			bMu.Lock()
+			bCount++
+			n := bCount
+			bMu.Unlock()
+			startedB <- struct{}{}
+			if n == 1 {
+				select {
+				case <-releaseB1:
+					return PromptResult{FinalText: "codex first", StopReason: "end_turn"}, nil
+				case <-ctx.Done():
+					return PromptResult{FinalText: "codex aborted"}, ctx.Err()
+				}
+			}
+			return PromptResult{FinalText: "codex follow-up: " + prompt, StopReason: "end_turn"}, nil
+		default:
+			return PromptResult{FinalText: "ok", StopReason: "end_turn"}, nil
+		}
+	}
+	mgr := openTestManager(t, "", driver)
+	detail := createTestRoom(t, mgr, CreateRequest{
+		Name: "multi",
+		Heads: []HeadSpec{
+			{Name: "poo", Harness: HarnessPoo},
+			{Name: "codex", Harness: HarnessCodex},
+		},
+	})
+	roomID := detail.RoomID
+	if !detail.Heads[0].Steer || detail.Heads[1].Steer {
+		t.Fatalf("head steer flags = %+v, want poo=true codex=false", detail.Heads)
+	}
+
+	// Start poo.
+	ev1, sendErr := mgr.Send(context.Background(), roomID, "start poo", []string{"poo"})
+	if sendErr != nil || len(ev1.Deliveries) != 1 || ev1.Deliveries[0] != (SendDelivery{Head: "poo", Action: DeliveryStarted}) {
+		t.Fatalf("send poo = %+v, %+v", ev1, sendErr)
+	}
+	<-startedA
+
+	// While poo works, prompt idle codex concurrently.
+	ev2, sendErr := mgr.Send(context.Background(), roomID, "start codex", []string{"codex"})
+	if sendErr != nil || len(ev2.Deliveries) != 1 || ev2.Deliveries[0] != (SendDelivery{Head: "codex", Action: DeliveryStarted}) {
+		t.Fatalf("send codex = %+v, %+v", ev2, sendErr)
+	}
+	<-startedB
+
+	// Send to All while both work: steers poo and queues follow-up for codex.
+	ev3, sendErr := mgr.Send(context.Background(), roomID, "pivot now", []string{"all"})
+	if sendErr != nil {
+		t.Fatalf("send all while busy = %+v", sendErr)
+	}
+	wantDeliveries := []SendDelivery{
+		{Head: "poo", Action: DeliverySteered},
+		{Head: "codex", Action: DeliveryQueued},
+	}
+	if len(ev3.Deliveries) != 2 || ev3.Deliveries[0] != wantDeliveries[0] || ev3.Deliveries[1] != wantDeliveries[1] {
+		t.Fatalf("mixed deliveries = %+v, want %+v", ev3.Deliveries, wantDeliveries)
+	}
+	if steers := driver.steerSnapshot(); len(steers) != 1 || steers[0].Head.Name != "poo" || steers[0].Text != "pivot now" {
+		t.Fatalf("steers = %+v, want 1 steer on poo", steers)
+	}
+	page, getErr := mgr.Get(roomID, 0, 200, nil)
+	if getErr != nil {
+		t.Fatalf("Get: %+v", getErr)
+	}
+	if page.Room.Heads[1].QueuedCount != 1 {
+		t.Fatalf("codex queued_count = %d, want 1", page.Room.Heads[1].QueuedCount)
+	}
+
+	// Abort ONLY poo; codex keeps running and still drains its queued follow-up!
+	aborted, abortErr := mgr.Abort(context.Background(), roomID, "poo")
+	if abortErr != nil || !aborted {
+		t.Fatalf("Abort(poo) = %v, %+v", aborted, abortErr)
+	}
+	waitRoom(t, mgr, roomID, "poo aborted while codex stays working", func(p GetPage) bool {
+		return p.Room.Heads[0].Status == StatusIdle && p.Room.Heads[1].Status == StatusWorking
+	})
+	close(releaseB1)
+	<-startedB // codex drains queued follow-up
+	finalPage := waitRoom(t, mgr, roomID, "codex drained follow-up", func(p GetPage) bool {
+		return !p.Room.TurnActive && p.Room.Heads[1].QueuedCount == 0 && len(eventsByKind(p.Events, KindHeadOutput)) == 3
+	})
+	outputs := eventsByKind(finalPage.Events, KindHeadOutput)
+	if !strings.Contains(outputs[2].Body, "pivot now") {
+		t.Fatalf("drained follow-up output = %+v, want pivot now in prompt", outputs[2])
+	}
+	if cancels := driver.cancelSnapshot(); len(cancels) != 1 || cancels[0].Name != "poo" {
+		t.Fatalf("cancels = %+v, want only poo", cancels)
+	}
+}
+
+func TestRoomLateSteerFallsBackToStart(t *testing.T) {
+	driver := &scriptedDriver{}
+	started := make(chan struct{}, 2)
+	release := make(chan struct{})
+	driver.behavior = func(ctx context.Context, _ *scriptedDriver, _ Head, _ string, _ HeadCallbacks) (PromptResult, error) {
+		started <- struct{}{}
+		<-release
+		return PromptResult{FinalText: "done", StopReason: "end_turn"}, nil
+	}
+	driver.steerFn = func(_ context.Context, _ Head, _ string) error {
+		// Simulate the run settling right as Steer hits poo.
+		close(release)
+		time.Sleep(30 * time.Millisecond)
+		return notFoundError("run settled")
+	}
+	mgr := openTestManager(t, "", driver)
+	detail := createTestRoom(t, mgr, CreateRequest{Heads: []HeadSpec{{Name: "poo", Harness: HarnessPoo}}})
+	if _, err := mgr.Send(context.Background(), detail.RoomID, "first", []string{"poo"}); err != nil {
+		t.Fatalf("first send: %+v", err)
+	}
+	<-started
+	ev, err := mgr.Send(context.Background(), detail.RoomID, "late steer", []string{"poo"})
+	if err != nil {
+		t.Fatalf("late steer send: %+v", err)
+	}
+	if len(ev.Deliveries) != 1 || ev.Deliveries[0].Action != DeliveryStarted {
+		t.Fatalf("late steer delivery = %+v, want started fallback", ev.Deliveries)
+	}
+	waitRoom(t, mgr, detail.RoomID, "second run settles", func(p GetPage) bool {
+		return !p.Room.TurnActive && len(eventsByKind(p.Events, KindHeadOutput)) == 2
+	})
+}
+
+func TestRoomRelayFoldsQueuedMessageIntoUpcomingTurn(t *testing.T) {
+	driver := &scriptedDriver{}
+	startedA := make(chan struct{}, 1)
+	releaseA := make(chan struct{})
+	driver.behavior = func(_ context.Context, _ *scriptedDriver, head Head, _ string, _ HeadCallbacks) (PromptResult, error) {
+		if head.Name == "a" {
+			startedA <- struct{}{}
+			<-releaseA
+			return PromptResult{FinalText: "a reply", StopReason: "end_turn"}, nil
+		}
+		return PromptResult{FinalText: "b reply", StopReason: "end_turn"}, nil
+	}
+	mgr := openTestManager(t, "", driver)
+	detail := createTestRoom(t, mgr, CreateRequest{
+		Name:           "relay",
+		ParallelFanout: false,
+		Heads:          []HeadSpec{{Name: "a", Harness: HarnessCodex}, {Name: "b", Harness: HarnessCodex}},
+	})
+	if _, err := mgr.Send(context.Background(), detail.RoomID, "initial", nil); err != nil {
+		t.Fatalf("initial send: %+v", err)
+	}
+	<-startedA
+	// Target b while b is waiting its relay turn behind a.
+	ev, err := mgr.Send(context.Background(), detail.RoomID, "extra note for b", []string{"b"})
+	if err != nil {
+		t.Fatalf("send b during relay: %+v", err)
+	}
+	if len(ev.Deliveries) != 1 || ev.Deliveries[0] != (SendDelivery{Head: "b", Action: DeliveryQueued}) {
+		t.Fatalf("relay wait delivery = %+v, want queued", ev.Deliveries)
+	}
+	close(releaseA)
+	waitRoom(t, mgr, detail.RoomID, "relay completes", func(p GetPage) bool {
+		return !p.Room.TurnActive && len(eventsByKind(p.Events, KindHeadOutput)) == 2
+	})
+	prompts := driver.promptSnapshot()
+	if len(prompts) != 2 {
+		t.Fatalf("prompt count = %d, want 2 (b must not double-run)", len(prompts))
+	}
+	if !strings.Contains(prompts[1].Prompt, "extra note for b") || !strings.Contains(prompts[1].Prompt, "a reply") {
+		t.Fatalf("folded b prompt missing context:\n%s", prompts[1].Prompt)
+	}
+}
+
+func TestRoomRemoveHeadRules(t *testing.T) {
+	driver := &scriptedDriver{}
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	driver.behavior = func(_ context.Context, _ *scriptedDriver, _ Head, _ string, _ HeadCallbacks) (PromptResult, error) {
+		started <- struct{}{}
+		<-release
+		return PromptResult{FinalText: "done", StopReason: "end_turn"}, nil
+	}
+	mgr := openTestManager(t, "", driver)
+	detail := createTestRoom(t, mgr, CreateRequest{
+		Name: "shrink",
+		Heads: []HeadSpec{
+			{Name: "a", Harness: HarnessPoo},
+			{Name: "b", Harness: HarnessCodex},
+		},
+	})
+	if _, err := mgr.RemoveHead(context.Background(), detail.RoomID, "ghost"); err == nil || err.DataCode != DataNotFound {
+		t.Fatalf("RemoveHead(ghost) = %+v, want not_found", err)
+	}
+	if _, err := mgr.Send(context.Background(), detail.RoomID, "work", []string{"b"}); err != nil {
+		t.Fatalf("Send(b): %+v", err)
+	}
+	<-started
+	if _, err := mgr.RemoveHead(context.Background(), detail.RoomID, "b"); err == nil || err.DataCode != DataBusy {
+		t.Fatalf("RemoveHead(working b) = %+v, want busy", err)
+	}
+	close(release)
+	waitRoom(t, mgr, detail.RoomID, "b idle", func(p GetPage) bool { return !p.Room.TurnActive })
+
+	after, err := mgr.RemoveHead(context.Background(), detail.RoomID, "b")
+	if err != nil || len(after.Heads) != 1 || after.Heads[0].Name != "a" {
+		t.Fatalf("RemoveHead(b) = %+v, %+v", after, err)
+	}
+	if _, err := mgr.RemoveHead(context.Background(), detail.RoomID, "a"); err == nil || err.DataCode != DataInvalidParams {
+		t.Fatalf("RemoveHead(last head) = %+v, want invalid_params", err)
+	}
+}
+
+func TestRoomAttachedSessionHandoffSeedsPeerButSkipsSourceHead(t *testing.T) {
+	root := t.TempDir()
+	driver := &scriptedDriver{
+		valid: map[string]struct{ Harness, WorkingDir string }{
+			"sess-orig": {Harness: HarnessPoo, WorkingDir: "/tmp/work"},
+		},
+		handoffs: map[string]string{
+			"sess-orig": "Attached session handoff (session sess-orig): User: fix cache bug",
+		},
+	}
+	mgr := openTestManager(t, root, driver)
+	detail := createTestRoom(t, mgr, CreateRequest{
+		Name:           "promoted",
+		ParallelFanout: true,
+		Heads: []HeadSpec{
+			{Name: "poo", SessionID: "sess-orig"},
+			{Name: "codex", Harness: HarnessCodex},
+		},
+	})
+	// Reopen manager from disk to ensure handoff_seeds persists across restarts.
+	if err := mgr.Close(); err != nil {
+		t.Fatal(err)
+	}
+	driver2 := &scriptedDriver{}
+	mgr2 := openTestManager(t, root, driver2)
+	if _, err := mgr2.Send(context.Background(), detail.RoomID, "continue together", nil); err != nil {
+		t.Fatalf("Send after reopen: %+v", err)
+	}
+	waitRoom(t, mgr2, detail.RoomID, "both heads answer", func(p GetPage) bool {
+		return !p.Room.TurnActive && len(eventsByKind(p.Events, KindHeadOutput)) == 2
+	})
+	prompts := driver2.promptSnapshot()
+	promptPoo, okPoo := headPrompt(prompts, "poo", 0)
+	promptCodex, okCodex := headPrompt(prompts, "codex", 0)
+	if !okPoo || !okCodex {
+		t.Fatalf("missing prompts: poo=%v codex=%v", okPoo, okCodex)
+	}
+	if strings.Contains(promptPoo, "Attached session handoff") {
+		t.Fatalf("source head poo must not receive its own handoff seed:\n%s", promptPoo)
+	}
+	if !strings.Contains(promptCodex, "Attached session handoff (session sess-orig): User: fix cache bug") {
+		t.Fatalf("peer head codex missing handoff seed:\n%s", promptCodex)
 	}
 }
