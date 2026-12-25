@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd "$(dirname "$0")/../client"
+cd "$(dirname "$0")/.."
+source scripts/shared-cache-env.sh
+cd client
 export GOTOOLCHAIN=auto
 
 # Use Cargo's checkout, including its pinned loader and font handling. Rune
@@ -9,8 +11,8 @@ rune=$(cargo metadata --format-version 1 --locked --filter-platform wasm32-unkno
     python3 -c 'import json, pathlib, sys
 manifest = next(p["manifest_path"] for p in json.load(sys.stdin)["packages"] if p["name"] == "rune")
 print(pathlib.Path(manifest).parents[2])')
-mkdir -p target
-out=$(mktemp -d "$PWD/target/web.XXXXXXXX")
+mkdir -p "$CARGO_TARGET_DIR"
+out=$(mktemp -d "$CARGO_TARGET_DIR/web.XXXXXXXX")
 trap 'rm -rf "$out"' EXIT
 bash "$rune/scripts/web-build.sh" derby-ui --dual-gpu --out "$out"
 cp web/* "$out/"
@@ -20,5 +22,5 @@ sed -i 's|<title>Rune</title>|<title>Derby</title><link rel="icon" href="/icon.p
 grep -q '<title>Derby</title>' "$out/index.html"
 grep -q 'share.js' "$out/index.html"
 cp -R crates/derby-theme/assets/fonts "$out/derby-fonts"
-rm -rf target/derby-web
-mv "$out" target/derby-web
+rm -rf "$CARGO_TARGET_DIR/derby-web"
+mv "$out" "$CARGO_TARGET_DIR/derby-web"

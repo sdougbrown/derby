@@ -6,13 +6,14 @@ if (( $# > 1 )) || [[ $# == 1 && $1 != --check ]]; then
   exit 2
 fi
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+source scripts/shared-cache-env.sh
 root="$PWD"
 version=0.11.0
-tools="$root/client/.tools"
+tools="$DERBY_TOOLS_DIR"
 typify="$tools/bin/cargo-typify"
 generated=client/crates/derby-wire/src/generated
-mkdir -p .cache
-tmp="$(mktemp -d "$root/.cache/derby-wire.XXXXXX")"
+mkdir -p "$DERBY_SHARED_CACHE_DIR"
+tmp="$(mktemp -d "$DERBY_SHARED_CACHE_DIR/derby-wire.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 export TMPDIR="$tmp"
 

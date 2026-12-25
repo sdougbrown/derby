@@ -2,13 +2,40 @@
 """Install just the headless test renderer, or check its pin without networking."""
 import argparse
 import hashlib
+import os
 from pathlib import Path
+import subprocess
 from urllib.request import Request, urlopen
 import zlib
 
 VERSION = "138.0.7204.168"
 URL = f"https://storage.googleapis.com/chrome-for-testing-public/{VERSION}/linux64/chrome-headless-shell-linux64.zip"
-CACHE = Path(__file__).resolve().parents[1] / ".cache" / "swiftshader"
+
+
+def shared_cache_dir() -> Path:
+    override = os.environ.get("DERBY_SHARED_CACHE_DIR")
+    if override:
+        return Path(override)
+    repo_root = Path(__file__).resolve().parents[1]
+    try:
+        common = subprocess.check_output(
+            ["git", "-C", str(repo_root), "rev-parse", "--git-common-dir"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+        common_path = Path(common)
+        if not common_path.is_absolute():
+            common_path = (repo_root / common_path).resolve()
+        else:
+            common_path = common_path.resolve()
+        if common_path.name == ".git":
+            return common_path.parent / ".cache"
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return repo_root / ".cache"
+
+
+CACHE = shared_cache_dir() / "swiftshader"
 # ZIP deflate payload offsets, compressed sizes and SHA-256 of the extracted files.
 # Fetch ranges only: neither download nor install the browser executable.
 FILES = {

@@ -2,6 +2,7 @@
 # Build the native derbyd helper and launch the Rune desktop client.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/shared-cache-env.sh
 export GOTOOLCHAIN="${GOTOOLCHAIN:-auto}"
 umask 077
 base="${DERBY_BASE:-$HOME/.derby-v2}"
