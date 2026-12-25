@@ -1120,7 +1120,7 @@ fn composer(
     };
     let empty_entry = crate::model::RoomSessionDraft::default();
     let entry = s.model.room_draft(&room_id).unwrap_or(&empty_entry);
-    let sending = entry.sending || watched.sending;
+    let sending = entry.sending;
     let pills: Vec<_> = entry.draft.edit.pills().map(|(r, _)| r).collect();
     let effective = room_target::effective_target(
         &entry.draft.edit.text,

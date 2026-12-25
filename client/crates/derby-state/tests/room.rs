@@ -817,7 +817,7 @@ fn room_refusals_surface_on_catalog_and_watched_room() {
     );
     let watched = store.watched_room().unwrap();
     assert!(!watched.sending);
-    assert_eq!(watched.error.as_deref(), Some("room has an active turn"));
+    assert_eq!(watched.error, None);
     let outcome = store.room_send_outcomes().get(ROOM_ID).unwrap();
     assert_eq!(outcome.seq, 1);
     assert_eq!(outcome.error.as_deref(), Some("room has an active turn"));
@@ -866,4 +866,55 @@ fn room_refusals_surface_on_catalog_and_watched_room() {
         store.room_catalog(),
         &RoomCatalogState::Failed("rooms are unavailable".into())
     );
+}
+
+#[test]
+fn disconnect_fails_pending_room_send_and_clears_sending() {
+    let (mut store, connection, mut pending) = setup_watched();
+
+    let send = store.request_room_send(ROOM_ID, "Hold on", &[]);
+    let _id = submit(&mut store, &mut pending, connection, &send);
+    assert!(store.watched_room().unwrap().sending);
+
+    store.disconnected(connection);
+
+    let watched = store.watched_room().unwrap();
+    assert!(!watched.sending);
+    assert_eq!(watched.error, None);
+    let outcome = store.room_send_outcomes().get(ROOM_ID).unwrap();
+    assert_eq!(outcome.seq, 1);
+    assert_eq!(
+        outcome.error.as_deref(),
+        Some("Connection lost before the message was confirmed.")
+    );
+}
+
+#[test]
+fn fail_room_send_shares_monotonic_seq_with_store_sends() {
+    let (mut store, connection, mut pending) = setup_watched();
+
+    store.fail_room_send(ROOM_ID, "Not connected.".into());
+    store.fail_room_send(ROOM_ID, "Not connected.".into());
+    let outcome = store.room_send_outcomes().get(ROOM_ID).unwrap();
+    assert_eq!(outcome.seq, 2);
+    assert_eq!(outcome.error.as_deref(), Some("Not connected."));
+
+    let send = store.request_room_send(ROOM_ID, "Retry after reconnect", &[]);
+    let id = submit(&mut store, &mut pending, connection, &send);
+    resolve(
+        &mut pending,
+        &mut store,
+        connection,
+        id,
+        json!({
+            "event": event(1, "human_input", "human", "Retry after reconnect"),
+        }),
+    );
+
+    let watched = store.watched_room().unwrap();
+    assert!(!watched.sending);
+    assert_eq!(watched.error, None);
+    let outcome = store.room_send_outcomes().get(ROOM_ID).unwrap();
+    assert_eq!(outcome.seq, 3);
+    assert_eq!(outcome.error, None);
 }

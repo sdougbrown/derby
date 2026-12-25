@@ -113,10 +113,9 @@ impl Rooms {
     pub(crate) fn fail_send(&mut self, room_id: &str, message: String) {
         let entry = self.send_outcomes.entry(room_id.to_owned()).or_default();
         entry.seq = entry.seq.saturating_add(1);
-        entry.error = Some(message.clone());
+        entry.error = Some(message);
         if let Some(watched) = self.watched_mut(room_id) {
             watched.sending = false;
-            watched.error = Some(message);
         }
     }
 
@@ -386,9 +385,12 @@ impl Store {
         }
         if let Some(watched) = self.rooms.watched_mut(room_id) {
             watched.sending = true;
-            watched.error = None;
         }
         request(Method::RoomSend, Value::Object(params))
+    }
+
+    pub fn fail_room_send(&mut self, room_id: &str, message: String) {
+        self.rooms.fail_send(room_id, message);
     }
 
     pub fn request_room_abort(&mut self, room_id: &str, head: Option<&str>) -> Command {
@@ -534,29 +536,17 @@ impl Store {
                     entry.error = None;
                     if let Some(watched) = self.rooms.watched_mut(&room_id) {
                         watched.sending = false;
-                        watched.error = None;
                         let seq = result.event.seq.get() as i64;
                         merge_events(&mut watched.events, [result.event], false);
                         watched.next_seq = watched.next_seq.max(seq);
                     }
                 }
                 Ok(_) => {
-                    let entry = self.rooms.send_outcomes.entry(room_id.clone()).or_default();
-                    entry.seq = entry.seq.saturating_add(1);
-                    entry.error = Some("unexpected room send reply".into());
-                    if let Some(watched) = self.rooms.watched_mut(&room_id) {
-                        watched.sending = false;
-                    }
+                    self.rooms
+                        .fail_send(&room_id, "Unexpected room send reply.".into());
                 }
                 Err(error) => {
-                    let message = error_message(&error);
-                    let entry = self.rooms.send_outcomes.entry(room_id.clone()).or_default();
-                    entry.seq = entry.seq.saturating_add(1);
-                    entry.error = Some(message.clone());
-                    if let Some(watched) = self.rooms.watched_mut(&room_id) {
-                        watched.sending = false;
-                        watched.error = Some(message);
-                    }
+                    self.rooms.fail_send(&room_id, error_message(&error));
                 }
             },
             RoomOperation::Abort { room_id } => match outcome {

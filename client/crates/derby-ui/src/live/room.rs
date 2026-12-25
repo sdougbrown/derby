@@ -81,7 +81,6 @@ pub(super) struct Room {
     pub promote_error: Option<String>,
     pub promote_error_seq: u64,
     pub last_created_room_id: Option<String>,
-    pub local_send_failures: BTreeMap<String, derby_state::RoomSendOutcome>,
 }
 
 impl Room {
@@ -91,34 +90,9 @@ impl Room {
         self.promote_error_seq = self.promote_error_seq.saturating_add(1);
     }
 
-    fn record_local_send_failure(&mut self, room_id: &str, store_seq: u64, message: String) {
-        let entry = self
-            .local_send_failures
-            .entry(room_id.to_owned())
-            .or_default();
-        entry.seq = entry.seq.max(store_seq).saturating_add(1);
-        entry.error = Some(message);
-    }
-
-    pub(super) fn merged_send_outcomes(
-        &self,
-        store_outcomes: &BTreeMap<String, derby_state::RoomSendOutcome>,
-    ) -> BTreeMap<String, derby_state::RoomSendOutcome> {
-        let mut merged = store_outcomes.clone();
-        for (room_id, local) in &self.local_send_failures {
-            match merged.get(room_id) {
-                Some(store) if store.seq >= local.seq => {}
-                _ => {
-                    merged.insert(room_id.clone(), local.clone());
-                }
-            }
-        }
-        merged
-    }
-
     pub(super) fn fail_request<L: Link>(
         &mut self,
-        d: &Core<L>,
+        d: &mut Core<L>,
         request: &Request,
         message: String,
     ) {
@@ -131,12 +105,7 @@ impl Room {
                 self.set_promote_error(message);
             }
             Request::Send { room_id, .. } => {
-                let store_seq = d
-                    .store()
-                    .room_send_outcomes()
-                    .get(room_id)
-                    .map_or(0, |o| o.seq);
-                self.record_local_send_failure(room_id, store_seq, message);
+                d.fail_room_send(room_id, message);
             }
             _ => {}
         }
@@ -307,12 +276,7 @@ impl Room {
         if result.is_err()
             && let Some(room_id) = send_room_id
         {
-            let store_seq = d
-                .store()
-                .room_send_outcomes()
-                .get(&room_id)
-                .map_or(0, |o| o.seq);
-            self.record_local_send_failure(&room_id, store_seq, "Could not send message.".into());
+            d.fail_room_send(&room_id, "Could not send message.".into());
         }
         result
     }

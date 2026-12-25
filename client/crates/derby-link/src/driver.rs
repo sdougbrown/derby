@@ -116,6 +116,9 @@ impl<L: Link, C: Fn() -> Duration, R: FnMut() -> u64> Driver<L, C, R> {
     pub fn store(&self) -> &Store {
         &self.store
     }
+    pub fn fail_room_send(&mut self, room_id: &str, message: String) {
+        self.store.fail_room_send(room_id, message);
+    }
     pub fn connection(&self) -> Option<Connection> {
         self.attempt_calls.as_ref().map(|s| s.connection)
     }

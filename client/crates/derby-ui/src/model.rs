@@ -764,6 +764,16 @@ fn unique_worktree_id(worktrees: &[crate::work::Worktree]) -> String {
     }
 }
 
+struct HeadSpecInput<'a> {
+    name: &'a str,
+    harness: &'a str,
+    model: Option<&'a str>,
+    reasoning: Option<&'a str>,
+    placement: &'a str,
+    role: &'a str,
+    session_id: Option<&'a str>,
+}
+
 struct Live {
     work: crate::live::work::Controller,
     worktrees: crate::live::worktrees::Controller,
@@ -1092,9 +1102,20 @@ impl Model {
                         .map(|watched| watched.detail.room_id.to_string())
                 });
                 if let Some(room_id) = target_room {
+                    let initial_prompt = self.new_draft.prompt.clone();
+                    let initial_target = self.new_draft.room.target.clone();
+                    let initial_skipped = self.new_draft.room.skipped_mentions.clone();
+                    let entry = self.room_draft_mut(&room_id);
+                    entry.draft.edit = initial_prompt;
+                    entry.target = initial_target;
+                    entry.skipped_mentions = initial_skipped;
+                    entry.refusal = None;
+                    entry.sending = true;
+                    entry.send_seq_baseline = 0;
                     self.select_room(room_id);
                 }
                 self.finish_new_room();
+                self.reconcile_room_drafts();
             } else {
                 self.finish_new_session();
             }
@@ -2052,6 +2073,60 @@ impl Model {
             .collect()
     }
 
+    fn head_spec(
+        &self,
+        input: HeadSpecInput<'_>,
+    ) -> Result<derby_wire::derby::RoomHeadSpec, String> {
+        let raw = input.name.trim();
+        let parsed_name = derby_wire::derby::RoomHeadName::try_from(raw)
+            .map_err(|_| format!("Agent name “{raw}” is not valid."))?;
+        let role = input.role.trim();
+        let role = (!role.is_empty()).then(|| role.to_owned());
+        if let Some(session_id) = input.session_id.map(str::trim).filter(|id| !id.is_empty()) {
+            return Ok(derby_wire::derby::RoomHeadSpec {
+                name: parsed_name,
+                harness: None,
+                model: None,
+                reasoning: None,
+                placement: None,
+                role,
+                session_id: Some(session_id.to_owned()),
+            });
+        }
+        let parsed_harness = derby_wire::derby::HarnessName::try_from(input.harness)
+            .map_err(|_| format!("Agent “{raw}” has an unknown harness."))?;
+        let model = input
+            .model
+            .map(str::trim)
+            .filter(|model| !model.is_empty())
+            .map(str::to_owned);
+        let levels = self.reasoning_levels_for(input.harness, model.as_deref());
+        let reasoning = input
+            .reasoning
+            .filter(|level| levels.iter().any(|declared| declared == level))
+            .map(str::to_owned);
+        let placement = (parsed_harness != derby_wire::derby::HarnessName::Poo
+            && !input.placement.is_empty()
+            && self
+                .placement_options_for_harness(input.harness)
+                .is_some_and(|(placements, stale)| {
+                    !stale
+                        && placements
+                            .iter()
+                            .any(|entry| entry.id.as_str() == input.placement)
+                }))
+        .then(|| input.placement.to_owned());
+        Ok(derby_wire::derby::RoomHeadSpec {
+            name: parsed_name,
+            harness: Some(parsed_harness),
+            model,
+            reasoning,
+            placement,
+            role,
+            session_id: None,
+        })
+    }
+
     fn room_head_specs(&self) -> Result<Vec<derby_wire::derby::RoomHeadSpec>, String> {
         let heads = &self.new_draft.room.heads;
         if heads.is_empty() {
@@ -2063,68 +2138,20 @@ impl Model {
         let mut names = BTreeSet::new();
         let mut specs = Vec::with_capacity(heads.len());
         for head in heads {
+            let spec = self.head_spec(HeadSpecInput {
+                name: &head.name.text,
+                harness: &head.harness,
+                model: head.model.as_deref(),
+                reasoning: head.reasoning.as_deref(),
+                placement: &head.placement,
+                role: &head.role.text,
+                session_id: head.session_id.as_deref(),
+            })?;
             let raw = head.name.text.trim();
-            let name = derby_wire::derby::RoomHeadName::try_from(raw)
-                .map_err(|_| format!("Agent name “{raw}” is not valid."))?;
-            if !names.insert(name.to_string().to_lowercase()) {
+            if !names.insert(spec.name.to_string().to_lowercase()) {
                 return Err(format!("Agent name “{raw}” is used more than once."));
             }
-            let role = head.role.text.trim();
-            let role = (!role.is_empty()).then(|| role.to_owned());
-            if let Some(session_id) = head
-                .session_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|id| !id.is_empty())
-            {
-                specs.push(derby_wire::derby::RoomHeadSpec {
-                    name,
-                    harness: None,
-                    model: None,
-                    reasoning: None,
-                    placement: None,
-                    role,
-                    session_id: Some(session_id.to_owned()),
-                });
-                continue;
-            }
-            let harness = derby_wire::derby::HarnessName::try_from(head.harness.as_str())
-                .map_err(|_| format!("Agent “{raw}” has an unknown harness."))?;
-            let model = head
-                .model
-                .as_deref()
-                .map(str::trim)
-                .filter(|model| !model.is_empty())
-                .map(str::to_owned);
-            let levels = self.reasoning_levels_for(&head.harness, model.as_deref());
-            let reasoning = head
-                .reasoning
-                .as_ref()
-                .filter(|level| levels.iter().any(|declared| declared == *level))
-                .cloned();
-            let placement = if harness != derby_wire::derby::HarnessName::Poo
-                && !head.placement.is_empty()
-                && self
-                    .placement_options_for_harness(&head.harness)
-                    .is_some_and(|(placements, stale)| {
-                        !stale
-                            && placements
-                                .iter()
-                                .any(|entry| entry.id.as_str() == head.placement)
-                    }) {
-                Some(head.placement.clone())
-            } else {
-                None
-            };
-            specs.push(derby_wire::derby::RoomHeadSpec {
-                name,
-                harness: Some(harness),
-                model,
-                reasoning,
-                placement,
-                role,
-                session_id: None,
-            });
+            specs.push(spec);
         }
         Ok(specs)
     }
@@ -4830,56 +4857,45 @@ impl Model {
             .harness
             .map(|h| h.to_string())
             .unwrap_or_else(|| "poo".into());
-        let Ok(head1_name) = derby_wire::derby::RoomHeadName::try_from(head1_harness.as_str())
-        else {
-            self.session_promote.error = Some("Could not derive primary agent name.".into());
-            return;
+        let head1 = match self.head_spec(HeadSpecInput {
+            name: &head1_harness,
+            harness: &head1_harness,
+            model: None,
+            reasoning: None,
+            placement: "",
+            role: "",
+            session_id: Some(&session.id),
+        }) {
+            Ok(spec) => spec,
+            Err(_) => {
+                self.session_promote.error = Some("Could not derive primary agent name.".into());
+                return;
+            }
         };
         let raw_name = self.session_promote.name.text.trim().to_owned();
-        let Ok(head2_name) = derby_wire::derby::RoomHeadName::try_from(raw_name.as_str()) else {
-            self.session_promote.error = Some(format!("Agent name “{raw_name}” is not valid."));
-            return;
+        let head2 = match self.head_spec(HeadSpecInput {
+            name: &raw_name,
+            harness: &self.session_promote.harness,
+            model: self.session_promote.model.as_deref(),
+            reasoning: self.session_promote.reasoning.as_deref(),
+            placement: &self.session_promote.placement,
+            role: &self.session_promote.role.text,
+            session_id: None,
+        }) {
+            Ok(spec) => spec,
+            Err(error) => {
+                self.session_promote.error = Some(error);
+                return;
+            }
         };
-        if head2_name
+        if head2
+            .name
             .to_string()
-            .eq_ignore_ascii_case(&head1_name.to_string())
+            .eq_ignore_ascii_case(&head1.name.to_string())
         {
             self.session_promote.error = Some(format!("Agent name “{raw_name}” is already used."));
             return;
         }
-        let harness_str = self.session_promote.harness.clone();
-        let Ok(parsed_harness) = derby_wire::derby::HarnessName::try_from(harness_str.as_str())
-        else {
-            self.session_promote.error = Some("Unknown harness.".into());
-            return;
-        };
-        let model = self
-            .session_promote
-            .model
-            .as_deref()
-            .map(str::trim)
-            .filter(|m| !m.is_empty())
-            .map(str::to_owned);
-        let levels = self.reasoning_levels_for(&harness_str, model.as_deref());
-        let reasoning = self
-            .session_promote
-            .reasoning
-            .as_ref()
-            .filter(|level| levels.iter().any(|declared| declared == *level))
-            .cloned();
-        let placement = (!self.session_promote.placement.is_empty()
-            && parsed_harness != derby_wire::derby::HarnessName::Poo
-            && self
-                .placement_options_for_harness(&harness_str)
-                .is_some_and(|(placements, stale)| {
-                    !stale
-                        && placements
-                            .iter()
-                            .any(|entry| entry.id.as_str() == self.session_promote.placement)
-                }))
-        .then(|| self.session_promote.placement.clone());
-        let role = self.session_promote.role.text.trim();
-        let role = (!role.is_empty()).then(|| role.to_owned());
 
         let working_dir = match (&session.project_id, &session.worktree_id) {
             (Some(project_id), Some(worktree_id)) => format!("{project_id}:{worktree_id}"),
@@ -4891,25 +4907,7 @@ impl Model {
         } else {
             session.title.clone()
         };
-        let head1 = derby_wire::derby::RoomHeadSpec {
-            name: head1_name.clone(),
-            harness: None,
-            model: None,
-            reasoning: None,
-            placement: None,
-            role: None,
-            session_id: Some(session.id.clone()),
-        };
-        let head2 = derby_wire::derby::RoomHeadSpec {
-            name: head2_name,
-            harness: Some(parsed_harness),
-            model,
-            reasoning,
-            placement,
-            role,
-            session_id: None,
-        };
-        let original_name = head1_name.to_string();
+        let original_name = head1.name.to_string();
         if let Some(live) = &self.live {
             self.session_promote.error = None;
             self.session_promote.promoting = true;

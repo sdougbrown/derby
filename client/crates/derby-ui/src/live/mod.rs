@@ -607,7 +607,7 @@ fn pump<L: Link, T: Transfer>(
                 }
                 Input::Room(request) => {
                     sidebar.notice = Some("Not connected".into());
-                    room.fail_request(&driver, &request, "Not connected.".into());
+                    room.fail_request(&mut driver, &request, "Not connected.".into());
                 }
                 Input::AutoTitle(id, title) if status == Status::Connected => {
                     sidebar.auto_title(id, title)
@@ -700,7 +700,7 @@ fn pump<L: Link, T: Transfer>(
             room: driver.store().room_capability(),
             room_catalog: driver.store().room_catalog().clone(),
             watched_room: driver.store().watched_room().cloned(),
-            room_send_outcomes: room.merged_send_outcomes(driver.store().room_send_outcomes()),
+            room_send_outcomes: driver.store().room_send_outcomes().clone(),
             caps,
             node_info: driver.store().node_info_state().cloned(),
             harness_models: driver.store().harness_models_map().clone(),
