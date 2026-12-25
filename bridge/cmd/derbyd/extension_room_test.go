@@ -17,6 +17,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 
@@ -1195,16 +1196,25 @@ func TestPooHeadDriverSteerAndHandoffDigest(t *testing.T) {
 	if got := mapPooDataCode("not_running"); got != room.DataNotFound {
 		t.Fatalf("mapPooDataCode(not_running) = %q, want %q", got, room.DataNotFound)
 	}
-	longItems := make([]handoffHistoryItem, 0, 30)
-	for i := 0; i < 30; i++ {
-		longItems = append(longItems, handoffHistoryItem{
+	userRole := "user"
+	longText := strings.Repeat("é", 1000)
+	longItems := make([]harness.HistoryItem, 0, 20)
+	for i := 0; i < 20; i++ {
+		longItems = append(longItems, harness.HistoryItem{
 			Seq:  int64(i + 1),
-			Role: "user",
-			Text: strings.Repeat("é", 400),
+			Type: "message.user",
+			Role: &userRole,
+			Text: &longText,
 		})
 	}
 	bounded := formatSessionHandoff("sess-long", room.HarnessPoo, "/tmp/repo", longItems)
 	if len(bounded) > handoffMaxBytes {
 		t.Fatalf("formatSessionHandoff len = %d, exceeds %d", len(bounded), handoffMaxBytes)
+	}
+	if !utf8.ValidString(bounded) {
+		t.Fatalf("formatSessionHandoff returned invalid UTF-8")
+	}
+	if !strings.Contains(bounded, "…") {
+		t.Fatalf("formatSessionHandoff did not truncate oversized multi-byte item")
 	}
 }

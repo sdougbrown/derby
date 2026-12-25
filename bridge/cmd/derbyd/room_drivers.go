@@ -267,14 +267,11 @@ const (
 	handoffItemMaxBytes = 1200
 )
 
-type handoffHistoryItem struct {
-	Seq     int64  `json:"seq"`
-	Type    string `json:"type"`
-	Role    string `json:"role"`
-	Origin  string `json:"origin"`
-	Text    string `json:"text"`
-	Summary string `json:"summary"`
-	Tool    string `json:"tool"`
+func derefString(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
 }
 
 func truncateHandoffUTF8(s string, maxBytes int) string {
@@ -301,7 +298,7 @@ func truncateHandoffUTF8(s string, maxBytes int) string {
 
 // formatSessionHandoff builds a bounded deterministic context digest from
 // already-stored session history with zero extra LLM calls.
-func formatSessionHandoff(sessionID, harnessName, workingDir string, items []handoffHistoryItem) string {
+func formatSessionHandoff(sessionID, harnessName, workingDir string, items []harness.HistoryItem) string {
 	if len(items) == 0 {
 		return ""
 	}
@@ -310,15 +307,17 @@ func formatSessionHandoff(sessionID, harnessName, workingDir string, items []han
 	var tools []string
 	seenTools := map[string]bool{}
 	for _, item := range items {
-		t := strings.TrimSpace(item.Text)
+		t := strings.TrimSpace(derefString(item.Text))
 		if t == "" {
-			t = strings.TrimSpace(item.Summary)
+			t = strings.TrimSpace(derefString(item.Summary))
 		}
-		if item.Tool != "" && !seenTools[item.Tool] {
-			seenTools[item.Tool] = true
-			tools = append(tools, item.Tool)
+		if tool := derefString(item.Tool); tool != "" && !seenTools[tool] {
+			seenTools[tool] = true
+			tools = append(tools, tool)
 		}
-		if item.Type == "compaction.ended" || strings.EqualFold(item.Origin, "compaction") {
+		role := derefString(item.Role)
+		origin := derefString(item.Origin)
+		if item.Type == "compaction.ended" || strings.EqualFold(origin, "compaction") {
 			if t != "" {
 				compactions = append(compactions, truncateHandoffUTF8(t, handoffItemMaxBytes))
 			}
@@ -328,9 +327,9 @@ func formatSessionHandoff(sessionID, harnessName, workingDir string, items []han
 			continue
 		}
 		switch {
-		case item.Role == "user" || item.Type == "message.user" || item.Type == "input.user" || item.Type == "prompt":
+		case role == "user" || item.Type == "message.user" || item.Type == "input.user" || item.Type == "prompt":
 			turns = append(turns, "User: "+truncateHandoffUTF8(t, handoffItemMaxBytes))
-		case item.Role == "assistant" || item.Type == "message.assistant" || item.Type == "assistant":
+		case role == "assistant" || item.Type == "message.assistant" || item.Type == "assistant":
 			turns = append(turns, "Assistant: "+truncateHandoffUTF8(t, handoffItemMaxBytes))
 		}
 	}
@@ -1000,7 +999,7 @@ func (d *pooHeadDriver) ReadSessionHandoff(ctx context.Context, sessionID, harne
 		}
 	}
 	var result struct {
-		Items []handoffHistoryItem `json:"items"`
+		Items []harness.HistoryItem `json:"items"`
 	}
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return "", err
@@ -1487,7 +1486,7 @@ func (d *avenorHeadDriver) ReadSessionHandoff(_ context.Context, sessionID, harn
 		return "", err
 	}
 	var parsed struct {
-		Items []handoffHistoryItem `json:"items"`
+		Items []harness.HistoryItem `json:"items"`
 	}
 	if err := json.Unmarshal(data, &parsed); err != nil {
 		return "", err
