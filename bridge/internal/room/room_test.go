@@ -316,6 +316,54 @@ func TestNewManagerRejectsPublishedRoomWithoutMetadata(t *testing.T) {
 	}
 }
 
+type bindingRecorderDriver struct {
+	*scriptedDriver
+	bound []string
+}
+
+func (d *bindingRecorderDriver) BindSessionToRoom(sessionID, roomID string) error {
+	d.bound = append(d.bound, sessionID+"="+roomID)
+	return nil
+}
+
+func TestCreateDoesNotBindAttachedSessionWhenLaterHeadFails(t *testing.T) {
+	root := t.TempDir()
+	base := &scriptedDriver{
+		valid: map[string]struct{ Harness, WorkingDir string }{
+			"sess-existing": {Harness: HarnessPoo, WorkingDir: root},
+		},
+		createErr: map[string]error{
+			"b": errors.New("boom"),
+		},
+	}
+	driver := &bindingRecorderDriver{scriptedDriver: base}
+	mgr, openErr := NewManager(context.Background(), Options{StateRoot: root, Driver: driver})
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
+	t.Cleanup(func() { _ = mgr.Close() })
+	_, err := mgr.Create(context.Background(), CreateRequest{
+		WorkingDir: root,
+		Heads: []HeadSpec{
+			{Name: "a", SessionID: "sess-existing"},
+			{Name: "b", Harness: HarnessPoo},
+		},
+	})
+	if err == nil {
+		t.Fatal("expected Create to fail when second head creation fails")
+	}
+	if len(driver.bound) != 0 {
+		t.Fatalf("attached session bound despite failed Create: %v", driver.bound)
+	}
+	entries, readErr := os.ReadDir(filepath.Join(root, "rooms"))
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("leftover room entries after failed Create: %v", entries)
+	}
+}
+
 func TestJournalRecoveryDropsTornTailAndRestoresCounters(t *testing.T) {
 	root := t.TempDir()
 	driver := &scriptedDriver{}

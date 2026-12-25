@@ -13,6 +13,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/sdougbrown/derby/bridge/internal/platform"
 )
 
 const (
@@ -458,6 +460,7 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (Detail, *Engin
 		}
 	}()
 	heads := make([]Head, 0, len(req.Heads))
+	var attachedSessions []string
 	for _, spec := range req.Heads {
 		head := Head{
 			Name:      spec.Name,
@@ -484,11 +487,7 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (Detail, *Engin
 			}
 			head.Harness = harnessName
 			head.SessionID = spec.SessionID
-			if binder, ok := m.driver.(sessionRoomBinder); ok {
-				if bindErr := binder.BindSessionToRoom(spec.SessionID, roomID); bindErr != nil {
-					m.logger.Warn("room: bind attached session", "room", roomID, "session", spec.SessionID, "error", bindErr)
-				}
-			}
+			attachedSessions = append(attachedSessions, spec.SessionID)
 		} else {
 			sessionID, err := m.driver.CreateHead(ctx, workingDir, req.ProjectID, roomID, spec)
 			if err != nil {
@@ -528,9 +527,23 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (Detail, *Engin
 		m.mu.Unlock()
 		return Detail{}, serviceUnavailableError("publish room: %v", err)
 	}
+	if err := platform.SyncDir(m.roomsDir); err != nil {
+		if os.Rename(roomDir, stagingDir) != nil {
+			stagingDir = ""
+		}
+		m.mu.Unlock()
+		return Detail{}, serviceUnavailableError("sync rooms directory: %v", err)
+	}
 	stagingDir = ""
 	m.rooms[roomID] = actor
 	m.mu.Unlock()
+	if binder, ok := m.driver.(sessionRoomBinder); ok {
+		for _, sessionID := range attachedSessions {
+			if bindErr := binder.BindSessionToRoom(sessionID, roomID); bindErr != nil {
+				m.logger.Warn("room: bind attached session", "room", roomID, "session", sessionID, "error", bindErr)
+			}
+		}
+	}
 	actor.mu.Lock()
 	detail := actor.detailLocked()
 	actor.mu.Unlock()
