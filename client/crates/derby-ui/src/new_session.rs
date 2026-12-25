@@ -1355,10 +1355,12 @@ fn composer(s: &State, frame: Frame) -> El {
     };
     let mut field_kit = k.clone();
     field_kit.c.text_faint = k.c.text_muted;
-    let accent_hex = derby_theme::color_hex(k.c.bg_accent);
-    let display_prompt = crate::draft::themed_edit(&draft.prompt, &accent_hex);
-    let field = TextArea::new(&display_prompt)
+    let field = TextArea::new(&draft.prompt)
         .plain()
+        .spans(crate::draft::skill_highlight_spans(
+            &draft.prompt,
+            k.c.bg_accent,
+        ))
         .label("Prompt")
         .description("Enter sends. Shift+Enter or Ctrl+J adds a line.")
         .on_key_preview(|s: &mut State, event, tx: &mut Tx| {

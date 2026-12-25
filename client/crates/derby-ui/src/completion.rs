@@ -565,17 +565,9 @@ mod tests {
         rt.frame(0.3);
         assert_eq!(rt.state.model.new_draft.prompt.text, "/saddle-up");
         let marks = rt.state.model.new_draft.prompt.marks();
-        assert!(
-            marks
-                .iter()
-                .any(|m| m.mark == rune::Mark::Bold && m.start == 0 && m.end == 10),
-            "{marks:?}"
-        );
-        assert!(
-            marks
-                .iter()
-                .any(|m| matches!(m.mark, rune::Mark::Color(_)) && m.start == 0 && m.end == 10),
-            "{marks:?}"
-        );
+        assert_eq!(marks, &[rune::MarkRange::new(0..10, rune::Mark::Bold)]);
+        let accent = derby_theme::Accent::Cobalt.color(true);
+        let spans = crate::draft::skill_highlight_spans(&rt.state.model.new_draft.prompt, accent);
+        assert_eq!(spans, vec![rune::Span::new(0, 10).color(accent)]);
     }
 }

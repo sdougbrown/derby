@@ -209,14 +209,9 @@ impl Draft {
         self.completion = Default::default();
     }
 
-    /// Bold and colorize the session skills the draft mentions, leaving pill
-    /// spans alone.
+    /// Bold the session skills the draft mentions, leaving pill spans alone.
     pub(crate) fn refresh_mentions(&mut self, skills: &[crate::completion::Skill]) {
-        apply_skill_marks(
-            &mut self.edit,
-            skills,
-            &derby_theme::default_skill_highlight_hex(),
-        );
+        apply_skill_marks(&mut self.edit, skills);
     }
 
     /// The submitted text with every pill expanded back to what the person pasted.
@@ -370,6 +365,45 @@ mod tests {
         assert_eq!(restored.edit.text, "[Pasted 3 lines][Pasted 2 lines]");
         assert_eq!(restored.expanded_text(), "first\nsecond\nthirdanother\ntwo");
     }
+
+    #[test]
+    fn skill_marks_stay_theme_neutral_and_resolve_accent_spans_at_render_time() {
+        let mut draft = Draft::default();
+        assert!(draft.paste("line one\nline two"));
+        draft.edit.insert(" /saddle-up");
+        let skills = [crate::completion::Skill {
+            name: "saddle-up".into(),
+            description: "Prepare the branch.".into(),
+        }];
+        draft.refresh_mentions(&skills);
+
+        let mention_start = draft.edit.text.find("/saddle-up").unwrap();
+        let mention_end = mention_start + "/saddle-up".len();
+        assert!(
+            draft
+                .edit
+                .marks()
+                .iter()
+                .all(|m| !matches!(m.mark, rune::Mark::Color(_))),
+            "persisted marks must stay theme-neutral: {:?}",
+            draft.edit.marks()
+        );
+        assert!(draft.edit.marks().contains(&rune::MarkRange::new(
+            mention_start..mention_end,
+            rune::Mark::Bold
+        )));
+
+        let cobalt = derby_theme::Accent::Cobalt.color(true);
+        let crimson = derby_theme::Accent::Crimson.color(false);
+        assert_eq!(
+            skill_highlight_spans(&draft.edit, cobalt),
+            vec![rune::Span::new(mention_start, mention_end).color(cobalt)]
+        );
+        assert_eq!(
+            skill_highlight_spans(&draft.edit, crimson),
+            vec![rune::Span::new(mention_start, mention_end).color(crimson)]
+        );
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -380,13 +414,9 @@ pub enum Recovery {
     Cancel,
 }
 
-/// Apply bold + color marks to recognized skill mentions in a `TextEdit`,
+/// Apply theme-neutral bold marks to recognized skill mentions in a `TextEdit`,
 /// leaving existing inline pills untouched.
-pub(crate) fn apply_skill_marks(
-    edit: &mut TextEdit,
-    skills: &[crate::completion::Skill],
-    color_hex: &str,
-) {
+pub(crate) fn apply_skill_marks(edit: &mut TextEdit, skills: &[crate::completion::Skill]) {
     let names: Vec<String> = skills
         .iter()
         .filter(|skill| !skill.name.is_empty())
@@ -406,44 +436,20 @@ pub(crate) fn apply_skill_marks(
             .any(|(pill, _)| pill.start < end && start < pill.end)
         {
             marks.push(rune::MarkRange::new(start..end, rune::Mark::Bold));
-            marks.push(rune::MarkRange::new(
-                start..end,
-                rune::Mark::Color(color_hex.to_owned()),
-            ));
         }
-    }
-    if !edit.allows_mark(&rune::Mark::Color(String::new())) {
-        *edit = std::mem::take(edit).allow_color(true);
     }
     if edit.marks() != marks.as_slice() {
         edit.set_marks(marks);
     }
 }
 
-/// Return a display copy of `edit` with any inline `Mark::Color` adjusted to
-/// `accent_hex` when the active theme/accent differs from the stored default.
-pub(crate) fn themed_edit<'a>(
-    edit: &'a TextEdit,
-    accent_hex: &str,
-) -> std::borrow::Cow<'a, TextEdit> {
-    let needs_recolor = edit
-        .marks()
+/// Build paint-only accent color spans for recognized skill mentions in `edit`,
+/// resolving the active theme color at render time without mutating or cloning
+/// the `TextEdit`.
+pub(crate) fn skill_highlight_spans(edit: &TextEdit, color: rune::Color) -> Vec<rune::Span> {
+    edit.marks()
         .iter()
-        .any(|m| matches!(&m.mark, rune::Mark::Color(hex) if hex != accent_hex));
-    if !needs_recolor {
-        return std::borrow::Cow::Borrowed(edit);
-    }
-    let mut themed = edit.clone();
-    let marks = edit
-        .marks()
-        .iter()
-        .map(|m| match &m.mark {
-            rune::Mark::Color(_) => {
-                rune::MarkRange::new(m.start..m.end, rune::Mark::Color(accent_hex.to_owned()))
-            }
-            other => rune::MarkRange::new(m.start..m.end, other.clone()),
-        })
-        .collect();
-    themed.set_marks(marks);
-    std::borrow::Cow::Owned(themed)
+        .filter(|m| m.mark == rune::Mark::Bold)
+        .map(|m| rune::Span::new(m.start, m.end).color(color))
+        .collect()
 }

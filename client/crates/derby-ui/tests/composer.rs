@@ -377,13 +377,13 @@ fn mentions_are_bold_and_colorized_using_the_shared_rules() {
         .filter(|m| m.mark == rune::Mark::Bold)
         .map(|m| &draft(&rt).edit.text[m.start..m.end])
         .collect();
-    let colored: Vec<&str> = marks
-        .iter()
-        .filter(|m| matches!(m.mark, rune::Mark::Color(_)))
-        .map(|m| &draft(&rt).edit.text[m.start..m.end])
-        .collect();
     assert_eq!(bolded, ["release-checklist", "/force-tags"]);
-    assert_eq!(colored, ["release-checklist", "/force-tags"]);
+    assert!(
+        marks
+            .iter()
+            .all(|m| !matches!(m.mark, rune::Mark::Color(_))),
+        "persisted draft marks must stay theme-neutral: {marks:?}"
+    );
 }
 
 #[test]

@@ -2459,11 +2459,7 @@ impl Model {
     pub(crate) fn refresh_new_session_prompt(&mut self) {
         let skills = self.new_session_skills().to_vec();
         crate::completion::sync_edit(&self.new_draft.prompt, &mut self.new_draft.completion);
-        crate::draft::apply_skill_marks(
-            &mut self.new_draft.prompt,
-            &skills,
-            &derby_theme::default_skill_highlight_hex(),
-        );
+        crate::draft::apply_skill_marks(&mut self.new_draft.prompt, &skills);
     }
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn local_files(&self) -> bool {
