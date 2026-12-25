@@ -1466,6 +1466,15 @@ impl Model {
     /// Evaluate the declarative Umpire availability model for the New Session /
     /// New Room form against current draft values and host capabilities.
     pub(crate) fn new_session_form(&self) -> derby_state::new_session_form::NewSessionFormView {
+        self.new_session_form_with_placement(
+            (!self.new_placement.is_empty()).then(|| self.new_placement.clone()),
+        )
+    }
+
+    fn new_session_form_with_placement(
+        &self,
+        placement: Option<String>,
+    ) -> derby_state::new_session_form::NewSessionFormView {
         use derby_state::new_session_form::{
             NewSessionConditions, NewSessionForm, NewSessionValues,
         };
@@ -1487,7 +1496,7 @@ impl Model {
             harness: self.new_harness.clone(),
             model: selected_model.clone(),
             reasoning: selected_reasoning,
-            placement: (!self.new_placement.is_empty()).then(|| self.new_placement.clone()),
+            placement,
             room_name: self.new_draft.room.name.text.clone(),
             room_heads_count: self.new_draft.room.heads.len(),
         };
@@ -1577,15 +1586,6 @@ impl Model {
         self.refresh_new_session_prompt();
     }
 
-    fn selected_placement(&self) -> String {
-        let view = self.new_session_form();
-        if !self.new_placement.is_empty() && view.placement_enabled() && view.placement_fair() {
-            self.new_placement.clone()
-        } else {
-            String::new()
-        }
-    }
-
     /// The reasoning levels a harness/model pair declares.
     pub(crate) fn reasoning_levels_for(&self, harness: &str, model: Option<&str>) -> Vec<String> {
         match harness {
@@ -1671,10 +1671,13 @@ impl Model {
     /// Whether the model control is a searchable picker (true) or the agy
     /// free-text fallback (false).
     pub(crate) fn new_model_picker_available(&self) -> bool {
-        self.new_model_picker_available_for(ModelPickerTarget::Session)
+        self.new_session_form().model_picker_enabled()
     }
 
     pub(crate) fn new_model_picker_available_for(&self, target: ModelPickerTarget) -> bool {
+        if target == ModelPickerTarget::Session {
+            return self.new_session_form().model_picker_enabled();
+        }
         let harness = self.picker_harness(target);
         match harness.as_str() {
             "poo" => true,
@@ -2053,31 +2056,45 @@ impl Model {
         if prompt.trim().is_empty() || self.new_draft.creating {
             return None;
         }
-        let harness = self
-            .harness_choices()
-            .filter(|choices| choices.contains(&self.new_harness))
-            .map_or_else(|| "poo".into(), |_| self.new_harness.clone());
-        let model = if self.new_model_picker_available() {
+        let form = self.new_session_form();
+        let harness = if form.harness_visible() && form.harness_fair() {
+            self.new_harness.clone()
+        } else {
+            "poo".into()
+        };
+        let model = if form.model_picker_enabled() {
             self.new_draft
                 .harness_models
                 .get(&harness)
                 .cloned()
                 .flatten()
                 .unwrap_or_default()
-        } else {
+        } else if form.model_input_enabled() {
             self.new_model.text.trim().to_owned()
+        } else {
+            String::new()
         };
         let levels =
             self.reasoning_levels_for(&harness, (!model.is_empty()).then_some(model.as_str()));
-        let reasoning = self
-            .new_draft
-            .harness_reasoning
-            .get(&harness)
-            .cloned()
-            .flatten()
-            .filter(|level| levels.iter().any(|declared| declared == level))
-            .unwrap_or_default();
-        let placement = self.selected_placement();
+        let reasoning = if form.reasoning_enabled() && form.reasoning_fair() {
+            self.new_draft
+                .harness_reasoning
+                .get(&harness)
+                .cloned()
+                .flatten()
+                .filter(|level| levels.iter().any(|declared| declared == level))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let placement = if !self.new_placement.is_empty()
+            && form.placement_enabled()
+            && form.placement_fair()
+        {
+            self.new_placement.clone()
+        } else {
+            String::new()
+        };
         Some(Action::CreateAndSend {
             working_dir,
             harness,
@@ -3717,13 +3734,10 @@ impl Model {
                 return;
             }
             SetPlacement(placement)
-                if placement.is_empty()
-                    || self.placement_options().is_some_and(|(placements, stale)| {
-                        !stale
-                            && placements
-                                .iter()
-                                .any(|entry| entry.id.as_str() == placement)
-                    }) =>
+                if placement.is_empty() || {
+                    let view = self.new_session_form_with_placement(Some(placement.clone()));
+                    view.placement_enabled() && view.placement_fair()
+                } =>
             {
                 self.new_placement = placement;
                 return;

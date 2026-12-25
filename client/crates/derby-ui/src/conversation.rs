@@ -320,8 +320,12 @@ fn split_trailing_skill_block(text: &str) -> Option<(&str, String)> {
             pos += "</skill>".len();
             continue;
         }
-        let next_open = rest[1..].find("<skill ").map(|i| pos + 1 + i);
-        let next_close = rest[1..].find("</skill>").map(|i| pos + 1 + i);
+        let skip = rest.chars().next().map_or(0, char::len_utf8);
+        if skip == 0 {
+            break;
+        }
+        let next_open = rest[skip..].find("<skill ").map(|i| pos + skip + i);
+        let next_close = rest[skip..].find("</skill>").map(|i| pos + skip + i);
         match (next_open, next_close) {
             (Some(a), Some(b)) => pos = a.min(b),
             (Some(a), None) => pos = a,
@@ -1460,6 +1464,32 @@ mod tests {
                 skills: vec![UserSkill {
                     kind: UserSkillKind::Invoked,
                     name: "empty".into(),
+                }],
+            }
+        );
+
+        let leading_multibyte =
+            "👋 do the thing\n\n<skill name=\"saddle-up\" location=\"/a\">\nBody\n</skill>";
+        assert_eq!(
+            parse_user_message(leading_multibyte),
+            UserMessage {
+                body: "👋 do the thing",
+                skills: vec![UserSkill {
+                    kind: UserSkillKind::Invoked,
+                    name: "saddle-up".into(),
+                }],
+            }
+        );
+
+        let cjk_and_quotes =
+            "“日本語” で確認して\n\n<skill name=\"review\" location=\"/b\">\nBody\n</skill>";
+        assert_eq!(
+            parse_user_message(cjk_and_quotes),
+            UserMessage {
+                body: "“日本語” で確認して",
+                skills: vec![UserSkill {
+                    kind: UserSkillKind::Invoked,
+                    name: "review".into(),
                 }],
             }
         );
