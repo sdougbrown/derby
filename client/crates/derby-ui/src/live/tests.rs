@@ -101,6 +101,7 @@ struct Peer {
     /// Requests read while looking for another one still need their replies.
     defer: std::cell::RefCell<std::collections::VecDeque<Value>>,
     models: std::cell::RefCell<Value>,
+    worktrees: std::cell::RefCell<Value>,
     wake: mpsc::Receiver<()>,
     thread: std::thread::JoinHandle<()>,
 }
@@ -158,6 +159,7 @@ impl Peer {
                         {"name": "gemini-flash", "model_id": "gemini-flash", "ops": ["chat"]}
                     ]
                 })),
+                worktrees: std::cell::RefCell::new(json!({"items": []})),
                 wake,
                 thread,
             },
@@ -165,6 +167,9 @@ impl Peer {
     }
     fn set_catalog(&self, models: Value) {
         *self.models.borrow_mut() = json!({"models": models});
+    }
+    fn set_worktrees(&self, items: Value) {
+        *self.worktrees.borrow_mut() = json!({"items": items});
     }
     fn background(&self, msg: &Value) -> bool {
         msg["method"] == "models/list"
@@ -182,7 +187,8 @@ impl Peer {
         if msg["method"] != "derby/git.worktrees" {
             return false;
         }
-        self.put(json!({"jsonrpc": "2.0", "id": msg["id"], "result": {"items": []}}));
+        let result = self.worktrees.borrow().clone();
+        self.put(json!({"jsonrpc": "2.0", "id": msg["id"], "result": result}));
         true
     }
     fn put(&self, v: Value) {

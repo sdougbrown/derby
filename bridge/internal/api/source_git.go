@@ -413,7 +413,7 @@ func (s *CatalogService) resolveProjectRoot(ctx context.Context, snapshot stateS
 	if apiErr != nil {
 		return projects.ProjectRecord{}, "", apiErr
 	}
-	root, apiErr := resolveWorktreePath(ctx, runner, project.RootPath, worktreeID)
+	root, apiErr := s.resolveWorktreePath(ctx, snapshot, runner, project, worktreeID)
 	if apiErr != nil {
 		return projects.ProjectRecord{}, "", apiErr
 	}
@@ -435,15 +435,32 @@ func (s *CatalogService) resolveGitRoot(ctx context.Context, snapshot stateSnaps
 	if worktreeID == "" || worktreeID == "main" {
 		return project, project.RootPath, runner, nil
 	}
-	root, apiErr := resolveWorktreePath(ctx, runner, project.RootPath, worktreeID)
+	root, apiErr := s.resolveWorktreePath(ctx, snapshot, runner, project, worktreeID)
 	if apiErr != nil {
 		return projects.ProjectRecord{}, "", nil, apiErr
 	}
 	return project, root, runner, nil
 }
 
-func resolveWorktreePath(ctx context.Context, runner *derbygit.Runner, projectRoot, worktreeID string) (string, *APIError) {
-	worktree, err := runner.ResolveWorktree(ctx, projectRoot, worktreeID)
+func (s *CatalogService) resolveWorktreePath(ctx context.Context, snapshot stateSnapshot, runner *derbygit.Runner, project projects.ProjectRecord, worktreeID string) (string, *APIError) {
+	if indexed, apiErr := s.registeredWorktreesFromSnapshot(ctx, snapshot); apiErr == nil {
+		for _, entry := range indexed {
+			if entry.ProjectID != project.ProjectID {
+				continue
+			}
+			for _, item := range entry.Items {
+				if item.ID != worktreeID || item.Prunable {
+					continue
+				}
+				if info, err := os.Stat(item.Path); err == nil && info.IsDir() {
+					return item.Path, nil
+				}
+				break
+			}
+			break
+		}
+	}
+	worktree, err := runner.ResolveWorktree(ctx, project.RootPath, worktreeID)
 	if err != nil {
 		if errors.Is(err, derbygit.ErrWorktreeNotFound) {
 			return "", notFoundError("worktree not found")
@@ -540,6 +557,10 @@ func (s *CatalogService) RegisteredWorktrees(ctx context.Context) ([]ProjectWork
 	if apiErr != nil {
 		return nil, apiErr
 	}
+	return s.registeredWorktreesFromSnapshot(ctx, snapshot)
+}
+
+func (s *CatalogService) registeredWorktreesFromSnapshot(ctx context.Context, snapshot stateSnapshot) ([]ProjectWorktrees, *APIError) {
 	sig := worktreeCacheSignature(snapshot.Projects.Projects)
 	now := s.now()
 	s.worktreeCacheMu.Lock()

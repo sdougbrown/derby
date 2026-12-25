@@ -475,7 +475,7 @@ func parseWorktreePorcelain(output []byte) ([]worktreeEntry, error) {
 			current.bare = true
 		case line == "prunable" || strings.HasPrefix(line, "prunable "):
 			current.prunable = true
-		case strings.HasPrefix(line, "locked") || strings.HasPrefix(line, "lock-reason "):
+		case line == "locked" || strings.HasPrefix(line, "locked "):
 		default:
 			return nil, ErrCommand
 		}

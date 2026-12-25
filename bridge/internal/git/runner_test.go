@@ -398,4 +398,16 @@ func TestRunnerWorktreesParsesStatusMergedDetachedAndPrunable(t *testing.T) {
 	if _, err := runner.ResolveWorktree(t.Context(), root, goneItem.ID); !errors.Is(err, ErrWorktreeNotFound) {
 		t.Fatalf("prunable resolve err=%v", err)
 	}
+	// Verify locked worktrees (both with and without --reason) still parse cleanly.
+	gitCommand(t, root, "worktree", "lock", "--reason", "testing lock reason", linked)
+	lockedItems, err := runner.Worktrees(t.Context(), root)
+	if err != nil || len(lockedItems) != 4 {
+		t.Fatalf("locked with reason worktrees len=%d err=%v", len(lockedItems), err)
+	}
+	gitCommand(t, root, "worktree", "unlock", linked)
+	gitCommand(t, root, "worktree", "lock", linked)
+	lockedItems, err = runner.Worktrees(t.Context(), root)
+	if err != nil || len(lockedItems) != 4 {
+		t.Fatalf("locked worktrees len=%d err=%v", len(lockedItems), err)
+	}
 }
