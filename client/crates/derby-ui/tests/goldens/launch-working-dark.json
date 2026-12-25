@@ -88,7 +88,7 @@
                     24.0
                   ],
                   "key": "launch-busy",
-                  "name": "Installing Derby on this computer…",
+                  "name": "Starting Derby…",
                   "role": "status",
                   "states": [
                     "live-polite"

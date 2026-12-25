@@ -19,7 +19,7 @@
             0.0,
             0.0,
             390.0,
-            820.0
+            763.0
           ],
           "children": [
             {
@@ -82,7 +82,7 @@
                 0.0,
                 52.0,
                 390.0,
-                768.0
+                711.0
               ],
               "children": [
                 {
@@ -93,7 +93,7 @@
                     16.0,
                     52.0,
                     358.0,
-                    640.0
+                    583.0
                   ],
                   "children": [
                     {
@@ -106,7 +106,7 @@
                         16.0,
                         52.0,
                         358.0,
-                        640.0
+                        583.0
                       ],
                       "children": [
                         {
@@ -316,7 +316,7 @@
                 {
                   "bounds": [
                     16.0,
-                    706.0,
+                    649.0,
                     358.0,
                     98.0
                   ],
@@ -324,7 +324,7 @@
                     {
                       "bounds": [
                         16.0,
-                        706.0,
+                        649.0,
                         358.0,
                         46.0
                       ],
@@ -337,7 +337,7 @@
                           ],
                           "bounds": [
                             27.0,
-                            717.0,
+                            660.0,
                             336.0,
                             24.0
                           ],
@@ -353,7 +353,7 @@
                               ],
                               "bounds": [
                                 27.0,
-                                717.0,
+                                660.0,
                                 336.0,
                                 24.0
                               ],
@@ -387,7 +387,7 @@
                       ],
                       "bounds": [
                         24.0,
-                        752.0,
+                        695.0,
                         44.0,
                         44.0
                       ],
@@ -403,7 +403,7 @@
                       ],
                       "bounds": [
                         76.0,
-                        752.0,
+                        695.0,
                         123.6,
                         44.0
                       ],
@@ -423,7 +423,7 @@
                       ],
                       "bounds": [
                         203.6,
-                        752.0,
+                        695.0,
                         63.5,
                         44.0
                       ],
@@ -438,7 +438,7 @@
                     {
                       "bounds": [
                         322.0,
-                        752.0,
+                        695.0,
                         44.0,
                         44.0
                       ],
@@ -467,7 +467,7 @@
         {
           "bounds": [
             0.0,
-            820.0,
+            764.0,
             390.0,
             24.0
           ],
@@ -475,7 +475,7 @@
             {
               "bounds": [
                 12.0,
-                822.0,
+                766.0,
                 257.2,
                 20.0
               ],
@@ -485,7 +485,7 @@
             {
               "bounds": [
                 291.2,
-                822.0,
+                766.0,
                 86.8,
                 20.0
               ],
@@ -498,6 +498,99 @@
           "states": [
             "live-polite"
           ]
+        },
+        {
+          "bounds": [
+            0.0,
+            788.0,
+            390.0,
+            56.0
+          ],
+          "children": [
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                0.0,
+                789.0,
+                78.0,
+                55.0
+              ],
+              "description": "Sessions across projects",
+              "key": "nav-sessions",
+              "name": "Sessions",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                78.0,
+                789.0,
+                78.0,
+                55.0
+              ],
+              "description": "Avenor conversations, groups and workflows",
+              "key": "nav-overview",
+              "name": "Overview",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                156.0,
+                789.0,
+                78.0,
+                55.0
+              ],
+              "description": "Project work",
+              "key": "nav-work",
+              "name": "Work",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                234.0,
+                789.0,
+                78.0,
+                55.0
+              ],
+              "description": "Nodes, places and appearance",
+              "key": "nav-nodes",
+              "name": "Nodes",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                312.0,
+                789.0,
+                78.0,
+                55.0
+              ],
+              "description": "Start a new session",
+              "key": "nav-new",
+              "name": "New session",
+              "role": "button"
+            }
+          ],
+          "key": "nav-bottom",
+          "name": "Main navigation",
+          "role": "navigation"
         }
       ],
       "key": "kit-root",

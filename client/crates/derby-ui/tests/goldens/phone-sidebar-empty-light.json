@@ -27,98 +27,71 @@
                 0.0,
                 0.0,
                 328.0,
-                184.0
+                116.0
               ],
               "children": [
                 {
                   "bounds": [
-                    16.0,
-                    24.0,
-                    178.3,
-                    20.0
-                  ],
-                  "name": "workstation",
-                  "role": "label"
-                },
-                {
-                  "bounds": [
-                    216.3,
-                    24.0,
-                    43.8,
-                    20.0
-                  ],
-                  "name": "Offline",
-                  "role": "label"
-                },
-                {
-                  "actions": [
-                    "click",
-                    "focus"
-                  ],
-                  "bounds": [
-                    268.0,
+                    8.0,
                     12.0,
-                    44.0,
-                    44.0
-                  ],
-                  "key": "close-sessions",
-                  "name": "Close sessions",
-                  "role": "button",
-                  "states": [
-                    "focused"
-                  ]
-                },
-                {
-                  "bounds": [
-                    8.0,
-                    64.0,
                     312.0,
-                    12.0
-                  ],
-                  "name": "NEW SESSION",
-                  "role": "label"
-                },
-                {
-                  "actions": [
-                    "click",
-                    "focus"
-                  ],
-                  "bounds": [
-                    8.0,
-                    80.0,
-                    44.0,
                     44.0
                   ],
-                  "description": "Start a new session in the chosen location",
-                  "key": "new",
-                  "name": "New session",
-                  "role": "button"
-                },
-                {
-                  "actions": [
-                    "click",
-                    "focus",
-                    "expand"
+                  "children": [
+                    {
+                      "bounds": [
+                        16.0,
+                        24.0,
+                        200.0,
+                        20.0
+                      ],
+                      "name": "Sessions",
+                      "role": "label"
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "expand"
+                      ],
+                      "bounds": [
+                        220.0,
+                        12.0,
+                        44.0,
+                        44.0
+                      ],
+                      "description": "Filter sessions",
+                      "key": "open-filter",
+                      "name": "Filter sessions",
+                      "role": "button",
+                      "states": [
+                        "focused",
+                        "collapsed"
+                      ]
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus"
+                      ],
+                      "bounds": [
+                        268.0,
+                        12.0,
+                        44.0,
+                        44.0
+                      ],
+                      "key": "close-sessions",
+                      "name": "Close sessions",
+                      "role": "button"
+                    }
                   ],
-                  "bounds": [
-                    58.0,
-                    80.0,
-                    262.0,
-                    44.0
-                  ],
-                  "description": "Choose where new sessions start",
-                  "hasPopup": "menu",
-                  "key": "new-location",
-                  "name": "New session location: Isolated workspace",
-                  "role": "button",
-                  "states": [
-                    "collapsed"
-                  ]
+                  "key": "sessions-header-bar",
+                  "role": "group"
                 },
                 {
                   "bounds": [
                     111.5,
-                    144.0,
+                    76.0,
                     104.9,
                     20.0
                   ],
@@ -137,9 +110,9 @@
               ],
               "bounds": [
                 0.0,
-                184.0,
+                116.0,
                 328.0,
-                600.0
+                728.0
               ],
               "children": [
                 {
@@ -148,7 +121,7 @@
                   ],
                   "bounds": [
                     0.0,
-                    184.0,
+                    116.0,
                     328.0,
                     0.0
                   ],
@@ -168,55 +141,6 @@
               "states": [
                 "clips"
               ]
-            },
-            {
-              "bounds": [
-                0.0,
-                784.0,
-                328.0,
-                60.0
-              ],
-              "children": [
-                {
-                  "actions": [
-                    "click",
-                    "focus"
-                  ],
-                  "bounds": [
-                    8.0,
-                    792.0,
-                    44.0,
-                    44.0
-                  ],
-                  "description": "Appearance",
-                  "hasPopup": "dialog",
-                  "key": "appearance",
-                  "name": "Appearance",
-                  "role": "button"
-                },
-                {
-                  "actions": [
-                    "click",
-                    "focus",
-                    "expand"
-                  ],
-                  "bounds": [
-                    56.0,
-                    792.0,
-                    44.0,
-                    44.0
-                  ],
-                  "description": "Filter sessions",
-                  "key": "open-filter",
-                  "name": "Filter sessions",
-                  "role": "button",
-                  "states": [
-                    "collapsed"
-                  ]
-                }
-              ],
-              "key": "sidebar-footer",
-              "role": "group"
             }
           ],
           "key": "drawer",

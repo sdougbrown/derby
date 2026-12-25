@@ -18,16 +18,16 @@
           "bounds": [
             0.0,
             0.0,
-            1280.0,
-            776.0
+            1227.0,
+            775.0
           ],
           "children": [
             {
               "bounds": [
                 0.0,
                 0.0,
-                1280.0,
-                776.0
+                1227.0,
+                775.0
               ],
               "children": [
                 {
@@ -35,7 +35,7 @@
                     0.0,
                     0.0,
                     288.0,
-                    776.0
+                    775.0
                   ],
                   "children": [
                     {
@@ -43,7 +43,7 @@
                         0.0,
                         0.0,
                         288.0,
-                        776.0
+                        775.0
                       ],
                       "children": [
                         {
@@ -61,7 +61,7 @@
                             0.0,
                             48.0,
                             288.0,
-                            728.0
+                            727.0
                           ],
                           "children": [
                             {
@@ -69,7 +69,7 @@
                                 0.0,
                                 48.0,
                                 288.0,
-                                728.0
+                                727.0
                               ],
                               "children": [
                                 {
@@ -77,75 +77,50 @@
                                     0.0,
                                     48.0,
                                     288.0,
-                                    104.0
+                                    52.0
                                   ],
                                   "children": [
                                     {
                                       "bounds": [
-                                        16.0,
-                                        64.0,
-                                        190.3,
-                                        20.0
-                                      ],
-                                      "name": "workstation",
-                                      "role": "label"
-                                    },
-                                    {
-                                      "bounds": [
-                                        228.3,
-                                        64.0,
-                                        43.8,
-                                        20.0
-                                      ],
-                                      "name": "Offline",
-                                      "role": "label"
-                                    },
-                                    {
-                                      "bounds": [
                                         8.0,
-                                        96.0,
+                                        60.0,
                                         272.0,
-                                        12.0
-                                      ],
-                                      "name": "NEW SESSION",
-                                      "role": "label"
-                                    },
-                                    {
-                                      "actions": [
-                                        "click",
-                                        "focus"
-                                      ],
-                                      "bounds": [
-                                        8.0,
-                                        112.0,
-                                        32.0,
                                         32.0
                                       ],
-                                      "description": "Start a new session in the chosen location",
-                                      "key": "new",
-                                      "name": "New session",
-                                      "role": "button"
-                                    },
-                                    {
-                                      "actions": [
-                                        "click",
-                                        "focus",
-                                        "expand"
+                                      "children": [
+                                        {
+                                          "bounds": [
+                                            16.0,
+                                            66.0,
+                                            220.0,
+                                            20.0
+                                          ],
+                                          "name": "Sessions",
+                                          "role": "label"
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "expand"
+                                          ],
+                                          "bounds": [
+                                            240.0,
+                                            60.0,
+                                            32.0,
+                                            32.0
+                                          ],
+                                          "description": "Filter sessions",
+                                          "key": "open-filter",
+                                          "name": "Filter sessions",
+                                          "role": "button",
+                                          "states": [
+                                            "collapsed"
+                                          ]
+                                        }
                                       ],
-                                      "bounds": [
-                                        46.0,
-                                        112.0,
-                                        234.0,
-                                        32.0
-                                      ],
-                                      "description": "Choose where new sessions start",
-                                      "hasPopup": "menu",
-                                      "key": "new-location",
-                                      "name": "New session location: Isolated workspace",
-                                      "role": "button",
-                                      "states": [
-                                        "collapsed"
-                                      ]
+                                      "key": "sessions-header-bar",
+                                      "role": "group"
                                     }
                                   ],
                                   "key": "sidebar-header",
@@ -159,9 +134,9 @@
                                   ],
                                   "bounds": [
                                     0.0,
-                                    152.0,
+                                    100.0,
                                     288.0,
-                                    576.0
+                                    675.0
                                   ],
                                   "children": [
                                     {
@@ -170,7 +145,7 @@
                                       ],
                                       "bounds": [
                                         0.0,
-                                        152.0,
+                                        100.0,
                                         288.0,
                                         140.0
                                       ],
@@ -181,7 +156,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            152.0,
+                                            100.0,
                                             272.0,
                                             28.0
                                           ],
@@ -195,7 +170,7 @@
                                               ],
                                               "bounds": [
                                                 8.0,
-                                                152.0,
+                                                100.0,
                                                 28.0,
                                                 28.0
                                               ],
@@ -214,7 +189,7 @@
                                               ],
                                               "bounds": [
                                                 36.0,
-                                                152.0,
+                                                100.0,
                                                 212.0,
                                                 28.0
                                               ],
@@ -225,7 +200,7 @@
                                                   ],
                                                   "bounds": [
                                                     242.3,
-                                                    156.0,
+                                                    104.0,
                                                     5.7,
                                                     20.0
                                                   ],
@@ -246,7 +221,7 @@
                                               ],
                                               "bounds": [
                                                 248.0,
-                                                152.0,
+                                                100.0,
                                                 32.0,
                                                 28.0
                                               ],
@@ -271,7 +246,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            180.0,
+                                            128.0,
                                             272.0,
                                             28.0
                                           ],
@@ -282,10 +257,11 @@
                                               ],
                                               "bounds": [
                                                 258.0,
-                                                187.0,
+                                                135.0,
                                                 14.0,
                                                 14.0
                                               ],
+                                              "key": "status-b",
                                               "name": "Working",
                                               "role": "progress-indicator"
                                             }
@@ -307,7 +283,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            208.0,
+                                            156.0,
                                             272.0,
                                             28.0
                                           ],
@@ -327,7 +303,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            236.0,
+                                            184.0,
                                             272.0,
                                             28.0
                                           ],
@@ -337,13 +313,30 @@
                                                 "scroll-into-view"
                                               ],
                                               "bounds": [
-                                                240.2,
-                                                244.0,
+                                                222.2,
+                                                192.0,
                                                 31.9,
                                                 12.0
                                               ],
                                               "name": "2 jobs",
                                               "role": "label"
+                                            },
+                                            {
+                                              "actions": [
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                258.0,
+                                                191.0,
+                                                14.0,
+                                                14.0
+                                              ],
+                                              "key": "status-t1",
+                                              "name": "Live",
+                                              "role": "status",
+                                              "states": [
+                                                "live-polite"
+                                              ]
                                             }
                                           ],
                                           "key": "session-t1",
@@ -363,7 +356,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            264.0,
+                                            212.0,
                                             272.0,
                                             28.0
                                           ],
@@ -373,13 +366,30 @@
                                                 "scroll-into-view"
                                               ],
                                               "bounds": [
-                                                248.4,
-                                                272.0,
+                                                230.4,
+                                                220.0,
                                                 23.6,
                                                 12.0
                                               ],
                                               "name": "feed",
                                               "role": "label"
+                                            },
+                                            {
+                                              "actions": [
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                258.0,
+                                                219.0,
+                                                14.0,
+                                                14.0
+                                              ],
+                                              "key": "status-t2",
+                                              "name": "Live",
+                                              "role": "status",
+                                              "states": [
+                                                "live-polite"
+                                              ]
                                             }
                                           ],
                                           "key": "session-t2",
@@ -407,55 +417,6 @@
                                   "states": [
                                     "clips"
                                   ]
-                                },
-                                {
-                                  "bounds": [
-                                    0.0,
-                                    728.0,
-                                    288.0,
-                                    48.0
-                                  ],
-                                  "children": [
-                                    {
-                                      "actions": [
-                                        "click",
-                                        "focus"
-                                      ],
-                                      "bounds": [
-                                        8.0,
-                                        736.0,
-                                        32.0,
-                                        32.0
-                                      ],
-                                      "description": "Appearance",
-                                      "hasPopup": "dialog",
-                                      "key": "appearance",
-                                      "name": "Appearance",
-                                      "role": "button"
-                                    },
-                                    {
-                                      "actions": [
-                                        "click",
-                                        "focus",
-                                        "expand"
-                                      ],
-                                      "bounds": [
-                                        44.0,
-                                        736.0,
-                                        32.0,
-                                        32.0
-                                      ],
-                                      "description": "Filter sessions",
-                                      "key": "open-filter",
-                                      "name": "Filter sessions",
-                                      "role": "button",
-                                      "states": [
-                                        "collapsed"
-                                      ]
-                                    }
-                                  ],
-                                  "key": "sidebar-footer",
-                                  "role": "group"
                                 }
                               ],
                               "key": "sidebar",
@@ -480,7 +441,7 @@
                         282.0,
                         0.0,
                         6.0,
-                        776.0
+                        775.0
                       ],
                       "key": "sidebar-grip",
                       "name": "Resize sessions",
@@ -501,15 +462,15 @@
                   "bounds": [
                     288.0,
                     0.0,
-                    992.0,
-                    776.0
+                    939.0,
+                    775.0
                   ],
                   "children": [
                     {
                       "bounds": [
                         288.0,
                         0.0,
-                        992.0,
+                        939.0,
                         48.0
                       ],
                       "children": [
@@ -517,13 +478,13 @@
                           "bounds": [
                             288.0,
                             0.0,
-                            992.0,
+                            939.0,
                             48.0
                           ],
                           "children": [
                             {
                               "bounds": [
-                                763.8,
+                                737.3,
                                 14.0,
                                 40.4,
                                 20.0
@@ -548,7 +509,7 @@
                         },
                         {
                           "bounds": [
-                            1268.0,
+                            1215.0,
                             24.0,
                             0.0,
                             0.0
@@ -565,30 +526,30 @@
                       "bounds": [
                         288.0,
                         48.0,
-                        992.0,
-                        728.0
+                        939.0,
+                        727.0
                       ],
                       "children": [
                         {
                           "bounds": [
                             288.0,
                             48.0,
-                            992.0,
-                            728.0
+                            939.0,
+                            727.0
                           ],
                           "children": [
                             {
                               "bounds": [
                                 288.0,
                                 48.0,
-                                992.0,
-                                728.0
+                                939.0,
+                                727.0
                               ],
                               "children": [
                                 {
                                   "bounds": [
-                                    730.3,
-                                    402.0,
+                                    703.8,
+                                    401.5,
                                     107.4,
                                     20.0
                                   ],
@@ -640,6 +601,99 @@
           ],
           "key": "shell",
           "role": "group"
+        },
+        {
+          "bounds": [
+            1228.0,
+            0.0,
+            52.0,
+            775.0
+          ],
+          "children": [
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                1234.0,
+                8.0,
+                40.0,
+                40.0
+              ],
+              "description": "Sessions across projects",
+              "key": "nav-sessions",
+              "name": "Sessions",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                1234.0,
+                52.0,
+                40.0,
+                40.0
+              ],
+              "description": "Avenor conversations, groups and workflows",
+              "key": "nav-overview",
+              "name": "Overview",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                1234.0,
+                96.0,
+                40.0,
+                40.0
+              ],
+              "description": "Project work",
+              "key": "nav-work",
+              "name": "Work",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                1234.0,
+                140.0,
+                40.0,
+                40.0
+              ],
+              "description": "Nodes, places and appearance",
+              "key": "nav-nodes",
+              "name": "Nodes",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                1234.0,
+                727.0,
+                40.0,
+                40.0
+              ],
+              "description": "Start a new session",
+              "key": "nav-new",
+              "name": "New session",
+              "role": "button"
+            }
+          ],
+          "key": "nav-rail",
+          "name": "Main navigation",
+          "role": "navigation"
         },
         {
           "bounds": [

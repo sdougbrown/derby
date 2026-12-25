@@ -19,78 +19,72 @@
             0.0,
             0.0,
             390.0,
-            844.0
+            763.0
           ],
           "children": [
             {
               "bounds": [
                 0.0,
-                67.5,
+                0.0,
                 390.0,
-                776.5
+                52.0
               ],
               "children": [
                 {
+                  "actions": [
+                    "click",
+                    "focus",
+                    "expand"
+                  ],
                   "bounds": [
-                    0.0,
-                    67.5,
-                    390.0,
-                    68.0
+                    8.0,
+                    4.0,
+                    44.0,
+                    44.0
                   ],
-                  "children": [
-                    {
-                      "bounds": [
-                        16.0,
-                        83.5,
-                        306.0,
-                        20.0
-                      ],
-                      "name": "Silks",
-                      "role": "label"
-                    },
-                    {
-                      "bounds": [
-                        16.0,
-                        107.5,
-                        306.0,
-                        20.0
-                      ],
-                      "name": "Appearance",
-                      "role": "label"
-                    },
-                    {
-                      "actions": [
-                        "click",
-                        "focus"
-                      ],
-                      "bounds": [
-                        330.0,
-                        83.5,
-                        44.0,
-                        44.0
-                      ],
-                      "key": "close",
-                      "name": "Close",
-                      "role": "button",
-                      "states": [
-                        "focused"
-                      ]
-                    }
-                  ],
-                  "key": "header",
-                  "role": "group"
+                  "key": "open-sessions",
+                  "name": "Open sessions",
+                  "role": "button",
+                  "states": [
+                    "collapsed"
+                  ]
                 },
                 {
+                  "bounds": [
+                    56.0,
+                    16.0,
+                    326.0,
+                    20.0
+                  ],
+                  "name": "Nodes",
+                  "role": "label"
+                }
+              ],
+              "key": "nodes-header",
+              "role": "group"
+            },
+            {
+              "actions": [
+                "scroll-up",
+                "scroll-down",
+                "set-scroll-offset"
+              ],
+              "bounds": [
+                0.0,
+                52.0,
+                390.0,
+                711.0
+              ],
+              "children": [
+                {
                   "actions": [
-                    "scroll-up",
-                    "scroll-down",
-                    "set-scroll-offset"
+                    "scroll-into-view"
                   ],
                   "bounds": [
-                    0.0,
-                    135.5,
-                    390.0,
-                    640.5
+                    16.0,
+                    68.0,
+                    358.0,
+                    456.0
                   ],
                   "children": [
                     {
@@ -98,8 +92,21 @@
                         "scroll-into-view"
                       ],
                       "bounds": [
+                        54.0,
+                        84.0,
+                        88.2,
+                        20.0
+                      ],
+                      "name": "Appearance",
+                      "role": "label"
+                    },
+                    {
+                      "actions": [
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
                         141.0,
-                        139.5,
+                        116.0,
                         108.0,
                         72.0
                       ],
@@ -111,9 +118,9 @@
                         "scroll-into-view"
                       ],
                       "bounds": [
-                        16.0,
-                        227.5,
-                        358.0,
+                        32.0,
+                        200.0,
+                        326.0,
                         20.0
                       ],
                       "name": "Color scheme",
@@ -124,9 +131,9 @@
                         "scroll-into-view"
                       ],
                       "bounds": [
-                        16.0,
-                        251.5,
-                        358.0,
+                        32.0,
+                        224.0,
+                        326.0,
                         44.0
                       ],
                       "children": [
@@ -137,9 +144,9 @@
                             "scroll-into-view"
                           ],
                           "bounds": [
-                            16.0,
-                            251.5,
-                            119.3,
+                            32.0,
+                            224.0,
+                            108.7,
                             44.0
                           ],
                           "key": "segment0",
@@ -157,9 +164,9 @@
                             "scroll-into-view"
                           ],
                           "bounds": [
-                            135.3,
-                            251.5,
-                            119.3,
+                            140.7,
+                            224.0,
+                            108.7,
                             44.0
                           ],
                           "key": "segment1",
@@ -177,9 +184,9 @@
                             "scroll-into-view"
                           ],
                           "bounds": [
-                            254.7,
-                            251.5,
-                            119.3,
+                            249.3,
+                            224.0,
+                            108.7,
                             44.0
                           ],
                           "key": "segment2",
@@ -201,9 +208,9 @@
                         "scroll-into-view"
                       ],
                       "bounds": [
-                        16.0,
-                        311.5,
-                        358.0,
+                        32.0,
+                        280.0,
+                        326.0,
                         20.0
                       ],
                       "name": "Accent",
@@ -214,9 +221,9 @@
                         "scroll-into-view"
                       ],
                       "bounds": [
-                        16.0,
-                        335.5,
-                        358.0,
+                        32.0,
+                        304.0,
+                        326.0,
                         44.0
                       ],
                       "children": [
@@ -227,9 +234,9 @@
                             "scroll-into-view"
                           ],
                           "bounds": [
-                            16.0,
-                            335.5,
-                            89.5,
+                            32.0,
+                            304.0,
+                            81.5,
                             44.0
                           ],
                           "key": "segment0",
@@ -247,9 +254,9 @@
                             "scroll-into-view"
                           ],
                           "bounds": [
-                            105.5,
-                            335.5,
-                            89.5,
+                            113.5,
+                            304.0,
+                            81.5,
                             44.0
                           ],
                           "key": "segment1",
@@ -268,8 +275,8 @@
                           ],
                           "bounds": [
                             195.0,
-                            335.5,
-                            89.5,
+                            304.0,
+                            81.5,
                             44.0
                           ],
                           "key": "segment2",
@@ -287,9 +294,9 @@
                             "scroll-into-view"
                           ],
                           "bounds": [
-                            284.5,
-                            335.5,
-                            89.5,
+                            276.5,
+                            304.0,
+                            81.5,
                             44.0
                           ],
                           "key": "segment3",
@@ -311,9 +318,9 @@
                         "scroll-into-view"
                       ],
                       "bounds": [
-                        16.0,
-                        395.5,
-                        358.0,
+                        32.0,
+                        360.0,
+                        326.0,
                         20.0
                       ],
                       "name": "Density",
@@ -324,9 +331,9 @@
                         "scroll-into-view"
                       ],
                       "bounds": [
-                        16.0,
-                        419.5,
-                        358.0,
+                        32.0,
+                        384.0,
+                        326.0,
                         44.0
                       ],
                       "children": [
@@ -337,9 +344,9 @@
                             "scroll-into-view"
                           ],
                           "bounds": [
-                            16.0,
-                            419.5,
-                            179.0,
+                            32.0,
+                            384.0,
+                            163.0,
                             44.0
                           ],
                           "key": "segment0",
@@ -358,8 +365,8 @@
                           ],
                           "bounds": [
                             195.0,
-                            419.5,
-                            179.0,
+                            384.0,
+                            163.0,
                             44.0
                           ],
                           "key": "segment1",
@@ -381,9 +388,9 @@
                         "scroll-into-view"
                       ],
                       "bounds": [
-                        16.0,
-                        479.5,
-                        358.0,
+                        32.0,
+                        440.0,
+                        326.0,
                         20.0
                       ],
                       "name": "Font size",
@@ -394,9 +401,9 @@
                         "scroll-into-view"
                       ],
                       "bounds": [
-                        16.0,
-                        503.5,
-                        358.0,
+                        32.0,
+                        464.0,
+                        326.0,
                         44.0
                       ],
                       "children": [
@@ -407,9 +414,9 @@
                             "scroll-into-view"
                           ],
                           "bounds": [
-                            16.0,
-                            503.5,
-                            119.3,
+                            32.0,
+                            464.0,
+                            108.7,
                             44.0
                           ],
                           "key": "segment0",
@@ -427,9 +434,9 @@
                             "scroll-into-view"
                           ],
                           "bounds": [
-                            135.3,
-                            503.5,
-                            119.3,
+                            140.7,
+                            464.0,
+                            108.7,
                             44.0
                           ],
                           "key": "segment1",
@@ -447,9 +454,9 @@
                             "scroll-into-view"
                           ],
                           "bounds": [
-                            254.7,
-                            503.5,
-                            119.3,
+                            249.3,
+                            464.0,
+                            108.7,
                             44.0
                           ],
                           "key": "segment2",
@@ -467,56 +474,153 @@
                       "setSize": 3
                     }
                   ],
-                  "key": "body",
-                  "role": "scroll-view",
-                  "scroll": [
-                    0.0,
-                    0.0,
-                    0.0
-                  ],
-                  "states": [
-                    "clips"
-                  ]
-                },
-                {
-                  "bounds": [
-                    0.0,
-                    776.0,
-                    390.0,
-                    68.0
-                  ],
-                  "children": [
-                    {
-                      "actions": [
-                        "click",
-                        "focus"
-                      ],
-                      "bounds": [
-                        314.8,
-                        788.0,
-                        59.2,
-                        44.0
-                      ],
-                      "key": "done",
-                      "name": "Done",
-                      "role": "button"
-                    }
-                  ],
-                  "key": "footer",
+                  "key": "appearance",
                   "role": "group"
                 }
               ],
-              "description": "Appearance",
-              "key": "silks-sheet",
-              "name": "Silks",
-              "role": "dialog",
+              "key": "nodes-scroll",
+              "role": "scroll-view",
+              "scroll": [
+                0.0,
+                0.0,
+                0.0
+              ],
               "states": [
-                "modal"
+                "clips"
               ]
             }
           ],
-          "key": "silks-layer",
+          "key": "main",
+          "name": "Nodes",
           "role": "group"
+        },
+        {
+          "bounds": [
+            0.0,
+            764.0,
+            390.0,
+            24.0
+          ],
+          "children": [
+            {
+              "bounds": [
+                12.0,
+                766.0,
+                257.2,
+                20.0
+              ],
+              "name": "",
+              "role": "label"
+            },
+            {
+              "bounds": [
+                291.2,
+                766.0,
+                86.8,
+                20.0
+              ],
+              "name": "Offline · local",
+              "role": "label"
+            }
+          ],
+          "name": "Workspace",
+          "role": "status",
+          "states": [
+            "live-polite"
+          ]
+        },
+        {
+          "bounds": [
+            0.0,
+            788.0,
+            390.0,
+            56.0
+          ],
+          "children": [
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                0.0,
+                789.0,
+                78.0,
+                55.0
+              ],
+              "description": "Sessions across projects",
+              "key": "nav-sessions",
+              "name": "Sessions",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                78.0,
+                789.0,
+                78.0,
+                55.0
+              ],
+              "description": "Avenor conversations, groups and workflows",
+              "key": "nav-overview",
+              "name": "Overview",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                156.0,
+                789.0,
+                78.0,
+                55.0
+              ],
+              "description": "Project work",
+              "key": "nav-work",
+              "name": "Work",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                234.0,
+                789.0,
+                78.0,
+                55.0
+              ],
+              "description": "Nodes, places and appearance",
+              "key": "nav-nodes",
+              "name": "Nodes",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                312.0,
+                789.0,
+                78.0,
+                55.0
+              ],
+              "description": "Start a new session",
+              "key": "nav-new",
+              "name": "New session",
+              "role": "button"
+            }
+          ],
+          "key": "nav-bottom",
+          "name": "Main navigation",
+          "role": "navigation"
         }
       ],
       "key": "kit-root",

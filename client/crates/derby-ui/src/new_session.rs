@@ -127,15 +127,19 @@ fn worktree_chip(
         })
 }
 
-fn worktree_section(s: &State, frame: Frame) -> Option<El> {
+fn worktree_section(
+    s: &State,
+    frame: Frame,
+    form: &derby_state::new_session_form::NewSessionFormView,
+) -> Option<El> {
+    if !form.worktree_visible() {
+        return None;
+    }
     let project = s
         .model
         .new_project
         .as_deref()
         .and_then(|id| s.model.project(Some(id)))?;
-    if project.work.worktrees.is_empty() {
-        return None;
-    }
     let k = frame.k;
     let selected = &s.model.new_draft.worktree;
     let mut chips = row()
@@ -180,7 +184,7 @@ fn worktree_section(s: &State, frame: Frame) -> Option<El> {
         .gap(6.0)
         .child(section_label(frame, "WORKTREE"))
         .child(chips);
-    if *selected == NewSessionWorktree::New {
+    if form.new_worktree_inputs_visible() {
         let name = TextInput::new(&s.model.new_draft.new_worktree_name)
             .label("Worktree name")
             .placeholder("Worktree name (e.g. fix-cache)")
@@ -211,7 +215,7 @@ fn host_section(s: &State, frame: Frame) -> El {
             .key("new-host-section")
             .w_full()
             .gap(6.0)
-            .child(section_label(frame, "HOST / NODE"))
+            .child(section_label(frame, "HOST"))
             .child(
                 row()
                     .key("new-host")
@@ -283,7 +287,7 @@ fn host_section(s: &State, frame: Frame) -> El {
                 .key("new-host-section")
                 .w_full()
                 .gap(6.0)
-                .child(section_label(frame, "HOST / NODE"))
+                .child(section_label(frame, "HOST"))
                 .child(group);
         }
         let name = s
@@ -299,7 +303,7 @@ fn host_section(s: &State, frame: Frame) -> El {
             .key("new-host-section")
             .w_full()
             .gap(6.0)
-            .child(section_label(frame, "HOST / NODE"))
+            .child(section_label(frame, "HOST"))
             .child(
                 row()
                     .key("new-host")
@@ -313,7 +317,14 @@ fn host_section(s: &State, frame: Frame) -> El {
     }
 }
 
-fn harness_section(s: &State, frame: Frame) -> Option<El> {
+fn harness_section(
+    s: &State,
+    frame: Frame,
+    form: &derby_state::new_session_form::NewSessionFormView,
+) -> Option<El> {
+    if !form.harness_visible() {
+        return None;
+    }
     let choices = s.model.harness_choices()?;
     let k = frame.k;
     let c = &k.c;
@@ -432,8 +443,14 @@ fn model_trigger(s: &State, frame: Frame) -> El {
     )
 }
 
-fn mode_toggle(s: &State, frame: Frame) -> Option<El> {
-    s.model.room_capability()?;
+fn mode_toggle(
+    s: &State,
+    frame: Frame,
+    form: &derby_state::new_session_form::NewSessionFormView,
+) -> Option<El> {
+    if !form.mode_toggle_visible() {
+        return None;
+    }
     let k = frame.k;
     let c = &k.c;
     let height = frame.layout.target(28.0);
@@ -995,7 +1012,14 @@ fn reasoning_chip(
         })
 }
 
-fn reasoning_section(s: &State, frame: Frame) -> Option<El> {
+fn reasoning_section(
+    s: &State,
+    frame: Frame,
+    form: &derby_state::new_session_form::NewSessionFormView,
+) -> Option<El> {
+    if !form.reasoning_enabled() {
+        return None;
+    }
     let model = s.model.new_selected_model();
     let levels = s
         .model
@@ -1040,7 +1064,11 @@ fn reasoning_section(s: &State, frame: Frame) -> Option<El> {
     )
 }
 
-fn model_section(s: &State, frame: Frame) -> El {
+fn model_section(
+    s: &State,
+    frame: Frame,
+    form: &derby_state::new_session_form::NewSessionFormView,
+) -> El {
     let k = frame.k;
     let c = &k.c;
     let mut section = col()
@@ -1048,10 +1076,9 @@ fn model_section(s: &State, frame: Frame) -> El {
         .w_full()
         .gap(6.0)
         .child(section_label(frame, "MODEL & REASONING"));
-    let harness = s.model.new_harness().to_owned();
-    if harness == "poo" || s.model.new_model_picker_available() {
+    if form.model_picker_enabled() {
         section = section.child(model_trigger(s, frame));
-    } else {
+    } else if form.model_input_enabled() {
         let input = TextInput::new(s.model.new_model_edit())
             .label("Model")
             .placeholder("Model (agy default)")
@@ -1072,10 +1099,10 @@ fn model_section(s: &State, frame: Frame) -> El {
             );
         }
     }
-    if let Some(reasoning) = reasoning_section(s, frame) {
+    if let Some(reasoning) = reasoning_section(s, frame, form) {
         section = section.child(reasoning);
     }
-    if harness == "agy"
+    if form.agy_usage_visible()
         && let Some(usage) = crate::usage::section(
             s,
             frame,
@@ -1092,8 +1119,17 @@ fn model_section(s: &State, frame: Frame) -> El {
     section
 }
 
-fn placement_section(s: &State, frame: Frame) -> Option<El> {
-    let (placements, stale) = s.model.placement_options()?;
+fn placement_section(
+    s: &State,
+    frame: Frame,
+    form: &derby_state::new_session_form::NewSessionFormView,
+) -> Option<El> {
+    if !form.placement_section_visible() {
+        return None;
+    }
+    let (placements, _) = s.model.placement_options()?;
+    let stale_reason = form.placement_stale_reason();
+    let stale = stale_reason.is_some();
     let k = frame.k;
     let c = &k.c;
     let selected = s.model.new_placement().to_owned();
@@ -1187,9 +1223,9 @@ fn placement_section(s: &State, frame: Frame) -> Option<El> {
         .gap(6.0)
         .child(section_label(frame, "PLACEMENT"))
         .child(choices);
-    if stale {
+    if let Some(reason) = stale_reason {
         section = section.child(
-            text("Policy changed; placements are unavailable until the supervisor restarts.")
+            text(reason)
                 .key("placement-stale")
                 .font(k.ty.ui)
                 .color(c.text_muted)
@@ -1203,6 +1239,7 @@ fn placement_section(s: &State, frame: Frame) -> Option<El> {
 fn config_card(s: &State, frame: Frame) -> El {
     let k = frame.k;
     let c = &k.c;
+    let form = s.model.new_session_form();
     let mut card = col()
         .key("new-session-config")
         .w_full()
@@ -1211,30 +1248,27 @@ fn config_card(s: &State, frame: Frame) -> El {
         .radius(k.radius.lg)
         .padding(16.0)
         .gap(16.0);
-    if let Some(toggle) = mode_toggle(s, frame) {
+    if let Some(toggle) = mode_toggle(s, frame, &form) {
         card = card.child(toggle);
     }
     card = card
         .child(host_section(s, frame))
         .child(location_section(s, frame));
-    if let Some(worktree) = worktree_section(s, frame) {
+    if let Some(worktree) = worktree_section(s, frame, &form) {
         card = card.child(worktree);
     }
-    match s.model.new_draft.mode {
-        NewSessionMode::Session => {
-            if let Some(harness) = harness_section(s, frame) {
-                card = card.child(harness);
-            }
-            card = card.child(model_section(s, frame));
-            if let Some(placement) = placement_section(s, frame) {
-                card = card.child(placement);
-            }
+    if form.room_sections_visible() {
+        card = card
+            .child(room_name_section(s, frame))
+            .child(room_dispatch_section(s, frame))
+            .child(room_heads_section(s, frame));
+    } else {
+        if let Some(harness) = harness_section(s, frame, &form) {
+            card = card.child(harness);
         }
-        NewSessionMode::Room => {
-            card = card
-                .child(room_name_section(s, frame))
-                .child(room_dispatch_section(s, frame))
-                .child(room_heads_section(s, frame));
+        card = card.child(model_section(s, frame, &form));
+        if let Some(placement) = placement_section(s, frame, &form) {
+            card = card.child(placement);
         }
     }
     card

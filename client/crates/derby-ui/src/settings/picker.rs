@@ -176,7 +176,17 @@ fn invalid(form: &Settings, field: Field) -> bool {
     matches!(form.error, Some(SettingsError::Field { field: f, .. }) if f == field)
 }
 
-fn notice_form(frame: Frame, form: &Settings, working: bool) -> Option<El> {
+fn composer_noticeable(reason: &Unavailable) -> bool {
+    !matches!(
+        reason,
+        Unavailable::ViewNotNegotiated
+            | Unavailable::NoSelection
+            | Unavailable::ViewPending
+            | Unavailable::FormPending
+    )
+}
+
+fn notice_form(frame: Frame, form: &Settings, inline: bool) -> Option<El> {
     let k = frame.k;
     let mut messages = Vec::new();
     if let Some((field, value)) = &form.draft
@@ -184,19 +194,10 @@ fn notice_form(frame: Frame, form: &Settings, working: bool) -> Option<El> {
     {
         messages.push(format!("Draft: {}", field.display(value)));
     }
-    if let Some(reason) = &form.unavailable {
+    if let Some(reason) = &form.unavailable
+        && (!inline || composer_noticeable(reason))
+    {
         messages.push(reason.reason().to_owned());
-    } else if !working {
-        for field in &form.fields {
-            if field.field().is_some()
-                && let Some(reason) = field.reason()
-            {
-                messages.push(format!("{}: {reason}", field.label));
-            }
-        }
-        if form.field(Field::Reasoning).is_none() {
-            messages.push("Reasoning isn’t available for this session.".into());
-        }
     }
     match &form.error {
         Some(SettingsError::RequiresFork { message, reason }) => {
@@ -271,7 +272,7 @@ pub(crate) fn notice(s: &State, frame: Frame) -> Option<El> {
     {
         return None;
     }
-    notice_form(frame, form, s.model.working())
+    notice_form(frame, form, true)
 }
 
 pub(crate) fn chips(s: &State, frame: Frame) -> El {
@@ -506,9 +507,5 @@ pub(crate) fn popover(s: &State, frame: Frame) -> Option<El> {
         }
         list = list.child(item.disabled(blocked));
     }
-    Some(
-        panel
-            .children(notice_form(frame, form, s.model.working()))
-            .child(list),
-    )
+    Some(panel.children(notice_form(frame, form, false)).child(list))
 }

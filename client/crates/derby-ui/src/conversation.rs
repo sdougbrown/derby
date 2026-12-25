@@ -194,6 +194,155 @@ fn status(k: &Kit, label: &str, color: Color, active: bool) -> El {
     line.child(text(label).font(k.ty.ui).color(color))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UserSkillKind {
+    Invoked,
+    Mentioned,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct UserSkill {
+    kind: UserSkillKind,
+    name: String,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct UserMessage<'a> {
+    body: &'a str,
+    skills: Vec<UserSkill>,
+}
+
+/// Extract trailing `<skill name="..." location="...">...</skill>` and
+/// `<mentioned_skills>...</mentioned_skills>` blocks emitted by Poo so the
+/// transcript shows compact skill chips instead of the expanded SKILL.md text.
+fn parse_user_message(raw: &str) -> UserMessage<'_> {
+    let mut rest = raw.trim_end();
+    let mut mentioned = Vec::new();
+    let mut invoked = Vec::new();
+
+    if let Some(before_close) = rest.strip_suffix("</mentioned_skills>")
+        && let Some((prefix, body)) = split_trailing_block(before_close, "<mentioned_skills>\n")
+    {
+        for line in body.lines() {
+            if let Some(after_bullet) = line.trim().strip_prefix("- [")
+                && let Some((name, _)) = after_bullet.split_once("](")
+                && !name.is_empty()
+            {
+                mentioned.push(UserSkill {
+                    kind: UserSkillKind::Mentioned,
+                    name: name.to_owned(),
+                });
+            }
+        }
+        rest = prefix.trim_end();
+    }
+
+    while let Some(before_close) = rest.strip_suffix("</skill>") {
+        let Some((prefix, name)) = split_trailing_skill_block(before_close) else {
+            break;
+        };
+        invoked.push(UserSkill {
+            kind: UserSkillKind::Invoked,
+            name,
+        });
+        rest = prefix.trim_end();
+    }
+    invoked.reverse();
+    invoked.extend(mentioned);
+
+    if invoked.is_empty() {
+        UserMessage {
+            body: raw,
+            skills: Vec::new(),
+        }
+    } else {
+        UserMessage {
+            body: rest,
+            skills: invoked,
+        }
+    }
+}
+
+fn split_trailing_block<'a>(text: &'a str, opener: &str) -> Option<(&'a str, &'a str)> {
+    if let Some(body) = text.strip_prefix(opener) {
+        return Some(("", body));
+    }
+    let sep = format!("\n\n{opener}");
+    let idx = text.rfind(&sep)?;
+    Some((&text[..idx], &text[idx + sep.len()..]))
+}
+
+fn split_trailing_skill_block(text: &str) -> Option<(&str, String)> {
+    // Check block start at index 0 first, then any `\n\n<skill ` boundary so an
+    // outer Poo `<skill ...>` wrapper wins even if the skill body quotes one.
+    if text.starts_with("<skill ")
+        && let Some(name) = parse_skill_opener(text)
+    {
+        return Some(("", name));
+    }
+    let mut offset = 0;
+    while let Some(rel) = text[offset..].find("\n\n<skill ") {
+        let sep_start = offset + rel;
+        let tag_start = sep_start + 2;
+        if let Some(name) = parse_skill_opener(&text[tag_start..]) {
+            return Some((&text[..sep_start], name));
+        }
+        offset = tag_start + "<skill ".len();
+    }
+    None
+}
+
+fn parse_skill_opener(from_tag: &str) -> Option<String> {
+    let newline = from_tag.find('\n')?;
+    let line = from_tag[..newline].trim_end_matches('\r');
+    let attrs = line.strip_prefix("<skill ")?.strip_suffix('>')?;
+    let name = parse_quoted_attr(attrs, "name")?;
+    let _location = parse_quoted_attr(attrs, "location")?;
+    (!name.is_empty()).then_some(name)
+}
+
+fn parse_quoted_attr(attrs: &str, key: &str) -> Option<String> {
+    let mut rest = attrs;
+    while !rest.is_empty() {
+        rest = rest.trim_start();
+        let eq = rest.find('=')?;
+        let attr_key = &rest[..eq];
+        let after_eq = rest.get(eq + 1..)?;
+        let mut chars = after_eq.char_indices();
+        if chars.next()?.1 != '"' {
+            return None;
+        }
+        let mut value = String::new();
+        let mut escaped = false;
+        let mut end = None;
+        for (idx, ch) in chars {
+            if escaped {
+                match ch {
+                    '\\' => value.push('\\'),
+                    '"' => value.push('"'),
+                    'n' => value.push('\n'),
+                    't' => value.push('\t'),
+                    other => value.push(other),
+                }
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                end = Some(idx + 1);
+                break;
+            } else {
+                value.push(ch);
+            }
+        }
+        let end = end?;
+        if attr_key == key {
+            return Some(value);
+        }
+        rest = &after_eq[end..];
+    }
+    None
+}
+
 fn run_pill(k: &Kit, state: RunState) -> El {
     let c = &k.c;
     let mut pill = row()
@@ -233,32 +382,66 @@ impl Card<'_> {
         let c = &k.c;
         let quiet = |line: String| text(line).font(k.ty.ui).color(c.text_muted).truncate();
         match entry {
-            Entry::User(message) => row()
-                .w_full()
-                .gap(8.0)
-                .py(4.0)
-                .center_y()
-                .child(
-                    icon(&rune_kit_core::glyphs::CHEVRON_RIGHT, 16.0)
-                        .color(self.style.user_marker)
-                        .a11y_hidden(),
-                )
-                .child(
-                    text(message)
-                        .font(self.style.prose)
-                        .color(self.style.user_marker)
-                        .wrap_anywhere()
-                        .selectable(true)
-                        .grow(1.0)
-                        .min_w(0.0),
-                ),
+            Entry::User(message) => {
+                let parsed = parse_user_message(message);
+                let mut content = col().grow(1.0).min_w(0.0).gap(6.0);
+                if !parsed.body.is_empty() || parsed.skills.is_empty() {
+                    content = content.child(
+                        text(parsed.body)
+                            .font(self.style.prose)
+                            .color(self.style.user_marker)
+                            .wrap_anywhere()
+                            .selectable(true),
+                    );
+                }
+                if !parsed.skills.is_empty() {
+                    let mut chips = row().w_full().gap(6.0).scroll_x();
+                    for (idx, skill) in parsed.skills.iter().enumerate() {
+                        let prefix = match skill.kind {
+                            UserSkillKind::Invoked => "skill:",
+                            UserSkillKind::Mentioned => "mentioned:",
+                        };
+                        chips = chips.child(
+                            row()
+                                .key(format!("user-skill-{}-{idx}", self.index))
+                                .role("status")
+                                .label(format!("{prefix} {}", skill.name))
+                                .h(22.0)
+                                .px(8.0)
+                                .radius(k.radius.md)
+                                .fill(c.layer_01)
+                                .border(1.0, c.border_base)
+                                .center_y()
+                                .gap(4.0)
+                                .shrink()
+                                .child(text(prefix).font(k.ty.small).color(c.text_muted))
+                                .child(
+                                    text(&skill.name).font(k.ty.small_medium).color(c.text_base),
+                                ),
+                        );
+                    }
+                    content = content.child(chips);
+                }
+                row()
+                    .w_full()
+                    .gap(8.0)
+                    .py(4.0)
+                    .child(
+                        row().h(24.0).center_y().child(
+                            icon(&rune_kit_core::glyphs::CHEVRON_RIGHT, 16.0)
+                                .color(self.style.user_marker)
+                                .a11y_hidden(),
+                        ),
+                    )
+                    .child(content)
+            }
             Entry::Message { source, streaming } => {
                 let markdown = if *streaming {
                     Markdown::for_stream(source.stream_key())
                 } else {
                     Markdown::borrowed()
                 };
-                let mut message = col().w_full().gap(8.0).child(
+                col().w_full().gap(8.0).child(
                     markdown
                         .style(self.style.markdown.clone())
                         .scroll_wide(self.style.layout != Layout::Wide)
@@ -267,12 +450,7 @@ impl Card<'_> {
                         .selectable(true)
                         .streaming_motion(false)
                         .build_str(k, source.as_str()),
-                );
-                if *streaming {
-                    message =
-                        message.child(status(k, "Working", c.text_muted, true).key("streaming"));
-                }
-                message
+                )
             }
             Entry::Reasoning {
                 source,
@@ -323,9 +501,6 @@ impl Card<'_> {
                             .streaming_motion(false)
                             .build_str(k, source.as_str()),
                     );
-                }
-                if *streaming {
-                    body = body.child(status(k, "Working", c.text_muted, true).key("streaming"));
                 }
                 body
             }
@@ -1118,5 +1293,87 @@ mod tests {
             tree.contains("Some runs were omitted (limit reached)."),
             "{tree}"
         );
+    }
+
+    #[test]
+    fn parses_invoked_and_mentioned_poo_skill_blocks() {
+        let invoked = "/saddle-up check the diff\n\n<skill name=\"saddle-up\" location=\"/Users/douglasbrown/.agents/skills/saddle-up/SKILL.md\">\nThe person invoked this skill by name for the request above.\n\n# Saddle Up\nLong instructions here.\n</skill>";
+        assert_eq!(
+            parse_user_message(invoked),
+            UserMessage {
+                body: "/saddle-up check the diff",
+                skills: vec![UserSkill {
+                    kind: UserSkillKind::Invoked,
+                    name: "saddle-up".into(),
+                }],
+            }
+        );
+
+        let with_mentioned = format!(
+            "{invoked}\n\n<mentioned_skills>\nThe person's message above names these skills.\n- [design-lint](/Users/douglasbrown/.agents/skills/design-lint/SKILL.md)\n</mentioned_skills>"
+        );
+        assert_eq!(
+            parse_user_message(&with_mentioned),
+            UserMessage {
+                body: "/saddle-up check the diff",
+                skills: vec![
+                    UserSkill {
+                        kind: UserSkillKind::Invoked,
+                        name: "saddle-up".into(),
+                    },
+                    UserSkill {
+                        kind: UserSkillKind::Mentioned,
+                        name: "design-lint".into(),
+                    },
+                ],
+            }
+        );
+
+        let skill_only = "<skill name=\"saddle-up\" location=\"/tmp/SKILL.md\">\nBody\n</skill>";
+        assert_eq!(
+            parse_user_message(skill_only),
+            UserMessage {
+                body: "",
+                skills: vec![UserSkill {
+                    kind: UserSkillKind::Invoked,
+                    name: "saddle-up".into(),
+                }],
+            }
+        );
+
+        let plain_prose = "please explain how <skill> tags work in poo";
+        assert_eq!(
+            parse_user_message(plain_prose),
+            UserMessage {
+                body: plain_prose,
+                skills: vec![],
+            }
+        );
+    }
+
+    #[test]
+    fn invoked_skill_renders_as_compact_chip_without_body() {
+        let mut s = crate::State::default();
+        let (_, load) = crate::SCENES
+            .iter()
+            .find(|(name, _)| *name == "sidebar-selected")
+            .unwrap();
+        load(&mut s);
+        s.model
+            .transcript_mut("b")
+            .unwrap()
+            .entries
+            .push(Entry::User(
+                "/saddle-up review this\n\n<skill name=\"saddle-up\" location=\"/Users/douglasbrown/.agents/skills/saddle-up/SKILL.md\">\nThe person invoked this skill by name.\n\nSECRET SKILL BODY TEXT\n</skill>".into(),
+            ));
+        let mut rt = crate::app()
+            .with_state(s)
+            .headless_runtime((1280.0, 800.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        let tree = rt.accessibility_json().to_string();
+        assert!(tree.contains("/saddle-up review this"), "{tree}");
+        assert!(tree.contains("skill: saddle-up"), "{tree}");
+        assert!(!tree.contains("SECRET SKILL BODY TEXT"), "{tree}");
+        assert!(!tree.contains("location="), "{tree}");
     }
 }

@@ -1067,7 +1067,7 @@
                                                 214.4,
                                                 20.0
                                               ],
-                                              "name": "poo \u00b7 deepseek-v4.1-flash \u00b7 waiting",
+                                              "name": "poo · deepseek-v4.1-flash · waiting",
                                               "role": "label"
                                             }
                                           ],
@@ -1111,7 +1111,7 @@
                                                 175.7,
                                                 20.0
                                               ],
-                                              "name": "poo \u00b7 qwen3-coder \u00b7 running",
+                                              "name": "poo · qwen3-coder · running",
                                               "role": "label"
                                             }
                                           ],
@@ -1194,7 +1194,7 @@
                                                 175.7,
                                                 20.0
                                               ],
-                                              "name": "poo \u00b7 qwen3-coder \u00b7 running",
+                                              "name": "poo · qwen3-coder · running",
                                               "role": "label"
                                             }
                                           ],
@@ -1264,7 +1264,7 @@
                                                 235.7,
                                                 20.0
                                               ],
-                                              "name": "claude-code \u00b7 claude-sonnet-4.5 \u00b7 idle",
+                                              "name": "claude-code · claude-sonnet-4.5 · idle",
                                               "role": "label"
                                             }
                                           ],
@@ -1321,7 +1321,7 @@
                                                 217.0,
                                                 20.0
                                               ],
-                                              "name": "poo \u00b7 deepseek-v4.1-flash \u00b7 running",
+                                              "name": "poo · deepseek-v4.1-flash · running",
                                               "role": "label"
                                             }
                                           ],
@@ -1365,7 +1365,7 @@
                                                 214.4,
                                                 20.0
                                               ],
-                                              "name": "poo \u00b7 deepseek-v4.1-flash \u00b7 waiting",
+                                              "name": "poo · deepseek-v4.1-flash · waiting",
                                               "role": "label"
                                             }
                                           ],
@@ -1409,7 +1409,7 @@
                                                 217.0,
                                                 20.0
                                               ],
-                                              "name": "poo \u00b7 deepseek-v4.1-flash \u00b7 running",
+                                              "name": "poo · deepseek-v4.1-flash · running",
                                               "role": "label"
                                             }
                                           ],
@@ -1479,7 +1479,7 @@
                                                 197.2,
                                                 20.0
                                               ],
-                                              "name": "poo \u00b7 claude-haiku-4.5 \u00b7 running",
+                                              "name": "poo · claude-haiku-4.5 · running",
                                               "role": "label"
                                             }
                                           ],
@@ -1684,7 +1684,7 @@
                 86.8,
                 20.0
               ],
-              "name": "Offline \u00b7 local",
+              "name": "Offline · local",
               "role": "label"
             }
           ],
