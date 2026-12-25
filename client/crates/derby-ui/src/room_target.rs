@@ -72,6 +72,7 @@ impl ActionVerb {
 /// Composer button, placeholder, and footer hint state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ComposerPresentation {
+    pub effective: EffectiveTarget,
     pub verb: ActionVerb,
     pub placeholder: String,
     pub footer_hint: Option<String>,
@@ -700,6 +701,7 @@ pub fn present_composer(
     };
 
     ComposerPresentation {
+        effective: target,
         verb,
         placeholder,
         footer_hint,

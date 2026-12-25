@@ -849,14 +849,6 @@ fn composer(
     let empty_entry = crate::model::RoomSessionDraft::default();
     let entry = s.model.room_draft(&room_id).unwrap_or(&empty_entry);
     let sending = entry.sending;
-    let pills: Vec<_> = entry.draft.edit.pills().map(|(r, _)| r).collect();
-    let effective = room_target::effective_target(
-        &entry.draft.edit.text,
-        &agent_names,
-        &pills,
-        &entry.target,
-        &entry.skipped_mentions,
-    );
     let presentation = room_target::present_composer(
         &entry.draft.edit,
         &participants,
@@ -864,6 +856,7 @@ fn composer(
         &entry.skipped_mentions,
         true,
     );
+    let effective = &presentation.effective;
     let skills = s.model.room_skills();
     let spans = room_target::highlight_spans(
         &entry.draft.edit,

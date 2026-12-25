@@ -536,6 +536,7 @@ impl Store {
                     entry.error = None;
                     if let Some(watched) = self.rooms.watched_mut(&room_id) {
                         watched.sending = false;
+                        watched.error = None;
                         let seq = result.event.seq.get() as i64;
                         merge_events(&mut watched.events, [result.event], false);
                         watched.next_seq = watched.next_seq.max(seq);

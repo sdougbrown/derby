@@ -854,6 +854,18 @@ fn room_refusals_surface_on_catalog_and_watched_room() {
     );
     assert_eq!(watched.detail.heads.len(), 1);
 
+    // A subsequent successful send clears the stale room-management error.
+    let retry = store.request_room_send(ROOM_ID, "Continue", &[]);
+    let id = submit(&mut store, &mut pending, connection, &retry);
+    resolve(
+        &mut pending,
+        &mut store,
+        connection,
+        id,
+        json!({"event": event(1, "human_input", "human", "Continue")}),
+    );
+    assert_eq!(store.watched_room().unwrap().error, None);
+
     let delete = store.request_room_delete(ROOM_ID);
     let id = submit(&mut store, &mut pending, connection, &delete);
     reject(

@@ -1505,14 +1505,6 @@ fn room_composer(s: &State, frame: Frame) -> El {
         })
         .collect();
     let agent_names: Vec<String> = participants.iter().map(|p| p.name.clone()).collect();
-    let pills: Vec<_> = draft.prompt.pills().map(|(r, _)| r).collect();
-    let effective = room_target::effective_target(
-        &draft.prompt.text,
-        &agent_names,
-        &pills,
-        &draft.room.target,
-        &draft.room.skipped_mentions,
-    );
     let presentation = room_target::present_composer(
         &draft.prompt,
         &participants,
@@ -1520,6 +1512,7 @@ fn room_composer(s: &State, frame: Frame) -> El {
         &draft.room.skipped_mentions,
         false,
     );
+    let effective = &presentation.effective;
     let spans = room_target::highlight_spans(
         &draft.prompt,
         k,
