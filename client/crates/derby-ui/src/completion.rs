@@ -229,6 +229,54 @@ fn accept_for(state: &mut State, name: &str, dismiss: bool) -> bool {
     ok
 }
 
+fn dispatch_key(
+    s: &mut State,
+    event: &KeyEvent,
+    cur: &Current,
+    tx: &mut Tx,
+    set_completion: impl FnOnce(&mut State, Completion),
+    accept: impl FnOnce(&mut State, &str, bool) -> bool,
+) -> bool {
+    match event.key {
+        Key::Up | Key::Down => {
+            let len = cur.entries.len();
+            let selected = if event.key == Key::Up {
+                (cur.selected + len - 1) % len
+            } else {
+                (cur.selected + 1) % len
+            };
+            set_completion(
+                s,
+                Completion {
+                    start: cur.word.start,
+                    word: cur.word.prefix.clone(),
+                    selected,
+                    dismissed: false,
+                },
+            );
+            tx.scroll_into_view(option_key(&cur.entries[selected].name));
+            true
+        }
+        Key::Escape => {
+            set_completion(
+                s,
+                Completion {
+                    start: cur.word.start,
+                    word: cur.word.prefix.clone(),
+                    selected: cur.selected,
+                    dismissed: true,
+                },
+            );
+            true
+        }
+        Key::Tab => accept(s, &cur.entries[cur.selected].name, true),
+        Key::Enter if !cur.word.inline && cur.entries[cur.selected].name != cur.word.prefix => {
+            accept(s, &cur.entries[cur.selected].name, false)
+        }
+        _ => false,
+    }
+}
+
 pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if event.mods.shift || event.mods.cmd || event.mods.ctrl || event.mods.alt {
         return false;
@@ -243,42 +291,18 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(id) = s.model.selected().map(|session| session.id.clone()) else {
         return false;
     };
-    match event.key {
-        Key::Up | Key::Down => {
-            let len = cur.entries.len();
-            let selected = if event.key == Key::Up {
-                (cur.selected + len - 1) % len
-            } else {
-                (cur.selected + 1) % len
-            };
+    dispatch_key(
+        s,
+        event,
+        &cur,
+        tx,
+        move |s, completion| {
             if let Some(draft) = s.model.draft_mut(&id) {
-                draft.completion = Completion {
-                    start: cur.word.start,
-                    word: cur.word.prefix.clone(),
-                    selected,
-                    dismissed: false,
-                };
+                draft.completion = completion;
             }
-            tx.scroll_into_view(option_key(&cur.entries[selected].name));
-            true
-        }
-        Key::Escape => {
-            if let Some(draft) = s.model.draft_mut(&id) {
-                draft.completion = Completion {
-                    start: cur.word.start,
-                    word: cur.word.prefix.clone(),
-                    selected: cur.selected,
-                    dismissed: true,
-                };
-            }
-            true
-        }
-        Key::Tab => accept_for(s, &cur.entries[cur.selected].name, true),
-        Key::Enter if !cur.word.inline && cur.entries[cur.selected].name != cur.word.prefix => {
-            accept_for(s, &cur.entries[cur.selected].name, false)
-        }
-        _ => false,
-    }
+        },
+        accept_for,
+    )
 }
 
 fn accept_for_new_session(state: &mut State, name: &str, dismiss: bool) -> bool {
@@ -321,46 +345,21 @@ pub(crate) fn new_session_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> b
     {
         return false;
     }
-    let cur = current_for_edit(
+    let Some(cur) = current_for_edit(
         &s.model.new_draft.prompt,
         &s.model.new_draft.completion,
         s.model.new_session_skills(),
-    );
-    let Some(cur) = cur else {
+    ) else {
         return false;
     };
-    match event.key {
-        Key::Up | Key::Down => {
-            let len = cur.entries.len();
-            let selected = if event.key == Key::Up {
-                (cur.selected + len - 1) % len
-            } else {
-                (cur.selected + 1) % len
-            };
-            s.model.new_draft.completion = Completion {
-                start: cur.word.start,
-                word: cur.word.prefix.clone(),
-                selected,
-                dismissed: false,
-            };
-            tx.scroll_into_view(option_key(&cur.entries[selected].name));
-            true
-        }
-        Key::Escape => {
-            s.model.new_draft.completion = Completion {
-                start: cur.word.start,
-                word: cur.word.prefix.clone(),
-                selected: cur.selected,
-                dismissed: true,
-            };
-            true
-        }
-        Key::Tab => accept_for_new_session(s, &cur.entries[cur.selected].name, true),
-        Key::Enter if !cur.word.inline && cur.entries[cur.selected].name != cur.word.prefix => {
-            accept_for_new_session(s, &cur.entries[cur.selected].name, false)
-        }
-        _ => false,
-    }
+    dispatch_key(
+        s,
+        event,
+        &cur,
+        tx,
+        |s, completion| s.model.new_draft.completion = completion,
+        accept_for_new_session,
+    )
 }
 
 pub(crate) fn popover(s: &State, frame: Frame) -> Option<El> {

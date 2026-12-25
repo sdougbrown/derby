@@ -1394,6 +1394,13 @@ func (c *proxyConn) deliverIntercept(key string, line []byte, env rpcEnvelope) b
 }
 
 func (c *proxyConn) sendOrHoldSessionLine(params json.RawMessage, line []byte, serverKey string) error {
+	c.holdMu.Lock()
+	if len(c.heldEvents) == 0 {
+		c.holdMu.Unlock()
+		return c.sendLine(line)
+	}
+	c.holdMu.Unlock()
+
 	if sessionID, ok := gateSessionID(params); ok && sessionID != "" {
 		c.holdMu.Lock()
 		if q, waiting := c.heldEvents[sessionID]; waiting {
