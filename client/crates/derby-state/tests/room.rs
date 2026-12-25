@@ -305,6 +305,35 @@ fn room_list_create_and_add_head_update_catalog_and_watch() {
         .unwrap();
     assert_eq!(summary.head_count, 2);
     assert_eq!(summary.heads.len(), 2);
+
+    let remove = store.request_room_remove_head(ROOM_ID, "reviewer");
+    assert_eq!(
+        remove.request_parts(),
+        Some((
+            Method::RoomRemoveHead,
+            &json!({"room_id": ROOM_ID, "head": "reviewer"})
+        ))
+    );
+    let id = submit(&mut store, &mut pending, connection, &remove);
+    resolve(
+        &mut pending,
+        &mut store,
+        connection,
+        id,
+        json!({
+            "room": detail(ROOM_ID, json!([head("lead", SESSION_ID, "poo", "idle")]), false, json!([])),
+        }),
+    );
+    let watched = store.watched_room().unwrap();
+    assert_eq!(watched.detail.heads.len(), 1);
+    let RoomCatalogState::Ready(rooms) = store.room_catalog() else {
+        panic!("catalog ready");
+    };
+    let summary = rooms
+        .iter()
+        .find(|room| room.room_id.to_string() == ROOM_ID)
+        .unwrap();
+    assert_eq!(summary.head_count, 1);
 }
 
 #[test]
@@ -505,12 +534,29 @@ fn room_stream_buffers_text_and_tools_until_the_durable_event() {
     );
     assert_eq!(store.watched_room().unwrap().events.len(), 3);
 
-    let abort = store.request_room_abort(ROOM_ID);
+    let abort = store.request_room_abort(ROOM_ID, None);
     assert_eq!(
         abort.request_parts(),
         Some((Method::RoomAbort, &json!({"room_id": ROOM_ID})))
     );
     let id = submit(&mut store, &mut pending, connection, &abort);
+    resolve(
+        &mut pending,
+        &mut store,
+        connection,
+        id,
+        json!({"aborted": true}),
+    );
+
+    let head_abort = store.request_room_abort(ROOM_ID, Some("lead"));
+    assert_eq!(
+        head_abort.request_parts(),
+        Some((
+            Method::RoomAbort,
+            &json!({"room_id": ROOM_ID, "head": "lead"})
+        ))
+    );
+    let id = submit(&mut store, &mut pending, connection, &head_abort);
     resolve(
         &mut pending,
         &mut store,
@@ -772,6 +818,9 @@ fn room_refusals_surface_on_catalog_and_watched_room() {
     let watched = store.watched_room().unwrap();
     assert!(!watched.sending);
     assert_eq!(watched.error.as_deref(), Some("room has an active turn"));
+    let outcome = store.room_send_outcomes().get(ROOM_ID).unwrap();
+    assert_eq!(outcome.seq, 1);
+    assert_eq!(outcome.error.as_deref(), Some("room has an active turn"));
 
     let add = store.request_room_add_head(ROOM_ID, &head_spec("reviewer", "agy"));
     let id = submit(&mut store, &mut pending, connection, &add);

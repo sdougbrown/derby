@@ -47,10 +47,10 @@
     }
   },
   "fields": {
-    "mode": {
+    "agent_count": {
       "required": true,
-      "default": "session",
-      "isEmpty": "string"
+      "default": 1,
+      "isEmpty": "number"
     },
     "worktree": {
       "default": "main",
@@ -108,15 +108,15 @@
   "rules": [
     {
       "type": "fairWhen",
-      "field": "mode",
+      "field": "agent_count",
       "when": {
         "op": "or",
         "exprs": [
-          { "op": "eq", "field": "mode", "value": "session" },
+          { "op": "lte", "field": "agent_count", "value": 1 },
           { "op": "cond", "condition": "rooms_supported" }
         ]
       },
-      "reason": "This host does not support rooms."
+      "reason": "This host does not support multi-agent sessions."
     },
     {
       "type": "enabledWhen",
@@ -154,7 +154,7 @@
       "when": {
         "op": "and",
         "exprs": [
-          { "op": "eq", "field": "mode", "value": "session" },
+          { "op": "lte", "field": "agent_count", "value": 1 },
           { "op": "cond", "condition": "has_harnesses" }
         ]
       },
@@ -178,7 +178,7 @@
       "when": {
         "op": "and",
         "exprs": [
-          { "op": "eq", "field": "mode", "value": "session" },
+          { "op": "lte", "field": "agent_count", "value": 1 },
           {
             "op": "or",
             "exprs": [
@@ -210,7 +210,7 @@
       "when": {
         "op": "and",
         "exprs": [
-          { "op": "eq", "field": "mode", "value": "session" },
+          { "op": "lte", "field": "agent_count", "value": 1 },
           { "op": "eq", "field": "harness", "value": "agy" },
           { "op": "fieldInCond", "field": "harness", "condition": "available_harnesses" },
           { "op": "not", "expr": { "op": "cond", "condition": "agy_catalog_ready" } }
@@ -224,7 +224,7 @@
       "when": {
         "op": "and",
         "exprs": [
-          { "op": "eq", "field": "mode", "value": "session" },
+          { "op": "lte", "field": "agent_count", "value": 1 },
           { "op": "cond", "condition": "has_reasoning_levels" }
         ]
       },
@@ -242,7 +242,7 @@
       "when": {
         "op": "and",
         "exprs": [
-          { "op": "eq", "field": "mode", "value": "session" },
+          { "op": "lte", "field": "agent_count", "value": 1 },
           { "op": "in", "field": "harness", "values": ["agy", "claude", "codex"] },
           { "op": "fieldInCond", "field": "harness", "condition": "available_harnesses" },
           { "op": "cond", "condition": "has_placements" }
@@ -268,7 +268,7 @@
       "when": {
         "op": "and",
         "exprs": [
-          { "op": "eq", "field": "mode", "value": "session" },
+          { "op": "lte", "field": "agent_count", "value": 1 },
           { "op": "in", "field": "harness", "values": ["agy", "claude", "codex"] },
           { "op": "fieldInCond", "field": "harness", "condition": "available_harnesses" },
           { "op": "cond", "condition": "has_placements" },
@@ -283,7 +283,7 @@
       "when": {
         "op": "and",
         "exprs": [
-          { "op": "eq", "field": "mode", "value": "session" },
+          { "op": "lte", "field": "agent_count", "value": 1 },
           { "op": "eq", "field": "harness", "value": "agy" },
           { "op": "fieldInCond", "field": "harness", "condition": "available_harnesses" },
           { "op": "cond", "condition": "has_agy_usage" }
@@ -297,11 +297,11 @@
       "when": {
         "op": "and",
         "exprs": [
-          { "op": "eq", "field": "mode", "value": "room" },
+          { "op": "gt", "field": "agent_count", "value": 1 },
           { "op": "cond", "condition": "rooms_supported" }
         ]
       },
-      "reason": "Only used when creating a room."
+      "reason": "Only used when creating a multi-agent session."
     },
     {
       "type": "enabledWhen",
@@ -309,11 +309,11 @@
       "when": {
         "op": "and",
         "exprs": [
-          { "op": "eq", "field": "mode", "value": "room" },
+          { "op": "gt", "field": "agent_count", "value": 1 },
           { "op": "cond", "condition": "rooms_supported" }
         ]
       },
-      "reason": "Only used when creating a room."
+      "reason": "Only used when creating a multi-agent session."
     },
     {
       "type": "enabledWhen",
@@ -321,11 +321,11 @@
       "when": {
         "op": "and",
         "exprs": [
-          { "op": "eq", "field": "mode", "value": "room" },
+          { "op": "gt", "field": "agent_count", "value": 1 },
           { "op": "cond", "condition": "rooms_supported" }
         ]
       },
-      "reason": "Only used when creating a room."
+      "reason": "Only used when creating a multi-agent session."
     }
   ]
 }
