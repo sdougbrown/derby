@@ -209,33 +209,14 @@ impl Draft {
         self.completion = Default::default();
     }
 
-    /// Underline the session skills the draft mentions, leaving pill spans alone.
+    /// Bold and colorize the session skills the draft mentions, leaving pill
+    /// spans alone.
     pub(crate) fn refresh_mentions(&mut self, skills: &[crate::completion::Skill]) {
-        let names: Vec<String> = skills
-            .iter()
-            .filter(|skill| !skill.name.is_empty())
-            .map(|skill| skill.name.clone())
-            .collect();
-        let pills: Vec<(std::ops::Range<usize>, String)> = self
-            .edit
-            .pills()
-            .map(|(range, id)| (range, id.to_owned()))
-            .collect();
-        let mut marks: Vec<rune::MarkRange> = pills
-            .iter()
-            .map(|(range, id)| rune::MarkRange::new(range.clone(), rune::Mark::Pill(id.clone())))
-            .collect();
-        for (start, end) in crate::mention::find(&self.edit.text, &names) {
-            if !pills
-                .iter()
-                .any(|(pill, _)| pill.start < end && start < pill.end)
-            {
-                marks.push(rune::MarkRange::new(start..end, rune::Mark::Underline));
-            }
-        }
-        if self.edit.marks() != marks.as_slice() {
-            self.edit.set_marks(marks);
-        }
+        apply_skill_marks(
+            &mut self.edit,
+            skills,
+            &derby_theme::default_skill_highlight_hex(),
+        );
     }
 
     /// The submitted text with every pill expanded back to what the person pasted.
@@ -397,4 +378,72 @@ pub enum Recovery {
     Discard,
     Confirm,
     Cancel,
+}
+
+/// Apply bold + color marks to recognized skill mentions in a `TextEdit`,
+/// leaving existing inline pills untouched.
+pub(crate) fn apply_skill_marks(
+    edit: &mut TextEdit,
+    skills: &[crate::completion::Skill],
+    color_hex: &str,
+) {
+    let names: Vec<String> = skills
+        .iter()
+        .filter(|skill| !skill.name.is_empty())
+        .map(|skill| skill.name.clone())
+        .collect();
+    let pills: Vec<(std::ops::Range<usize>, String)> = edit
+        .pills()
+        .map(|(range, id)| (range, id.to_owned()))
+        .collect();
+    let mut marks: Vec<rune::MarkRange> = pills
+        .iter()
+        .map(|(range, id)| rune::MarkRange::new(range.clone(), rune::Mark::Pill(id.clone())))
+        .collect();
+    for (start, end) in crate::mention::find(&edit.text, &names) {
+        if !pills
+            .iter()
+            .any(|(pill, _)| pill.start < end && start < pill.end)
+        {
+            marks.push(rune::MarkRange::new(start..end, rune::Mark::Bold));
+            marks.push(rune::MarkRange::new(
+                start..end,
+                rune::Mark::Color(color_hex.to_owned()),
+            ));
+        }
+    }
+    if !edit.allows_mark(&rune::Mark::Color(String::new())) {
+        *edit = std::mem::take(edit).allow_color(true);
+    }
+    if edit.marks() != marks.as_slice() {
+        edit.set_marks(marks);
+    }
+}
+
+/// Return a display copy of `edit` with any inline `Mark::Color` adjusted to
+/// `accent_hex` when the active theme/accent differs from the stored default.
+pub(crate) fn themed_edit<'a>(
+    edit: &'a TextEdit,
+    accent_hex: &str,
+) -> std::borrow::Cow<'a, TextEdit> {
+    let needs_recolor = edit
+        .marks()
+        .iter()
+        .any(|m| matches!(&m.mark, rune::Mark::Color(hex) if hex != accent_hex));
+    if !needs_recolor {
+        return std::borrow::Cow::Borrowed(edit);
+    }
+    let mut themed = edit.clone();
+    let marks = edit
+        .marks()
+        .iter()
+        .map(|m| match &m.mark {
+            rune::Mark::Color(_) => {
+                rune::MarkRange::new(m.start..m.end, rune::Mark::Color(accent_hex.to_owned()))
+            }
+            other => rune::MarkRange::new(m.start..m.end, other.clone()),
+        })
+        .collect();
+    themed.set_marks(marks);
+    std::borrow::Cow::Owned(themed)
 }

@@ -399,6 +399,7 @@ impl Row {
 #[derive(Default)]
 pub(crate) struct NewSessionDraft {
     pub prompt: rune::TextEdit,
+    pub completion: crate::completion::Completion,
     pub harness_models: BTreeMap<String, Option<String>>,
     pub harness_reasoning: BTreeMap<String, Option<String>>,
     pub picker_open: bool,
@@ -531,6 +532,7 @@ pub struct Model {
     pub(crate) blocked: Option<&'static str>,
     pub(crate) new_project: Option<String>,
     pub(crate) skills: Vec<crate::completion::Skill>,
+    pub(crate) host_skills: Vec<crate::completion::Skill>,
     projects: BTreeMap<String, Project>,
     sessions: BTreeMap<String, Session>,
     transcripts: BTreeMap<String, Transcript>,
@@ -867,6 +869,9 @@ impl Model {
         }
         self.blocked = next.blocked;
         self.skills = next.editor.skills.clone();
+        if !self.skills.is_empty() {
+            self.host_skills = self.skills.clone();
+        }
         let changed = !std::sync::Arc::ptr_eq(&live.current.catalog, &next.catalog);
         let selection_changed = live.current.selected != next.selected;
         if changed {
@@ -1038,6 +1043,7 @@ impl Model {
             blocked: None,
             new_project: None,
             skills: vec![],
+            host_skills: vec![],
             projects: projects.into_iter().map(|p| (p.id.clone(), p)).collect(),
             sessions: BTreeMap::new(),
             transcripts: BTreeMap::new(),
@@ -2420,6 +2426,29 @@ impl Model {
     }
     pub(crate) fn skills(&self) -> &[crate::completion::Skill] {
         &self.skills
+    }
+
+    /// Skills available for autocomplete/highlighting on the New Session screen
+    /// when creating a Poo session (cached from opened sessions on this host).
+    pub(crate) fn new_session_skills(&self) -> &[crate::completion::Skill] {
+        if self.new_harness != "poo" || self.new_draft.mode != NewSessionMode::Session {
+            return &[];
+        }
+        if !self.host_skills.is_empty() {
+            &self.host_skills
+        } else {
+            &self.skills
+        }
+    }
+
+    pub(crate) fn refresh_new_session_prompt(&mut self) {
+        let skills = self.new_session_skills().to_vec();
+        crate::completion::sync_edit(&self.new_draft.prompt, &mut self.new_draft.completion);
+        crate::draft::apply_skill_marks(
+            &mut self.new_draft.prompt,
+            &skills,
+            &derby_theme::default_skill_highlight_hex(),
+        );
     }
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn local_files(&self) -> bool {

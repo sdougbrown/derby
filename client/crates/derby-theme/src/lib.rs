@@ -325,6 +325,23 @@ pub fn on_yellow() -> Color {
     Color::srgb(ON_YELLOW)
 }
 
+/// Convert a Rune color to lowercase `#rrggbb` sRGB hex for inline text marks.
+pub fn color_hex(color: Color) -> String {
+    let channel = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!(
+        "#{:02x}{:02x}{:02x}",
+        channel(color.r),
+        channel(color.g),
+        channel(color.b)
+    )
+}
+
+/// Default highlight hex for matched inline skill mentions before a frame
+/// resolves the active theme accent.
+pub fn default_skill_highlight_hex() -> String {
+    color_hex(Accent::default().color(true))
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Scheme {

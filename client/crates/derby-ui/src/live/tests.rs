@@ -775,10 +775,13 @@ fn live_session_skills_mark_a_restored_draft_and_complete_after_reattach() {
     let edit = &ui.state.model.draft().unwrap().edit;
     assert_eq!(
         edit.marks(),
-        &[rune::MarkRange::new(
-            0..edit.text.len(),
-            rune::Mark::Underline
-        )]
+        &[
+            rune::MarkRange::new(0..edit.text.len(), rune::Mark::Bold),
+            rune::MarkRange::new(
+                0..edit.text.len(),
+                rune::Mark::Color(derby_theme::default_skill_highlight_hex())
+            ),
+        ]
     );
 
     p.inbox.fail(Failure::Transport("EOF".into()));

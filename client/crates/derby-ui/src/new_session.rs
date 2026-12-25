@@ -1355,11 +1355,16 @@ fn composer(s: &State, frame: Frame) -> El {
     };
     let mut field_kit = k.clone();
     field_kit.c.text_faint = k.c.text_muted;
-    let field = TextArea::new(&draft.prompt)
+    let accent_hex = derby_theme::color_hex(k.c.bg_accent);
+    let display_prompt = crate::draft::themed_edit(&draft.prompt, &accent_hex);
+    let field = TextArea::new(&display_prompt)
         .plain()
         .label("Prompt")
         .description("Enter sends. Shift+Enter or Ctrl+J adds a line.")
-        .on_key_preview(|s: &mut State, event, _| {
+        .on_key_preview(|s: &mut State, event, tx: &mut Tx| {
+            if crate::completion::new_session_key(s, event, tx) {
+                return true;
+            }
             if !(event.mods.ctrl || event.mods.cmd) {
                 return false;
             }
@@ -1370,6 +1375,7 @@ fn composer(s: &State, frame: Frame) -> El {
             };
             if j {
                 s.model.new_draft.prompt.insert("\n");
+                s.model.refresh_new_session_prompt();
                 return true;
             }
             false
@@ -1379,6 +1385,7 @@ fn composer(s: &State, frame: Frame) -> El {
         .auto_grow(1, max_rows)
         .wrap_anywhere()
         .on_edit(|s: &mut State| &mut s.model.new_draft.prompt)
+        .on_change(|s: &mut State, _| s.model.refresh_new_session_prompt())
         .on_submit(|s: &mut State, _| s.model.send_new_session())
         .build(&field_kit)
         .min_h(style.target)

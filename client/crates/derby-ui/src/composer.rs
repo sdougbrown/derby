@@ -447,7 +447,9 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
     } else {
         6
     };
-    let field = TextArea::new(&draft.edit)
+    let accent_hex = derby_theme::color_hex(k.c.bg_accent);
+    let display_edit = crate::draft::themed_edit(&draft.edit, &accent_hex);
+    let field = TextArea::new(&display_edit)
         .plain()
         .label("Message")
         .description("Shift+Enter or Ctrl+J adds a line. Shift+Tab cycles reasoning while idle.")
