@@ -221,13 +221,22 @@ fn local_update_available(probe: &LocalProbe, binary: Option<&Path>) -> bool {
     if !probe.running {
         return false;
     }
-    // Older daemons predate digest reporting and need a restart too.
-    binary.and_then(file_digest).is_some_and(|digest| {
-        probe
-            .binary_sha256
-            .as_ref()
-            .is_none_or(|observed| hex(&digest) != *observed)
-    })
+    let Some(binary) = binary else {
+        return false;
+    };
+    let Some(digest) = file_digest(binary) else {
+        return false;
+    };
+    match probe.binary_sha256.as_deref() {
+        Some(observed) => hex(&digest) != observed,
+        None => match probe.binary_path.as_deref() {
+            // Current daemons record binary_path even if self-hashing fails;
+            // only flag an update when the bundled path differs.
+            Some(observed_path) => observed_path != binary,
+            // Legacy daemons omit both binary_path and binary_sha256.
+            None => true,
+        },
+    }
 }
 
 fn check_version_guard(version: &[u8]) -> Result<(), String> {
@@ -588,7 +597,13 @@ mod tests {
         assert!(!local_update_available(&probe, Some(&second)));
         probe.running = true;
         probe.binary_sha256 = None;
+        probe.binary_path = None;
         assert!(local_update_available(&probe, Some(&second)));
+        probe.binary_path = Some(second.clone());
+        assert!(!local_update_available(&probe, Some(&second)));
+        probe.binary_path = Some(first.clone());
+        assert!(local_update_available(&probe, Some(&second)));
+        probe.binary_path = None;
         assert!(!local_update_available(&probe, None));
         assert!(!local_update_available(&probe, Some(dir.path())));
     }

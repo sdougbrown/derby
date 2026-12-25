@@ -89,6 +89,8 @@ type Manager struct {
 	newID       func() string
 	rootCtx     context.Context
 	cancel      context.CancelFunc
+	syncDir     func(string) error
+	afterSync   func()
 
 	mu         sync.RWMutex
 	rooms      map[string]*roomActor
@@ -142,6 +144,7 @@ func NewManager(ctx context.Context, opts Options) (*Manager, error) {
 		newID:       newID,
 		rootCtx:     rootCtx,
 		cancel:      cancel,
+		syncDir:     platform.SyncDir,
 		rooms:       map[string]*roomActor{},
 		stagingIDs:  map[string]struct{}{},
 	}
@@ -558,17 +561,20 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (Detail, *Engin
 	if err := os.Rename(stagingDir, roomDir); err != nil {
 		return Detail{}, serviceUnavailableError("publish room: %v", err)
 	}
-	if err := platform.SyncDir(m.roomsDir); err != nil {
+	if err := m.syncDir(m.roomsDir); err != nil {
 		if os.Rename(roomDir, stagingDir) != nil {
 			stagingDir = ""
 		}
 		return Detail{}, serviceUnavailableError("sync rooms directory: %v", err)
 	}
+	if m.afterSync != nil {
+		m.afterSync()
+	}
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
 		if os.Rename(roomDir, stagingDir) == nil {
-			_ = platform.SyncDir(m.roomsDir)
+			_ = m.syncDir(m.roomsDir)
 		} else {
 			stagingDir = ""
 		}
