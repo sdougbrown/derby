@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/sdougbrown/derby/bridge/internal/ledger"
 	"github.com/sdougbrown/derby/bridge/internal/projects"
 	"github.com/sdougbrown/derby/bridge/internal/store"
 )
@@ -202,12 +205,17 @@ func TestBindingsEnrichWorktreeSessionsAndMarkGone(t *testing.T) {
 		"external":      linked,
 		"external-gone": gone,
 	}
+	resolver := newSessionDirResolver(bindings, func(_ context.Context, id string) (string, error) {
+		dir, ok := knownDirs[id]
+		if !ok {
+			return "", os.ErrNotExist
+		}
+		return dir, nil
+	})
 	ext := derbyExtension{
-		bindings: bindings,
-		catalog:  catalog,
-		sessionDir: func(id string) string {
-			return knownDirs[id]
-		},
+		bindings:   bindings,
+		catalog:    catalog,
+		sessionDir: resolver.Lookup,
 	}
 	type rowView struct {
 		SessionID    string `json:"session_id"`
@@ -273,6 +281,18 @@ func TestBindingsEnrichWorktreeSessionsAndMarkGone(t *testing.T) {
 func TestSessionGateRebuildsKnownDirsOnFullListSweep(t *testing.T) {
 	bindings, err := store.OpenBindings(filepath.Join(t.TempDir(), "bindings.json"))
 	mustReadFixture(t, err)
+	mustReadFixture(t, bindings.Publish("s-legacy", "derby", ""))
+	workspace, err := filepath.EvalSymlinks(t.TempDir())
+	mustReadFixture(t, err)
+	oldDir := filepath.Join(workspace, "old")
+	keepDir := filepath.Join(workspace, "keep")
+	legacyDir := filepath.Join(workspace, "legacy")
+	linkDir := filepath.Join(workspace, "symlink")
+	for _, dir := range []string{oldDir, keepDir, legacyDir} {
+		mustReadFixture(t, os.Mkdir(dir, 0o700))
+	}
+	mustReadFixture(t, os.Symlink(keepDir, linkDir))
+
 	gate := testGate(t, bindings, func() ([]projects.ProjectRecord, error) { return nil, nil }, t.TempDir(), "")
 	row := func(id, dir string) fakeListRow {
 		raw, err := json.Marshal(map[string]any{"session_id": id, "working_dir": dir, "mode": "logged", "created_at": "t", "open": false})
@@ -281,30 +301,93 @@ func TestSessionGateRebuildsKnownDirsOnFullListSweep(t *testing.T) {
 	}
 
 	conn1, ws1 := startGateProxy(t, gate)
-	serveFakeListPages(t, conn1, []fakeListRow{row("s-old", "/tmp/old"), row("s-keep", "/tmp/keep")}, 5)
-	req1, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": "l1", "method": "session/list", "params": map[string]any{"limit": 5}})
+	serveFakeListPages(t, conn1, []fakeListRow{
+		row("s-old", oldDir),
+		row("s-keep", keepDir),
+		row("s-legacy", legacyDir),
+		row("s-link", linkDir),
+		row("s-rel", "relative/path"),
+	}, 10)
+	req1, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": "l1", "method": "session/list", "params": map[string]any{"limit": 10}})
 	mustReadFixture(t, err)
 	writeWSFrame(t, ws1, string(req1))
 	if reply := decodeTestFrame(t, readWSFrame(t, ws1)); reply.Error != nil {
 		t.Fatalf("session/list 1: %+v", reply.Error)
 	}
-	if gate.KnownDir("s-old") != "/tmp/old" || gate.KnownDir("s-keep") != "/tmp/keep" {
-		t.Fatalf("after sweep 1: old=%q keep=%q", gate.KnownDir("s-old"), gate.KnownDir("s-keep"))
+	ctx := t.Context()
+	if got := gate.sessionDirs.Lookup(ctx, "s-old"); got != oldDir {
+		t.Fatalf("after sweep 1: s-old=%q want %q", got, oldDir)
+	}
+	if got := gate.sessionDirs.Lookup(ctx, "s-keep"); got != keepDir {
+		t.Fatalf("after sweep 1: s-keep=%q want %q", got, keepDir)
+	}
+	if got := gate.sessionDirs.Lookup(ctx, "s-link"); got != "" {
+		t.Fatalf("expected symlinked dir rejected, got %q", got)
+	}
+	if got := gate.sessionDirs.Lookup(ctx, "s-rel"); got != "" {
+		t.Fatalf("expected relative dir rejected, got %q", got)
+	}
+	if row, ok := bindings.Lookup("s-legacy"); !ok || row.Dir != legacyDir {
+		t.Fatalf("expected s-legacy backfilled durably into Binding.Dir, got ok=%v row=%+v", ok, row)
 	}
 
 	conn2, ws2 := startGateProxy(t, gate)
-	serveFakeListPages(t, conn2, []fakeListRow{row("s-keep", "/tmp/keep")}, 5)
+	serveFakeListPages(t, conn2, []fakeListRow{row("s-keep", keepDir)}, 5)
 	req2, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": "l2", "method": "session/list", "params": map[string]any{"limit": 5}})
 	mustReadFixture(t, err)
 	writeWSFrame(t, ws2, string(req2))
 	if reply := decodeTestFrame(t, readWSFrame(t, ws2)); reply.Error != nil {
 		t.Fatalf("session/list 2: %+v", reply.Error)
 	}
-	if gate.KnownDir("s-old") != "" {
-		t.Fatalf("expected s-old evicted after full sweep, got %q", gate.KnownDir("s-old"))
+	if got := gate.sessionDirs.Lookup(ctx, "s-old"); got != "" {
+		t.Fatalf("expected s-old evicted after full sweep, got %q", got)
 	}
-	if gate.KnownDir("s-keep") != "/tmp/keep" {
-		t.Fatalf("expected s-keep retained, got %q", gate.KnownDir("s-keep"))
+	if got := gate.sessionDirs.Lookup(ctx, "s-keep"); got != keepDir {
+		t.Fatalf("expected s-keep retained, got %q", got)
+	}
+	if got := gate.sessionDirs.Lookup(ctx, "s-legacy"); got != legacyDir {
+		t.Fatalf("expected s-legacy still resolved from durable Binding.Dir, got %q", got)
+	}
+	// Verify gone directory stays visible for bindings attribution but refused by Resolve,
+	// and a nonexistent path under a symlinked parent is still rejected.
+	mustReadFixture(t, os.RemoveAll(keepDir))
+	if got := gate.sessionDirs.Lookup(ctx, "s-keep"); got != keepDir {
+		t.Fatalf("expected deleted dir retained for worktree_gone lookup, got %q", got)
+	}
+	if _, err := gate.sessionDirs.Resolve(ctx, "s-keep"); !errors.Is(err, ledger.ErrUnsafe) {
+		t.Fatalf("expected Resolve to refuse deleted dir with ErrUnsafe, got %v", err)
+	}
+	if got, _ := validateObservedSessionDir(filepath.Join(linkDir, "gone-child")); got != "" {
+		t.Fatalf("expected nonexistent path under symlinked parent rejected, got %q", got)
+	}
+
+	// Verify cold-start seed runs once via listAll, backfills legacy bindings, and caches unbound rows.
+	coldBindings, err := store.OpenBindings(filepath.Join(t.TempDir(), "cold-bindings.json"))
+	mustReadFixture(t, err)
+	mustReadFixture(t, coldBindings.Publish("cold-legacy", "derby", ""))
+	listCalls := 0
+	cold := newSessionDirResolver(coldBindings, nil)
+	cold.listAll = func(context.Context) (map[string]string, error) {
+		listCalls++
+		return map[string]string{
+			"cold-legacy":  legacyDir,
+			"cold-unbound": oldDir,
+		}, nil
+	}
+	if got := cold.Lookup(ctx, "cold-legacy"); got != legacyDir {
+		t.Fatalf("cold-legacy=%q want %q", got, legacyDir)
+	}
+	if got := cold.Lookup(ctx, "cold-unbound"); got != oldDir {
+		t.Fatalf("cold-unbound=%q want %q", got, oldDir)
+	}
+	if got := cold.Lookup(ctx, "cold-missing"); got != "" {
+		t.Fatalf("cold-missing=%q want empty", got)
+	}
+	if listCalls != 1 {
+		t.Fatalf("listCalls=%d want 1", listCalls)
+	}
+	if row, ok := coldBindings.Lookup("cold-legacy"); !ok || row.Dir != legacyDir {
+		t.Fatalf("cold-legacy not backfilled: ok=%v row=%+v", ok, row)
 	}
 }
 

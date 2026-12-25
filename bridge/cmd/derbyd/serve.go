@@ -127,12 +127,12 @@ var serveFixtureFlags = func(*flag.FlagSet, config.Config) func(context.Context,
 }
 
 type serveRuntime struct {
-	proxy      *proxy
-	catalog    *api.CatalogService
-	requests   *admissions
-	bindings   *store.Bindings
-	room       *room.Manager
-	sessionDir func(context.Context, string) (string, error)
+	proxy       *proxy
+	catalog     *api.CatalogService
+	requests    *admissions
+	bindings    *store.Bindings
+	room        *room.Manager
+	sessionDirs *sessionDirResolver
 }
 
 var pooSocketGuard func(string) error
@@ -212,11 +212,14 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 			binding, ok := supervisor.RecordedPolicy()
 			return node.PolicyRecord{Path: binding.Path, SHA256: binding.SHA256}, ok
 		}
+		sessionDirs := newSessionDirResolver(bindings, pooSessionDirectoryLookup(socket, version))
+		sessionDirs.listAll = pooListSessionDirs(socket, version)
+		gate.sessionDirs = sessionDirs
 		p := newProxy(unixUpstream{path: socket}, derbyExtension{
 			bindings:       bindings,
 			requests:       requests,
 			catalog:        opened,
-			sessionDir:     gate.KnownDir,
+			sessionDir:     sessionDirs.Lookup,
 			avenor:         newAvenorSurface(options.avenor),
 			node:           newNodeSurface(nodeOptionsWithPolicy(cfg, version, policyPath, policyExplicit, recordedPolicy)),
 			engine:         engine,
@@ -229,7 +232,7 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 		p.uploads = opened
 		p.IdleTimeout = options.idleTimeout
 		catalog = opened
-		runtime = serveRuntime{proxy: p, catalog: opened, requests: requests, bindings: bindings, room: roomManager, sessionDir: pooSessionDirectoryLookup(socket, version)}
+		runtime = serveRuntime{proxy: p, catalog: opened, requests: requests, bindings: bindings, room: roomManager, sessionDirs: sessionDirs}
 		return nil
 	})
 	if err != nil {
@@ -325,9 +328,17 @@ func serveHTTP(ctx context.Context, opts serveOptions, stdout io.Writer, entry i
 		w.WriteHeader(http.StatusNoContent)
 	})
 	if runtime.catalog != nil {
+		sessionDirs := runtime.sessionDirs
+		if sessionDirs == nil {
+			var b gateBindings
+			if runtime.bindings != nil {
+				b = runtime.bindings
+			}
+			sessionDirs = newSessionDirResolver(b, nil)
+		}
 		transfers := http.NewServeMux()
 		runtime.catalog.BindUploadRoutes(transfers)
-		runtime.catalog.BindPastedFiles(transfers, bindingSessionDirectory(runtime.bindings, runtime.sessionDir))
+		runtime.catalog.BindPastedFiles(transfers, sessionDirs.Resolve)
 		runtime.catalog.BindArtifactRoute(transfers)
 		mux.Handle("/api/v1/", runtime.catalog.BoundTransfers(transfers))
 	}

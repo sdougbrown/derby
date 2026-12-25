@@ -185,7 +185,7 @@ type derbyExtension struct {
 	room             *roomSurface
 	catalogSurface   *harnessCatalogSurface
 	node             *nodeSurface
-	sessionDir       func(string) string
+	sessionDir       func(context.Context, string) string
 	sessionExists    func(context.Context, string) (bool, error)
 	harnessAvailable func() bool
 }
@@ -276,7 +276,7 @@ type bindingView struct {
 	WorktreeGone bool   `json:"worktree_gone,omitempty"`
 }
 
-func canonicalBindingDir(value string) string {
+func canonicalWorktreePath(value string) string {
 	if canonical, err := ledger.CanonicalRoot(value); err == nil {
 		return canonical
 	}
@@ -292,11 +292,11 @@ func canonicalizeWorktreeIndex(loaded []api.ProjectWorktrees) []api.ProjectWorkt
 		items := make([]derbygit.Worktree, len(loaded[i].Items))
 		copy(items, loaded[i].Items)
 		for j := range items {
-			items[j].Path = canonicalBindingDir(items[j].Path)
+			items[j].Path = canonicalWorktreePath(items[j].Path)
 		}
 		canonical[i] = api.ProjectWorktrees{
 			ProjectID: loaded[i].ProjectID,
-			RootPath:  canonicalBindingDir(loaded[i].RootPath),
+			RootPath:  canonicalWorktreePath(loaded[i].RootPath),
 			Items:     items,
 		}
 	}
@@ -378,6 +378,8 @@ func (d derbyExtension) Dispatch(method string, raw json.RawMessage, notify noti
 			return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "session_ids must be an array of at most 500 IDs")
 		}
 		lookup := d.bindings.View()
+		lookupCtx, cancelLookup := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancelLookup()
 		var index []api.ProjectWorktrees
 		indexLoaded := false
 		worktrees := func() []api.ProjectWorktrees {
@@ -407,11 +409,10 @@ func (d derbyExtension) Dispatch(method string, raw json.RawMessage, notify noti
 				continue
 			}
 			dir := ""
-			if bound {
-				dir = row.Dir
-			}
-			if dir == "" && d.sessionDir != nil {
-				dir = d.sessionDir(id)
+			if bound && row.Dir != "" {
+				dir, _ = validateObservedSessionDir(row.Dir)
+			} else if d.sessionDir != nil {
+				dir = d.sessionDir(lookupCtx, id)
 			}
 			if !bound && dir == "" {
 				continue
@@ -424,9 +425,8 @@ func (d derbyExtension) Dispatch(method string, raw json.RawMessage, notify noti
 				view.RoomID = row.RoomID
 			}
 			if dir != "" {
-				canonicalDir := canonicalBindingDir(dir)
 				if view.ProjectID == "" {
-					if projectID, worktree, ok := matchWorktreeCheckout(worktrees(), canonicalDir); ok {
+					if projectID, worktree, ok := matchWorktreeCheckout(worktrees(), dir); ok {
 						view.ProjectID = projectID
 						if worktree != nil {
 							view.WorktreeID = worktree.ID
@@ -435,15 +435,15 @@ func (d derbyExtension) Dispatch(method string, raw json.RawMessage, notify noti
 						}
 					}
 				} else {
-					root, worktree := projectWorktree(worktrees(), view.ProjectID, canonicalDir)
+					root, worktree := projectWorktree(worktrees(), view.ProjectID, dir)
 					if worktree != nil {
 						view.WorktreeID = worktree.ID
 						view.WorktreeName = worktreeLabel(*worktree)
 						view.WorktreeGone = worktreeDirGone(worktree, dir)
-					} else if bound && root != "" && root != canonicalDir {
+					} else if bound && root != "" && root != dir {
 						if _, err := os.Stat(dir); err != nil && os.IsNotExist(err) {
 							view.WorktreeGone = true
-							view.WorktreeName = truncateWorktreeLabel(filepath.Base(canonicalDir))
+							view.WorktreeName = truncateWorktreeLabel(filepath.Base(dir))
 						}
 					}
 				}

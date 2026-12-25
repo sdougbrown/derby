@@ -137,6 +137,39 @@ func (b *Bindings) BackfillDir(id, dir string) error {
 	return b.write(id, row)
 }
 
+// BackfillDirs atomically records directories for all existing bindings whose
+// Dir is empty, writing bindings.json at most once.
+func (b *Bindings) BackfillDirs(dirs map[string]string) error {
+	if len(dirs) == 0 {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var next map[string]Binding
+	for id, dir := range dirs {
+		if dir == "" {
+			continue
+		}
+		row, ok := b.rows[id]
+		if !ok || row.Deleted || row.Dir != "" {
+			continue
+		}
+		if next == nil {
+			next = maps.Clone(b.rows)
+		}
+		row.Dir = dir
+		next[id] = row
+	}
+	if next == nil {
+		return nil
+	}
+	if err := WriteJSONAtomic(b.path, next); err != nil {
+		return err
+	}
+	b.rows = next
+	return nil
+}
+
 // Hide durably records an id as never listed, even when no binding exists.
 func (b *Bindings) Hide(id string) error {
 	b.mu.Lock()

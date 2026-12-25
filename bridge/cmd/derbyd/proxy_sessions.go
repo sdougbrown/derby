@@ -30,6 +30,8 @@ const (
 
 type gateBindings interface {
 	Publish(id, projectID, dir string) error
+	BackfillDir(id, dir string) error
+	BackfillDirs(dirs map[string]string) error
 	Hide(id string) error
 	Lookup(id string) (store.Binding, bool)
 	View() func(string) (store.Binding, bool)
@@ -45,9 +47,7 @@ type sessionGate struct {
 	beforeListLock func()
 	hiddenMu       sync.Mutex
 	hidden         map[string]struct{}
-	dirsMu         sync.Mutex
-	dirs           map[string]knownDirEntry
-	dirsSeq        uint64
+	sessionDirs    *sessionDirResolver
 	engine         *harness.Manager
 }
 
@@ -58,73 +58,331 @@ type knownDirEntry struct {
 	seq uint64
 }
 
+type sessionDirResolver struct {
+	bindings gateBindings
+	upstream func(context.Context, string) (string, error)
+	listAll  func(context.Context) (map[string]string, error)
+	seedMu   sync.Mutex
+	mu       sync.Mutex
+	dirs     map[string]knownDirEntry
+	seq      uint64
+	seeded   bool
+}
+
+func newSessionDirResolver(bindings gateBindings, upstream func(context.Context, string) (string, error)) *sessionDirResolver {
+	return &sessionDirResolver{
+		bindings: bindings,
+		upstream: upstream,
+		dirs:     map[string]knownDirEntry{},
+	}
+}
+
+func validateCanonicalSessionDir(dir string) (string, error) {
+	if dir == "" {
+		return "", os.ErrNotExist
+	}
+	if !filepath.IsAbs(dir) {
+		return "", ledger.ErrUnsafe
+	}
+	root, err := ledger.CanonicalRoot(dir)
+	if err != nil || root != dir {
+		return "", ledger.ErrUnsafe
+	}
+	return root, nil
+}
+
+// validateObservedSessionDir enforces the same canonical root rules as
+// validateCanonicalSessionDir for existing directories, and additionally allows
+// clean absolute paths whose directory has been removed (with canonical
+// non-symlink ancestors) so read-only bindings enrichment can mark worktree_gone.
+func validateObservedSessionDir(dir string) (string, bool) {
+	if root, err := validateCanonicalSessionDir(dir); err == nil {
+		return root, true
+	}
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+		return "", false
+	}
+	if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+		return "", false
+	}
+	ancestor := filepath.Dir(dir)
+	for {
+		if _, err := os.Lstat(ancestor); errors.Is(err, os.ErrNotExist) {
+			parent := filepath.Dir(ancestor)
+			if parent == ancestor {
+				return "", false
+			}
+			ancestor = parent
+			continue
+		} else if err != nil {
+			return "", false
+		}
+		root, err := ledger.CanonicalRoot(ancestor)
+		if err == nil && root == ancestor {
+			return dir, false
+		}
+		return "", false
+	}
+}
+
 func newSessionGate(bindings gateBindings, listProjects func() ([]projects.ProjectRecord, error), root, profile string, requests *admissions) (*sessionGate, error) {
 	workspaces := filepath.Join(root, "workspaces")
 	if err := store.EnsurePrivateDirectory(workspaces); err != nil {
 		return nil, err
 	}
 	return &sessionGate{
-		bindings:   bindings,
-		projects:   listProjects,
-		workspaces: workspaces,
-		profile:    profile,
-		requests:   requests,
-		hidden:     map[string]struct{}{},
-		dirs:       map[string]knownDirEntry{},
+		bindings:    bindings,
+		projects:    listProjects,
+		workspaces:  workspaces,
+		profile:     profile,
+		requests:    requests,
+		hidden:      map[string]struct{}{},
+		sessionDirs: newSessionDirResolver(bindings, nil),
 	}, nil
 }
 
-func bindingSessionDirectory(bindings *store.Bindings, upstream func(context.Context, string) (string, error)) func(ctx context.Context, id string) (string, error) {
-	var cacheMu sync.Mutex
-	cache := map[string]string{}
-	validate := func(dir string) (string, error) {
-		if dir == "" {
-			return "", os.ErrNotExist
-		}
-		if !filepath.IsAbs(dir) {
-			return "", ledger.ErrUnsafe
-		}
-		root, err := ledger.CanonicalRoot(dir)
-		if err != nil || root != dir {
-			return "", ledger.ErrUnsafe
-		}
-		return root, nil
-	}
-	return func(ctx context.Context, id string) (string, error) {
-		row, bound := bindings.Lookup(id)
+func (r *sessionDirResolver) Resolve(ctx context.Context, id string) (string, error) {
+	var bound bool
+	if r.bindings != nil {
+		var row store.Binding
+		row, bound = r.bindings.Lookup(id)
 		if bound {
 			if row.Deleted {
 				return "", os.ErrNotExist
 			}
 			if row.Dir != "" {
-				return validate(row.Dir)
+				return validateCanonicalSessionDir(row.Dir)
 			}
 		}
-		cacheMu.Lock()
-		dir, cached := cache[id]
-		cacheMu.Unlock()
-		if cached {
-			return dir, nil
-		}
-		if upstream == nil {
-			return "", os.ErrNotExist
-		}
-		resolved, err := upstream(ctx, id)
-		if err != nil {
-			return "", err
-		}
-		dir, err = validate(resolved)
-		if err != nil {
-			return "", err
-		}
-		cacheMu.Lock()
-		cache[id] = dir
-		cacheMu.Unlock()
-		if bound {
-			_ = bindings.BackfillDir(id, dir)
-		}
-		return dir, nil
 	}
+	r.mu.Lock()
+	entry, cached := r.dirs[id]
+	r.mu.Unlock()
+	if cached {
+		return validateCanonicalSessionDir(entry.dir)
+	}
+	if r.upstream == nil {
+		return "", os.ErrNotExist
+	}
+	resolved, err := r.upstream(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	dir, err := validateCanonicalSessionDir(resolved)
+	if err != nil {
+		return "", err
+	}
+	r.store(id, dir)
+	if bound && r.bindings != nil {
+		_ = r.bindings.BackfillDir(id, dir)
+	}
+	return dir, nil
+}
+
+func (r *sessionDirResolver) seedFromUpstream(ctx context.Context) {
+	if r.listAll == nil || ctx.Err() != nil {
+		return
+	}
+	r.seedMu.Lock()
+	defer r.seedMu.Unlock()
+	r.mu.Lock()
+	alreadySeeded := r.seeded
+	startSeq := r.seq
+	r.mu.Unlock()
+	if alreadySeeded {
+		return
+	}
+	seen, err := r.listAll(ctx)
+	if err != nil {
+		return
+	}
+	r.ReplaceObserved(seen, startSeq)
+}
+
+func (r *sessionDirResolver) Lookup(ctx context.Context, id string) string {
+	var bound bool
+	if r.bindings != nil {
+		var row store.Binding
+		row, bound = r.bindings.Lookup(id)
+		if bound {
+			if row.Deleted {
+				return ""
+			}
+			if row.Dir != "" {
+				dir, _ := validateObservedSessionDir(row.Dir)
+				return dir
+			}
+		}
+	}
+	r.mu.Lock()
+	entry, cached := r.dirs[id]
+	seeded := r.seeded
+	r.mu.Unlock()
+	if cached {
+		dir, _ := validateObservedSessionDir(entry.dir)
+		return dir
+	}
+	if strings.HasPrefix(id, "av-") || ctx.Err() != nil {
+		return ""
+	}
+	if r.listAll != nil {
+		if !seeded {
+			r.seedFromUpstream(ctx)
+			if r.bindings != nil {
+				if row, ok := r.bindings.Lookup(id); ok && !row.Deleted && row.Dir != "" {
+					dir, _ := validateObservedSessionDir(row.Dir)
+					return dir
+				}
+			}
+			r.mu.Lock()
+			entry, cached = r.dirs[id]
+			r.mu.Unlock()
+			if cached {
+				dir, _ := validateObservedSessionDir(entry.dir)
+				return dir
+			}
+		}
+		return ""
+	}
+	if r.upstream == nil {
+		return ""
+	}
+	resolved, err := r.upstream(ctx, id)
+	if err != nil {
+		return ""
+	}
+	dir, canonical := validateObservedSessionDir(resolved)
+	if dir == "" {
+		return ""
+	}
+	r.store(id, dir)
+	if bound && canonical && r.bindings != nil {
+		_ = r.bindings.BackfillDir(id, dir)
+	}
+	return dir
+}
+
+func (r *sessionDirResolver) store(id, dir string) {
+	r.mu.Lock()
+	r.seq++
+	r.dirs[id] = knownDirEntry{dir: dir, seq: r.seq}
+	r.trimLocked()
+	r.mu.Unlock()
+}
+
+func (r *sessionDirResolver) Forget(sessionID string) {
+	r.mu.Lock()
+	delete(r.dirs, sessionID)
+	r.mu.Unlock()
+}
+
+func (r *sessionDirResolver) CurrentSeq() uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.seq
+}
+
+func (r *sessionDirResolver) ReplaceObserved(seen map[string]string, sinceSeq uint64) {
+	validated, backfills := r.validateBatch(seen)
+	r.mu.Lock()
+	next := make(map[string]knownDirEntry, len(validated))
+	for id, dir := range validated {
+		r.seq++
+		next[id] = knownDirEntry{dir: dir, seq: r.seq}
+	}
+	for id, entry := range r.dirs {
+		if entry.seq > sinceSeq {
+			if _, ok := next[id]; !ok {
+				next[id] = entry
+			}
+		}
+	}
+	r.dirs = next
+	r.seeded = true
+	r.trimLocked()
+	r.mu.Unlock()
+	r.applyBackfills(backfills)
+}
+
+func (r *sessionDirResolver) MergeObserved(seen map[string]string) {
+	if len(seen) == 0 {
+		return
+	}
+	validated, backfills := r.validateBatch(seen)
+	if len(validated) > 0 {
+		r.mu.Lock()
+		for id, dir := range validated {
+			r.seq++
+			r.dirs[id] = knownDirEntry{dir: dir, seq: r.seq}
+		}
+		r.trimLocked()
+		r.mu.Unlock()
+	}
+	r.applyBackfills(backfills)
+}
+
+func (r *sessionDirResolver) validateBatch(seen map[string]string) (map[string]string, map[string]string) {
+	var lookup func(string) (store.Binding, bool)
+	if r.bindings != nil {
+		lookup = r.bindings.View()
+	}
+	validated := make(map[string]string, len(seen))
+	var backfills map[string]string
+	for id, raw := range seen {
+		var row store.Binding
+		var bound bool
+		if lookup != nil {
+			row, bound = lookup(id)
+			if bound && (row.Deleted || row.Dir != "") {
+				continue
+			}
+		}
+		dir, canonical := validateObservedSessionDir(raw)
+		if dir == "" {
+			continue
+		}
+		if bound && canonical {
+			if backfills == nil {
+				backfills = map[string]string{}
+			}
+			backfills[id] = dir
+			continue
+		}
+		validated[id] = dir
+	}
+	return validated, backfills
+}
+
+func (r *sessionDirResolver) applyBackfills(backfills map[string]string) {
+	if r.bindings == nil || len(backfills) == 0 {
+		return
+	}
+	_ = r.bindings.BackfillDirs(backfills)
+}
+
+func (r *sessionDirResolver) trimLocked() {
+	for len(r.dirs) > maxKnownDirs {
+		oldestID := ""
+		var oldestSeq uint64
+		for id, entry := range r.dirs {
+			if oldestID == "" || entry.seq < oldestSeq {
+				oldestID = id
+				oldestSeq = entry.seq
+			}
+		}
+		if oldestID == "" {
+			break
+		}
+		delete(r.dirs, oldestID)
+	}
+}
+
+func bindingSessionDirectory(bindings *store.Bindings, upstream func(context.Context, string) (string, error)) func(ctx context.Context, id string) (string, error) {
+	var b gateBindings
+	if bindings != nil {
+		b = bindings
+	}
+	return newSessionDirResolver(b, upstream).Resolve
 }
 
 func (g *sessionGate) handles(method string) bool {
@@ -154,7 +412,9 @@ func (g *sessionGate) markHidden(id string) {
 	g.hiddenMu.Lock()
 	g.hidden[id] = struct{}{}
 	g.hiddenMu.Unlock()
-	g.forgetDir(id)
+	if g.sessionDirs != nil {
+		g.sessionDirs.Forget(id)
+	}
 }
 
 func (g *sessionGate) clearHidden(id string) {
@@ -205,73 +465,6 @@ func rowSessionDir(row json.RawMessage) (string, string) {
 		return "", ""
 	}
 	return fields.SessionID, fields.WorkingDir
-}
-
-func (g *sessionGate) forgetDir(sessionID string) {
-	g.dirsMu.Lock()
-	delete(g.dirs, sessionID)
-	g.dirsMu.Unlock()
-}
-
-func (g *sessionGate) currentDirsSeq() uint64 {
-	g.dirsMu.Lock()
-	defer g.dirsMu.Unlock()
-	return g.dirsSeq
-}
-
-func (g *sessionGate) replaceDirs(seen map[string]string, sinceSeq uint64) {
-	g.dirsMu.Lock()
-	defer g.dirsMu.Unlock()
-	next := make(map[string]knownDirEntry, len(seen))
-	for id, dir := range seen {
-		g.dirsSeq++
-		next[id] = knownDirEntry{dir: dir, seq: g.dirsSeq}
-	}
-	for id, entry := range g.dirs {
-		if entry.seq > sinceSeq {
-			if _, ok := next[id]; !ok {
-				next[id] = entry
-			}
-		}
-	}
-	g.dirs = next
-	g.trimDirsLocked()
-}
-
-func (g *sessionGate) mergeDirs(seen map[string]string) {
-	if len(seen) == 0 {
-		return
-	}
-	g.dirsMu.Lock()
-	defer g.dirsMu.Unlock()
-	for id, dir := range seen {
-		g.dirsSeq++
-		g.dirs[id] = knownDirEntry{dir: dir, seq: g.dirsSeq}
-	}
-	g.trimDirsLocked()
-}
-
-func (g *sessionGate) trimDirsLocked() {
-	for len(g.dirs) > maxKnownDirs {
-		oldestID := ""
-		var oldestSeq uint64
-		for id, entry := range g.dirs {
-			if oldestID == "" || entry.seq < oldestSeq {
-				oldestID = id
-				oldestSeq = entry.seq
-			}
-		}
-		if oldestID == "" {
-			break
-		}
-		delete(g.dirs, oldestID)
-	}
-}
-
-func (g *sessionGate) KnownDir(sessionID string) string {
-	g.dirsMu.Lock()
-	defer g.dirsMu.Unlock()
-	return g.dirs[sessionID].dir
 }
 
 func (g *sessionGate) begin() (func(), *rpcError) {
@@ -607,13 +800,21 @@ func (g *sessionGate) handleList(c *proxyConn, id json.RawMessage, raw json.RawM
 		g.beforeListLock()
 	}
 	g.publication.RLock()
-	defer g.publication.RUnlock()
+	pubLocked := true
+	defer func() {
+		if pubLocked {
+			g.publication.RUnlock()
+		}
+	}()
 	g.retryHidden()
 	hidden := g.hiddenIDs()
 	lookup := g.bindings.View()
 	collected := make([]json.RawMessage, 0, limit)
 	seenDirs := map[string]string{}
-	startDirsSeq := g.currentDirsSeq()
+	var startDirsSeq uint64
+	if g.sessionDirs != nil {
+		startDirsSeq = g.sessionDirs.CurrentSeq()
+	}
 	exhausted := false
 	currentBefore := before
 	first := true
@@ -690,12 +891,16 @@ func (g *sessionGate) handleList(c *proxyConn, id json.RawMessage, raw json.RawM
 		}
 		currentBefore = lastID
 	}
-	if before == "" && !liveOnly && exhausted {
-		g.replaceDirs(seenDirs, startDirsSeq)
-	} else {
-		g.mergeDirs(seenDirs)
-	}
 	engineRows := g.engineListRows(limit, before, liveOnly, hidden, lookup)
+	g.publication.RUnlock()
+	pubLocked = false
+	if g.sessionDirs != nil {
+		if before == "" && !liveOnly && exhausted {
+			g.sessionDirs.ReplaceObserved(seenDirs, startDirsSeq)
+		} else {
+			g.sessionDirs.MergeObserved(seenDirs)
+		}
+	}
 	merged := make([]json.RawMessage, 0, len(collected)+len(engineRows))
 	merged = append(merged, collected...)
 	merged = append(merged, engineRows...)
