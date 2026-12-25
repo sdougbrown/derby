@@ -516,6 +516,9 @@ fn next(p: &Peer, ui: &mut Ui) -> Value {
     let start = Instant::now();
     loop {
         if let Ok(req) = p.frames.try_recv() {
+            if p.answer_background(&req) || p.answer_worktrees(&req) {
+                continue;
+            }
             return req;
         }
         p.wake
@@ -523,4 +526,514 @@ fn next(p: &Peer, ui: &mut Ui) -> Value {
             .unwrap();
         ui.frame(1.);
     }
+}
+
+fn worktree_item(
+    id: &str,
+    name: &str,
+    branch: &str,
+    is_main: bool,
+    dirty: bool,
+    merged: bool,
+) -> Value {
+    json!({
+        "id": id,
+        "name": name,
+        "path_display": format!("~/Code/_wt/{name}"),
+        "branch": branch,
+        "head_sha": "a".repeat(40),
+        "is_main": is_main,
+        "dirty": dirty,
+        "modified_count": if dirty { 2 } else { 0 },
+        "untracked_count": if dirty { 1 } else { 0 },
+        "merged": merged,
+        "prunable": false
+    })
+}
+
+fn main_worktree_item() -> Value {
+    worktree_item("main", "derby", "main", true, false, false)
+}
+
+fn live_project_atlas() -> Value {
+    json!({"items":[{
+        "id":"atlas","name":"Atlas","source_path_display":"~/Code/atlas",
+        "created_at":"2026-12-13T17:00:00Z","updated_at":"2026-12-13T17:00:00Z"
+    }],"page":{"page_size":50}})
+}
+
+fn type_into(ui: &mut Ui, key: &str, text: &str) {
+    click(ui, key);
+    ui.key(KeyEvent::from(Key::Text(text.into())));
+    ui.frame(0.3);
+}
+
+#[test]
+fn new_session_existing_worktree_sends_project_worktree_selector() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.initialize();
+    p.reply("derby/projects.list", live_project_atlas());
+    p.reply("session/list", json!({"sessions":[],"has_more":false}));
+    p.until(&mut ui, |m| {
+        m.project(Some("atlas")).is_some() && m.new_project.as_deref() == Some("atlas")
+    });
+    click(&mut ui, "nav-new");
+    let list = p.wait_pump(&mut ui, "derby/git.worktrees");
+    assert_eq!(list["params"], json!({"project_id":"atlas"}));
+    p.answer(
+        &list,
+        json!({"items":[
+            main_worktree_item(),
+            worktree_item("wt_0123456789ab", "poo-limit-reset", "feat/poo-limit-reset", false, false, false)
+        ]}),
+    );
+    p.until(&mut ui, |m| {
+        m.project(Some("atlas"))
+            .is_some_and(|p| p.work.worktrees.len() == 2)
+    });
+    click(&mut ui, "new-worktree-wt_0123456789ab");
+    type_new_prompt(&mut ui, "Work on linked");
+    click(&mut ui, "new-session-send");
+    let create = p.take();
+    assert_eq!(create["method"], "session/create");
+    assert_eq!(
+        create["params"]["working_dir"],
+        json!("atlas:wt_0123456789ab")
+    );
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
+fn new_session_new_worktree_creates_then_sends_selector() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.initialize();
+    p.reply("derby/projects.list", live_project_atlas());
+    p.reply("session/list", json!({"sessions":[],"has_more":false}));
+    p.until(&mut ui, |m| {
+        m.project(Some("atlas")).is_some() && m.new_project.as_deref() == Some("atlas")
+    });
+    click(&mut ui, "nav-new");
+    let list = p.wait_pump(&mut ui, "derby/git.worktrees");
+    p.answer(&list, json!({"items":[main_worktree_item()]}));
+    p.until(&mut ui, |m| {
+        m.project(Some("atlas"))
+            .is_some_and(|p| p.work.worktrees.len() == 1)
+    });
+    click(&mut ui, "new-worktree-new");
+    type_into(&mut ui, "new-worktree-name", "fresh");
+    type_into(&mut ui, "new-worktree-branch", "feat/fresh");
+    type_new_prompt(&mut ui, "Start fresh");
+    click(&mut ui, "new-session-send");
+    let create = p.take();
+    assert_eq!(create["method"], "derby/git.create_worktree");
+    assert_eq!(
+        create["params"],
+        json!({
+            "project_id": "atlas",
+            "name": "fresh",
+            "branch": "feat/fresh",
+            "run_hook": true
+        })
+    );
+    p.answer(
+        &create,
+        json!({"worktree": worktree_item(
+            "wt_abcdef012345", "atlas-fresh", "feat/fresh", false, false, false
+        )}),
+    );
+    let session = p.wait_pump(&mut ui, "session/create");
+    assert_eq!(session["method"], "session/create");
+    assert_eq!(
+        session["params"]["working_dir"],
+        json!("atlas:wt_abcdef012345")
+    );
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
+fn new_session_new_worktree_failure_preserves_draft_without_creating_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.initialize();
+    p.reply("derby/projects.list", live_project_atlas());
+    p.reply("session/list", json!({"sessions":[],"has_more":false}));
+    p.until(&mut ui, |m| {
+        m.project(Some("atlas")).is_some() && m.new_project.as_deref() == Some("atlas")
+    });
+    click(&mut ui, "nav-new");
+    let list = p.wait_pump(&mut ui, "derby/git.worktrees");
+    p.answer(&list, json!({"items":[main_worktree_item()]}));
+    p.until(&mut ui, |m| {
+        m.project(Some("atlas"))
+            .is_some_and(|p| p.work.worktrees.len() == 1)
+    });
+    click(&mut ui, "new-worktree-new");
+    type_into(&mut ui, "new-worktree-name", "broken");
+    type_new_prompt(&mut ui, "Keep this prompt");
+    click(&mut ui, "new-session-send");
+    let create = p.take();
+    assert_eq!(create["method"], "derby/git.create_worktree");
+    p.put(json!({
+        "jsonrpc": "2.0",
+        "id": create["id"],
+        "error": {
+            "code": -32000,
+            "message": "post-create hook failed: boom",
+            "data": {"code": "service_unavailable", "detail": "post-create hook failed: boom"}
+        }
+    }));
+    p.until(&mut ui, |m| {
+        m.new_draft
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("boom"))
+            && !m.new_draft.creating
+    });
+    assert_eq!(ui.state.model.new_draft.prompt.text, "Keep this prompt");
+    assert!(shows(&ui, "boom"));
+    let frames = p.drain();
+    assert!(
+        frames
+            .iter()
+            .all(|frame| frame["method"] != "session/create")
+    );
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
+fn work_worktrees_remove_defaults_delete_branch_and_force_purges_dirty() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::project(&dir, 820.);
+    let list = p.wait_pump(&mut ui, "derby/git.worktrees");
+    p.answer(
+        &list,
+        json!({"items":[
+            main_worktree_item(),
+            worktree_item("wt_0123456789ab", "poo-limit-reset", "feat/poo-limit-reset", false, true, true)
+        ]}),
+    );
+    p.until(&mut ui, |m| {
+        m.work_project()
+            .is_some_and(|p| p.work.worktrees.len() == 2)
+    });
+    let _old = p.take();
+    click(&mut ui, "tab-git");
+    p.fixture("git.status");
+    p.settled(&mut ui);
+    click(&mut ui, "git-worktrees");
+    click(&mut ui, "worktree-remove-wt_0123456789ab");
+    let removal = ui
+        .state
+        .model
+        .work_project()
+        .unwrap()
+        .work
+        .git
+        .remove_worktree
+        .clone()
+        .unwrap();
+    assert!(removal.delete_branch, "delete branch defaults checked");
+    let branch = node(&ui.accessibility_json(), "worktree-delete-branch")
+        .unwrap()
+        .clone();
+    assert!(
+        branch["states"]
+            .as_array()
+            .is_some_and(|states| states.iter().any(|state| state == "selected"))
+    );
+    click(&mut ui, "worktree-confirm-remove");
+    let remove = p.take();
+    assert_eq!(remove["method"], "derby/git.remove_worktree");
+    assert_eq!(
+        remove["params"],
+        json!({
+            "project_id": "derby",
+            "worktree_id": "wt_0123456789ab",
+            "force": false,
+            "delete_branch": true
+        })
+    );
+    p.put(json!({
+        "jsonrpc": "2.0",
+        "id": remove["id"],
+        "error": {
+            "code": -32000,
+            "message": "worktree has 2 modified and 1 untracked item(s)",
+            "data": {
+                "code": "worktree_dirty",
+                "detail": "worktree has 2 modified and 1 untracked item(s)"
+            }
+        }
+    }));
+    p.until(&mut ui, |m| {
+        m.work_project().is_some_and(|p| {
+            p.work
+                .git
+                .remove_worktree
+                .as_ref()
+                .is_some_and(|removal| removal.force_offer && !removal.busy)
+        })
+    });
+    assert!(shows(&ui, "2 modified and 1 untracked"));
+    assert!(ui.find("worktree-force-purge").is_some());
+    click(&mut ui, "worktree-force-purge");
+    let force = p.take();
+    assert_eq!(force["method"], "derby/git.remove_worktree");
+    assert_eq!(
+        force["params"],
+        json!({
+            "project_id": "derby",
+            "worktree_id": "wt_0123456789ab",
+            "force": true,
+            "delete_branch": true
+        })
+    );
+    p.answer(&force, json!({"removed": true, "branch_deleted": true}));
+    p.until(&mut ui, |m| {
+        m.work_project().is_some_and(|p| {
+            p.work
+                .worktrees
+                .iter()
+                .all(|worktree| worktree.id != "wt_0123456789ab")
+                && p.work.git.remove_worktree.is_none()
+        })
+    });
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
+fn work_worktrees_busy_refusal_offers_no_force_override() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::project(&dir, 820.);
+    let list = p.wait_pump(&mut ui, "derby/git.worktrees");
+    p.answer(
+        &list,
+        json!({"items":[
+            main_worktree_item(),
+            worktree_item("wt_0123456789ab", "poo-limit-reset", "feat/poo-limit-reset", false, false, true)
+        ]}),
+    );
+    p.until(&mut ui, |m| {
+        m.work_project()
+            .is_some_and(|p| p.work.worktrees.len() == 2)
+    });
+    let _old = p.take();
+    click(&mut ui, "tab-git");
+    p.fixture("git.status");
+    p.settled(&mut ui);
+    click(&mut ui, "git-worktrees");
+    click(&mut ui, "worktree-remove-wt_0123456789ab");
+    click(&mut ui, "worktree-confirm-remove");
+    let remove = p.take();
+    assert_eq!(
+        remove["params"],
+        json!({
+            "project_id": "derby",
+            "worktree_id": "wt_0123456789ab",
+            "force": false,
+            "delete_branch": true
+        })
+    );
+    p.put(json!({
+        "jsonrpc": "2.0",
+        "id": remove["id"],
+        "error": {
+            "code": -32000,
+            "message": "worktree has 1 live session(s); stop them first",
+            "data": {
+                "code": "worktree_busy",
+                "detail": "worktree has 1 live session(s); stop them first"
+            }
+        }
+    }));
+    p.until(&mut ui, |m| {
+        m.work_project().is_some_and(|p| {
+            p.work
+                .git
+                .remove_worktree
+                .as_ref()
+                .is_some_and(|removal| removal.busy)
+        })
+    });
+    assert!(shows(&ui, "Stop live session(s) in this worktree first"));
+    assert!(ui.find("worktree-remove-error").is_some());
+    assert!(ui.find("worktree-force-purge").is_none());
+    let removal = ui
+        .state
+        .model
+        .work_project()
+        .unwrap()
+        .work
+        .git
+        .remove_worktree
+        .clone()
+        .unwrap();
+    assert!(!removal.force_offer);
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
+fn work_worktrees_create_form_calls_create_worktree_and_adds_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::project(&dir, 820.);
+    let list = p.wait_pump(&mut ui, "derby/git.worktrees");
+    p.answer(&list, json!({"items":[main_worktree_item()]}));
+    p.until(&mut ui, |m| {
+        m.work_project()
+            .is_some_and(|p| p.work.worktrees.len() == 1)
+    });
+    let _old = p.take();
+    click(&mut ui, "tab-git");
+    p.fixture("git.status");
+    p.settled(&mut ui);
+    click(&mut ui, "git-worktrees");
+    click(&mut ui, "worktree-new");
+    type_into(&mut ui, "worktree-new-name", "fresh");
+    click(&mut ui, "worktree-new-create");
+    let create = p.take();
+    assert_eq!(create["method"], "derby/git.create_worktree");
+    assert_eq!(
+        create["params"],
+        json!({
+            "project_id": "derby",
+            "name": "fresh",
+            "run_hook": true
+        })
+    );
+    p.answer(
+        &create,
+        json!({"worktree": worktree_item(
+            "wt_abcdef012345", "derby-fresh", "fresh", false, false, false
+        )}),
+    );
+    p.until(&mut ui, |m| {
+        m.work_project().is_some_and(|p| {
+            p.work
+                .worktrees
+                .iter()
+                .any(|worktree| worktree.id == "wt_abcdef012345")
+                && !p.work.git.new_worktree.open
+        })
+    });
+    assert!(ui.find("worktree-wt_abcdef012345").is_some());
+    assert!(shows(&ui, "derby-fresh"));
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
+fn work_worktrees_prune_merged_only_removes_clean_merged_worktrees() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::project(&dir, 820.);
+    let list = p.wait_pump(&mut ui, "derby/git.worktrees");
+    p.answer(
+        &list,
+        json!({"items":[
+            main_worktree_item(),
+            worktree_item("wt_clean_merged", "derby-clean-merged", "feat/clean-merged", false, false, true),
+            worktree_item("wt_dirty_merged", "derby-dirty-merged", "feat/dirty-merged", false, true, true),
+            worktree_item("wt_clean_unmerged", "derby-clean-unmerged", "feat/clean-unmerged", false, false, false)
+        ]}),
+    );
+    p.until(&mut ui, |m| {
+        m.work_project()
+            .is_some_and(|p| p.work.worktrees.len() == 4)
+    });
+    let _old = p.take();
+    click(&mut ui, "tab-git");
+    p.fixture("git.status");
+    p.settled(&mut ui);
+    click(&mut ui, "git-worktrees");
+    assert!(ui.find("worktree-prune-merged").is_some());
+    click(&mut ui, "worktree-prune-merged");
+
+    let remove = p.take();
+    assert_eq!(remove["method"], "derby/git.remove_worktree");
+    assert_eq!(
+        remove["params"],
+        json!({
+            "project_id": "derby",
+            "worktree_id": "wt_clean_merged",
+            "force": false,
+            "delete_branch": true
+        })
+    );
+    p.answer(&remove, json!({"removed": true, "branch_deleted": true}));
+    let refresh = p.wait_pump(&mut ui, "derby/git.worktrees");
+    p.answer(
+        &refresh,
+        json!({"items":[
+            main_worktree_item(),
+            worktree_item("wt_dirty_merged", "derby-dirty-merged", "feat/dirty-merged", false, true, true),
+            worktree_item("wt_clean_unmerged", "derby-clean-unmerged", "feat/clean-unmerged", false, false, false)
+        ]}),
+    );
+    p.until(&mut ui, |m| {
+        m.work_project()
+            .is_some_and(|p| p.work.worktrees.len() == 3)
+    });
+    assert!(ui.find("worktree-wt_clean_merged").is_none());
+    assert!(ui.find("worktree-wt_dirty_merged").is_some());
+    assert!(ui.find("worktree-wt_clean_unmerged").is_some());
+    assert!(ui.find("worktree-prune-merged").is_none());
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
+fn work_worktrees_list_failure_surfaces_error_and_retries() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::project(&dir, 820.);
+    let list = p.wait_pump(&mut ui, "derby/git.worktrees");
+    p.put(json!({
+        "jsonrpc": "2.0",
+        "id": list["id"],
+        "error": {
+            "code": -32000,
+            "message": "git unavailable",
+            "data": {
+                "code": "service_unavailable",
+                "detail": "git unavailable"
+            }
+        }
+    }));
+    p.until(&mut ui, |m| {
+        m.work_project()
+            .is_some_and(|p| p.work.git.worktrees_error.is_some())
+    });
+    let _old = p.take();
+    click(&mut ui, "tab-git");
+    p.fixture("git.status");
+    p.settled(&mut ui);
+    assert!(ui.find("git-worktrees").is_some());
+    click(&mut ui, "git-worktrees");
+    assert!(ui.find("worktrees-error").is_some());
+    assert!(shows(&ui, "git unavailable"));
+    assert!(ui.find("worktrees-retry").is_some());
+
+    click(&mut ui, "worktrees-retry");
+    let retry = p.wait_pump(&mut ui, "derby/git.worktrees");
+    p.answer(
+        &retry,
+        json!({"items":[
+            main_worktree_item(),
+            worktree_item("wt_retry_1", "derby-retry", "feat/retry", false, false, false)
+        ]}),
+    );
+    p.until(&mut ui, |m| {
+        m.work_project().is_some_and(|p| {
+            p.work.worktrees.len() == 2 && p.work.git.worktrees_error.is_none()
+        })
+    });
+    assert!(ui.find("worktrees-error").is_none());
+    assert!(ui.find("worktree-wt_retry_1").is_some());
+    drop(ui);
+    p.thread.join().unwrap();
 }

@@ -58,8 +58,16 @@ Git worktrees are read-only views of their parent registered project; they are n
 | Method | Reads | Writes | Refusals |
 |---|---|---|---|
 | `derby/git.worktrees` | bounded worktree rows for one registered project, with branch/HEAD, dirty counts, merged and prunable state | — | `invalid_request`, `not_found`, `capability_unavailable`, `service_unavailable` |
+| `derby/git.create_worktree` | — | create `<base_dir>/<project_id>-<name>` with `git worktree add`; optional `post_create_hook` with rollback on failure | `invalid_request`, `not_found`, `conflict`, `capability_unavailable`, `service_unavailable` |
+| `derby/git.remove_worktree` | — | remove a linked worktree (`git worktree remove [--force]` or prune) and optionally delete its local branch | `invalid_request`, `not_found`, `worktree_dirty`, `worktree_busy`, `capability_unavailable`, `service_unavailable` |
 
 `GitWorktree.id` is `main` for the primary checkout and `wt_<12-hex-sha256-of-canonical-path>` for a linked worktree. `derby/git.status`, `derby/git.diff`, `derby/git.branches`, `derby/git.log`, `derby/source.list`, `derby/source.read`, `derby/source.search` and `derby/source.patch` accept an optional `worktree_id`; omitted, empty or `main` targets the project root, while unknown or prunable IDs are `not_found`. `derby/source.patch`'s canonical request hash includes `worktree_id`, and its lock and patch root follow the resolved worktree.
+
+`derby/git.create_worktree` creates new linked worktrees under the single global `worktrees` config block: `base_dir` (falling back to `<roots.workspace_root>/_wt`) with target `<base_dir>/<project_id>-<name>`, never a sibling beside the repo. With neither configured it refuses `capability_unavailable`. The optional `post_create_hook` runs as `<hook> <main_root> <worktree_path>` under `post_create_timeout_seconds` (default 60); a failed hook removes the new worktree and its newly created branch.
+
+`derby/git.remove_worktree` refuses `worktree_busy` whenever any live session (poo or Avenor harness) runs in the worktree, even when `force` is `true`. Dirty worktrees refuse `worktree_dirty` (detail carries modified and untracked counts) unless `force` is `true`; `delete_branch: true` deletes the local branch with `git branch -d` (or `-D` when `force` is `true`) and reports `branch_deleted`.
+
+`session/create`, `derby/harness.create` and `derby/room.create` accept the selector `working_dir: "<project_id>:<worktree_id>"` alongside `"-"` and a registered project slug. The selector resolves the project's linked worktree path and publishes the session binding with the parent `project_id` and that directory.
 
 `derby/conversations.bindings` rows carry optional `worktree_id`, `worktree_name` and `worktree_gone` so sessions in linked worktrees group under their parent project and sessions whose worktree was pruned or removed can hide immediately.
 

@@ -17,6 +17,7 @@ import (
 	"github.com/sdougbrown/derby/bridge/internal/api"
 	"github.com/sdougbrown/derby/bridge/internal/avenor"
 	"github.com/sdougbrown/derby/bridge/internal/config"
+	derbygit "github.com/sdougbrown/derby/bridge/internal/git"
 	"github.com/sdougbrown/derby/bridge/internal/harness"
 	"github.com/sdougbrown/derby/bridge/internal/node"
 	"github.com/sdougbrown/derby/bridge/internal/platform"
@@ -175,6 +176,10 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 		if err != nil {
 			return err
 		}
+		if runner, runnerErr := derbygit.NewReadRunner(cfg.Validation.Project.ForbiddenPathSegments, cfg.Validation.Project.ForbiddenPathPrefixes); runnerErr == nil {
+			gate.worktrees = runner
+		}
+		gate.cachedWorktree = opened.CachedWorktreePath
 		policyPath, policyExplicit := nodePolicyPath(cfg.Avenor)
 		supervisor := &avenor.Supervisor{
 			StateRoot:      cfg.Roots.StateRoot,
@@ -216,16 +221,21 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 		sessionDirs.listAll = pooListSessionDirs(socket, version)
 		gate.sessionDirs = sessionDirs
 		p := newProxy(unixUpstream{path: socket}, derbyExtension{
-			bindings:       bindings,
-			requests:       requests,
-			catalog:        opened,
-			sessionDir:     sessionDirs.Lookup,
-			avenor:         newAvenorSurface(options.avenor),
-			node:           newNodeSurface(nodeOptionsWithPolicy(cfg, version, policyPath, policyExplicit, recordedPolicy)),
-			engine:         engine,
-			room:           roomSurfaceValue,
-			catalogSurface: newHarnessCatalogSurface(cfg.Avenor.SupervisorEnv),
-			sessionExists:  pooSessionExistsLookup(socket, version),
+			bindings:          bindings,
+			requests:          requests,
+			catalog:           opened,
+			sessionDir:        sessionDirs.Lookup,
+			avenor:            newAvenorSurface(options.avenor),
+			node:              newNodeSurface(nodeOptionsWithPolicy(cfg, version, policyPath, policyExplicit, recordedPolicy)),
+			engine:            engine,
+			room:              roomSurfaceValue,
+			catalogSurface:    newHarnessCatalogSurface(cfg.Avenor.SupervisorEnv),
+			sessionExists:     pooSessionExistsLookup(socket, version),
+			liveSessionsInDir: liveSessionCountInDir(engine, socket, version, gate.claimedCountInDir),
+			lockSessionCreation: func() func() {
+				gate.publication.Lock()
+				return gate.publication.Unlock
+			},
 		}, version)
 		p.gate = gate
 		p.avenor = &avenorRouter{engine: engine, gate: gate, bindings: bindings, requests: requests}

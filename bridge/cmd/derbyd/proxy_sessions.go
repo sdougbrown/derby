@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/sdougbrown/derby/bridge/internal/domain"
+	derbygit "github.com/sdougbrown/derby/bridge/internal/git"
 	"github.com/sdougbrown/derby/bridge/internal/harness"
 	"github.com/sdougbrown/derby/bridge/internal/ledger"
 	"github.com/sdougbrown/derby/bridge/internal/projects"
@@ -37,6 +38,10 @@ type gateBindings interface {
 	View() func(string) (store.Binding, bool)
 }
 
+type worktreeResolver interface {
+	ResolveWorktree(ctx context.Context, root, worktreeID string) (derbygit.Worktree, error)
+}
+
 type sessionGate struct {
 	bindings       gateBindings
 	projects       func() ([]projects.ProjectRecord, error)
@@ -47,8 +52,12 @@ type sessionGate struct {
 	beforeListLock func()
 	hiddenMu       sync.Mutex
 	hidden         map[string]struct{}
+	claimsMu       sync.Mutex
+	claimedDirs    map[string]int
 	sessionDirs    *sessionDirResolver
 	engine         *harness.Manager
+	worktrees      worktreeResolver
+	cachedWorktree func(projectID, worktreeID string) (string, bool)
 }
 
 const maxKnownDirs = 4096
@@ -504,9 +513,48 @@ func (g *sessionGate) projectRoot(id string) (string, *rpcError) {
 	return "", rpcErrorf(codeServerError, "not_found", "project not found")
 }
 
+// claimDir marks a resolved canonical working directory as having an in-flight
+// session/room creation so concurrent remove_worktree refuses with worktree_busy
+// even after gate.publication is released.
+func (g *sessionGate) claimDir(dir string) func() {
+	canonical := derbygit.CanonicalWorktreePath(dir)
+	g.claimsMu.Lock()
+	if g.claimedDirs == nil {
+		g.claimedDirs = map[string]int{}
+	}
+	g.claimedDirs[canonical]++
+	g.claimsMu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			g.claimsMu.Lock()
+			if g.claimedDirs[canonical] <= 1 {
+				delete(g.claimedDirs, canonical)
+			} else {
+				g.claimedDirs[canonical]--
+			}
+			g.claimsMu.Unlock()
+		})
+	}
+}
+
+func (g *sessionGate) claimedCountInDir(dir string) int {
+	target := derbygit.CanonicalWorktreePath(dir)
+	g.claimsMu.Lock()
+	defer g.claimsMu.Unlock()
+	count := 0
+	for claimed, n := range g.claimedDirs {
+		if dirWithin(claimed, target) {
+			count += n
+		}
+	}
+	return count
+}
+
 // resolveWorkingDir applies the session_create working_dir rules: "-" makes
-// an isolated workspace, a slug resolves to its registered canonical root, and
-// anything else is refused.
+// an isolated workspace, a slug resolves to its registered canonical root,
+// "<project_id>:<worktree_id>" resolves to that project's linked worktree
+// path, and anything else is refused.
 func (g *sessionGate) resolveWorkingDir(workingDir string) (projectID, dir, workspace string, rpcErr *rpcError) {
 	if workingDir == "-" {
 		created, err := os.MkdirTemp(g.workspaces, "session-")
@@ -519,6 +567,39 @@ func (g *sessionGate) resolveWorkingDir(workingDir string) (projectID, dir, work
 			return "", "", "", rpcErrorf(codeServerError, "service_unavailable", "%s", err)
 		}
 		return "", canonical, canonical, nil
+	}
+	if project, worktreeID, ok := strings.Cut(workingDir, ":"); ok {
+		if project == "" || worktreeID == "" {
+			return "", "", "", rpcErrorf(codeInvalidParams, dataInvalidParams, "working_dir worktree selector must be <project_id>:<worktree_id>")
+		}
+		root, rpcErr := g.projectRoot(project)
+		if rpcErr != nil {
+			return "", "", "", rpcErr
+		}
+		if worktreeID == "main" {
+			return project, root, "", nil
+		}
+		if g.cachedWorktree != nil {
+			if path, ok := g.cachedWorktree(project, worktreeID); ok {
+				return project, path, "", nil
+			}
+		}
+		if g.worktrees == nil {
+			return "", "", "", rpcErrorf(codeServerError, "service_unavailable", "worktree resolver is unavailable")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		worktree, err := g.worktrees.ResolveWorktree(ctx, root, worktreeID)
+		if err != nil {
+			if errors.Is(err, derbygit.ErrWorktreeNotFound) {
+				return "", "", "", rpcErrorf(codeServerError, "not_found", "worktree not found")
+			}
+			return "", "", "", rpcErrorf(codeServerError, "service_unavailable", "resolve worktree: %v", err)
+		}
+		if worktree.IsMain {
+			return project, root, "", nil
+		}
+		return project, worktree.Path, "", nil
 	}
 	projectID = workingDir
 	root, rpcErr := g.projectRoot(projectID)
@@ -559,19 +640,23 @@ func (g *sessionGate) handleCreate(c *proxyConn, id json.RawMessage, raw json.Ra
 		c.gateError(id, rpcErr)
 		return
 	}
+	g.publication.Lock()
 	projectID, dir, workspace, resolveErr := g.resolveWorkingDir(workingDir)
 	if resolveErr != nil {
+		g.publication.Unlock()
 		c.gateError(id, resolveErr)
 		return
 	}
 	workingDir = dir
 	if err := setGateParam(params, "working_dir", workingDir); err != nil {
+		g.publication.Unlock()
 		cleanupWorkspace(workspace)
 		c.gateError(id, rpcErrorf(codeInternalError, "internal_error", "%s", err))
 		return
 	}
 	if profile == "" && g.profile != "" {
 		if err := setGateParam(params, "profile", g.profile); err != nil {
+			g.publication.Unlock()
 			cleanupWorkspace(workspace)
 			c.gateError(id, rpcErrorf(codeInternalError, "internal_error", "%s", err))
 			return
@@ -579,11 +664,11 @@ func (g *sessionGate) handleCreate(c *proxyConn, id json.RawMessage, raw json.Ra
 	}
 	encoded, err := json.Marshal(params)
 	if err != nil {
+		g.publication.Unlock()
 		cleanupWorkspace(workspace)
 		c.gateError(id, rpcErrorf(codeInternalError, "internal_error", "%s", err))
 		return
 	}
-	g.publication.Lock()
 	response, err := c.clientCall(c.ctx, id, "session/create", encoded)
 	if err != nil {
 		g.publication.Unlock()

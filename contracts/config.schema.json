@@ -140,6 +140,27 @@
         }
       }
     },
+    "worktrees": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Global Git worktree lifecycle settings. base_dir defaults to <roots.workspace_root>/_wt when omitted; when neither is set, derby/git.create_worktree refuses capability_unavailable.",
+      "properties": {
+        "base_dir": {
+          "$ref": "#/$defs/absolutePath",
+          "description": "Directory where Derby creates new worktrees as <base_dir>/<project_id>-<name>."
+        },
+        "post_create_hook": {
+          "$ref": "#/$defs/absolutePath",
+          "description": "Executable run after git worktree add as <hook> <main_root> <worktree_path>."
+        },
+        "post_create_timeout_seconds": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 600,
+          "default": 60
+        }
+      }
+    },
     "limits": {
       "type": "object",
       "additionalProperties": false,

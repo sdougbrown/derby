@@ -610,3 +610,68 @@ func TestSupervisorEnvRejectsInvalidNamesAndValues(t *testing.T) {
 		t.Fatalf("supervisor_env = %#v", cfg.Avenor.SupervisorEnv)
 	}
 }
+
+func TestWorktreesConfig(t *testing.T) {
+	t.Parallel()
+
+	home := filepath.Join(t.TempDir(), "home")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatalf("mkdir home: %v", err)
+	}
+	base := DefaultMust(t, home)
+	if base.Worktrees.PostCreateTimeoutSeconds != 60 || base.Worktrees.BaseDir != "" || base.Worktrees.PostCreateHook != "" {
+		t.Fatalf("default worktrees config = %+v", base.Worktrees)
+	}
+	path := filepath.Join(t.TempDir(), "config.json")
+	writeJSON(t, path, map[string]any{
+		"schema_version": SchemaVersion,
+		"limits":         base.Limits,
+		"pagination":     base.Pagination,
+		"validation":     base.Validation,
+		"worktrees": map[string]any{
+			"base_dir":                    "/home/me/Code/_wt",
+			"post_create_hook":            "/usr/local/bin/worktree-hook",
+			"post_create_timeout_seconds": 120,
+		},
+	})
+	cfg, err := Load(path, home, lookupFromMap(nil))
+	if err != nil {
+		t.Fatalf("load worktrees config: %v", err)
+	}
+	if cfg.Worktrees.BaseDir != "/home/me/Code/_wt" || cfg.Worktrees.PostCreateHook != "/usr/local/bin/worktree-hook" || cfg.Worktrees.PostCreateTimeoutSeconds != 120 {
+		t.Fatalf("worktrees config = %+v", cfg.Worktrees)
+	}
+	for _, tc := range []struct {
+		name   string
+		fields map[string]any
+		field  string
+	}{
+		{name: "relative base_dir", fields: map[string]any{"base_dir": "relative/_wt"}, field: "worktrees.base_dir"},
+		{name: "relative hook", fields: map[string]any{"post_create_hook": "hook"}, field: "worktrees.post_create_hook"},
+		{name: "short timeout", fields: map[string]any{"post_create_timeout_seconds": 4}, field: "worktrees.post_create_timeout_seconds"},
+		{name: "long timeout", fields: map[string]any{"post_create_timeout_seconds": 601}, field: "worktrees.post_create_timeout_seconds"},
+	} {
+		writeJSON(t, path, map[string]any{
+			"schema_version": SchemaVersion,
+			"limits":         base.Limits,
+			"pagination":     base.Pagination,
+			"validation":     base.Validation,
+			"worktrees":      tc.fields,
+		})
+		_, err := Load(path, home, lookupFromMap(nil))
+		var refusal domain.ValidationError
+		if !errors.As(err, &refusal) || refusal.Field != tc.field {
+			t.Errorf("%s: wanted %s, got %v", tc.name, tc.field, err)
+		}
+	}
+	writeJSON(t, path, map[string]any{
+		"schema_version": SchemaVersion,
+		"limits":         base.Limits,
+		"pagination":     base.Pagination,
+		"validation":     base.Validation,
+		"worktrees":      map[string]any{"base_dir": "/tmp/wt", "unknown": true},
+	})
+	if _, err := Load(path, home, lookupFromMap(nil)); err == nil {
+		t.Fatal("unknown worktrees field accepted")
+	}
+}

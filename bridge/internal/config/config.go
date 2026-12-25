@@ -30,6 +30,7 @@ type Config struct {
 	Sessions      SessionsConfig   `json:"sessions,omitempty"`
 	Service       *ServiceConfig   `json:"service,omitempty"`
 	Avenor        AvenorConfig     `json:"avenor,omitempty"`
+	Worktrees     WorktreesConfig  `json:"worktrees,omitempty"`
 	Limits        LimitsConfig     `json:"limits"`
 	Pagination    PaginationConfig `json:"pagination"`
 	Validation    ValidationConfig `json:"validation"`
@@ -51,6 +52,14 @@ type RootsConfig struct {
 
 type SessionsConfig struct {
 	Profile string `json:"profile,omitempty"`
+}
+
+// WorktreesConfig holds the single global worktree lifecycle block. BaseDir
+// falls back to <roots.workspace_root>/_wt when empty.
+type WorktreesConfig struct {
+	BaseDir                  string `json:"base_dir,omitempty"`
+	PostCreateHook           string `json:"post_create_hook,omitempty"`
+	PostCreateTimeoutSeconds int    `json:"post_create_timeout_seconds,omitempty"`
 }
 
 type ServiceConfig struct {
@@ -162,15 +171,16 @@ type SourceValidation struct {
 }
 
 type fileConfig struct {
-	SchemaVersion *string            `json:"schema_version"`
-	Network       *fileNetworkConfig `json:"network,omitempty"`
-	Roots         *fileRootsConfig   `json:"roots,omitempty"`
-	Sessions      *SessionsConfig    `json:"sessions,omitempty"`
-	Service       *ServiceConfig     `json:"service,omitempty"`
-	Avenor        *fileAvenorConfig  `json:"avenor,omitempty"`
-	Limits        *LimitsConfig      `json:"limits"`
-	Pagination    *PaginationConfig  `json:"pagination"`
-	Validation    *ValidationConfig  `json:"validation"`
+	SchemaVersion *string              `json:"schema_version"`
+	Network       *fileNetworkConfig   `json:"network,omitempty"`
+	Roots         *fileRootsConfig     `json:"roots,omitempty"`
+	Sessions      *SessionsConfig      `json:"sessions,omitempty"`
+	Service       *ServiceConfig       `json:"service,omitempty"`
+	Avenor        *fileAvenorConfig    `json:"avenor,omitempty"`
+	Worktrees     *fileWorktreesConfig `json:"worktrees,omitempty"`
+	Limits        *LimitsConfig        `json:"limits"`
+	Pagination    *PaginationConfig    `json:"pagination"`
+	Validation    *ValidationConfig    `json:"validation"`
 }
 
 type fileAvenorConfig struct {
@@ -181,6 +191,12 @@ type fileAvenorConfig struct {
 	WorkflowRoot        *string           `json:"workflow_root,omitempty"`
 	LaunchWrapperPolicy *string           `json:"launch_wrapper_policy,omitempty"`
 	SupervisorEnv       map[string]string `json:"supervisor_env,omitempty"`
+}
+
+type fileWorktreesConfig struct {
+	BaseDir                  *string `json:"base_dir,omitempty"`
+	PostCreateHook           *string `json:"post_create_hook,omitempty"`
+	PostCreateTimeoutSeconds *int    `json:"post_create_timeout_seconds,omitempty"`
 }
 
 type fileNetworkConfig struct {
@@ -237,6 +253,9 @@ func defaultConfig(home string, lookup platform.LookupEnv) (Config, error) {
 			Artifacts: ArtifactLimits{
 				MaxTotalBytesPerJob: 52428800,
 			},
+		},
+		Worktrees: WorktreesConfig{
+			PostCreateTimeoutSeconds: 60,
 		},
 		Pagination: PaginationConfig{
 			DefaultPageSize: 50,
@@ -457,12 +476,14 @@ func (c Config) Validate() error {
 		return domain.ValidationError{Field: "network.tailnet_hostname", Code: "invalid_value", Message: c.Network.TailnetHostname}
 	}
 	for field, value := range map[string]string{
-		"roots.workspace_root": c.Roots.WorkspaceRoot,
-		"roots.config_root":    c.Roots.ConfigRoot,
-		"roots.state_root":     c.Roots.StateRoot,
-		"roots.backup_root":    c.Roots.BackupRoot,
-		"roots.cache_root":     c.Roots.CacheRoot,
-		"roots.log_root":       c.Roots.LogRoot,
+		"worktrees.base_dir":         c.Worktrees.BaseDir,
+		"worktrees.post_create_hook": c.Worktrees.PostCreateHook,
+		"roots.workspace_root":       c.Roots.WorkspaceRoot,
+		"roots.config_root":          c.Roots.ConfigRoot,
+		"roots.state_root":           c.Roots.StateRoot,
+		"roots.backup_root":          c.Roots.BackupRoot,
+		"roots.cache_root":           c.Roots.CacheRoot,
+		"roots.log_root":             c.Roots.LogRoot,
 	} {
 		if value == "" {
 			continue
@@ -470,6 +491,9 @@ func (c Config) Validate() error {
 		if err := domain.ValidateAbsolutePath(field, value); err != nil {
 			return err
 		}
+	}
+	if err := validateRange("worktrees.post_create_timeout_seconds", c.Worktrees.PostCreateTimeoutSeconds, 5, 600); err != nil {
+		return err
 	}
 	for _, check := range []struct {
 		field string
@@ -588,6 +612,17 @@ func mergeFileConfig(base Config, overlay fileConfig) Config {
 	}
 	if overlay.Service != nil {
 		base.Service = overlay.Service
+	}
+	if overlay.Worktrees != nil {
+		if overlay.Worktrees.BaseDir != nil {
+			base.Worktrees.BaseDir = *overlay.Worktrees.BaseDir
+		}
+		if overlay.Worktrees.PostCreateHook != nil {
+			base.Worktrees.PostCreateHook = *overlay.Worktrees.PostCreateHook
+		}
+		if overlay.Worktrees.PostCreateTimeoutSeconds != nil {
+			base.Worktrees.PostCreateTimeoutSeconds = *overlay.Worktrees.PostCreateTimeoutSeconds
+		}
 	}
 	if overlay.Avenor != nil {
 		if overlay.Avenor.SocketsDir != nil {

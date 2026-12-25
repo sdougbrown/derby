@@ -14,6 +14,7 @@ mod web;
 #[cfg(target_arch = "wasm32")]
 pub use web::LiveHost;
 pub(crate) mod work;
+pub(crate) mod worktrees;
 use crate::model::Action;
 use derby_link::{CallError, Driver, Link, Refusal, State, Ticket, Timing, Transfer};
 use derby_state::Store;

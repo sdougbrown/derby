@@ -2,13 +2,16 @@
 mod diff;
 mod history;
 use super::{ReadError, Tab, panel::Panel};
-use crate::{State, model::Project};
+use crate::{
+    State,
+    model::{Action, Project},
+};
 use derby_theme::GitStyle;
 pub use diff::*;
 pub use history::*;
 use rune::{El, Tx, col, icon, row, text};
 use rune_kit_core::{
-    Button, ButtonVariant,
+    Button, ButtonVariant, TextInput,
     headless::{TabItem, Tabs},
 };
 use std::collections::BTreeMap;
@@ -35,6 +38,25 @@ pub struct Status {
 }
 
 #[derive(Clone, Debug, Default)]
+pub struct NewWorktreeForm {
+    pub open: bool,
+    pub name: rune::TextEdit,
+    pub branch: rune::TextEdit,
+    pub creating: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct WorktreeRemoval {
+    pub worktree_id: String,
+    pub delete_branch: bool,
+    pub force_offer: bool,
+    pub busy: bool,
+    pub pending: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct Git {
     pub section: Section,
     pub status: Option<Status>,
@@ -46,6 +68,10 @@ pub struct Git {
     pub branches_error: Option<ReadError>,
     pub log: super::Pages<LogEntry>,
     pub expanded: Option<String>,
+    pub new_worktree: NewWorktreeForm,
+    pub remove_worktree: Option<WorktreeRemoval>,
+    pub worktree_notice: Option<String>,
+    pub worktrees_error: Option<ReadError>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -88,10 +114,13 @@ pub(super) fn view(panel: Panel, project: &Project) -> El {
         (Section::Branches, "Branches"),
         (Section::Log, "Log"),
     ];
-    if !project.work.worktrees.is_empty() {
+    if !project.work.worktrees.is_empty() || git.worktrees_error.is_some() {
         sections.push((Section::Worktrees, "Worktrees"));
     }
-    let active = if git.section == Section::Worktrees && project.work.worktrees.is_empty() {
+    let active = if git.section == Section::Worktrees
+        && project.work.worktrees.is_empty()
+        && git.worktrees_error.is_none()
+    {
         Section::Status
     } else {
         git.section
@@ -234,18 +263,277 @@ impl View {
             })
     }
 
+    fn action_button(&self, key: &str, label: &str, action: Action) -> El {
+        let k = self.panel.frame.k;
+        Button::new(label)
+            .variant(ButtonVariant::Ghost)
+            .on_press(move |s: &mut State, _tx: &mut Tx| {
+                s.model.dispatch(action.clone());
+            })
+            .build(k)
+            .key(key)
+            .press_on_return()
+    }
+
+    fn action_toggle(&self, key: &str, label: &str, active: bool, action: Action) -> El {
+        let k = self.panel.frame.k;
+        let c = &k.c;
+        row()
+            .key(key)
+            .role("button")
+            .label(label)
+            .a11y_selected(active)
+            .focusable(true)
+            .press_on_return()
+            .h(self.panel.frame.layout.target(28.0))
+            .px(8.0)
+            .center_y()
+            .gap(6.0)
+            .radius(k.radius.md)
+            .border(1.0, if active { c.bg_accent } else { c.border_base })
+            .hover_fill(c.hover)
+            .fill(if active {
+                c.layer_01
+            } else {
+                rune::Color::TRANSPARENT
+            })
+            .child(
+                text(label)
+                    .font(if active { k.ty.ui_medium } else { k.ty.ui })
+                    .color(if active { c.text_base } else { c.text_muted }),
+            )
+            .on_press(move |s: &mut State, _tx: &mut Tx| {
+                s.model.dispatch(action.clone());
+            })
+    }
+
+    fn worktree_form(&self, git: &Git) -> El {
+        let k = self.panel.frame.k;
+        let c = &k.c;
+        let form = &git.new_worktree;
+        let mut body = col()
+            .key("worktree-new-form")
+            .w_full()
+            .gap(6.0)
+            .px(4.0)
+            .py(8.0)
+            .child(
+                TextInput::new(&form.name)
+                    .label("Worktree name")
+                    .placeholder("Worktree name (e.g. fix-cache)")
+                    .width(None)
+                    .height(self.panel.frame.layout.target(32.0))
+                    .on_edit(|s: &mut State| &mut s.model.work_mut().unwrap().git.new_worktree.name)
+                    .build(k)
+                    .key("worktree-new-name"),
+            )
+            .child(
+                TextInput::new(&form.branch)
+                    .label("Branch (optional)")
+                    .placeholder("Branch (optional — defaults to name)")
+                    .width(None)
+                    .height(self.panel.frame.layout.target(32.0))
+                    .on_edit(|s: &mut State| {
+                        &mut s.model.work_mut().unwrap().git.new_worktree.branch
+                    })
+                    .build(k)
+                    .key("worktree-new-branch"),
+            )
+            .child(
+                row()
+                    .gap(8.0)
+                    .center_y()
+                    .child(
+                        Button::new("Create")
+                            .variant(ButtonVariant::Submit)
+                            .disabled(form.creating)
+                            .on_press(|s: &mut State, _tx: &mut Tx| {
+                                s.model.dispatch(Action::WorktreeCreate);
+                            })
+                            .build(k)
+                            .key("worktree-new-create")
+                            .press_on_return(),
+                    )
+                    .child(self.action_button(
+                        "worktree-new-cancel",
+                        "Cancel",
+                        Action::WorktreeCancelCreate,
+                    )),
+            );
+        if let Some(error) = &form.error {
+            body = body.child(
+                text(error.as_str())
+                    .key("worktree-new-error")
+                    .role("alert")
+                    .font(k.ty.ui)
+                    .color(c.danger.fg)
+                    .wrap(),
+            );
+        }
+        body
+    }
+
+    fn worktree_removal(&self, worktree: &crate::work::Worktree, removal: &WorktreeRemoval) -> El {
+        let k = self.panel.frame.k;
+        let c = &k.c;
+        let mut row = row()
+            .gap(8.0)
+            .center_y()
+            .child(self.action_toggle(
+                "worktree-delete-branch",
+                "Delete branch",
+                removal.delete_branch,
+                Action::WorktreeSetDeleteBranch(!removal.delete_branch),
+            ))
+            .child(
+                Button::new("Confirm")
+                    .variant(ButtonVariant::Submit)
+                    .disabled(removal.pending)
+                    .on_press({
+                        let worktree_id = worktree.id.clone();
+                        let delete_branch = removal.delete_branch;
+                        move |s: &mut State, _tx: &mut Tx| {
+                            s.model.dispatch(Action::WorktreeConfirmRemove {
+                                worktree_id: worktree_id.clone(),
+                                force: false,
+                                delete_branch,
+                            });
+                        }
+                    })
+                    .build(k)
+                    .key("worktree-confirm-remove")
+                    .press_on_return(),
+            )
+            .child(self.action_button(
+                "worktree-cancel-remove",
+                "Cancel",
+                Action::WorktreeCancelRemove,
+            ));
+        if removal.force_offer && !removal.busy {
+            row = row.child(
+                Button::new("Force purge")
+                    .variant(ButtonVariant::Danger)
+                    .disabled(removal.pending)
+                    .on_press({
+                        let worktree_id = worktree.id.clone();
+                        let delete_branch = removal.delete_branch;
+                        move |s: &mut State, _tx: &mut Tx| {
+                            s.model.dispatch(Action::WorktreeConfirmRemove {
+                                worktree_id: worktree_id.clone(),
+                                force: true,
+                                delete_branch,
+                            });
+                        }
+                    })
+                    .build(k)
+                    .key("worktree-force-purge")
+                    .press_on_return(),
+            );
+        }
+        let mut block = col()
+            .key(format!("worktree-confirm-{}", worktree.id))
+            .w_full()
+            .gap(6.0)
+            .px(4.0)
+            .py(6.0)
+            .child(
+                text(format!("Remove worktree “{}”?", worktree.name))
+                    .font(k.ty.ui_medium)
+                    .color(c.text_base),
+            )
+            .child(row);
+        if let Some(error) = &removal.error {
+            block = block.child(
+                text(error.as_str())
+                    .key("worktree-remove-error")
+                    .role("alert")
+                    .font(k.ty.ui)
+                    .color(c.danger.fg)
+                    .wrap(),
+            );
+        }
+        block
+    }
+
+    fn worktrees_error_view(&self, error: &ReadError) -> El {
+        let k = self.panel.frame.k;
+        col()
+            .w_full()
+            .gap(8.0)
+            .child(
+                text(error.message())
+                    .key("worktrees-error")
+                    .role("alert")
+                    .font(k.ty.ui)
+                    .color(k.c.danger.fg)
+                    .wrap(),
+            )
+            .child(self.action_button("worktrees-retry", "Retry", Action::WorktreeRefresh))
+    }
+
     fn worktrees(&self, project: &Project) -> El {
         let k = self.panel.frame.k;
         let work = &project.work;
+        let git = &work.git;
         if work.worktrees.is_empty() {
+            if let Some(error) = &git.worktrees_error {
+                return self.worktrees_error_view(error);
+            }
+            if let Some(notice) = &git.worktree_notice {
+                return col()
+                    .w_full()
+                    .gap(8.0)
+                    .child(
+                        text(notice.as_str())
+                            .key("worktree-notice")
+                            .role("alert")
+                            .font(k.ty.ui)
+                            .color(k.c.danger.fg)
+                            .wrap(),
+                    )
+                    .child(self.panel.meta("No worktrees available"));
+            }
             return self.panel.meta("No worktrees available");
         }
-        let header = self
+        let can_prune = work
+            .worktrees
+            .iter()
+            .any(|worktree| !worktree.is_main && worktree.merged && !worktree.dirty);
+        let mut header = self
             .panel
             .line()
             .child(self.panel.heading("Worktrees").grow(1.0))
-            .child(self.panel.meta("Read-only"));
-        let rows = work.worktrees.iter().map(|worktree| {
+            .child(self.action_button(
+                "worktree-new",
+                "+ New worktree",
+                Action::WorktreeBeginCreate,
+            ));
+        if can_prune {
+            header = header.child(self.action_button(
+                "worktree-prune-merged",
+                "Prune merged",
+                Action::WorktreePruneMerged,
+            ));
+        }
+        let mut body = col().w_full().child(header).child(self.panel.rule());
+        if let Some(error) = &git.worktrees_error {
+            body = body.child(self.worktrees_error_view(error));
+        }
+        if let Some(notice) = &git.worktree_notice {
+            body = body.child(
+                text(notice.as_str())
+                    .key("worktree-notice")
+                    .role("alert")
+                    .font(k.ty.ui)
+                    .color(k.c.danger.fg)
+                    .wrap(),
+            );
+        }
+        if git.new_worktree.open {
+            body = body.child(self.worktree_form(git));
+        }
+        let mut entries: Vec<El> = Vec::new();
+        for worktree in &work.worktrees {
             let selected = match work.worktree_id.as_deref() {
                 None => worktree.is_main,
                 Some(id) => worktree.id == id,
@@ -286,19 +574,35 @@ impl View {
             } else {
                 "clean".to_owned()
             };
-            line.child(self.panel.meta(&counts).shrink()).on_press(
+            line = line.child(self.panel.meta(&counts).shrink()).on_press(
                 move |s: &mut State, _tx: &mut Tx| {
                     if let Some(work) = s.model.work_mut() {
                         work.select_worktree(target.clone());
                     }
                 },
-            )
-        });
-        col()
-            .w_full()
-            .child(header)
-            .child(self.panel.rule())
-            .children(rows)
+            );
+            if !is_main {
+                let worktree_id = worktree.id.clone();
+                line = line.child(
+                    Button::new("Remove")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(move |s: &mut State, _tx: &mut Tx| {
+                            s.model
+                                .dispatch(Action::WorktreeBeginRemove(worktree_id.clone()));
+                        })
+                        .build(k)
+                        .key(format!("worktree-remove-{}", worktree.id))
+                        .press_on_return(),
+                );
+            }
+            entries.push(line);
+            if let Some(removal) = &git.remove_worktree
+                && removal.worktree_id == worktree.id
+            {
+                entries.push(self.worktree_removal(worktree, removal));
+            }
+        }
+        body.children(entries)
     }
 
     fn failure(&self, error: &ReadError, retry: impl Fn(&mut Git, &mut Tx) + 'static) -> El {
