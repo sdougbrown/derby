@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,58 +14,26 @@ import (
 // equal to or inside the requested canonical worktree path.
 func pooListLiveSessions(socket, version string) func(context.Context, string) (int, error) {
 	return func(ctx context.Context, canonicalDir string) (int, error) {
-		ctx, cancel := context.WithTimeout(ctx, pooLookupTimeout)
-		defer cancel()
-		conn, err := pooConnect(ctx, socket, version)
+		count := 0
+		err := pooWalkSessions(ctx, socket, version, true, func(row pooListedSession) bool {
+			if strings.HasPrefix(row.SessionID, "av-") {
+				return true
+			}
+			if row.Live != nil && !*row.Live {
+				return true
+			}
+			if row.WorkingDir == "" {
+				return true
+			}
+			if dirWithin(derbygit.CanonicalWorktreePath(row.WorkingDir), canonicalDir) {
+				count++
+			}
+			return true
+		})
 		if err != nil {
 			return 0, err
 		}
-		defer conn.Close()
-		before := ""
-		count := 0
-		for {
-			params := struct {
-				Limit    int    `json:"limit"`
-				Before   string `json:"before,omitempty"`
-				LiveOnly bool   `json:"live_only"`
-			}{Limit: pooSessionListLimit, Before: before, LiveOnly: true}
-			raw, rerr, err := pooCall(ctx, conn, "session/list", params)
-			if err != nil {
-				return 0, err
-			}
-			if rerr != nil {
-				return 0, rerr
-			}
-			var page struct {
-				Sessions []pooListedSession `json:"sessions"`
-				HasMore  bool               `json:"has_more"`
-			}
-			if err := json.Unmarshal(raw, &page); err != nil {
-				return 0, err
-			}
-			for _, row := range page.Sessions {
-				if strings.HasPrefix(row.SessionID, "av-") {
-					continue
-				}
-				if row.Live != nil && !*row.Live {
-					continue
-				}
-				if row.WorkingDir == "" {
-					continue
-				}
-				if dirWithin(derbygit.CanonicalWorktreePath(row.WorkingDir), canonicalDir) {
-					count++
-				}
-			}
-			if !page.HasMore || len(page.Sessions) == 0 {
-				return count, nil
-			}
-			last := page.Sessions[len(page.Sessions)-1].SessionID
-			if last == "" || last == before {
-				return count, nil
-			}
-			before = last
-		}
+		return count, nil
 	}
 }
 

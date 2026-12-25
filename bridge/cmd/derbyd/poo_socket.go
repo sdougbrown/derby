@@ -155,7 +155,7 @@ type pooListedSession struct {
 	Live       *bool  `json:"live,omitempty"`
 }
 
-func pooWalkSessions(ctx context.Context, socket, version string, visit func(pooListedSession) bool) error {
+func pooWalkSessions(ctx context.Context, socket, version string, liveOnly bool, visit func(pooListedSession) bool) error {
 	ctx, cancel := context.WithTimeout(ctx, pooLookupTimeout)
 	defer cancel()
 	conn, err := pooConnect(ctx, socket, version)
@@ -166,9 +166,10 @@ func pooWalkSessions(ctx context.Context, socket, version string, visit func(poo
 	before := ""
 	for {
 		params := struct {
-			Limit  int    `json:"limit"`
-			Before string `json:"before,omitempty"`
-		}{Limit: pooSessionListLimit, Before: before}
+			Limit    int    `json:"limit"`
+			Before   string `json:"before,omitempty"`
+			LiveOnly bool   `json:"live_only,omitempty"`
+		}{Limit: pooSessionListLimit, Before: before, LiveOnly: liveOnly}
 		raw, rerr, err := pooCall(ctx, conn, "session/list", params)
 		if err != nil {
 			return err
@@ -203,7 +204,7 @@ func pooFindSession(socket, version string) func(context.Context, string) (pooLi
 	return func(ctx context.Context, sessionID string) (pooListedSession, bool, error) {
 		var match pooListedSession
 		found := false
-		err := pooWalkSessions(ctx, socket, version, func(row pooListedSession) bool {
+		err := pooWalkSessions(ctx, socket, version, false, func(row pooListedSession) bool {
 			if row.SessionID == sessionID {
 				match = row
 				found = true
@@ -218,7 +219,7 @@ func pooFindSession(socket, version string) func(context.Context, string) (pooLi
 func pooListSessionDirs(socket, version string) func(context.Context) (map[string]string, error) {
 	return func(ctx context.Context) (map[string]string, error) {
 		dirs := map[string]string{}
-		err := pooWalkSessions(ctx, socket, version, func(row pooListedSession) bool {
+		err := pooWalkSessions(ctx, socket, version, false, func(row pooListedSession) bool {
 			if row.SessionID != "" && row.WorkingDir != "" && !strings.HasPrefix(row.SessionID, "av-") {
 				dirs[row.SessionID] = row.WorkingDir
 			}

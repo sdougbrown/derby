@@ -86,13 +86,13 @@ func dispatchGitCreateWorktree(ctx context.Context, d derbyExtension, raw json.R
 	req := api.CreateWorktreeRequest{Name: *p.Name, RunHook: p.RunHook}
 	if p.Branch != nil {
 		if *p.Branch == "" {
-			return nil, rpcErrorf(codeServerError, "invalid_request", "branch must not be empty")
+			return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "branch must not be empty")
 		}
 		req.Branch = *p.Branch
 	}
 	if p.BaseRef != nil {
 		if *p.BaseRef == "" {
-			return nil, rpcErrorf(codeServerError, "invalid_request", "base_ref must not be empty")
+			return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "base_ref must not be empty")
 		}
 		req.BaseRef = *p.BaseRef
 	}
