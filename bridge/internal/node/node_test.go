@@ -143,10 +143,30 @@ func TestProbeReportsPooAndAgy(t *testing.T) {
 	if _, ok := decoded["placements_error"]; ok {
 		t.Errorf("empty placements_error was not omitted: %s", raw)
 	}
+	if _, ok := decoded["room_error"]; ok {
+		t.Errorf("empty room_error was not omitted: %s", raw)
+	}
 	for _, key := range []string{"node", "harnesses", "avenor", "paddock", "placements", "probed_at"} {
 		if _, ok := decoded[key]; !ok {
 			t.Errorf("missing %q in %s", key, raw)
 		}
+	}
+}
+
+func TestProbeBoundsRoomErrorAtUTF8Boundary(t *testing.T) {
+	opts := baseOptions(t)
+	prefix := strings.Repeat("界", 341)
+	opts.RoomError = prefix + "界"
+	raw, err := json.Marshal(Probe(context.Background(), opts))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded["room_error"] != prefix {
+		t.Fatalf("room_error = %q, want 1023 bytes of complete runes", decoded["room_error"])
 	}
 }
 

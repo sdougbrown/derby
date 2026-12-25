@@ -198,15 +198,16 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 		} else {
 			gate.engine = engine
 		}
-		roomManager, err = room.NewManager(ctx, room.Options{
+		var roomErr error
+		roomManager, roomErr = room.NewManager(ctx, room.Options{
 			StateRoot: cfg.Roots.StateRoot,
 			Driver: newCompositeHeadDriver(
 				&pooHeadDriver{socket: socket, version: version, bindings: bindings},
 				&avenorHeadDriver{engine: engine, bindings: bindings},
 			),
 		})
-		if err != nil {
-			slog.Warn("room engine did not start", "error", err)
+		if roomErr != nil {
+			slog.Warn("room engine did not start", "error", roomErr)
 			roomManager = nil
 		}
 		var roomSurfaceValue *roomSurface
@@ -226,7 +227,7 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 			catalog:           opened,
 			sessionDir:        sessionDirs.Lookup,
 			avenor:            newAvenorSurface(options.avenor),
-			node:              newNodeSurface(nodeOptionsWithPolicy(cfg, version, policyPath, policyExplicit, recordedPolicy)),
+			node:              newNodeSurface(nodeOptionsWithPolicy(cfg, version, policyPath, policyExplicit, recordedPolicy), roomErr),
 			engine:            engine,
 			room:              roomSurfaceValue,
 			catalogSurface:    newHarnessCatalogSurface(cfg.Avenor.SupervisorEnv),

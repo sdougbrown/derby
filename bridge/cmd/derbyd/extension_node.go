@@ -26,7 +26,10 @@ type nodeSurface struct {
 	options node.Options
 }
 
-func newNodeSurface(options node.Options) *nodeSurface {
+func newNodeSurface(options node.Options, roomErr error) *nodeSurface {
+	if roomErr != nil {
+		options.RoomError = roomErr.Error()
+	}
 	return &nodeSurface{prober: node.NewProber(), options: options}
 }
 

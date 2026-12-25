@@ -237,6 +237,10 @@ pub(crate) fn node_section(s: &State, f: Frame) -> Option<El> {
                 .wrap(),
         );
     }
+    if let Some(error) = &info.room_error {
+        list =
+            list.child(warning(f, &format!("Rooms unavailable: {error}")).key("node-room-error"));
+    }
     if let Some(usage) = crate::usage::section(
         s,
         f,
@@ -314,31 +318,32 @@ mod tests {
     use crate::{State, app, model::Action};
     use rune::{Env, Runtime};
 
-    fn node_info() -> derby_state::NodeInfoState {
-        derby_state::NodeInfoState::Ready(Box::new(
-            serde_json::from_value(serde_json::json!({
-                "node": {
-                    "hostname": "rocky",
-                    "os": "linux",
-                    "arch": "amd64",
-                    "derbyd_version": "1.2.3"
-                },
-                "harnesses": [
-                    {"id": "poo", "via": "poo-server", "detected": true, "supported": true, "version": "v0.34.1"}
-                ],
-                "avenor": {"detected": true, "version": "v0.59.0"},
-                "paddock": {"detected": false},
-                "placements": [],
-                "probed_at": "2026-12-22T12:00:00Z"
-            }))
-            .unwrap(),
-        ))
+    fn node_info(room_error: Option<&str>) -> derby_state::NodeInfoState {
+        let mut info = serde_json::json!({
+            "node": {
+                "hostname": "rocky",
+                "os": "linux",
+                "arch": "amd64",
+                "derbyd_version": "1.2.3"
+            },
+            "harnesses": [
+                {"id": "poo", "via": "poo-server", "detected": true, "supported": true, "version": "v0.34.1"}
+            ],
+            "avenor": {"detected": true, "version": "v0.59.0"},
+            "paddock": {"detected": false},
+            "placements": [],
+            "probed_at": "2026-12-22T12:00:00Z"
+        });
+        if let Some(error) = room_error {
+            info["room_error"] = error.into();
+        }
+        derby_state::NodeInfoState::Ready(Box::new(serde_json::from_value(info).unwrap()))
     }
 
     #[test]
     fn nodes_without_a_launcher_shows_node_info_and_appearance() {
         let mut state = State::default();
-        state.model.node_info = Some(node_info());
+        state.model.node_info = Some(node_info(None));
         state.model.dispatch(Action::OpenNodes);
         let mut rt: Runtime<State> = app()
             .with_state(state)
@@ -346,14 +351,32 @@ mod tests {
         rt.frame(0.0);
         assert!(rt.find("node-info").is_some());
         assert!(rt.find("node-harness-poo").is_some());
+        assert!(rt.find("node-room-error").is_none());
         assert!(rt.find("Color scheme").is_some());
         assert!(rt.find("appearance").is_some());
     }
 
     #[test]
+    fn nodes_show_room_startup_failure() {
+        let mut state = State::default();
+        state.model.node_info = Some(node_info(Some("missing meta.json")));
+        state.model.dispatch(Action::OpenNodes);
+        let mut rt: Runtime<State> = app()
+            .with_state(state)
+            .headless_runtime((1280.0, 800.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("node-room-error").is_some());
+        assert!(
+            rt.accessibility_json()
+                .to_string()
+                .contains("missing meta.json")
+        );
+    }
+
+    #[test]
     fn nodes_show_agy_quota_usage_when_available() {
         let mut state = State::default();
-        state.model.node_info = Some(node_info());
+        state.model.node_info = Some(node_info(None));
         state.model.harness_usage = Some(derby_state::HarnessUsageState::Ready(Box::new(
             serde_json::from_value(serde_json::json!({
                 "harness": "agy",
