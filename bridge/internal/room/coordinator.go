@@ -21,6 +21,7 @@ const (
 	defaultTurnTimeout = 15 * time.Minute
 	defaultGetLimit    = 200
 	maxGetLimit        = 1000
+	maxRoomHeads       = 32
 	maxQueuedFollowUps = 16
 	closeWaitTimeout   = 15 * time.Second
 )
@@ -523,8 +524,8 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (Detail, *Engin
 	if len(req.Heads) == 0 {
 		return Detail{}, invalidParamsError("heads must contain at least one head")
 	}
-	if len(req.Heads) > 32 {
-		return Detail{}, invalidParamsError("heads must contain at most 32 heads")
+	if len(req.Heads) > maxRoomHeads {
+		return Detail{}, invalidParamsError("heads must contain at most %d heads", maxRoomHeads)
 	}
 	maxDepth := req.MaxDepth
 	if maxDepth < 0 {
@@ -739,9 +740,9 @@ func (m *Manager) AddHead(ctx context.Context, roomID string, spec HeadSpec) (De
 		actor.mu.Unlock()
 		return Detail{}, Head{}, notFoundError("room %q not found", roomID)
 	}
-	if len(actor.meta.Heads)+len(actor.addingHeads) >= 32 {
+	if len(actor.meta.Heads)+len(actor.addingHeads) >= maxRoomHeads {
 		actor.mu.Unlock()
-		return Detail{}, Head{}, invalidParamsError("heads must contain at most 32 heads")
+		return Detail{}, Head{}, invalidParamsError("heads must contain at most %d heads", maxRoomHeads)
 	}
 	for _, head := range actor.meta.Heads {
 		if strings.ToLower(head.Name) == key {
@@ -820,8 +821,20 @@ func (m *Manager) AddHead(ctx context.Context, roomID string, spec HeadSpec) (De
 	}
 	actor.meta.Heads = append(actor.meta.Heads, head)
 	actor.meta.UpdatedAt = m.clock().UTC().Format(time.RFC3339)
+	handoffSeedID := ""
+	if handoffBody != "" {
+		sysPrefix := authorPrefix(KindSystem, AuthorSystem)
+		handoffSeedID = sysPrefix + strconv.Itoa(actor.counts[sysPrefix]+2)
+		if actor.meta.HandoffSeeds == nil {
+			actor.meta.HandoffSeeds = map[string]string{}
+		}
+		actor.meta.HandoffSeeds[handoffSeedID] = head.SessionID
+	}
 	if err := writeRoomMeta(actor.dir, &actor.meta); err != nil {
 		actor.meta.Heads = actor.meta.Heads[:len(actor.meta.Heads)-1]
+		if handoffSeedID != "" {
+			delete(actor.meta.HandoffSeeds, handoffSeedID)
+		}
 		actor.mu.Unlock()
 		if createdSession {
 			m.closeHeadSessionBestEffort(head.Harness, head.SessionID)
@@ -835,18 +848,12 @@ func (m *Manager) AddHead(ctx context.Context, roomID string, spec HeadSpec) (De
 	}
 	var handoffEvent *Event
 	if handoffBody != "" {
-		if ev, hErr := actor.appendEventLocked(KindSystem, AuthorSystem, handoffBody, nil, nil, 0, "", "", nil); hErr == nil {
-			if actor.meta.HandoffSeeds == nil {
-				actor.meta.HandoffSeeds = map[string]string{}
-			}
-			actor.meta.HandoffSeeds[ev.ID] = head.SessionID
-			if saveErr := writeRoomMeta(actor.dir, &actor.meta); saveErr != nil {
-				m.logger.Warn("room: write handoff metadata", "room", roomID, "error", saveErr)
-			}
-			handoffEvent = &ev
-		} else {
-			m.logger.Warn("room: append handoff seed", "room", roomID, "session", head.SessionID, "error", hErr)
+		ev, hErr := actor.appendEventLocked(KindSystem, AuthorSystem, handoffBody, nil, nil, 0, "", "", nil)
+		if hErr != nil {
+			actor.mu.Unlock()
+			return Detail{}, Head{}, serviceUnavailableError("append handoff seed: %v", hErr)
 		}
+		handoffEvent = &ev
 	}
 	detail := actor.detailLocked()
 	headCopy := actor.headViewLocked(head)
@@ -1061,6 +1068,7 @@ func (m *Manager) Send(ctx context.Context, roomID, text string, targets []strin
 	event, appendErr := actor.appendEventLocked(KindHumanInput, AuthorHuman, text, resolved, nil, 0, "", "", deliveries)
 	if appendErr != nil {
 		actor.mu.Unlock()
+		recordDeliveredSteers()
 		return Event{}, serviceUnavailableError("append room event: %v", appendErr)
 	}
 	addressedDirectly := len(resolved) < len(actor.meta.Heads)
