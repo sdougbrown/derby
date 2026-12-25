@@ -16,7 +16,6 @@ import (
 	"github.com/sdougbrown/derby/bridge/internal/api"
 	derbygit "github.com/sdougbrown/derby/bridge/internal/git"
 	"github.com/sdougbrown/derby/bridge/internal/harness"
-	"github.com/sdougbrown/derby/bridge/internal/ledger"
 	"github.com/sdougbrown/derby/bridge/internal/store"
 )
 
@@ -276,27 +275,17 @@ type bindingView struct {
 	WorktreeGone bool   `json:"worktree_gone,omitempty"`
 }
 
-func canonicalWorktreePath(value string) string {
-	if canonical, err := ledger.CanonicalRoot(value); err == nil {
-		return canonical
-	}
-	if absolute, err := filepath.Abs(value); err == nil {
-		return filepath.Clean(absolute)
-	}
-	return filepath.Clean(value)
-}
-
 func canonicalizeWorktreeIndex(loaded []api.ProjectWorktrees) []api.ProjectWorktrees {
 	canonical := make([]api.ProjectWorktrees, len(loaded))
 	for i := range loaded {
 		items := make([]derbygit.Worktree, len(loaded[i].Items))
 		copy(items, loaded[i].Items)
 		for j := range items {
-			items[j].Path = canonicalWorktreePath(items[j].Path)
+			items[j].Path = derbygit.CanonicalWorktreePath(items[j].Path)
 		}
 		canonical[i] = api.ProjectWorktrees{
 			ProjectID: loaded[i].ProjectID,
-			RootPath:  canonicalWorktreePath(loaded[i].RootPath),
+			RootPath:  derbygit.CanonicalWorktreePath(loaded[i].RootPath),
 			Items:     items,
 		}
 	}

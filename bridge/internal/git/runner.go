@@ -371,7 +371,7 @@ func (r *Runner) Worktrees(ctx context.Context, root string) ([]Worktree, error)
 
 func (r *Runner) ResolveWorktree(ctx context.Context, root, worktreeID string) (Worktree, error) {
 	if worktreeID == "" || worktreeID == "main" {
-		canonical := canonicalWorktreePath(root)
+		canonical := CanonicalWorktreePath(root)
 		return Worktree{ID: "main", Name: filepath.Base(canonical), Path: canonical, IsMain: true}, nil
 	}
 	var items []Worktree
@@ -487,14 +487,14 @@ func parseWorktreePorcelain(output []byte) ([]worktreeEntry, error) {
 }
 
 func buildWorktrees(entries []worktreeEntry, root string) []Worktree {
-	canonicalRoot := canonicalWorktreePath(root)
+	canonicalRoot := CanonicalWorktreePath(root)
 	items := make([]Worktree, 0, len(entries))
 	mainFound := false
 	for _, entry := range entries {
 		if entry.bare {
 			continue
 		}
-		path := canonicalWorktreePath(entry.path)
+		path := CanonicalWorktreePath(entry.path)
 		isMain := false
 		if !mainFound && path == canonicalRoot {
 			isMain = true
@@ -521,12 +521,14 @@ func buildWorktrees(entries []worktreeEntry, root string) []Worktree {
 	return items
 }
 
-func canonicalWorktreePath(value string) string {
-	if resolved, err := filepath.EvalSymlinks(value); err == nil {
-		value = resolved
-	}
+// CanonicalWorktreePath normalizes a worktree path to its canonical clean
+// absolute form, falling back to Abs+Clean when the directory no longer exists.
+func CanonicalWorktreePath(value string) string {
 	if absolute, err := filepath.Abs(value); err == nil {
 		value = absolute
+	}
+	if resolved, err := filepath.EvalSymlinks(value); err == nil {
+		value = resolved
 	}
 	return filepath.Clean(value)
 }
