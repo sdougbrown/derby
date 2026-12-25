@@ -117,6 +117,10 @@ impl Controller {
         true
     }
 
+    pub(crate) fn request_refresh(&mut self) {
+        self.refresh_list = true;
+    }
+
     pub(crate) fn start_prune(&mut self, host: &LiveHost, project_id: &str, ids: Vec<String>) {
         if self.remove.is_some() || !self.prune.is_empty() {
             return;
@@ -158,9 +162,25 @@ impl Controller {
                 self.list_pending = None;
                 self.list_loaded = Some(project_id.clone());
                 self.refresh_list = false;
-                if let Ok(CallResult::GitWorktrees(result)) = outcome {
-                    if let Some(project) = projects.get_mut(&project_id) {
-                        project.work.worktrees = super::work::worktree_models(result.items);
+                match outcome {
+                    Ok(CallResult::GitWorktrees(result)) => {
+                        if let Some(project) = projects.get_mut(&project_id) {
+                            project.work.worktrees = super::work::worktree_models(result.items);
+                            project.work.git.worktrees_error = None;
+                        }
+                    }
+                    Err(error) => {
+                        if let Some(project) = projects.get_mut(&project_id) {
+                            project.work.git.worktrees_error = Some(error.read());
+                        }
+                    }
+                    Ok(_) => {
+                        if let Some(project) = projects.get_mut(&project_id) {
+                            project.work.git.worktrees_error =
+                                Some(crate::work::ReadError::ServiceUnavailable(
+                                    "Could not load worktrees.".into(),
+                                ));
+                        }
                     }
                 }
             }

@@ -938,7 +938,7 @@ fn work_worktrees_prune_merged_only_removes_clean_merged_worktrees() {
         json!({"items":[
             main_worktree_item(),
             worktree_item("wt_clean_merged", "derby-clean-merged", "feat/clean-merged", false, false, true),
-            worktree_item("wt_dirty_merged", "derby-dirty-merged", "feat/dirty-merged", true, false, true),
+            worktree_item("wt_dirty_merged", "derby-dirty-merged", "feat/dirty-merged", false, true, true),
             worktree_item("wt_clean_unmerged", "derby-clean-unmerged", "feat/clean-unmerged", false, false, false)
         ]}),
     );
@@ -971,7 +971,7 @@ fn work_worktrees_prune_merged_only_removes_clean_merged_worktrees() {
         &refresh,
         json!({"items":[
             main_worktree_item(),
-            worktree_item("wt_dirty_merged", "derby-dirty-merged", "feat/dirty-merged", true, false, true),
+            worktree_item("wt_dirty_merged", "derby-dirty-merged", "feat/dirty-merged", false, true, true),
             worktree_item("wt_clean_unmerged", "derby-clean-unmerged", "feat/clean-unmerged", false, false, false)
         ]}),
     );
@@ -983,6 +983,57 @@ fn work_worktrees_prune_merged_only_removes_clean_merged_worktrees() {
     assert!(ui.find("worktree-wt_dirty_merged").is_some());
     assert!(ui.find("worktree-wt_clean_unmerged").is_some());
     assert!(ui.find("worktree-prune-merged").is_none());
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
+fn work_worktrees_list_failure_surfaces_error_and_retries() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::project(&dir, 820.);
+    let list = p.wait_pump(&mut ui, "derby/git.worktrees");
+    p.put(json!({
+        "jsonrpc": "2.0",
+        "id": list["id"],
+        "error": {
+            "code": -32000,
+            "message": "git unavailable",
+            "data": {
+                "code": "service_unavailable",
+                "detail": "git unavailable"
+            }
+        }
+    }));
+    p.until(&mut ui, |m| {
+        m.work_project()
+            .is_some_and(|p| p.work.git.worktrees_error.is_some())
+    });
+    let _old = p.take();
+    click(&mut ui, "tab-git");
+    p.fixture("git.status");
+    p.settled(&mut ui);
+    assert!(ui.find("git-worktrees").is_some());
+    click(&mut ui, "git-worktrees");
+    assert!(ui.find("worktrees-error").is_some());
+    assert!(shows(&ui, "git unavailable"));
+    assert!(ui.find("worktrees-retry").is_some());
+
+    click(&mut ui, "worktrees-retry");
+    let retry = p.wait_pump(&mut ui, "derby/git.worktrees");
+    p.answer(
+        &retry,
+        json!({"items":[
+            main_worktree_item(),
+            worktree_item("wt_retry_1", "derby-retry", "feat/retry", false, false, false)
+        ]}),
+    );
+    p.until(&mut ui, |m| {
+        m.work_project().is_some_and(|p| {
+            p.work.worktrees.len() == 2 && p.work.git.worktrees_error.is_none()
+        })
+    });
+    assert!(ui.find("worktrees-error").is_none());
+    assert!(ui.find("worktree-wt_retry_1").is_some());
     drop(ui);
     p.thread.join().unwrap();
 }

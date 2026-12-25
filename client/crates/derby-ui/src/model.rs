@@ -240,6 +240,8 @@ pub enum Action {
     },
     /// Remove every clean merged linked worktree.
     WorktreePruneMerged,
+    /// Retry loading the active project's worktrees list.
+    WorktreeRefresh,
     /// Choose a room's dispatch mode.
     SetRoomParallel(bool),
     /// Choose the harness for the room pane's add-head form.
@@ -2970,6 +2972,15 @@ impl Model {
             }
             WorktreePruneMerged => {
                 self.start_prune_merged();
+                return;
+            }
+            WorktreeRefresh => {
+                if let Some(git) = self.work_git_mut() {
+                    git.worktrees_error = None;
+                }
+                if let Some(live) = &mut self.live {
+                    live.worktrees.request_refresh();
+                }
                 return;
             }
             SendRoomMessage {

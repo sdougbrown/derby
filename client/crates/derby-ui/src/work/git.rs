@@ -71,6 +71,7 @@ pub struct Git {
     pub new_worktree: NewWorktreeForm,
     pub remove_worktree: Option<WorktreeRemoval>,
     pub worktree_notice: Option<String>,
+    pub worktrees_error: Option<ReadError>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -113,10 +114,13 @@ pub(super) fn view(panel: Panel, project: &Project) -> El {
         (Section::Branches, "Branches"),
         (Section::Log, "Log"),
     ];
-    if !project.work.worktrees.is_empty() {
+    if !project.work.worktrees.is_empty() || git.worktrees_error.is_some() {
         sections.push((Section::Worktrees, "Worktrees"));
     }
-    let active = if git.section == Section::Worktrees && project.work.worktrees.is_empty() {
+    let active = if git.section == Section::Worktrees
+        && project.work.worktrees.is_empty()
+        && git.worktrees_error.is_none()
+    {
         Section::Status
     } else {
         git.section
@@ -451,11 +455,44 @@ impl View {
         block
     }
 
+    fn worktrees_error_view(&self, error: &ReadError) -> El {
+        let k = self.panel.frame.k;
+        col()
+            .w_full()
+            .gap(8.0)
+            .child(
+                text(error.message())
+                    .key("worktrees-error")
+                    .role("alert")
+                    .font(k.ty.ui)
+                    .color(k.c.danger.fg)
+                    .wrap(),
+            )
+            .child(self.action_button("worktrees-retry", "Retry", Action::WorktreeRefresh))
+    }
+
     fn worktrees(&self, project: &Project) -> El {
         let k = self.panel.frame.k;
         let work = &project.work;
         let git = &work.git;
         if work.worktrees.is_empty() {
+            if let Some(error) = &git.worktrees_error {
+                return self.worktrees_error_view(error);
+            }
+            if let Some(notice) = &git.worktree_notice {
+                return col()
+                    .w_full()
+                    .gap(8.0)
+                    .child(
+                        text(notice.as_str())
+                            .key("worktree-notice")
+                            .role("alert")
+                            .font(k.ty.ui)
+                            .color(k.c.danger.fg)
+                            .wrap(),
+                    )
+                    .child(self.panel.meta("No worktrees available"));
+            }
             return self.panel.meta("No worktrees available");
         }
         let can_prune = work
@@ -479,6 +516,9 @@ impl View {
             ));
         }
         let mut body = col().w_full().child(header).child(self.panel.rule());
+        if let Some(error) = &git.worktrees_error {
+            body = body.child(self.worktrees_error_view(error));
+        }
         if let Some(notice) = &git.worktree_notice {
             body = body.child(
                 text(notice.as_str())
