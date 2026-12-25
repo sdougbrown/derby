@@ -1,5 +1,5 @@
 use derby_wire::derby::{AvenorRunsResult, AvenorRunsResultSupervisor};
-use derby_wire::poo::{LiveRun, LiveState, LiveStateFull};
+use derby_wire::poo::{LiveLimitWait, LiveRun, LiveState, LiveStateFull};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -196,6 +196,14 @@ pub(crate) fn run(state: &LiveState) -> Option<&LiveRun> {
         LiveState::Full(s) => s.run.as_ref(),
         LiveState::Summary(s) => s.run.as_ref(),
         LiveState::Minimal(s) => s.run.as_ref(),
+    }
+}
+
+pub(crate) fn limit_wait(state: &LiveState) -> Option<&LiveLimitWait> {
+    match state {
+        LiveState::Full(s) => s.limit_wait.as_ref(),
+        LiveState::Summary(s) => s.limit_wait.as_ref(),
+        LiveState::Minimal(s) => s.limit_wait.as_ref(),
     }
 }
 

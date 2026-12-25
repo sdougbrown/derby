@@ -491,7 +491,13 @@ fn worktrees_live_fetch_populates_models_and_switcher_controls() {
         m.project(Some("derby"))
             .is_some_and(|proj| proj.work.worktrees.len() == 2)
     });
-    let worktrees = &ui.state.model.project(Some("derby")).unwrap().work.worktrees;
+    let worktrees = &ui
+        .state
+        .model
+        .project(Some("derby"))
+        .unwrap()
+        .work
+        .worktrees;
     assert_eq!(worktrees[0].id, "main");
     assert!(worktrees[0].is_main);
     assert!(!worktrees[0].dirty);
@@ -1028,9 +1034,8 @@ fn work_worktrees_list_failure_surfaces_error_and_retries() {
         ]}),
     );
     p.until(&mut ui, |m| {
-        m.work_project().is_some_and(|p| {
-            p.work.worktrees.len() == 2 && p.work.git.worktrees_error.is_none()
-        })
+        m.work_project()
+            .is_some_and(|p| p.work.worktrees.len() == 2 && p.work.git.worktrees_error.is_none())
     });
     assert!(ui.find("worktrees-error").is_none());
     assert!(ui.find("worktree-wt_retry_1").is_some());

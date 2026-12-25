@@ -399,6 +399,7 @@ impl Row {
 #[derive(Default)]
 pub(crate) struct NewSessionDraft {
     pub prompt: rune::TextEdit,
+    pub completion: crate::completion::Completion,
     pub harness_models: BTreeMap<String, Option<String>>,
     pub harness_reasoning: BTreeMap<String, Option<String>>,
     pub picker_open: bool,
@@ -531,6 +532,7 @@ pub struct Model {
     pub(crate) blocked: Option<&'static str>,
     pub(crate) new_project: Option<String>,
     pub(crate) skills: Vec<crate::completion::Skill>,
+    pub(crate) host_skills: Vec<crate::completion::Skill>,
     projects: BTreeMap<String, Project>,
     sessions: BTreeMap<String, Session>,
     transcripts: BTreeMap<String, Transcript>,
@@ -857,7 +859,12 @@ impl Model {
             return false;
         };
         self.status = Some(next.status.label());
-        self.new_project = next.new_project.clone();
+        if self.new_project != next.new_project {
+            self.new_draft.worktree = NewSessionWorktree::Main;
+            self.new_draft.new_worktree_name = rune::TextEdit::default();
+            self.new_draft.new_worktree_branch = rune::TextEdit::default();
+            self.new_project = next.new_project.clone();
+        }
         self.notice = next.notice.clone();
         if matches!(
             next.status,
@@ -867,6 +874,9 @@ impl Model {
         }
         self.blocked = next.blocked;
         self.skills = next.editor.skills.clone();
+        if !self.skills.is_empty() && self.host_skills != self.skills {
+            self.host_skills = self.skills.clone();
+        }
         let changed = !std::sync::Arc::ptr_eq(&live.current.catalog, &next.catalog);
         let selection_changed = live.current.selected != next.selected;
         if changed {
@@ -948,10 +958,7 @@ impl Model {
             self.group();
         }
         self.node = node;
-        if self.harness != harness {
-            self.harness = harness;
-            self.reset_harness();
-        }
+        self.harness = harness;
         let rooms_changed = self.room_catalog != room_catalog;
         self.room = room;
         self.room_catalog = room_catalog;
@@ -961,7 +968,7 @@ impl Model {
         self.harness_models = harness_models;
         self.harness_usage = harness_usage;
         self.poo_models = poo_models;
-        self.reset_placement();
+        self.reconcile_new_session_form();
         if (selection_changed || changed) && self.selected != selected {
             self.selected = None;
             self.mode = Mode::Browse;
@@ -1041,6 +1048,7 @@ impl Model {
             blocked: None,
             new_project: None,
             skills: vec![],
+            host_skills: vec![],
             projects: projects.into_iter().map(|p| (p.id.clone(), p)).collect(),
             sessions: BTreeMap::new(),
             transcripts: BTreeMap::new(),
@@ -1455,41 +1463,127 @@ impl Model {
         self.caps.unwrap_or_else(derby_state::native_caps)
     }
 
-    fn reset_harness(&mut self) {
-        let allowed = self
-            .harness_choices()
-            .is_some_and(|choices| choices.contains(&self.new_harness));
-        if !allowed {
-            self.new_harness = "poo".into();
-        }
+    /// Evaluate the declarative Umpire availability model for the New Session /
+    /// New Room form against current draft values and host capabilities.
+    pub(crate) fn new_session_form(&self) -> derby_state::new_session_form::NewSessionFormView {
+        self.new_session_form_with_placement(
+            (!self.new_placement.is_empty()).then(|| self.new_placement.clone()),
+        )
     }
 
-    fn reset_placement(&mut self) {
-        let keep = self.placement_options().is_some_and(|(placements, stale)| {
-            !stale
-                && !self.new_placement.is_empty()
-                && placements
+    fn new_session_form_with_placement(
+        &self,
+        placement: Option<String>,
+    ) -> derby_state::new_session_form::NewSessionFormView {
+        use derby_state::new_session_form::{
+            NewSessionConditions, NewSessionForm, NewSessionValues,
+        };
+        let worktree = match self.new_draft.worktree {
+            NewSessionWorktree::Main => "main",
+            NewSessionWorktree::Existing(_) => "existing",
+            NewSessionWorktree::New => "new",
+        };
+        let selected_model = self.new_selected_model();
+        let selected_reasoning = self.new_selected_reasoning();
+        let values = NewSessionValues {
+            mode: match self.new_draft.mode {
+                NewSessionMode::Session => "session".into(),
+                NewSessionMode::Room => "room".into(),
+            },
+            worktree: worktree.into(),
+            new_worktree_name: self.new_draft.new_worktree_name.text.clone(),
+            new_worktree_branch: self.new_draft.new_worktree_branch.text.clone(),
+            harness: self.new_harness.clone(),
+            model: selected_model.clone(),
+            reasoning: selected_reasoning,
+            placement,
+            room_name: self.new_draft.room.name.text.clone(),
+            room_heads_count: self.new_draft.room.heads.len(),
+        };
+        let project_has_worktrees = self
+            .new_project
+            .as_deref()
+            .and_then(|id| self.project(Some(id)))
+            .is_some_and(|project| !project.work.worktrees.is_empty());
+        let harness_choices = self.harness_choices();
+        let has_harnesses = harness_choices.is_some();
+        let available_harnesses = harness_choices.unwrap_or_else(|| vec!["poo".into()]);
+        let agy_catalog_ready = matches!(
+            self.harness_models.get("agy"),
+            Some(derby_state::HarnessModelsState::Ready(result)) if result.error.is_none()
+        ) || matches!(
+            self.harness_models.get("agy"),
+            Some(derby_state::HarnessModelsState::Idle | derby_state::HarnessModelsState::Loading)
+        );
+        let reasoning_levels =
+            self.reasoning_levels_for(&self.new_harness, selected_model.as_deref());
+        let (has_placements, placements_stale, placement_ids) = match self.node_info.as_ref() {
+            Some(derby_state::NodeInfoState::Ready(info)) if !info.placements.is_empty() => (
+                true,
+                info.placements_stale.unwrap_or(false),
+                info.placements
                     .iter()
-                    .any(|placement| placement.id.as_str() == self.new_placement)
-        });
-        if !keep {
-            self.new_placement.clear();
-        }
+                    .map(|p| p.id.as_str().to_owned())
+                    .collect(),
+            ),
+            _ => (false, false, Vec::new()),
+        };
+        let has_agy_usage = self.harness_usage.is_some();
+        let conditions = NewSessionConditions {
+            rooms_supported: self.room_capability().is_some(),
+            project_has_worktrees,
+            has_harnesses,
+            available_harnesses,
+            agy_catalog_ready,
+            reasoning_levels,
+            has_placements,
+            placements_stale,
+            placement_ids,
+            has_agy_usage,
+        };
+        NewSessionForm::global()
+            .evaluate(&values, &conditions)
+            .expect("new_session.umpire.json evaluation must succeed")
     }
 
-    fn selected_placement(&self) -> String {
-        let keep = self.placement_options().is_some_and(|(placements, stale)| {
-            !stale
-                && !self.new_placement.is_empty()
-                && placements
-                    .iter()
-                    .any(|placement| placement.id.as_str() == self.new_placement)
-        });
-        if keep {
-            self.new_placement.clone()
-        } else {
-            String::new()
+    fn reconcile_new_session_form(&mut self) {
+        let mut view = self.new_session_form();
+        let mut recheck = false;
+        if !view.mode_fair() {
+            self.new_draft.mode = NewSessionMode::Session;
+            self.new_draft.completion = Default::default();
+            recheck = true;
         }
+        if recheck {
+            view = self.new_session_form();
+            recheck = false;
+        }
+        if !view.worktree_visible() && self.new_draft.worktree != NewSessionWorktree::Main {
+            self.new_draft.worktree = NewSessionWorktree::Main;
+            self.new_draft.new_worktree_name = rune::TextEdit::default();
+            self.new_draft.new_worktree_branch = rune::TextEdit::default();
+        }
+        if self.new_draft.mode == NewSessionMode::Session {
+            if self.new_harness != "poo" && (!view.harness_fair() || !view.harness_visible()) {
+                self.new_harness = "poo".into();
+                self.new_draft.completion = Default::default();
+                recheck = true;
+            }
+            if recheck {
+                view = self.new_session_form();
+            }
+            if !self.new_placement.is_empty()
+                && (!view.placement_enabled() || !view.placement_fair())
+            {
+                self.new_placement.clear();
+            }
+            if self.new_selected_reasoning().is_some()
+                && (!view.reasoning_enabled() || !view.reasoning_fair())
+            {
+                self.new_draft.harness_reasoning.remove(&self.new_harness);
+            }
+        }
+        self.refresh_new_session_prompt();
     }
 
     /// The reasoning levels a harness/model pair declares.
@@ -1577,10 +1671,13 @@ impl Model {
     /// Whether the model control is a searchable picker (true) or the agy
     /// free-text fallback (false).
     pub(crate) fn new_model_picker_available(&self) -> bool {
-        self.new_model_picker_available_for(ModelPickerTarget::Session)
+        self.new_session_form().model_picker_enabled()
     }
 
     pub(crate) fn new_model_picker_available_for(&self, target: ModelPickerTarget) -> bool {
+        if target == ModelPickerTarget::Session {
+            return self.new_session_form().model_picker_enabled();
+        }
         let harness = self.picker_harness(target);
         match harness.as_str() {
             "poo" => true,
@@ -1767,6 +1864,7 @@ impl Model {
 
     fn finish_new_session(&mut self) {
         self.new_draft.prompt = rune::TextEdit::default();
+        self.new_draft.completion = Default::default();
         self.new_draft.picker_open = false;
         self.new_draft.picker_target = None;
         self.new_draft.picker_search = rune::TextEdit::default();
@@ -1958,31 +2056,45 @@ impl Model {
         if prompt.trim().is_empty() || self.new_draft.creating {
             return None;
         }
-        let harness = self
-            .harness_choices()
-            .filter(|choices| choices.contains(&self.new_harness))
-            .map_or_else(|| "poo".into(), |_| self.new_harness.clone());
-        let model = if self.new_model_picker_available() {
+        let form = self.new_session_form();
+        let harness = if form.harness_visible() && form.harness_fair() {
+            self.new_harness.clone()
+        } else {
+            "poo".into()
+        };
+        let model = if form.model_picker_enabled() {
             self.new_draft
                 .harness_models
                 .get(&harness)
                 .cloned()
                 .flatten()
                 .unwrap_or_default()
-        } else {
+        } else if form.model_input_enabled() {
             self.new_model.text.trim().to_owned()
+        } else {
+            String::new()
         };
         let levels =
             self.reasoning_levels_for(&harness, (!model.is_empty()).then_some(model.as_str()));
-        let reasoning = self
-            .new_draft
-            .harness_reasoning
-            .get(&harness)
-            .cloned()
-            .flatten()
-            .filter(|level| levels.iter().any(|declared| declared == level))
-            .unwrap_or_default();
-        let placement = self.selected_placement();
+        let reasoning = if form.reasoning_enabled() && form.reasoning_fair() {
+            self.new_draft
+                .harness_reasoning
+                .get(&harness)
+                .cloned()
+                .flatten()
+                .filter(|level| levels.iter().any(|declared| declared == level))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let placement = if !self.new_placement.is_empty()
+            && form.placement_enabled()
+            && form.placement_fair()
+        {
+            self.new_placement.clone()
+        } else {
+            String::new()
+        };
         Some(Action::CreateAndSend {
             working_dir,
             harness,
@@ -2347,6 +2459,25 @@ impl Model {
     pub(crate) fn skills(&self) -> &[crate::completion::Skill] {
         &self.skills
     }
+
+    /// Skills available for autocomplete/highlighting on the New Session screen
+    /// when creating a Poo session (cached from opened sessions on this host).
+    pub(crate) fn new_session_skills(&self) -> &[crate::completion::Skill] {
+        if self.new_harness != "poo" || self.new_draft.mode != NewSessionMode::Session {
+            return &[];
+        }
+        if !self.host_skills.is_empty() {
+            &self.host_skills
+        } else {
+            &self.skills
+        }
+    }
+
+    pub(crate) fn refresh_new_session_prompt(&mut self) {
+        let skills = self.new_session_skills().to_vec();
+        crate::completion::sync_edit(&self.new_draft.prompt, &mut self.new_draft.completion);
+        crate::draft::apply_skill_marks(&mut self.new_draft.prompt, &skills);
+    }
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn local_files(&self) -> bool {
         self.live.as_ref().is_none_or(|live| {
@@ -2415,6 +2546,50 @@ impl Model {
         self.selected()
             .and_then(|s| self.transcript(&s.id))
             .is_some_and(|t| t.streaming() || t.ask().is_some())
+    }
+    /// Short status label for the working indicator above the composer, when
+    /// the selected session is actively sending, running, thinking, settling,
+    /// or waiting for a provider limit reset.
+    pub fn working_label(&self) -> Option<&'static str> {
+        let selected = self.selected()?;
+        let transcript = self.transcript(&selected.id);
+        if transcript.is_some_and(|t| t.ask().is_some()) {
+            return None;
+        }
+        let thinking = transcript.is_some_and(|t| {
+            matches!(
+                t.entries.last(),
+                Some(crate::transcript::Entry::Reasoning {
+                    streaming: true,
+                    ..
+                })
+            )
+        });
+        let sending = self
+            .draft()
+            .is_some_and(|d| matches!(d.status(), crate::draft::Status::Sending));
+        if let Some(live) = &self.live {
+            let proj = &live.current.transcript;
+            if proj.limit_wait {
+                return Some("Waiting for rate limit");
+            }
+            if proj.active {
+                return Some(if thinking { "Thinking" } else { "Working" });
+            }
+            return match proj.run_phase.as_deref() {
+                Some("settling") => Some("Finishing"),
+                Some("reserved" | "pending") => Some("Working"),
+                _ if sending => Some("Working"),
+                _ => None,
+            };
+        }
+        if transcript.is_some_and(Transcript::streaming) {
+            Some(if thinking { "Thinking" } else { "Working" })
+        } else if sending {
+            Some("Working")
+        } else {
+            None
+        }
     }
     pub fn primary(&self) -> Option<Primary> {
         if self.work_project().is_some_and(|p| {
@@ -2904,11 +3079,13 @@ impl Model {
                 if self.new_draft.mode != mode {
                     self.new_draft.mode = mode;
                     self.new_draft.error = None;
+                    self.new_draft.completion = Default::default();
                     self.close_new_model_picker();
                 }
                 if mode == NewSessionMode::Room {
                     self.ensure_room_draft();
                 }
+                self.reconcile_new_session_form();
                 return;
             }
             SetNewSessionWorktree(worktree) => {
@@ -3547,22 +3724,20 @@ impl Model {
             {
                 let changed = self.new_harness != harness;
                 self.new_harness = harness;
-                self.reset_placement();
                 if changed {
+                    self.new_draft.completion = Default::default();
                     self.close_new_model_picker();
                 }
+                self.reconcile_new_session_form();
                 let harness = self.new_harness.clone();
                 self.ensure_harness_catalog_for(&harness);
                 return;
             }
             SetPlacement(placement)
-                if placement.is_empty()
-                    || self.placement_options().is_some_and(|(placements, stale)| {
-                        !stale
-                            && placements
-                                .iter()
-                                .any(|entry| entry.id.as_str() == placement)
-                    }) =>
+                if placement.is_empty() || {
+                    let view = self.new_session_form_with_placement(Some(placement.clone()));
+                    view.placement_enabled() && view.placement_fair()
+                } =>
             {
                 self.new_placement = placement;
                 return;

@@ -2216,6 +2216,22 @@
       },
       "type": "object"
     },
+    "LiveLimitWait": {
+      "additionalProperties": false,
+      "properties": {
+        "run_id": {
+          "type": "string"
+        },
+        "until": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "run_id",
+        "until"
+      ],
+      "type": "object"
+    },
     "LiveModel": {
       "additionalProperties": false,
       "properties": {
@@ -2445,6 +2461,13 @@
             "null"
           ]
         },
+        "limit_wait": {
+          "$ref": "#/$defs/LiveLimitWait",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "model": {
           "$ref": "#/$defs/LiveModel"
         },
@@ -2495,6 +2518,13 @@
       "properties": {
         "admission": {
           "type": "string"
+        },
+        "limit_wait": {
+          "$ref": "#/$defs/LiveLimitWait",
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "rev": {
           "type": "integer"
@@ -2574,6 +2604,13 @@
           "additionalProperties": {
             "type": "integer"
           },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "limit_wait": {
+          "$ref": "#/$defs/LiveLimitWait",
           "type": [
             "object",
             "null"

@@ -234,14 +234,14 @@ fn pinned_ask_reveals_the_controls_without_answering() {
 #[test]
 fn silks_reflows_streaming_prose() {
     let mut rt = scene("transcript-streaming");
-    let before = rt.find("streaming").unwrap().1;
+    let before = rt.presented("entry-2").unwrap().0[3];
     click(&mut rt, "nav-nodes");
     let [x, y, w, h] = rt.presented("Font size").unwrap().0;
     rt.pointer_down(x + w * 0.84, y + h / 2.0);
     rt.pointer_up(x + w * 0.84, y + h / 2.0);
     rt.frame(0.3);
     click(&mut rt, "nav-sessions");
-    assert!(rt.find("streaming").unwrap().1 > before);
+    assert!(rt.presented("entry-2").unwrap().0[3] > before);
 }
 
 #[test]

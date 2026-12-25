@@ -9,7 +9,7 @@ use derby_theme::ComposerStyle;
 use rune::{El, Key, Tx, col, el, icon, row, text};
 #[cfg(target_os = "ios")]
 use rune_kit_core::{Button, ButtonVariant, Dialog};
-use rune_kit_core::{Kit, SegmentedControl, TextArea};
+use rune_kit_core::{Kit, SegmentedControl, Spinner, TextArea};
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod web;
@@ -449,6 +449,10 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
     };
     let field = TextArea::new(&draft.edit)
         .plain()
+        .spans(crate::draft::skill_highlight_spans(
+            &draft.edit,
+            k.c.bg_accent,
+        ))
         .label("Message")
         .description("Shift+Enter or Ctrl+J adds a line. Shift+Tab cycles reasoning while idle.")
         .on_key_preview(|s: &mut State, event, _| {
@@ -546,6 +550,24 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
         )
     };
     let mut composer = col().w_full();
+    if frame.height >= 320.0
+        && s.model.blocked.is_none()
+        && let Some(label) = s.model.working_label()
+    {
+        composer = composer.child(
+            row()
+                .key("composer-working")
+                .role("status")
+                .label(label)
+                .w_full()
+                .center_y()
+                .gap(6.0)
+                .px(8.0)
+                .pb(6.0)
+                .child(Spinner::new().size(12.0).color(k.c.text_muted).build(k))
+                .child(text(label).font(k.ty.ui).color(k.c.text_muted)),
+        );
+    }
     if let Some(notice) = crate::settings::notice(s, frame) {
         composer = composer.child(notice);
     }

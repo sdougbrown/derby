@@ -19,7 +19,7 @@
             0.0,
             0.0,
             390.0,
-            820.0
+            763.0
           ],
           "children": [
             {
@@ -232,9 +232,19 @@
             {
               "bounds": [
                 0.0,
+                96.0,
+                390.0,
+                1.0
+              ],
+              "key": "work-rule",
+              "role": "group"
+            },
+            {
+              "bounds": [
+                0.0,
                 97.0,
                 390.0,
-                723.0
+                666.0
               ],
               "children": [
                 {
@@ -317,7 +327,7 @@
                     0.0,
                     157.0,
                     390.0,
-                    663.0
+                    606.0
                   ],
                   "children": [
                     {
@@ -388,7 +398,7 @@
                         0.0,
                         255.0,
                         390.0,
-                        557.0
+                        500.0
                       ],
                       "children": [
                         {
@@ -647,7 +657,7 @@
         {
           "bounds": [
             0.0,
-            820.0,
+            764.0,
             390.0,
             24.0
           ],
@@ -655,7 +665,7 @@
             {
               "bounds": [
                 12.0,
-                822.0,
+                766.0,
                 257.2,
                 20.0
               ],
@@ -665,7 +675,7 @@
             {
               "bounds": [
                 291.2,
-                822.0,
+                766.0,
                 86.8,
                 20.0
               ],
@@ -678,6 +688,99 @@
           "states": [
             "live-polite"
           ]
+        },
+        {
+          "bounds": [
+            0.0,
+            788.0,
+            390.0,
+            56.0
+          ],
+          "children": [
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                0.0,
+                789.0,
+                78.0,
+                55.0
+              ],
+              "description": "Sessions across projects",
+              "key": "nav-sessions",
+              "name": "Sessions",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                78.0,
+                789.0,
+                78.0,
+                55.0
+              ],
+              "description": "Avenor conversations, groups and workflows",
+              "key": "nav-overview",
+              "name": "Overview",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                156.0,
+                789.0,
+                78.0,
+                55.0
+              ],
+              "description": "Project work",
+              "key": "nav-work",
+              "name": "Work",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                234.0,
+                789.0,
+                78.0,
+                55.0
+              ],
+              "description": "Nodes, places and appearance",
+              "key": "nav-nodes",
+              "name": "Nodes",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                312.0,
+                789.0,
+                78.0,
+                55.0
+              ],
+              "description": "Start a new session",
+              "key": "nav-new",
+              "name": "New session",
+              "role": "button"
+            }
+          ],
+          "key": "nav-bottom",
+          "name": "Main navigation",
+          "role": "navigation"
         }
       ],
       "key": "kit-root",

@@ -1725,3 +1725,98 @@ fn fork_reply_outlives_source_close_or_detach() {
         );
     }
 }
+
+#[test]
+fn early_event_before_create_reply_is_replayed_without_replay_gap() {
+    let mut c = Client::new();
+    c.initialize(true);
+    let create = c.send(Method::SessionCreate, json!({"working_dir":"-"}));
+    // Older proxy builds can emit seq 1 (for example feed.started) before the
+    // session/create reply reaches the client.
+    assert!(
+        c.event(
+            1,
+            "feed.started",
+            json!({"feed":"avenor-status","origin":"feed","attempt":1})
+        )
+        .is_empty()
+    );
+    let commands = c.result(create, info(2));
+    c.expect(
+        commands,
+        Method::SessionLiveState,
+        json!({"session_id":"s"}),
+    );
+    assert!(c.session().subscribed());
+    assert_eq!(c.session().seq(), 1);
+    assert!(
+        c.event(
+            2,
+            "run.started",
+            json!({"run_id":"r1","trigger":"prompt","prompt_hash":"abc"})
+        )
+        .is_empty()
+    );
+    assert!(c.session().subscribed());
+    assert_eq!(c.session().seq(), 2);
+    assert!(c.session().fault().is_none());
+}
+
+#[test]
+fn explicit_attach_retries_a_blocked_session() {
+    let mut c = Client::new();
+    c.initialize(true);
+    c.create();
+    // Skip seq 1 to force ReplayGap -> Phase::Blocked.
+    let commands = c.event(
+        2,
+        "run.started",
+        json!({"run_id":"r1","trigger":"prompt","prompt_hash":"abc"}),
+    );
+    let page = c.expect(
+        commands,
+        Method::SessionHistory,
+        json!({"session_id":"s","include_thinking":true}),
+    );
+    let commands = c.result(page, json!({"items":[],"has_more":false}));
+    let pull = c.expect(
+        commands,
+        Method::SessionLiveState,
+        json!({"session_id":"s"}),
+    );
+    assert!(c.result(pull, minimal(2, 2)).is_empty());
+    assert!(!c.session().subscribed());
+    assert_eq!(c.session().fault(), Some(&Fault::ReplayGap));
+
+    // Clicking Retry calls Store::attach("s"). Because the server still holds
+    // this connection's subscription, Derby must detach first so live frames
+    // cannot interleave with the fresh full re-attach replay.
+    let retry = c
+        .store
+        .attach("s")
+        .expect("blocked session must allow explicit retry attach");
+    let detach = c.expect(
+        vec![retry],
+        Method::SessionDetach,
+        json!({"session_id":"s"}),
+    );
+    let commands = c.result(detach, json!({}));
+    let attach = c.expect(commands, Method::SessionAttach, json!({"session_id":"s"}));
+    assert!(
+        c.event(
+            1,
+            "run.started",
+            json!({"run_id":"r1","trigger":"prompt","prompt_hash":"abc"})
+        )
+        .is_empty()
+    );
+    let commands = c.result(attach, json!({"session_id":"s","opening":2,"replayed":1}));
+    c.expect(
+        commands,
+        Method::SessionLiveState,
+        json!({"session_id":"s"}),
+    );
+    assert!(c.session().subscribed());
+    assert_eq!(c.session().seq(), 1);
+    assert!(c.session().fault().is_none());
+}

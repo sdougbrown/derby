@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	pooFixtureVersion      = "v0.34.1"
+	pooFixtureVersion      = "v0.36.0"
 	pooFixtureCallTimeout  = 15 * time.Second
 	pooFixtureStartTimeout = 20 * time.Second
 )

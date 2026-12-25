@@ -209,33 +209,9 @@ impl Draft {
         self.completion = Default::default();
     }
 
-    /// Underline the session skills the draft mentions, leaving pill spans alone.
+    /// Bold the session skills the draft mentions, leaving pill spans alone.
     pub(crate) fn refresh_mentions(&mut self, skills: &[crate::completion::Skill]) {
-        let names: Vec<String> = skills
-            .iter()
-            .filter(|skill| !skill.name.is_empty())
-            .map(|skill| skill.name.clone())
-            .collect();
-        let pills: Vec<(std::ops::Range<usize>, String)> = self
-            .edit
-            .pills()
-            .map(|(range, id)| (range, id.to_owned()))
-            .collect();
-        let mut marks: Vec<rune::MarkRange> = pills
-            .iter()
-            .map(|(range, id)| rune::MarkRange::new(range.clone(), rune::Mark::Pill(id.clone())))
-            .collect();
-        for (start, end) in crate::mention::find(&self.edit.text, &names) {
-            if !pills
-                .iter()
-                .any(|(pill, _)| pill.start < end && start < pill.end)
-            {
-                marks.push(rune::MarkRange::new(start..end, rune::Mark::Underline));
-            }
-        }
-        if self.edit.marks() != marks.as_slice() {
-            self.edit.set_marks(marks);
-        }
+        apply_skill_marks(&mut self.edit, skills);
     }
 
     /// The submitted text with every pill expanded back to what the person pasted.
@@ -389,6 +365,45 @@ mod tests {
         assert_eq!(restored.edit.text, "[Pasted 3 lines][Pasted 2 lines]");
         assert_eq!(restored.expanded_text(), "first\nsecond\nthirdanother\ntwo");
     }
+
+    #[test]
+    fn skill_marks_stay_theme_neutral_and_resolve_accent_spans_at_render_time() {
+        let mut draft = Draft::default();
+        assert!(draft.paste("line one\nline two"));
+        draft.edit.insert(" /saddle-up");
+        let skills = [crate::completion::Skill {
+            name: "saddle-up".into(),
+            description: "Prepare the branch.".into(),
+        }];
+        draft.refresh_mentions(&skills);
+
+        let mention_start = draft.edit.text.find("/saddle-up").unwrap();
+        let mention_end = mention_start + "/saddle-up".len();
+        assert!(
+            draft
+                .edit
+                .marks()
+                .iter()
+                .all(|m| !matches!(m.mark, rune::Mark::Color(_))),
+            "persisted marks must stay theme-neutral: {:?}",
+            draft.edit.marks()
+        );
+        assert!(draft.edit.marks().contains(&rune::MarkRange::new(
+            mention_start..mention_end,
+            rune::Mark::Bold
+        )));
+
+        let cobalt = derby_theme::Accent::Cobalt.color(true);
+        let crimson = derby_theme::Accent::Crimson.color(false);
+        assert_eq!(
+            skill_highlight_spans(&draft.edit, cobalt),
+            vec![rune::Span::new(mention_start, mention_end).color(cobalt)]
+        );
+        assert_eq!(
+            skill_highlight_spans(&draft.edit, crimson),
+            vec![rune::Span::new(mention_start, mention_end).color(crimson)]
+        );
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -397,4 +412,44 @@ pub enum Recovery {
     Discard,
     Confirm,
     Cancel,
+}
+
+/// Apply theme-neutral bold marks to recognized skill mentions in a `TextEdit`,
+/// leaving existing inline pills untouched.
+pub(crate) fn apply_skill_marks(edit: &mut TextEdit, skills: &[crate::completion::Skill]) {
+    let names: Vec<String> = skills
+        .iter()
+        .filter(|skill| !skill.name.is_empty())
+        .map(|skill| skill.name.clone())
+        .collect();
+    let pills: Vec<(std::ops::Range<usize>, String)> = edit
+        .pills()
+        .map(|(range, id)| (range, id.to_owned()))
+        .collect();
+    let mut marks: Vec<rune::MarkRange> = pills
+        .iter()
+        .map(|(range, id)| rune::MarkRange::new(range.clone(), rune::Mark::Pill(id.clone())))
+        .collect();
+    for (start, end) in crate::mention::find(&edit.text, &names) {
+        if !pills
+            .iter()
+            .any(|(pill, _)| pill.start < end && start < pill.end)
+        {
+            marks.push(rune::MarkRange::new(start..end, rune::Mark::Bold));
+        }
+    }
+    if edit.marks() != marks.as_slice() {
+        edit.set_marks(marks);
+    }
+}
+
+/// Build paint-only accent color spans for recognized skill mentions in `edit`,
+/// resolving the active theme color at render time without mutating or cloning
+/// the `TextEdit`.
+pub(crate) fn skill_highlight_spans(edit: &TextEdit, color: rune::Color) -> Vec<rune::Span> {
+    edit.marks()
+        .iter()
+        .filter(|m| m.mark == rune::Mark::Bold)
+        .map(|m| rune::Span::new(m.start, m.end).color(color))
+        .collect()
 }

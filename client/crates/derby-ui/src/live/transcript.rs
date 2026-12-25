@@ -50,6 +50,8 @@ pub(crate) struct Projection {
     asks: Vec<(Ask, Value)>,
     activity: Vec<Activity>,
     pub active: bool,
+    pub run_phase: Option<String>,
+    pub limit_wait: bool,
     runs_truncated: bool,
 }
 impl Projection {
@@ -313,6 +315,8 @@ pub(super) fn project(s: &Session) -> Projection {
     if let Some(active) = s.active_run() {
         p.active = active;
     }
+    p.run_phase = s.run_phase().map(str::to_owned);
+    p.limit_wait = s.limit_wait().is_some();
     for entry in &mut p.entries {
         match entry {
             Entry::Message { streaming, .. } | Entry::Reasoning { streaming, .. } => {

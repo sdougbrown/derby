@@ -18,16 +18,16 @@
           "bounds": [
             0.0,
             0.0,
-            1280.0,
-            776.0
+            1227.0,
+            775.0
           ],
           "children": [
             {
               "bounds": [
                 0.0,
                 0.0,
-                1280.0,
-                776.0
+                1227.0,
+                775.0
               ],
               "children": [
                 {
@@ -35,7 +35,7 @@
                     0.0,
                     0.0,
                     288.0,
-                    776.0
+                    775.0
                   ],
                   "children": [
                     {
@@ -43,7 +43,7 @@
                         0.0,
                         0.0,
                         288.0,
-                        776.0
+                        775.0
                       ],
                       "children": [
                         {
@@ -61,7 +61,7 @@
                             0.0,
                             48.0,
                             288.0,
-                            728.0
+                            727.0
                           ],
                           "children": [
                             {
@@ -69,7 +69,7 @@
                                 0.0,
                                 48.0,
                                 288.0,
-                                728.0
+                                727.0
                               ],
                               "children": [
                                 {
@@ -77,75 +77,50 @@
                                     0.0,
                                     48.0,
                                     288.0,
-                                    104.0
+                                    52.0
                                   ],
                                   "children": [
                                     {
                                       "bounds": [
-                                        16.0,
-                                        64.0,
-                                        190.3,
-                                        20.0
-                                      ],
-                                      "name": "workstation",
-                                      "role": "label"
-                                    },
-                                    {
-                                      "bounds": [
-                                        228.3,
-                                        64.0,
-                                        43.8,
-                                        20.0
-                                      ],
-                                      "name": "Offline",
-                                      "role": "label"
-                                    },
-                                    {
-                                      "bounds": [
                                         8.0,
-                                        96.0,
+                                        60.0,
                                         272.0,
-                                        12.0
-                                      ],
-                                      "name": "NEW SESSION",
-                                      "role": "label"
-                                    },
-                                    {
-                                      "actions": [
-                                        "click",
-                                        "focus"
-                                      ],
-                                      "bounds": [
-                                        8.0,
-                                        112.0,
-                                        32.0,
                                         32.0
                                       ],
-                                      "description": "Start a new session in the chosen location",
-                                      "key": "new",
-                                      "name": "New session",
-                                      "role": "button"
-                                    },
-                                    {
-                                      "actions": [
-                                        "click",
-                                        "focus",
-                                        "expand"
+                                      "children": [
+                                        {
+                                          "bounds": [
+                                            16.0,
+                                            66.0,
+                                            220.0,
+                                            20.0
+                                          ],
+                                          "name": "Sessions",
+                                          "role": "label"
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "expand"
+                                          ],
+                                          "bounds": [
+                                            240.0,
+                                            60.0,
+                                            32.0,
+                                            32.0
+                                          ],
+                                          "description": "Filter sessions",
+                                          "key": "open-filter",
+                                          "name": "Filter sessions",
+                                          "role": "button",
+                                          "states": [
+                                            "collapsed"
+                                          ]
+                                        }
                                       ],
-                                      "bounds": [
-                                        46.0,
-                                        112.0,
-                                        234.0,
-                                        32.0
-                                      ],
-                                      "description": "Choose where new sessions start",
-                                      "hasPopup": "menu",
-                                      "key": "new-location",
-                                      "name": "New session location: Isolated workspace",
-                                      "role": "button",
-                                      "states": [
-                                        "collapsed"
-                                      ]
+                                      "key": "sessions-header-bar",
+                                      "role": "group"
                                     }
                                   ],
                                   "key": "sidebar-header",
@@ -159,9 +134,9 @@
                                   ],
                                   "bounds": [
                                     0.0,
-                                    152.0,
+                                    100.0,
                                     288.0,
-                                    576.0
+                                    675.0
                                   ],
                                   "children": [
                                     {
@@ -170,7 +145,7 @@
                                       ],
                                       "bounds": [
                                         0.0,
-                                        152.0,
+                                        100.0,
                                         288.0,
                                         336.0
                                       ],
@@ -181,7 +156,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            152.0,
+                                            100.0,
                                             272.0,
                                             28.0
                                           ],
@@ -195,7 +170,7 @@
                                               ],
                                               "bounds": [
                                                 8.0,
-                                                152.0,
+                                                100.0,
                                                 28.0,
                                                 28.0
                                               ],
@@ -214,7 +189,7 @@
                                               ],
                                               "bounds": [
                                                 36.0,
-                                                152.0,
+                                                100.0,
                                                 212.0,
                                                 28.0
                                               ],
@@ -225,7 +200,7 @@
                                                   ],
                                                   "bounds": [
                                                     239.3,
-                                                    156.0,
+                                                    104.0,
                                                     8.7,
                                                     20.0
                                                   ],
@@ -246,7 +221,7 @@
                                               ],
                                               "bounds": [
                                                 248.0,
-                                                152.0,
+                                                100.0,
                                                 32.0,
                                                 28.0
                                               ],
@@ -271,7 +246,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            180.0,
+                                            128.0,
                                             272.0,
                                             28.0
                                           ],
@@ -292,7 +267,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            208.0,
+                                            156.0,
                                             272.0,
                                             28.0
                                           ],
@@ -313,7 +288,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            236.0,
+                                            184.0,
                                             272.0,
                                             28.0
                                           ],
@@ -331,7 +306,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            264.0,
+                                            212.0,
                                             272.0,
                                             28.0
                                           ],
@@ -345,7 +320,7 @@
                                               ],
                                               "bounds": [
                                                 8.0,
-                                                264.0,
+                                                212.0,
                                                 28.0,
                                                 28.0
                                               ],
@@ -364,7 +339,7 @@
                                               ],
                                               "bounds": [
                                                 36.0,
-                                                264.0,
+                                                212.0,
                                                 212.0,
                                                 28.0
                                               ],
@@ -375,7 +350,7 @@
                                                   ],
                                                   "bounds": [
                                                     239.5,
-                                                    268.0,
+                                                    216.0,
                                                     8.6,
                                                     20.0
                                                   ],
@@ -396,7 +371,7 @@
                                               ],
                                               "bounds": [
                                                 248.0,
-                                                264.0,
+                                                212.0,
                                                 32.0,
                                                 28.0
                                               ],
@@ -421,7 +396,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            292.0,
+                                            240.0,
                                             272.0,
                                             28.0
                                           ],
@@ -442,7 +417,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            320.0,
+                                            268.0,
                                             272.0,
                                             28.0
                                           ],
@@ -460,7 +435,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            348.0,
+                                            296.0,
                                             272.0,
                                             28.0
                                           ],
@@ -474,7 +449,7 @@
                                               ],
                                               "bounds": [
                                                 8.0,
-                                                348.0,
+                                                296.0,
                                                 28.0,
                                                 28.0
                                               ],
@@ -493,7 +468,7 @@
                                               ],
                                               "bounds": [
                                                 36.0,
-                                                348.0,
+                                                296.0,
                                                 212.0,
                                                 28.0
                                               ],
@@ -504,7 +479,7 @@
                                                   ],
                                                   "bounds": [
                                                     242.3,
-                                                    352.0,
+                                                    300.0,
                                                     5.7,
                                                     20.0
                                                   ],
@@ -525,7 +500,7 @@
                                               ],
                                               "bounds": [
                                                 248.0,
-                                                348.0,
+                                                296.0,
                                                 32.0,
                                                 28.0
                                               ],
@@ -550,7 +525,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            376.0,
+                                            324.0,
                                             272.0,
                                             28.0
                                           ],
@@ -571,7 +546,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            404.0,
+                                            352.0,
                                             272.0,
                                             28.0
                                           ],
@@ -591,7 +566,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            432.0,
+                                            380.0,
                                             272.0,
                                             28.0
                                           ],
@@ -612,7 +587,7 @@
                                           ],
                                           "bounds": [
                                             8.0,
-                                            460.0,
+                                            408.0,
                                             272.0,
                                             28.0
                                           ],
@@ -641,55 +616,6 @@
                                   "states": [
                                     "clips"
                                   ]
-                                },
-                                {
-                                  "bounds": [
-                                    0.0,
-                                    728.0,
-                                    288.0,
-                                    48.0
-                                  ],
-                                  "children": [
-                                    {
-                                      "actions": [
-                                        "click",
-                                        "focus"
-                                      ],
-                                      "bounds": [
-                                        8.0,
-                                        736.0,
-                                        32.0,
-                                        32.0
-                                      ],
-                                      "description": "Appearance",
-                                      "hasPopup": "dialog",
-                                      "key": "appearance",
-                                      "name": "Appearance",
-                                      "role": "button"
-                                    },
-                                    {
-                                      "actions": [
-                                        "click",
-                                        "focus",
-                                        "expand"
-                                      ],
-                                      "bounds": [
-                                        44.0,
-                                        736.0,
-                                        32.0,
-                                        32.0
-                                      ],
-                                      "description": "Filter sessions",
-                                      "key": "open-filter",
-                                      "name": "Filter sessions",
-                                      "role": "button",
-                                      "states": [
-                                        "collapsed"
-                                      ]
-                                    }
-                                  ],
-                                  "key": "sidebar-footer",
-                                  "role": "group"
                                 }
                               ],
                               "key": "sidebar",
@@ -714,7 +640,7 @@
                         282.0,
                         0.0,
                         6.0,
-                        776.0
+                        775.0
                       ],
                       "key": "sidebar-grip",
                       "name": "Resize sessions",
@@ -735,15 +661,15 @@
                   "bounds": [
                     288.0,
                     0.0,
-                    992.0,
-                    776.0
+                    939.0,
+                    775.0
                   ],
                   "children": [
                     {
                       "bounds": [
                         288.0,
                         0.0,
-                        992.0,
+                        939.0,
                         48.0
                       ],
                       "children": [
@@ -751,13 +677,13 @@
                           "bounds": [
                             288.0,
                             0.0,
-                            992.0,
+                            939.0,
                             48.0
                           ],
                           "children": [
                             {
                               "bounds": [
-                                763.8,
+                                737.3,
                                 14.0,
                                 40.4,
                                 20.0
@@ -782,7 +708,7 @@
                         },
                         {
                           "bounds": [
-                            1268.0,
+                            1215.0,
                             24.0,
                             0.0,
                             0.0
@@ -799,24 +725,24 @@
                       "bounds": [
                         288.0,
                         48.0,
-                        992.0,
-                        728.0
+                        939.0,
+                        727.0
                       ],
                       "children": [
                         {
                           "bounds": [
                             288.0,
                             48.0,
-                            992.0,
-                            728.0
+                            939.0,
+                            727.0
                           ],
                           "children": [
                             {
                               "bounds": [
                                 288.0,
                                 48.0,
-                                992.0,
-                                728.0
+                                939.0,
+                                727.0
                               ],
                               "children": [
                                 {
@@ -848,7 +774,7 @@
                                   "bounds": [
                                     405.3,
                                     62.0,
-                                    862.7,
+                                    809.7,
                                     24.0
                                   ],
                                   "name": "atlas",
@@ -863,7 +789,7 @@
                                   "bounds": [
                                     288.0,
                                     100.0,
-                                    992.0,
+                                    939.0,
                                     36.0
                                   ],
                                   "children": [
@@ -1008,9 +934,19 @@
                                 {
                                   "bounds": [
                                     288.0,
+                                    136.0,
+                                    939.0,
+                                    1.0
+                                  ],
+                                  "key": "work-rule",
+                                  "role": "group"
+                                },
+                                {
+                                  "bounds": [
+                                    288.0,
                                     137.0,
-                                    992.0,
-                                    639.0
+                                    939.0,
+                                    638.0
                                   ],
                                   "children": [
                                     {
@@ -1022,8 +958,8 @@
                                       "bounds": [
                                         288.0,
                                         137.0,
-                                        992.0,
-                                        639.0
+                                        939.0,
+                                        638.0
                                       ],
                                       "children": [
                                         {
@@ -1033,7 +969,7 @@
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
-                                            416.0,
+                                            389.5,
                                             157.0,
                                             57.1,
                                             28.0
@@ -1047,7 +983,7 @@
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
-                                            477.1,
+                                            450.6,
                                             157.0,
                                             82.1,
                                             28.0
@@ -1066,7 +1002,7 @@
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
-                                            563.2,
+                                            536.7,
                                             157.0,
                                             55.3,
                                             28.0
@@ -1080,7 +1016,7 @@
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
-                                            416.0,
+                                            389.5,
                                             197.0,
                                             736.0,
                                             20.0
@@ -1093,7 +1029,7 @@
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
-                                            416.0,
+                                            389.5,
                                             229.0,
                                             736.0,
                                             20.0
@@ -1106,7 +1042,7 @@
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
-                                            416.0,
+                                            389.5,
                                             274.0,
                                             736.0,
                                             24.0
@@ -1121,7 +1057,7 @@
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
-                                            416.0,
+                                            389.5,
                                             308.0,
                                             736.0,
                                             48.0
@@ -1135,7 +1071,7 @@
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
-                                            416.0,
+                                            389.5,
                                             376.0,
                                             736.0,
                                             24.0
@@ -1150,7 +1086,7 @@
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
-                                            416.0,
+                                            389.5,
                                             408.0,
                                             736.0,
                                             52.0
@@ -1161,7 +1097,7 @@
                                                 "scroll-into-view"
                                               ],
                                               "bounds": [
-                                                416.0,
+                                                389.5,
                                                 408.0,
                                                 736.0,
                                                 24.0
@@ -1172,7 +1108,7 @@
                                                     "scroll-into-view"
                                                   ],
                                                   "bounds": [
-                                                    436.0,
+                                                    409.5,
                                                     408.0,
                                                     716.0,
                                                     24.0
@@ -1191,7 +1127,7 @@
                                                 "scroll-into-view"
                                               ],
                                               "bounds": [
-                                                416.0,
+                                                389.5,
                                                 436.0,
                                                 736.0,
                                                 24.0
@@ -1202,7 +1138,7 @@
                                                     "scroll-into-view"
                                                   ],
                                                   "bounds": [
-                                                    436.0,
+                                                    409.5,
                                                     436.0,
                                                     716.0,
                                                     24.0
@@ -1226,7 +1162,7 @@
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
-                                            416.0,
+                                            389.5,
                                             472.0,
                                             736.0,
                                             89.0
@@ -1240,7 +1176,7 @@
                                                 "set-scroll-offset"
                                               ],
                                               "bounds": [
-                                                417.0,
+                                                390.5,
                                                 473.0,
                                                 734.0,
                                                 87.0
@@ -1251,7 +1187,7 @@
                                                     "scroll-into-view"
                                                   ],
                                                   "bounds": [
-                                                    429.0,
+                                                    402.5,
                                                     485.0,
                                                     710.0,
                                                     63.0
@@ -1280,7 +1216,7 @@
                                             "scroll-into-view"
                                           ],
                                           "bounds": [
-                                            416.0,
+                                            389.5,
                                             585.0,
                                             736.0,
                                             24.0
@@ -1291,7 +1227,7 @@
                                                 "scroll-into-view"
                                               ],
                                               "bounds": [
-                                                430.0,
+                                                403.5,
                                                 585.0,
                                                 722.0,
                                                 24.0
@@ -1366,6 +1302,99 @@
           ],
           "key": "shell",
           "role": "group"
+        },
+        {
+          "bounds": [
+            1228.0,
+            0.0,
+            52.0,
+            775.0
+          ],
+          "children": [
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                1234.0,
+                8.0,
+                40.0,
+                40.0
+              ],
+              "description": "Sessions across projects",
+              "key": "nav-sessions",
+              "name": "Sessions",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                1234.0,
+                52.0,
+                40.0,
+                40.0
+              ],
+              "description": "Avenor conversations, groups and workflows",
+              "key": "nav-overview",
+              "name": "Overview",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                1234.0,
+                96.0,
+                40.0,
+                40.0
+              ],
+              "description": "Project work",
+              "key": "nav-work",
+              "name": "Work",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                1234.0,
+                140.0,
+                40.0,
+                40.0
+              ],
+              "description": "Nodes, places and appearance",
+              "key": "nav-nodes",
+              "name": "Nodes",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                1234.0,
+                727.0,
+                40.0,
+                40.0
+              ],
+              "description": "Start a new session",
+              "key": "nav-new",
+              "name": "New session",
+              "role": "button"
+            }
+          ],
+          "key": "nav-rail",
+          "name": "Main navigation",
+          "role": "navigation"
         },
         {
           "bounds": [

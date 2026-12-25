@@ -88,7 +88,7 @@
                     24.0
                   ],
                   "key": "local-status",
-                  "name": "Installed, not running",
+                  "name": "Not running",
                   "role": "status",
                   "states": [
                     "live-polite"
@@ -107,7 +107,7 @@
                     44.0
                   ],
                   "key": "local-action",
-                  "name": "Start Derby",
+                  "name": "Start local daemon",
                   "role": "button"
                 },
                 {

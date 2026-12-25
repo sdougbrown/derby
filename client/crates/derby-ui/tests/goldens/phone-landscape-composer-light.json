@@ -19,7 +19,7 @@
             44.0,
             0.0,
             220.0,
-            345.0
+            344.0
           ],
           "children": [
             {
@@ -27,75 +27,50 @@
                 44.0,
                 0.0,
                 220.0,
-                132.0
+                64.0
               ],
               "children": [
                 {
                   "bounds": [
-                    60.0,
-                    24.0,
-                    122.3,
-                    20.0
-                  ],
-                  "name": "workstation",
-                  "role": "label"
-                },
-                {
-                  "bounds": [
-                    204.3,
-                    24.0,
-                    43.8,
-                    20.0
-                  ],
-                  "name": "Offline",
-                  "role": "label"
-                },
-                {
-                  "bounds": [
                     52.0,
-                    64.0,
+                    12.0,
                     204.0,
-                    12.0
-                  ],
-                  "name": "NEW SESSION",
-                  "role": "label"
-                },
-                {
-                  "actions": [
-                    "click",
-                    "focus"
-                  ],
-                  "bounds": [
-                    52.0,
-                    80.0,
-                    44.0,
                     44.0
                   ],
-                  "description": "Start a new session in the chosen location",
-                  "key": "new",
-                  "name": "New session",
-                  "role": "button"
-                },
-                {
-                  "actions": [
-                    "click",
-                    "focus",
-                    "expand"
+                  "children": [
+                    {
+                      "bounds": [
+                        60.0,
+                        24.0,
+                        140.0,
+                        20.0
+                      ],
+                      "name": "Sessions",
+                      "role": "label"
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "expand"
+                      ],
+                      "bounds": [
+                        204.0,
+                        12.0,
+                        44.0,
+                        44.0
+                      ],
+                      "description": "Filter sessions",
+                      "key": "open-filter",
+                      "name": "Filter sessions",
+                      "role": "button",
+                      "states": [
+                        "collapsed"
+                      ]
+                    }
                   ],
-                  "bounds": [
-                    102.0,
-                    80.0,
-                    154.0,
-                    44.0
-                  ],
-                  "description": "Choose where new sessions start",
-                  "hasPopup": "menu",
-                  "key": "new-location",
-                  "name": "New session location: Isolated workspace",
-                  "role": "button",
-                  "states": [
-                    "collapsed"
-                  ]
+                  "key": "sessions-header-bar",
+                  "role": "group"
                 }
               ],
               "key": "sidebar-header",
@@ -109,9 +84,9 @@
               ],
               "bounds": [
                 44.0,
-                132.0,
+                64.0,
                 220.0,
-                153.0
+                280.0
               ],
               "children": [
                 {
@@ -120,7 +95,7 @@
                   ],
                   "bounds": [
                     44.0,
-                    132.0,
+                    64.0,
                     220.0,
                     528.0
                   ],
@@ -131,7 +106,7 @@
                       ],
                       "bounds": [
                         52.0,
-                        132.0,
+                        64.0,
                         204.0,
                         44.0
                       ],
@@ -145,7 +120,7 @@
                           ],
                           "bounds": [
                             52.0,
-                            132.0,
+                            64.0,
                             44.0,
                             44.0
                           ],
@@ -164,7 +139,7 @@
                           ],
                           "bounds": [
                             96.0,
-                            132.0,
+                            64.0,
                             116.0,
                             44.0
                           ],
@@ -175,7 +150,7 @@
                               ],
                               "bounds": [
                                 203.3,
-                                144.0,
+                                76.0,
                                 8.7,
                                 20.0
                               ],
@@ -196,7 +171,7 @@
                           ],
                           "bounds": [
                             212.0,
-                            132.0,
+                            64.0,
                             44.0,
                             44.0
                           ],
@@ -221,7 +196,7 @@
                       ],
                       "bounds": [
                         52.0,
-                        176.0,
+                        108.0,
                         204.0,
                         44.0
                       ],
@@ -235,7 +210,7 @@
                           ],
                           "bounds": [
                             204.0,
-                            176.0,
+                            108.0,
                             44.0,
                             44.0
                           ],
@@ -265,7 +240,7 @@
                       ],
                       "bounds": [
                         52.0,
-                        220.0,
+                        152.0,
                         204.0,
                         44.0
                       ],
@@ -275,11 +250,12 @@
                             "scroll-into-view"
                           ],
                           "bounds": [
-                            190.0,
-                            235.0,
+                            186.0,
+                            167.0,
                             14.0,
                             14.0
                           ],
+                          "key": "status-b",
                           "name": "Working",
                           "role": "progress-indicator"
                         },
@@ -292,7 +268,7 @@
                           ],
                           "bounds": [
                             204.0,
-                            220.0,
+                            152.0,
                             44.0,
                             44.0
                           ],
@@ -322,7 +298,7 @@
                       ],
                       "bounds": [
                         52.0,
-                        264.0,
+                        196.0,
                         204.0,
                         44.0
                       ],
@@ -336,7 +312,7 @@
                           ],
                           "bounds": [
                             204.0,
-                            264.0,
+                            196.0,
                             44.0,
                             44.0
                           ],
@@ -363,7 +339,7 @@
                       ],
                       "bounds": [
                         52.0,
-                        308.0,
+                        240.0,
                         204.0,
                         44.0
                       ],
@@ -377,7 +353,7 @@
                           ],
                           "bounds": [
                             52.0,
-                            308.0,
+                            240.0,
                             44.0,
                             44.0
                           ],
@@ -396,7 +372,7 @@
                           ],
                           "bounds": [
                             96.0,
-                            308.0,
+                            240.0,
                             116.0,
                             44.0
                           ],
@@ -407,7 +383,7 @@
                               ],
                               "bounds": [
                                 203.5,
-                                320.0,
+                                252.0,
                                 8.6,
                                 20.0
                               ],
@@ -428,7 +404,7 @@
                           ],
                           "bounds": [
                             212.0,
-                            308.0,
+                            240.0,
                             44.0,
                             44.0
                           ],
@@ -453,7 +429,7 @@
                       ],
                       "bounds": [
                         52.0,
-                        352.0,
+                        284.0,
                         204.0,
                         44.0
                       ],
@@ -467,7 +443,7 @@
                           ],
                           "bounds": [
                             204.0,
-                            352.0,
+                            284.0,
                             44.0,
                             44.0
                           ],
@@ -497,7 +473,7 @@
                       ],
                       "bounds": [
                         52.0,
-                        396.0,
+                        328.0,
                         204.0,
                         44.0
                       ],
@@ -511,7 +487,7 @@
                           ],
                           "bounds": [
                             204.0,
-                            396.0,
+                            328.0,
                             44.0,
                             44.0
                           ],
@@ -538,7 +514,7 @@
                       ],
                       "bounds": [
                         52.0,
-                        440.0,
+                        372.0,
                         204.0,
                         44.0
                       ],
@@ -552,7 +528,7 @@
                           ],
                           "bounds": [
                             52.0,
-                            440.0,
+                            372.0,
                             44.0,
                             44.0
                           ],
@@ -571,7 +547,7 @@
                           ],
                           "bounds": [
                             96.0,
-                            440.0,
+                            372.0,
                             116.0,
                             44.0
                           ],
@@ -582,7 +558,7 @@
                               ],
                               "bounds": [
                                 206.3,
-                                452.0,
+                                384.0,
                                 5.7,
                                 20.0
                               ],
@@ -603,7 +579,7 @@
                           ],
                           "bounds": [
                             212.0,
-                            440.0,
+                            372.0,
                             44.0,
                             44.0
                           ],
@@ -628,7 +604,7 @@
                       ],
                       "bounds": [
                         52.0,
-                        484.0,
+                        416.0,
                         204.0,
                         44.0
                       ],
@@ -642,7 +618,7 @@
                           ],
                           "bounds": [
                             204.0,
-                            484.0,
+                            416.0,
                             44.0,
                             44.0
                           ],
@@ -672,7 +648,7 @@
                       ],
                       "bounds": [
                         52.0,
-                        528.0,
+                        460.0,
                         204.0,
                         44.0
                       ],
@@ -692,7 +668,7 @@
                       ],
                       "bounds": [
                         52.0,
-                        572.0,
+                        504.0,
                         204.0,
                         44.0
                       ],
@@ -706,7 +682,7 @@
                           ],
                           "bounds": [
                             204.0,
-                            572.0,
+                            504.0,
                             44.0,
                             44.0
                           ],
@@ -726,6 +702,50 @@
                       "states": [
                         "unselected"
                       ]
+                    },
+                    {
+                      "actions": [
+                        "click",
+                        "focus",
+                        "context-menu",
+                        "scroll-into-view"
+                      ],
+                      "bounds": [
+                        52.0,
+                        548.0,
+                        204.0,
+                        44.0
+                      ],
+                      "children": [
+                        {
+                          "actions": [
+                            "click",
+                            "focus",
+                            "expand",
+                            "scroll-into-view"
+                          ],
+                          "bounds": [
+                            204.0,
+                            548.0,
+                            44.0,
+                            44.0
+                          ],
+                          "hasPopup": "menu",
+                          "key": "actions-h",
+                          "name": "Session actions",
+                          "role": "button",
+                          "states": [
+                            "collapsed"
+                          ]
+                        }
+                      ],
+                      "key": "session-h",
+                      "name": "Triage build warnings",
+                      "position": 12,
+                      "role": "list-item",
+                      "states": [
+                        "unselected"
+                      ]
                     }
                   ],
                   "key": "sidebar-list",
@@ -739,60 +759,11 @@
               "scroll": [
                 0.0,
                 0.0,
-                375.0
+                248.0
               ],
               "states": [
                 "clips"
               ]
-            },
-            {
-              "bounds": [
-                44.0,
-                285.0,
-                220.0,
-                60.0
-              ],
-              "children": [
-                {
-                  "actions": [
-                    "click",
-                    "focus"
-                  ],
-                  "bounds": [
-                    52.0,
-                    293.0,
-                    44.0,
-                    44.0
-                  ],
-                  "description": "Appearance",
-                  "hasPopup": "dialog",
-                  "key": "appearance",
-                  "name": "Appearance",
-                  "role": "button"
-                },
-                {
-                  "actions": [
-                    "click",
-                    "focus",
-                    "expand"
-                  ],
-                  "bounds": [
-                    100.0,
-                    293.0,
-                    44.0,
-                    44.0
-                  ],
-                  "description": "Filter sessions",
-                  "key": "open-filter",
-                  "name": "Filter sessions",
-                  "role": "button",
-                  "states": [
-                    "collapsed"
-                  ]
-                }
-              ],
-              "key": "sidebar-footer",
-              "role": "group"
             }
           ],
           "key": "sidebar",
@@ -802,15 +773,15 @@
           "bounds": [
             264.0,
             0.0,
-            536.0,
-            345.0
+            483.0,
+            344.0
           ],
           "children": [
             {
               "bounds": [
                 264.0,
                 0.0,
-                536.0,
+                483.0,
                 52.0
               ],
               "children": [
@@ -818,7 +789,7 @@
                   "bounds": [
                     284.0,
                     16.0,
-                    244.9,
+                    191.9,
                     20.0
                   ],
                   "name": "Review cache invalidation",
@@ -831,7 +802,7 @@
                     "expand"
                   ],
                   "bounds": [
-                    536.9,
+                    483.9,
                     4.0,
                     123.6,
                     44.0
@@ -846,7 +817,7 @@
                 },
                 {
                   "bounds": [
-                    664.5,
+                    611.5,
                     4.0,
                     63.5,
                     44.0
@@ -866,7 +837,7 @@
                     "expand"
                   ],
                   "bounds": [
-                    736.0,
+                    683.0,
                     4.0,
                     44.0,
                     44.0
@@ -887,8 +858,8 @@
               "bounds": [
                 264.0,
                 52.0,
-                536.0,
-                293.0
+                483.0,
+                292.0
               ],
               "children": [
                 {
@@ -898,8 +869,8 @@
                   "bounds": [
                     284.0,
                     52.0,
-                    496.0,
-                    85.0
+                    443.0,
+                    58.0
                   ],
                   "children": [
                     {
@@ -911,8 +882,8 @@
                       "bounds": [
                         284.0,
                         52.0,
-                        496.0,
-                        85.0
+                        443.0,
+                        58.0
                       ],
                       "children": [
                         {
@@ -921,8 +892,8 @@
                           ],
                           "bounds": [
                             284.0,
-                            13.0,
-                            496.0,
+                            14.0,
+                            443.0,
                             32.0
                           ],
                           "children": [
@@ -932,8 +903,8 @@
                               ],
                               "bounds": [
                                 308.0,
-                                17.0,
-                                472.0,
+                                18.0,
+                                419.0,
                                 24.0
                               ],
                               "name": "What happens to the cache after an import?",
@@ -949,9 +920,9 @@
                           ],
                           "bounds": [
                             284.0,
-                            61.0,
-                            496.0,
-                            76.0
+                            62.0,
+                            443.0,
+                            48.0
                           ],
                           "children": [
                             {
@@ -960,58 +931,13 @@
                               ],
                               "bounds": [
                                 284.0,
-                                61.0,
-                                496.0,
+                                62.0,
+                                443.0,
                                 48.0
                               ],
                               "key": "b0",
                               "name": "The importer clears the entire route cache after each batch. Even unchanged routes have to be fetched again.",
                               "role": "label"
-                            },
-                            {
-                              "actions": [
-                                "scroll-into-view"
-                              ],
-                              "bounds": [
-                                284.0,
-                                117.0,
-                                496.0,
-                                20.0
-                              ],
-                              "children": [
-                                {
-                                  "actions": [
-                                    "scroll-into-view"
-                                  ],
-                                  "bounds": [
-                                    284.0,
-                                    120.0,
-                                    14.0,
-                                    14.0
-                                  ],
-                                  "name": "Loading",
-                                  "role": "progress-indicator"
-                                },
-                                {
-                                  "actions": [
-                                    "scroll-into-view"
-                                  ],
-                                  "bounds": [
-                                    306.0,
-                                    117.0,
-                                    54.9,
-                                    20.0
-                                  ],
-                                  "name": "Working",
-                                  "role": "label"
-                                }
-                              ],
-                              "key": "streaming",
-                              "name": "Working",
-                              "role": "status",
-                              "states": [
-                                "live-polite"
-                              ]
                             }
                           ],
                           "key": "entry-1",
@@ -1022,8 +948,8 @@
                       "role": "scroll-view",
                       "scroll": [
                         0.0,
-                        59.0,
-                        59.0
+                        58.0,
+                        58.0
                       ],
                       "states": [
                         "clips"
@@ -1037,16 +963,52 @@
                 {
                   "bounds": [
                     284.0,
-                    151.0,
-                    496.0,
+                    124.0,
+                    443.0,
+                    26.0
+                  ],
+                  "children": [
+                    {
+                      "bounds": [
+                        292.0,
+                        128.0,
+                        12.0,
+                        12.0
+                      ],
+                      "name": "Loading",
+                      "role": "progress-indicator"
+                    },
+                    {
+                      "bounds": [
+                        310.0,
+                        124.0,
+                        54.9,
+                        20.0
+                      ],
+                      "name": "Working",
+                      "role": "label"
+                    }
+                  ],
+                  "key": "composer-working",
+                  "name": "Working",
+                  "role": "status",
+                  "states": [
+                    "live-polite"
+                  ]
+                },
+                {
+                  "bounds": [
+                    284.0,
+                    150.0,
+                    443.0,
                     174.0
                   ],
                   "children": [
                     {
                       "bounds": [
                         284.0,
-                        151.0,
-                        496.0,
+                        150.0,
+                        443.0,
                         70.0
                       ],
                       "children": [
@@ -1058,8 +1020,8 @@
                           ],
                           "bounds": [
                             295.0,
-                            162.0,
-                            474.0,
+                            161.0,
+                            421.0,
                             48.0
                           ],
                           "children": [
@@ -1074,8 +1036,8 @@
                               ],
                               "bounds": [
                                 295.0,
-                                162.0,
-                                474.0,
+                                161.0,
+                                421.0,
                                 48.0
                               ],
                               "description": "Shift+Enter or Ctrl+J adds a line. Shift+Tab cycles reasoning while idle.",
@@ -1110,8 +1072,8 @@
                     {
                       "bounds": [
                         292.0,
-                        221.0,
-                        480.0,
+                        220.0,
+                        427.0,
                         44.0
                       ],
                       "children": [
@@ -1122,8 +1084,8 @@
                           ],
                           "bounds": [
                             292.0,
-                            221.0,
-                            160.0,
+                            220.0,
+                            142.3,
                             44.0
                           ],
                           "description": "Guide the current run",
@@ -1141,9 +1103,9 @@
                             "focus"
                           ],
                           "bounds": [
-                            452.0,
-                            221.0,
-                            160.0,
+                            434.3,
+                            220.0,
+                            142.3,
                             44.0
                           ],
                           "description": "Queue a message after this run",
@@ -1161,9 +1123,9 @@
                             "focus"
                           ],
                           "bounds": [
-                            612.0,
-                            221.0,
-                            160.0,
+                            576.7,
+                            220.0,
+                            142.3,
                             44.0
                           ],
                           "description": "Stop the current run and send this message",
@@ -1188,7 +1150,7 @@
                       ],
                       "bounds": [
                         292.0,
-                        273.0,
+                        272.0,
                         44.0,
                         44.0
                       ],
@@ -1202,8 +1164,8 @@
                         "focus"
                       ],
                       "bounds": [
-                        728.0,
-                        273.0,
+                        675.0,
+                        272.0,
                         44.0,
                         44.0
                       ],
@@ -1225,6 +1187,99 @@
           "key": "main",
           "name": "Session",
           "role": "group"
+        },
+        {
+          "bounds": [
+            748.0,
+            0.0,
+            52.0,
+            344.0
+          ],
+          "children": [
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                754.0,
+                8.0,
+                40.0,
+                44.0
+              ],
+              "description": "Sessions across projects",
+              "key": "nav-sessions",
+              "name": "Sessions",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                754.0,
+                56.0,
+                40.0,
+                44.0
+              ],
+              "description": "Avenor conversations, groups and workflows",
+              "key": "nav-overview",
+              "name": "Overview",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                754.0,
+                104.0,
+                40.0,
+                44.0
+              ],
+              "description": "Project work",
+              "key": "nav-work",
+              "name": "Work",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                754.0,
+                152.0,
+                40.0,
+                44.0
+              ],
+              "description": "Nodes, places and appearance",
+              "key": "nav-nodes",
+              "name": "Nodes",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                754.0,
+                292.0,
+                40.0,
+                44.0
+              ],
+              "description": "Start a new session",
+              "key": "nav-new",
+              "name": "New session",
+              "role": "button"
+            }
+          ],
+          "key": "nav-rail",
+          "name": "Main navigation",
+          "role": "navigation"
         },
         {
           "bounds": [

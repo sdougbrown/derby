@@ -775,10 +775,7 @@ fn live_session_skills_mark_a_restored_draft_and_complete_after_reattach() {
     let edit = &ui.state.model.draft().unwrap().edit;
     assert_eq!(
         edit.marks(),
-        &[rune::MarkRange::new(
-            0..edit.text.len(),
-            rune::Mark::Underline
-        )]
+        &[rune::MarkRange::new(0..edit.text.len(), rune::Mark::Bold)]
     );
 
     p.inbox.fail(Failure::Transport("EOF".into()));
@@ -3318,6 +3315,61 @@ fn work_inherits_selected_session_worktree_and_forwards_it_to_git_and_source() {
     assert_eq!(list["params"]["worktree_id"], "wt_0123456789ab");
     p.answer(&list, json!({"items":[],"page":{"page_size":50}}));
     ui.frame(0.3);
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
+fn working_indicator_replaces_available_between_runs_chatter_across_run_phases() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.open(&mut ui);
+    // Settling / busy before active: must NOT spam "Available between runs." above composer.
+    p.put(json!({"jsonrpc":"2.0","method":"session/live_state_changed","params":{"session_id":"s","opening":2,"rev":2}}));
+    p.reply(
+        "session/live_state",
+        json!({"opening":2,"state":{"rev":2,"truncated":true,"admission":"busy","run":{"id":"r","phase":"reserved"},"session":{"id":"s"}}}),
+    );
+    p.until(&mut ui, |m| m.working_label() == Some("Working"));
+    let tree = ui.accessibility_json().to_string();
+    assert!(ui.find("composer-working").is_some(), "{tree}");
+    assert!(ui.find("settings-notice").is_none(), "{tree}");
+    assert!(
+        !tree.contains("Chat model: Available between runs."),
+        "{tree}"
+    );
+
+    // Active run streaming thinking deltas shows "Thinking" above the composer.
+    p.put(json!({"jsonrpc":"2.0","method":"session/live_state_changed","params":{"session_id":"s","opening":2,"rev":3}}));
+    p.reply(
+        "session/live_state",
+        json!({"opening":2,"state":{"rev":3,"truncated":true,"admission":"busy","run":{"id":"r","phase":"active"},"session":{"id":"s"}}}),
+    );
+    p.put(json!({"jsonrpc":"2.0","method":"event","params":{"type":"message.delta","session_id":"s","run_id":"r","seq":1,"message_id":"m","kind":"thinking","attempt":1,"text":"planning..."}}));
+    p.until(&mut ui, |m| m.working_label() == Some("Thinking"));
+    assert!(ui.find("composer-working").is_some());
+
+    // Settling run shows "Finishing" without "Available between runs." notice.
+    p.put(json!({"jsonrpc":"2.0","method":"session/live_state_changed","params":{"session_id":"s","opening":2,"rev":4}}));
+    let req = p.wait_pump(&mut ui, "session/live_state");
+    p.answer(
+        &req,
+        json!({"opening":2,"state":{"rev":4,"truncated":true,"admission":"busy","run":{"id":"r","phase":"settling"},"session":{"id":"s"}}}),
+    );
+    p.until(&mut ui, |m| m.working_label() == Some("Finishing"));
+    assert!(ui.find("settings-notice").is_none());
+
+    // Provider limit wait (Poo v0.35+) shows "Waiting for rate limit".
+    p.put(json!({"jsonrpc":"2.0","method":"session/live_state_changed","params":{"session_id":"s","opening":2,"rev":5}}));
+    let req = p.wait_pump(&mut ui, "session/live_state");
+    p.answer(
+        &req,
+        json!({"opening":2,"state":{"rev":5,"truncated":true,"admission":"busy","limit_wait":{"run_id":"r","until":"2026-12-25T12:00:00Z"},"session":{"id":"s"}}}),
+    );
+    p.until(&mut ui, |m| {
+        m.working_label() == Some("Waiting for rate limit")
+    });
+    assert!(ui.find("composer-working").is_some());
     drop(ui);
     p.thread.join().unwrap();
 }

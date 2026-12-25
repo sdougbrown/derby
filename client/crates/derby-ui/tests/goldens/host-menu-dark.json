@@ -18,93 +18,113 @@
           "bounds": [
             0.0,
             0.0,
-            1280.0,
-            776.0
+            1227.0,
+            775.0
           ],
           "children": [
             {
               "bounds": [
                 0.0,
                 0.0,
-                1280.0,
-                776.0
+                1227.0,
+                775.0
               ],
               "children": [
                 {
                   "bounds": [
-                    0.0,
-                    0.0,
                     288.0,
-                    776.0
+                    0.0,
+                    939.0,
+                    775.0
                   ],
                   "children": [
                     {
                       "bounds": [
-                        0.0,
-                        0.0,
                         288.0,
-                        776.0
+                        48.0,
+                        939.0,
+                        727.0
                       ],
                       "children": [
                         {
                           "bounds": [
-                            0.0,
-                            48.0,
                             288.0,
-                            728.0
+                            48.0,
+                            939.0,
+                            727.0
                           ],
                           "children": [
                             {
                               "bounds": [
-                                0.0,
-                                48.0,
                                 288.0,
-                                728.0
+                                48.0,
+                                939.0,
+                                727.0
                               ],
                               "children": [
                                 {
                                   "bounds": [
-                                    0.0,
-                                    48.0,
                                     288.0,
-                                    120.0
+                                    100.0,
+                                    939.0,
+                                    675.0
                                   ],
                                   "children": [
                                     {
                                       "bounds": [
-                                        8.0,
-                                        60.0,
-                                        272.0,
-                                        44.0
+                                        389.5,
+                                        120.0,
+                                        736.0,
+                                        585.0
                                       ],
-                                      "hasPopup": "menu",
-                                      "key": "host-trigger",
-                                      "name": "Switch host: Oak Hill",
-                                      "role": "button",
-                                      "states": [
-                                        "expanded"
-                                      ]
+                                      "children": [
+                                        {
+                                          "bounds": [
+                                            753.5,
+                                            136.0,
+                                            356.0,
+                                            44.0
+                                          ],
+                                          "hasPopup": "menu",
+                                          "key": "host-trigger",
+                                          "name": "Switch host: Oak Hill",
+                                          "role": "button",
+                                          "states": [
+                                            "expanded"
+                                          ]
+                                        }
+                                      ],
+                                      "key": "places-panel",
+                                      "role": "group"
                                     }
                                   ],
-                                  "key": "sidebar-header",
-                                  "role": "group"
+                                  "key": "nodes-scroll",
+                                  "role": "scroll-view",
+                                  "scroll": [
+                                    0.0,
+                                    0.0,
+                                    370.0
+                                  ],
+                                  "states": [
+                                    "clips"
+                                  ]
                                 }
                               ],
-                              "key": "sidebar",
+                              "key": "main",
+                              "name": "Nodes",
                               "role": "group"
                             }
                           ],
-                          "key": "pane-body",
-                          "role": "group"
+                          "key": "main-pane",
+                          "role": "main"
                         }
                       ],
-                      "key": "pane-content",
+                      "key": "main-row",
                       "role": "group"
                     }
                   ],
-                  "key": "sidebar-pane",
-                  "name": "Sidebar",
-                  "role": "region"
+                  "key": "main-column",
+                  "role": "group"
                 }
               ],
               "key": "split",
@@ -121,8 +141,8 @@
             "set-scroll-offset"
           ],
           "bounds": [
-            8.0,
-            108.0,
+            753.5,
+            184.0,
             304.0,
             312.0
           ],
@@ -132,8 +152,8 @@
                 "scroll-into-view"
               ],
               "bounds": [
-                16.0,
-                147.0,
+                761.5,
+                223.0,
                 288.0,
                 44.0
               ],
@@ -147,8 +167,8 @@
                 "scroll-into-view"
               ],
               "bounds": [
-                16.0,
-                191.0,
+                761.5,
+                267.0,
                 288.0,
                 44.0
               ],
@@ -167,8 +187,8 @@
                 "scroll-into-view"
               ],
               "bounds": [
-                16.0,
-                236.0,
+                761.5,
+                312.0,
                 288.0,
                 44.0
               ],
@@ -183,8 +203,8 @@
                 "scroll-into-view"
               ],
               "bounds": [
-                16.0,
-                280.0,
+                761.5,
+                356.0,
                 288.0,
                 44.0
               ],
@@ -199,8 +219,8 @@
                 "scroll-into-view"
               ],
               "bounds": [
-                16.0,
-                324.0,
+                761.5,
+                400.0,
                 288.0,
                 44.0
               ],
@@ -215,8 +235,8 @@
                 "scroll-into-view"
               ],
               "bounds": [
-                16.0,
-                368.0,
+                761.5,
+                444.0,
                 288.0,
                 44.0
               ],

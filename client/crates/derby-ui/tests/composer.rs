@@ -360,7 +360,7 @@ fn completion_esc_dismisses_without_cancelling_the_run_and_reopens_on_a_new_word
 }
 
 #[test]
-fn mentions_are_underlined_using_the_shared_rules() {
+fn mentions_are_bold_and_colorized_using_the_shared_rules() {
     let mut rt = scene("composer-completion", 1280.0);
     clear_draft(&mut rt);
     click(&mut rt, "message");
@@ -372,12 +372,18 @@ fn mentions_are_underlined_using_the_shared_rules() {
         ),
     );
     let marks = draft(&rt).edit.marks();
-    let underlined: Vec<&str> = marks
+    let bolded: Vec<&str> = marks
         .iter()
-        .filter(|m| m.mark == rune::Mark::Underline)
+        .filter(|m| m.mark == rune::Mark::Bold)
         .map(|m| &draft(&rt).edit.text[m.start..m.end])
         .collect();
-    assert_eq!(underlined, ["release-checklist", "/force-tags"]);
+    assert_eq!(bolded, ["release-checklist", "/force-tags"]);
+    assert!(
+        marks
+            .iter()
+            .all(|m| !matches!(m.mark, rune::Mark::Color(_))),
+        "persisted draft marks must stay theme-neutral: {marks:?}"
+    );
 }
 
 #[test]

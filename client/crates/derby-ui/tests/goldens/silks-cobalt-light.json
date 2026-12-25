@@ -18,436 +18,1354 @@
           "bounds": [
             0.0,
             0.0,
-            1280.0,
-            800.0
+            1227.0,
+            775.0
           ],
           "children": [
             {
               "bounds": [
-                368.0,
-                126.8,
-                544.0,
-                546.5
+                0.0,
+                0.0,
+                1227.0,
+                775.0
               ],
               "children": [
                 {
                   "bounds": [
-                    368.0,
-                    126.8,
-                    544.0,
-                    78.8
+                    0.0,
+                    0.0,
+                    288.0,
+                    775.0
                   ],
                   "children": [
                     {
                       "bounds": [
-                        384.0,
-                        142.8,
-                        512.0,
-                        21.4
-                      ],
-                      "name": "Silks",
-                      "role": "label"
-                    },
-                    {
-                      "bounds": [
-                        384.0,
-                        168.2,
-                        512.0,
-                        21.4
-                      ],
-                      "name": "Appearance",
-                      "role": "label"
-                    }
-                  ],
-                  "key": "header",
-                  "role": "group"
-                },
-                {
-                  "bounds": [
-                    368.0,
-                    205.6,
-                    544.0,
-                    405.7
-                  ],
-                  "children": [
-                    {
-                      "bounds": [
-                        562.0,
-                        205.6,
-                        156.0,
-                        104.0
-                      ],
-                      "name": "Derby",
-                      "role": "image"
-                    },
-                    {
-                      "bounds": [
-                        384.0,
-                        325.6,
-                        512.0,
-                        21.4
-                      ],
-                      "name": "Color scheme",
-                      "role": "label"
-                    },
-                    {
-                      "bounds": [
-                        384.0,
-                        351.0,
-                        512.0,
-                        30.0
+                        0.0,
+                        0.0,
+                        288.0,
+                        775.0
                       ],
                       "children": [
                         {
-                          "actions": [
-                            "click",
-                            "focus"
-                          ],
                           "bounds": [
-                            384.0,
-                            351.0,
-                            170.7,
-                            30.0
+                            0.0,
+                            0.0,
+                            288.0,
+                            50.0
                           ],
-                          "key": "segment0",
-                          "name": "System",
-                          "position": 1,
-                          "role": "radio-button",
-                          "states": [
-                            "focused",
-                            "checked"
-                          ]
+                          "key": "sidebar-titlebar",
+                          "role": "group"
                         },
                         {
-                          "actions": [
-                            "click",
-                            "focus"
-                          ],
                           "bounds": [
-                            554.7,
-                            351.0,
-                            170.7,
-                            30.0
+                            0.0,
+                            50.0,
+                            288.0,
+                            725.0
                           ],
-                          "key": "segment1",
-                          "name": "Dark",
-                          "position": 2,
-                          "role": "radio-button",
-                          "states": [
-                            "unchecked"
-                          ]
-                        },
-                        {
-                          "actions": [
-                            "click",
-                            "focus"
+                          "children": [
+                            {
+                              "bounds": [
+                                0.0,
+                                50.0,
+                                288.0,
+                                725.0
+                              ],
+                              "children": [
+                                {
+                                  "bounds": [
+                                    0.0,
+                                    50.0,
+                                    288.0,
+                                    52.0
+                                  ],
+                                  "children": [
+                                    {
+                                      "bounds": [
+                                        8.0,
+                                        62.0,
+                                        272.0,
+                                        32.0
+                                      ],
+                                      "children": [
+                                        {
+                                          "bounds": [
+                                            16.0,
+                                            67.3,
+                                            220.0,
+                                            21.4
+                                          ],
+                                          "name": "Sessions",
+                                          "role": "label"
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "expand"
+                                          ],
+                                          "bounds": [
+                                            240.0,
+                                            62.0,
+                                            32.0,
+                                            32.0
+                                          ],
+                                          "description": "Filter sessions",
+                                          "key": "open-filter",
+                                          "name": "Filter sessions",
+                                          "role": "button",
+                                          "states": [
+                                            "collapsed"
+                                          ]
+                                        }
+                                      ],
+                                      "key": "sessions-header-bar",
+                                      "role": "group"
+                                    }
+                                  ],
+                                  "key": "sidebar-header",
+                                  "role": "group"
+                                },
+                                {
+                                  "actions": [
+                                    "scroll-up",
+                                    "scroll-down",
+                                    "set-scroll-offset"
+                                  ],
+                                  "bounds": [
+                                    0.0,
+                                    102.0,
+                                    288.0,
+                                    673.0
+                                  ],
+                                  "children": [
+                                    {
+                                      "actions": [
+                                        "scroll-into-view"
+                                      ],
+                                      "bounds": [
+                                        0.0,
+                                        102.0,
+                                        288.0,
+                                        288.0
+                                      ],
+                                      "children": [
+                                        {
+                                          "actions": [
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            8.0,
+                                            102.0,
+                                            272.0,
+                                            24.0
+                                          ],
+                                          "children": [
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "collapse",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                8.0,
+                                                102.0,
+                                                28.0,
+                                                24.0
+                                              ],
+                                              "key": "project-atlas",
+                                              "name": "atlas sessions, 3",
+                                              "role": "button",
+                                              "states": [
+                                                "expanded"
+                                              ]
+                                            },
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                36.0,
+                                                102.0,
+                                                212.0,
+                                                24.0
+                                              ],
+                                              "children": [
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    238.8,
+                                                    103.3,
+                                                    9.3,
+                                                    21.4
+                                                  ],
+                                                  "name": "3",
+                                                  "role": "label"
+                                                }
+                                              ],
+                                              "key": "work-atlas",
+                                              "name": "Open work for atlas",
+                                              "role": "button"
+                                            },
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "expand",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                248.0,
+                                                100.0,
+                                                32.0,
+                                                28.0
+                                              ],
+                                              "hasPopup": "menu",
+                                              "key": "project-actions-atlas",
+                                              "name": "Project actions",
+                                              "role": "button",
+                                              "states": [
+                                                "collapsed"
+                                              ]
+                                            }
+                                          ],
+                                          "key": "group-atlas",
+                                          "role": "group"
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "context-menu",
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            8.0,
+                                            126.0,
+                                            272.0,
+                                            24.0
+                                          ],
+                                          "key": "session-a",
+                                          "name": "Index the route table",
+                                          "position": 2,
+                                          "role": "list-item",
+                                          "states": [
+                                            "unselected"
+                                          ]
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "context-menu",
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            8.0,
+                                            150.0,
+                                            272.0,
+                                            24.0
+                                          ],
+                                          "key": "session-b",
+                                          "name": "Review cache invalidation",
+                                          "position": 3,
+                                          "role": "list-item",
+                                          "states": [
+                                            "selected"
+                                          ]
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "context-menu",
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            8.0,
+                                            174.0,
+                                            272.0,
+                                            24.0
+                                          ],
+                                          "key": "session-c",
+                                          "name": "Update the setup guide",
+                                          "position": 4,
+                                          "role": "list-item",
+                                          "states": [
+                                            "unselected"
+                                          ]
+                                        },
+                                        {
+                                          "actions": [
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            8.0,
+                                            198.0,
+                                            272.0,
+                                            24.0
+                                          ],
+                                          "children": [
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "collapse",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                8.0,
+                                                198.0,
+                                                28.0,
+                                                24.0
+                                              ],
+                                              "key": "project-quarry",
+                                              "name": "quarry sessions, 2",
+                                              "role": "button",
+                                              "states": [
+                                                "expanded"
+                                              ]
+                                            },
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                36.0,
+                                                198.0,
+                                                212.0,
+                                                24.0
+                                              ],
+                                              "children": [
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    238.9,
+                                                    199.3,
+                                                    9.1,
+                                                    21.4
+                                                  ],
+                                                  "name": "2",
+                                                  "role": "label"
+                                                }
+                                              ],
+                                              "key": "work-quarry",
+                                              "name": "Open work for quarry",
+                                              "role": "button"
+                                            },
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "expand",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                248.0,
+                                                196.0,
+                                                32.0,
+                                                28.0
+                                              ],
+                                              "hasPopup": "menu",
+                                              "key": "project-actions-quarry",
+                                              "name": "Project actions",
+                                              "role": "button",
+                                              "states": [
+                                                "collapsed"
+                                              ]
+                                            }
+                                          ],
+                                          "key": "group-quarry",
+                                          "role": "group"
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "context-menu",
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            8.0,
+                                            222.0,
+                                            272.0,
+                                            24.0
+                                          ],
+                                          "key": "session-d",
+                                          "name": "Trace a flaky migration",
+                                          "position": 6,
+                                          "role": "list-item",
+                                          "states": [
+                                            "unselected"
+                                          ]
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "context-menu",
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            8.0,
+                                            246.0,
+                                            272.0,
+                                            24.0
+                                          ],
+                                          "key": "session-e",
+                                          "name": "Extract the SQL parser",
+                                          "position": 7,
+                                          "role": "list-item",
+                                          "states": [
+                                            "unselected"
+                                          ]
+                                        },
+                                        {
+                                          "actions": [
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            8.0,
+                                            270.0,
+                                            272.0,
+                                            24.0
+                                          ],
+                                          "children": [
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "collapse",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                8.0,
+                                                270.0,
+                                                28.0,
+                                                24.0
+                                              ],
+                                              "key": "project-tide",
+                                              "name": "tide sessions, 1",
+                                              "role": "button",
+                                              "states": [
+                                                "expanded"
+                                              ]
+                                            },
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                36.0,
+                                                270.0,
+                                                212.0,
+                                                24.0
+                                              ],
+                                              "children": [
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    241.9,
+                                                    271.3,
+                                                    6.1,
+                                                    21.4
+                                                  ],
+                                                  "name": "1",
+                                                  "role": "label"
+                                                }
+                                              ],
+                                              "key": "work-tide",
+                                              "name": "Open work for tide",
+                                              "role": "button"
+                                            },
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "expand",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                248.0,
+                                                268.0,
+                                                32.0,
+                                                28.0
+                                              ],
+                                              "hasPopup": "menu",
+                                              "key": "project-actions-tide",
+                                              "name": "Project actions",
+                                              "role": "button",
+                                              "states": [
+                                                "collapsed"
+                                              ]
+                                            }
+                                          ],
+                                          "key": "group-tide",
+                                          "role": "group"
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "context-menu",
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            8.0,
+                                            294.0,
+                                            272.0,
+                                            24.0
+                                          ],
+                                          "key": "session-f",
+                                          "name": "Compare tide forecasts",
+                                          "position": 9,
+                                          "role": "list-item",
+                                          "states": [
+                                            "unselected"
+                                          ]
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "collapse",
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            8.0,
+                                            318.0,
+                                            272.0,
+                                            24.0
+                                          ],
+                                          "key": "unbound",
+                                          "name": "Isolated, 2",
+                                          "role": "button",
+                                          "states": [
+                                            "expanded"
+                                          ]
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "context-menu",
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            8.0,
+                                            342.0,
+                                            272.0,
+                                            24.0
+                                          ],
+                                          "key": "session-g",
+                                          "name": "Check shell startup time",
+                                          "position": 11,
+                                          "role": "list-item",
+                                          "states": [
+                                            "unselected"
+                                          ]
+                                        },
+                                        {
+                                          "actions": [
+                                            "click",
+                                            "focus",
+                                            "context-menu",
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            8.0,
+                                            366.0,
+                                            272.0,
+                                            24.0
+                                          ],
+                                          "key": "session-h",
+                                          "name": "Triage build warnings",
+                                          "position": 12,
+                                          "role": "list-item",
+                                          "states": [
+                                            "unselected"
+                                          ]
+                                        }
+                                      ],
+                                      "key": "sidebar-list",
+                                      "name": "Sessions",
+                                      "role": "list",
+                                      "setSize": 12
+                                    }
+                                  ],
+                                  "key": "sidebar-scroll",
+                                  "role": "scroll-view",
+                                  "scroll": [
+                                    0.0,
+                                    0.0,
+                                    0.0
+                                  ],
+                                  "states": [
+                                    "clips"
+                                  ]
+                                }
+                              ],
+                              "key": "sidebar",
+                              "role": "group"
+                            }
                           ],
-                          "bounds": [
-                            725.3,
-                            351.0,
-                            170.7,
-                            30.0
-                          ],
-                          "key": "segment2",
-                          "name": "Light",
-                          "position": 3,
-                          "role": "radio-button",
-                          "states": [
-                            "unchecked"
-                          ]
+                          "key": "pane-body",
+                          "role": "group"
                         }
                       ],
-                      "key": "Color scheme",
-                      "name": "Color scheme",
-                      "role": "radio-group",
-                      "setSize": 3
+                      "key": "pane-content",
+                      "role": "group"
                     },
-                    {
-                      "bounds": [
-                        384.0,
-                        397.0,
-                        512.0,
-                        21.4
-                      ],
-                      "name": "Accent",
-                      "role": "label"
-                    },
-                    {
-                      "bounds": [
-                        384.0,
-                        422.4,
-                        512.0,
-                        30.0
-                      ],
-                      "children": [
-                        {
-                          "actions": [
-                            "click",
-                            "focus"
-                          ],
-                          "bounds": [
-                            384.0,
-                            422.4,
-                            128.0,
-                            30.0
-                          ],
-                          "key": "segment0",
-                          "name": "Oxide",
-                          "position": 1,
-                          "role": "radio-button",
-                          "states": [
-                            "unchecked"
-                          ]
-                        },
-                        {
-                          "actions": [
-                            "click",
-                            "focus"
-                          ],
-                          "bounds": [
-                            512.0,
-                            422.4,
-                            128.0,
-                            30.0
-                          ],
-                          "key": "segment1",
-                          "name": "Race green",
-                          "position": 2,
-                          "role": "radio-button",
-                          "states": [
-                            "unchecked"
-                          ]
-                        },
-                        {
-                          "actions": [
-                            "click",
-                            "focus"
-                          ],
-                          "bounds": [
-                            640.0,
-                            422.4,
-                            128.0,
-                            30.0
-                          ],
-                          "key": "segment2",
-                          "name": "Cobalt",
-                          "position": 3,
-                          "role": "radio-button",
-                          "states": [
-                            "checked"
-                          ]
-                        },
-                        {
-                          "actions": [
-                            "click",
-                            "focus"
-                          ],
-                          "bounds": [
-                            768.0,
-                            422.4,
-                            128.0,
-                            30.0
-                          ],
-                          "key": "segment3",
-                          "name": "Crimson",
-                          "position": 4,
-                          "role": "radio-button",
-                          "states": [
-                            "unchecked"
-                          ]
-                        }
-                      ],
-                      "key": "Accent",
-                      "name": "Accent",
-                      "role": "radio-group",
-                      "setSize": 4
-                    },
-                    {
-                      "bounds": [
-                        384.0,
-                        468.4,
-                        512.0,
-                        21.4
-                      ],
-                      "name": "Density",
-                      "role": "label"
-                    },
-                    {
-                      "bounds": [
-                        384.0,
-                        493.8,
-                        512.0,
-                        30.0
-                      ],
-                      "children": [
-                        {
-                          "actions": [
-                            "click",
-                            "focus"
-                          ],
-                          "bounds": [
-                            384.0,
-                            493.8,
-                            256.0,
-                            30.0
-                          ],
-                          "key": "segment0",
-                          "name": "Comfortable",
-                          "position": 1,
-                          "role": "radio-button",
-                          "states": [
-                            "unchecked"
-                          ]
-                        },
-                        {
-                          "actions": [
-                            "click",
-                            "focus"
-                          ],
-                          "bounds": [
-                            640.0,
-                            493.8,
-                            256.0,
-                            30.0
-                          ],
-                          "key": "segment1",
-                          "name": "Compact",
-                          "position": 2,
-                          "role": "radio-button",
-                          "states": [
-                            "checked"
-                          ]
-                        }
-                      ],
-                      "key": "Density",
-                      "name": "Density",
-                      "role": "radio-group",
-                      "setSize": 2
-                    },
-                    {
-                      "bounds": [
-                        384.0,
-                        539.8,
-                        512.0,
-                        21.4
-                      ],
-                      "name": "Font size",
-                      "role": "label"
-                    },
-                    {
-                      "bounds": [
-                        384.0,
-                        565.3,
-                        512.0,
-                        30.0
-                      ],
-                      "children": [
-                        {
-                          "actions": [
-                            "click",
-                            "focus"
-                          ],
-                          "bounds": [
-                            384.0,
-                            565.3,
-                            170.7,
-                            30.0
-                          ],
-                          "key": "segment0",
-                          "name": "Small",
-                          "position": 1,
-                          "role": "radio-button",
-                          "states": [
-                            "unchecked"
-                          ]
-                        },
-                        {
-                          "actions": [
-                            "click",
-                            "focus"
-                          ],
-                          "bounds": [
-                            554.7,
-                            565.3,
-                            170.7,
-                            30.0
-                          ],
-                          "key": "segment1",
-                          "name": "Default",
-                          "position": 2,
-                          "role": "radio-button",
-                          "states": [
-                            "unchecked"
-                          ]
-                        },
-                        {
-                          "actions": [
-                            "click",
-                            "focus"
-                          ],
-                          "bounds": [
-                            725.3,
-                            565.3,
-                            170.7,
-                            30.0
-                          ],
-                          "key": "segment2",
-                          "name": "Large",
-                          "position": 3,
-                          "role": "radio-button",
-                          "states": [
-                            "checked"
-                          ]
-                        }
-                      ],
-                      "key": "Font size",
-                      "name": "Font size",
-                      "role": "radio-group",
-                      "setSize": 3
-                    }
-                  ],
-                  "key": "body",
-                  "role": "group"
-                },
-                {
-                  "bounds": [
-                    368.0,
-                    611.3,
-                    544.0,
-                    62.0
-                  ],
-                  "children": [
                     {
                       "actions": [
-                        "click",
-                        "focus"
+                        "focus",
+                        "increment",
+                        "decrement",
+                        "set-value"
                       ],
                       "bounds": [
-                        834.4,
-                        627.3,
-                        61.6,
-                        30.0
+                        282.0,
+                        0.0,
+                        6.0,
+                        775.0
                       ],
-                      "key": "done",
-                      "name": "Done",
-                      "role": "button"
+                      "key": "sidebar-grip",
+                      "name": "Resize sessions",
+                      "range": [
+                        288.0,
+                        220.0,
+                        380.0,
+                        8.0
+                      ],
+                      "role": "splitter"
                     }
                   ],
-                  "key": "footer",
+                  "key": "sidebar-pane",
+                  "name": "Sidebar",
+                  "role": "region"
+                },
+                {
+                  "bounds": [
+                    288.0,
+                    0.0,
+                    939.0,
+                    775.0
+                  ],
+                  "children": [
+                    {
+                      "bounds": [
+                        288.0,
+                        0.0,
+                        939.0,
+                        50.0
+                      ],
+                      "children": [
+                        {
+                          "bounds": [
+                            288.0,
+                            0.0,
+                            939.0,
+                            50.0
+                          ],
+                          "children": [
+                            {
+                              "bounds": [
+                                736.0,
+                                14.3,
+                                43.1,
+                                21.4
+                              ],
+                              "key": "title",
+                              "name": "Derby",
+                              "role": "label"
+                            }
+                          ],
+                          "key": "center",
+                          "role": "group"
+                        },
+                        {
+                          "bounds": [
+                            300.0,
+                            25.0,
+                            0.0,
+                            0.0
+                          ],
+                          "key": "leading",
+                          "role": "group"
+                        },
+                        {
+                          "bounds": [
+                            1215.0,
+                            25.0,
+                            0.0,
+                            0.0
+                          ],
+                          "key": "trailing",
+                          "role": "group"
+                        }
+                      ],
+                      "key": "toolbar",
+                      "name": "Derby",
+                      "role": "toolbar"
+                    },
+                    {
+                      "bounds": [
+                        288.0,
+                        50.0,
+                        939.0,
+                        725.0
+                      ],
+                      "children": [
+                        {
+                          "bounds": [
+                            288.0,
+                            50.0,
+                            939.0,
+                            725.0
+                          ],
+                          "children": [
+                            {
+                              "bounds": [
+                                288.0,
+                                50.0,
+                                939.0,
+                                725.0
+                              ],
+                              "children": [
+                                {
+                                  "bounds": [
+                                    288.0,
+                                    50.0,
+                                    939.0,
+                                    52.0
+                                  ],
+                                  "children": [
+                                    {
+                                      "bounds": [
+                                        300.0,
+                                        65.3,
+                                        915.0,
+                                        21.4
+                                      ],
+                                      "name": "Nodes",
+                                      "role": "label"
+                                    }
+                                  ],
+                                  "key": "nodes-header",
+                                  "role": "group"
+                                },
+                                {
+                                  "actions": [
+                                    "scroll-up",
+                                    "scroll-down",
+                                    "set-scroll-offset"
+                                  ],
+                                  "bounds": [
+                                    288.0,
+                                    102.0,
+                                    939.0,
+                                    673.0
+                                  ],
+                                  "children": [
+                                    {
+                                      "actions": [
+                                        "scroll-into-view"
+                                      ],
+                                      "bounds": [
+                                        389.5,
+                                        122.0,
+                                        736.0,
+                                        439.1
+                                      ],
+                                      "children": [
+                                        {
+                                          "actions": [
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            427.5,
+                                            138.0,
+                                            94.1,
+                                            21.4
+                                          ],
+                                          "name": "Appearance",
+                                          "role": "label"
+                                        },
+                                        {
+                                          "actions": [
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            679.5,
+                                            171.4,
+                                            156.0,
+                                            104.0
+                                          ],
+                                          "name": "Derby",
+                                          "role": "image"
+                                        },
+                                        {
+                                          "actions": [
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            405.5,
+                                            287.4,
+                                            704.0,
+                                            21.4
+                                          ],
+                                          "name": "Color scheme",
+                                          "role": "label"
+                                        },
+                                        {
+                                          "actions": [
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            405.5,
+                                            312.8,
+                                            704.0,
+                                            30.0
+                                          ],
+                                          "children": [
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                405.5,
+                                                312.8,
+                                                234.7,
+                                                30.0
+                                              ],
+                                              "key": "segment0",
+                                              "name": "System",
+                                              "position": 1,
+                                              "role": "radio-button",
+                                              "states": [
+                                                "checked"
+                                              ]
+                                            },
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                640.2,
+                                                312.8,
+                                                234.7,
+                                                30.0
+                                              ],
+                                              "key": "segment1",
+                                              "name": "Dark",
+                                              "position": 2,
+                                              "role": "radio-button",
+                                              "states": [
+                                                "unchecked"
+                                              ]
+                                            },
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                874.8,
+                                                312.8,
+                                                234.7,
+                                                30.0
+                                              ],
+                                              "key": "segment2",
+                                              "name": "Light",
+                                              "position": 3,
+                                              "role": "radio-button",
+                                              "states": [
+                                                "unchecked"
+                                              ]
+                                            }
+                                          ],
+                                          "key": "Color scheme",
+                                          "name": "Color scheme",
+                                          "role": "radio-group",
+                                          "setSize": 3
+                                        },
+                                        {
+                                          "actions": [
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            405.5,
+                                            354.8,
+                                            704.0,
+                                            21.4
+                                          ],
+                                          "name": "Accent",
+                                          "role": "label"
+                                        },
+                                        {
+                                          "actions": [
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            405.5,
+                                            380.3,
+                                            704.0,
+                                            30.0
+                                          ],
+                                          "children": [
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                405.5,
+                                                380.3,
+                                                176.0,
+                                                30.0
+                                              ],
+                                              "key": "segment0",
+                                              "name": "Oxide",
+                                              "position": 1,
+                                              "role": "radio-button",
+                                              "states": [
+                                                "unchecked"
+                                              ]
+                                            },
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                581.5,
+                                                380.3,
+                                                176.0,
+                                                30.0
+                                              ],
+                                              "key": "segment1",
+                                              "name": "Race green",
+                                              "position": 2,
+                                              "role": "radio-button",
+                                              "states": [
+                                                "unchecked"
+                                              ]
+                                            },
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                757.5,
+                                                380.3,
+                                                176.0,
+                                                30.0
+                                              ],
+                                              "key": "segment2",
+                                              "name": "Cobalt",
+                                              "position": 3,
+                                              "role": "radio-button",
+                                              "states": [
+                                                "checked"
+                                              ]
+                                            },
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                933.5,
+                                                380.3,
+                                                176.0,
+                                                30.0
+                                              ],
+                                              "key": "segment3",
+                                              "name": "Crimson",
+                                              "position": 4,
+                                              "role": "radio-button",
+                                              "states": [
+                                                "unchecked"
+                                              ]
+                                            }
+                                          ],
+                                          "key": "Accent",
+                                          "name": "Accent",
+                                          "role": "radio-group",
+                                          "setSize": 4
+                                        },
+                                        {
+                                          "actions": [
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            405.5,
+                                            422.3,
+                                            704.0,
+                                            21.4
+                                          ],
+                                          "name": "Density",
+                                          "role": "label"
+                                        },
+                                        {
+                                          "actions": [
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            405.5,
+                                            447.7,
+                                            704.0,
+                                            30.0
+                                          ],
+                                          "children": [
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                405.5,
+                                                447.7,
+                                                352.0,
+                                                30.0
+                                              ],
+                                              "key": "segment0",
+                                              "name": "Comfortable",
+                                              "position": 1,
+                                              "role": "radio-button",
+                                              "states": [
+                                                "unchecked"
+                                              ]
+                                            },
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                757.5,
+                                                447.7,
+                                                352.0,
+                                                30.0
+                                              ],
+                                              "key": "segment1",
+                                              "name": "Compact",
+                                              "position": 2,
+                                              "role": "radio-button",
+                                              "states": [
+                                                "checked"
+                                              ]
+                                            }
+                                          ],
+                                          "key": "Density",
+                                          "name": "Density",
+                                          "role": "radio-group",
+                                          "setSize": 2
+                                        },
+                                        {
+                                          "actions": [
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            405.5,
+                                            489.7,
+                                            704.0,
+                                            21.4
+                                          ],
+                                          "name": "Font size",
+                                          "role": "label"
+                                        },
+                                        {
+                                          "actions": [
+                                            "scroll-into-view"
+                                          ],
+                                          "bounds": [
+                                            405.5,
+                                            515.1,
+                                            704.0,
+                                            30.0
+                                          ],
+                                          "children": [
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                405.5,
+                                                515.1,
+                                                234.7,
+                                                30.0
+                                              ],
+                                              "key": "segment0",
+                                              "name": "Small",
+                                              "position": 1,
+                                              "role": "radio-button",
+                                              "states": [
+                                                "unchecked"
+                                              ]
+                                            },
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                640.2,
+                                                515.1,
+                                                234.7,
+                                                30.0
+                                              ],
+                                              "key": "segment1",
+                                              "name": "Default",
+                                              "position": 2,
+                                              "role": "radio-button",
+                                              "states": [
+                                                "unchecked"
+                                              ]
+                                            },
+                                            {
+                                              "actions": [
+                                                "click",
+                                                "focus",
+                                                "scroll-into-view"
+                                              ],
+                                              "bounds": [
+                                                874.8,
+                                                515.1,
+                                                234.7,
+                                                30.0
+                                              ],
+                                              "key": "segment2",
+                                              "name": "Large",
+                                              "position": 3,
+                                              "role": "radio-button",
+                                              "states": [
+                                                "checked"
+                                              ]
+                                            }
+                                          ],
+                                          "key": "Font size",
+                                          "name": "Font size",
+                                          "role": "radio-group",
+                                          "setSize": 3
+                                        }
+                                      ],
+                                      "key": "appearance",
+                                      "role": "group"
+                                    }
+                                  ],
+                                  "key": "nodes-scroll",
+                                  "role": "scroll-view",
+                                  "scroll": [
+                                    0.0,
+                                    0.0,
+                                    0.0
+                                  ],
+                                  "states": [
+                                    "clips"
+                                  ]
+                                }
+                              ],
+                              "key": "main",
+                              "name": "Nodes",
+                              "role": "group"
+                            }
+                          ],
+                          "key": "main-pane",
+                          "role": "main"
+                        }
+                      ],
+                      "key": "main-row",
+                      "role": "group"
+                    }
+                  ],
+                  "key": "main-column",
                   "role": "group"
                 }
               ],
-              "description": "Appearance",
-              "key": "silks-dialog",
-              "name": "Silks",
-              "role": "dialog",
+              "key": "split",
+              "role": "group"
+            },
+            {
+              "actions": [
+                "click",
+                "focus",
+                "collapse"
+              ],
+              "bounds": [
+                88.0,
+                12.4,
+                25.2,
+                25.2
+              ],
+              "description": "Hide sidebar",
+              "key": "sidebar-toggle",
+              "name": "Hide sidebar",
+              "role": "button",
+              "shortcut": "Ctrl+Shift+B",
               "states": [
-                "modal"
+                "expanded"
               ]
             }
           ],
-          "key": "silks-layer",
+          "key": "shell",
           "role": "group"
+        },
+        {
+          "bounds": [
+            1228.0,
+            0.0,
+            52.0,
+            775.0
+          ],
+          "children": [
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                1234.0,
+                8.0,
+                40.0,
+                40.0
+              ],
+              "description": "Sessions across projects",
+              "key": "nav-sessions",
+              "name": "Sessions",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                1234.0,
+                52.0,
+                40.0,
+                40.0
+              ],
+              "description": "Avenor conversations, groups and workflows",
+              "key": "nav-overview",
+              "name": "Overview",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                1234.0,
+                96.0,
+                40.0,
+                40.0
+              ],
+              "description": "Project work",
+              "key": "nav-work",
+              "name": "Work",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                1234.0,
+                140.0,
+                40.0,
+                40.0
+              ],
+              "description": "Nodes, places and appearance",
+              "key": "nav-nodes",
+              "name": "Nodes",
+              "role": "button"
+            },
+            {
+              "actions": [
+                "click",
+                "focus"
+              ],
+              "bounds": [
+                1234.0,
+                727.0,
+                40.0,
+                40.0
+              ],
+              "description": "Start a new session",
+              "key": "nav-new",
+              "name": "New session",
+              "role": "button"
+            }
+          ],
+          "key": "nav-rail",
+          "name": "Main navigation",
+          "role": "navigation"
+        },
+        {
+          "bounds": [
+            0.0,
+            776.0,
+            1280.0,
+            24.0
+          ],
+          "children": [
+            {
+              "bounds": [
+                12.0,
+                777.3,
+                1141.5,
+                21.4
+              ],
+              "name": "",
+              "role": "label"
+            },
+            {
+              "bounds": [
+                1175.5,
+                777.3,
+                92.5,
+                21.4
+              ],
+              "name": "Offline · local",
+              "role": "label"
+            }
+          ],
+          "name": "Workspace",
+          "role": "status",
+          "states": [
+            "live-polite"
+          ]
         }
       ],
       "key": "kit-root",

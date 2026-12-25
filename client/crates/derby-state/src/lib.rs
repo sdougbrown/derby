@@ -7,6 +7,7 @@
 pub mod actions;
 mod go_quote;
 mod live;
+pub mod new_session_form;
 mod room;
 pub mod settings;
 pub mod submission;
@@ -251,6 +252,10 @@ impl Session {
     /// Whether a confirmed live snapshot says a run is active.
     pub fn active_run(&self) -> Option<bool> {
         self.run_phase().map(|phase| phase == "active")
+    }
+    /// Provider limit wait carried by the last confirmed live snapshot, if any.
+    pub fn limit_wait(&self) -> Option<&poo::LiveLimitWait> {
+        live::limit_wait(self.live.confirmed_snapshot()?)
     }
     /// Admission carried by the last confirmed live snapshot, if any.
     pub fn live_admission(&self) -> Option<&str> {
@@ -535,6 +540,7 @@ pub struct Store {
     /// The session whose run tree the view last asked about.
     runs_focus: Option<String>,
     operations: HashMap<RequestId, Operation>,
+    pending_create_events: HashMap<String, Vec<Event>>,
     sessions: BTreeMap<String, Session>,
     selected: Option<String>,
     view: Option<OwnedView>,
@@ -858,6 +864,7 @@ impl Store {
         self.connection = None;
         self.view = None;
         self.view_fault = None;
+        self.pending_create_events.clear();
         for state in self.harness_models.values_mut() {
             *state = HarnessModelsState::Idle;
         }
@@ -1214,6 +1221,15 @@ impl Store {
         self.connection == Some(connection) && self.sessions.values().any(Session::subscribed)
     }
 
+    fn has_pending_create(&self) -> bool {
+        self.operations.values().any(|op| {
+            matches!(
+                op.method,
+                Method::SessionCreate | Method::SessionFork | Method::HarnessCreate
+            )
+        })
+    }
+
     fn establishing(&self, id: &str) -> Option<RequestId> {
         self.operations
             .iter()
@@ -1269,6 +1285,22 @@ impl Store {
             return Some(load_session(id));
         }
         if session.uncertain_load.is_some() {
+            return Some(reconcile_attach(id));
+        }
+        if matches!(session.phase, Phase::Blocked) {
+            if session.opened_by.is_some() {
+                session.opening = None;
+                session.seq = 0;
+                session.reconnect = false;
+                session.transcript = Transcript::default();
+                session.retire(Phase::Restarting);
+                return Some(request(
+                    Method::SessionDetach,
+                    poo::DetachParams {
+                        session_id: id.into(),
+                    },
+                ));
+            }
             return Some(reconcile_attach(id));
         }
         if !matches!(session.phase, Phase::Idle | Phase::Closed) {
@@ -1365,6 +1397,24 @@ impl Store {
                             return s.recover(&id, Recovery::ReplayGap);
                         }
                         return commands;
+                    } else if self.has_pending_create()
+                        && self.sessions.get(id).is_none_or(|s| {
+                            matches!(s.phase, Phase::Idle)
+                                && s.opening.is_none()
+                                && s.opened_by.is_none()
+                        })
+                    {
+                        const MAX_PENDING_SESSIONS: usize = 8;
+                        const MAX_PENDING_EVENTS: usize = 64;
+                        if self.pending_create_events.contains_key(id)
+                            || self.pending_create_events.len() < MAX_PENDING_SESSIONS
+                        {
+                            let queue =
+                                self.pending_create_events.entry(id.to_owned()).or_default();
+                            if queue.len() < MAX_PENDING_EVENTS {
+                                queue.push(*event);
+                            }
+                        }
                     }
                 }
             }
@@ -1627,6 +1677,13 @@ impl Store {
                 vec![]
             }
             (_, Ok(CallResult::SessionCreate(info) | CallResult::SessionFork(info))) => {
+                let replay = self
+                    .pending_create_events
+                    .remove(&info.session_id)
+                    .unwrap_or_default();
+                if !self.has_pending_create() {
+                    self.pending_create_events.clear();
+                }
                 let s = self.sessions.entry(info.session_id.clone()).or_default();
                 s.id = info.session_id.clone();
                 created(
@@ -1639,6 +1696,7 @@ impl Store {
                         boundary: info.history_before_seq,
                         skills: info.skills.clone().unwrap_or_default(),
                     },
+                    replay,
                     live,
                     &self.operations,
                     self.harness.is_some(),
@@ -1646,6 +1704,10 @@ impl Store {
             }
             (_, Ok(CallResult::HarnessCreate(info))) => {
                 let id = info.session_id.to_string();
+                let replay = self.pending_create_events.remove(&id).unwrap_or_default();
+                if !self.has_pending_create() {
+                    self.pending_create_events.clear();
+                }
                 let s = self.sessions.entry(id.clone()).or_default();
                 s.id = id.clone();
                 created(
@@ -1660,13 +1722,24 @@ impl Store {
                             .map(|boundary| boundary.get() as i64),
                         skills: vec![],
                     },
+                    replay,
                     live,
                     &self.operations,
                     self.harness.is_some(),
                 )
             }
             // A fork refusal belongs to the requested child, not the source session.
-            (_, Err(_)) if reply.method == Method::SessionFork => vec![],
+            (_, Err(_))
+                if matches!(
+                    reply.method,
+                    Method::SessionCreate | Method::SessionFork | Method::HarnessCreate
+                ) =>
+            {
+                if !self.has_pending_create() {
+                    self.pending_create_events.clear();
+                }
+                vec![]
+            }
             (OperationKind::Runs, outcome) => {
                 let Some(target) = target else {
                     return vec![];
@@ -1836,6 +1909,7 @@ fn created(
     s: &mut Session,
     call: RequestId,
     info: Created<'_>,
+    replay: Vec<Event>,
     live: bool,
     operations: &HashMap<RequestId, Operation>,
     harness: bool,
@@ -1843,7 +1917,7 @@ fn created(
     s.durable = info.mode != "ephemeral";
     s.skills = info.skills;
     s.confirm(call, info.opening, info.boundary, true);
-    opened(s, info.id, vec![], live, operations, harness)
+    opened(s, info.id, replay, live, operations, harness)
 }
 
 fn opened(
@@ -1910,7 +1984,7 @@ fn session_reply(
         {
             let opening = Some(attached.opening);
             let new = after.is_none() || s.opening != opening;
-            if after.is_none() && s.seq > 0 {
+            if after.is_none() && (s.seq > 0 || matches!(s.phase, Phase::Blocked)) {
                 s.transcript = Transcript::default();
             }
             s.confirm(call, opening, attached.history_before_seq, new);

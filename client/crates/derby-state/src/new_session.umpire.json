@@ -1,0 +1,331 @@
+{
+  "version": 1,
+  "conditions": {
+    "rooms_supported": {
+      "type": "boolean",
+      "description": "the connected host advertised derby.room"
+    },
+    "project_has_worktrees": {
+      "type": "boolean",
+      "description": "the selected project has git worktrees"
+    },
+    "has_harnesses": {
+      "type": "boolean",
+      "description": "the connected host advertised derby.harness with at least one harness"
+    },
+    "available_harnesses": {
+      "type": "string[]",
+      "description": "harness identifiers supported on the connected host"
+    },
+    "agy_catalog_ready": {
+      "type": "boolean",
+      "description": "the agy model catalog probe succeeded or is loading without error"
+    },
+    "has_reasoning_levels": {
+      "type": "boolean",
+      "description": "the active harness and model declare at least one reasoning level"
+    },
+    "reasoning_levels": {
+      "type": "string[]",
+      "description": "reasoning levels declared for the active harness and model"
+    },
+    "has_placements": {
+      "type": "boolean",
+      "description": "the connected node reported at least one Avenor placement"
+    },
+    "placements_stale": {
+      "type": "boolean",
+      "description": "the supervisor policy changed since start and placements require a restart"
+    },
+    "placement_ids": {
+      "type": "string[]",
+      "description": "placement identifiers currently reported by the connected node"
+    },
+    "has_agy_usage": {
+      "type": "boolean",
+      "description": "the connected host provides agy quota usage"
+    }
+  },
+  "fields": {
+    "mode": {
+      "required": true,
+      "default": "session",
+      "isEmpty": "string"
+    },
+    "worktree": {
+      "default": "main",
+      "isEmpty": "string"
+    },
+    "new_worktree_name": {
+      "required": true,
+      "default": "",
+      "isEmpty": "string"
+    },
+    "new_worktree_branch": {
+      "default": "",
+      "isEmpty": "string"
+    },
+    "harness": {
+      "required": true,
+      "default": "poo",
+      "isEmpty": "string"
+    },
+    "model_picker": {
+      "default": "",
+      "isEmpty": "string"
+    },
+    "model_input": {
+      "default": "",
+      "isEmpty": "string"
+    },
+    "reasoning": {
+      "default": "",
+      "isEmpty": "string"
+    },
+    "placement": {
+      "default": "",
+      "isEmpty": "string"
+    },
+    "placement_stale_notice": {
+      "isEmpty": "boolean"
+    },
+    "agy_usage": {
+      "isEmpty": "boolean"
+    },
+    "room_name": {
+      "default": "",
+      "isEmpty": "string"
+    },
+    "room_dispatch": {
+      "default": "",
+      "isEmpty": "string"
+    },
+    "room_heads": {
+      "required": true,
+      "isEmpty": "array"
+    }
+  },
+  "rules": [
+    {
+      "type": "fairWhen",
+      "field": "mode",
+      "when": {
+        "op": "or",
+        "exprs": [
+          { "op": "eq", "field": "mode", "value": "session" },
+          { "op": "cond", "condition": "rooms_supported" }
+        ]
+      },
+      "reason": "This host does not support rooms."
+    },
+    {
+      "type": "enabledWhen",
+      "field": "worktree",
+      "when": { "op": "cond", "condition": "project_has_worktrees" },
+      "reason": "The selected location has no git worktrees."
+    },
+    {
+      "type": "enabledWhen",
+      "field": "new_worktree_name",
+      "when": {
+        "op": "and",
+        "exprs": [
+          { "op": "cond", "condition": "project_has_worktrees" },
+          { "op": "eq", "field": "worktree", "value": "new" }
+        ]
+      },
+      "reason": "Only needed when creating a new worktree."
+    },
+    {
+      "type": "enabledWhen",
+      "field": "new_worktree_branch",
+      "when": {
+        "op": "and",
+        "exprs": [
+          { "op": "cond", "condition": "project_has_worktrees" },
+          { "op": "eq", "field": "worktree", "value": "new" }
+        ]
+      },
+      "reason": "Only needed when creating a new worktree."
+    },
+    {
+      "type": "enabledWhen",
+      "field": "harness",
+      "when": {
+        "op": "and",
+        "exprs": [
+          { "op": "eq", "field": "mode", "value": "session" },
+          { "op": "cond", "condition": "has_harnesses" }
+        ]
+      },
+      "reason": "Only one harness is available on this host."
+    },
+    {
+      "type": "fairWhen",
+      "field": "harness",
+      "when": {
+        "op": "or",
+        "exprs": [
+          { "op": "eq", "field": "harness", "value": "poo" },
+          { "op": "fieldInCond", "field": "harness", "condition": "available_harnesses" }
+        ]
+      },
+      "reason": "This harness is not available on the selected host."
+    },
+    {
+      "type": "enabledWhen",
+      "field": "model_picker",
+      "when": {
+        "op": "and",
+        "exprs": [
+          { "op": "eq", "field": "mode", "value": "session" },
+          {
+            "op": "or",
+            "exprs": [
+              { "op": "eq", "field": "harness", "value": "poo" },
+              {
+                "op": "and",
+                "exprs": [
+                  { "op": "in", "field": "harness", "values": ["claude", "codex"] },
+                  { "op": "fieldInCond", "field": "harness", "condition": "available_harnesses" }
+                ]
+              },
+              {
+                "op": "and",
+                "exprs": [
+                  { "op": "eq", "field": "harness", "value": "agy" },
+                  { "op": "fieldInCond", "field": "harness", "condition": "available_harnesses" },
+                  { "op": "cond", "condition": "agy_catalog_ready" }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "reason": "A searchable model catalog is unavailable for this harness."
+    },
+    {
+      "type": "enabledWhen",
+      "field": "model_input",
+      "when": {
+        "op": "and",
+        "exprs": [
+          { "op": "eq", "field": "mode", "value": "session" },
+          { "op": "eq", "field": "harness", "value": "agy" },
+          { "op": "fieldInCond", "field": "harness", "condition": "available_harnesses" },
+          { "op": "not", "expr": { "op": "cond", "condition": "agy_catalog_ready" } }
+        ]
+      },
+      "reason": "Use the model picker instead of free-text input."
+    },
+    {
+      "type": "enabledWhen",
+      "field": "reasoning",
+      "when": {
+        "op": "and",
+        "exprs": [
+          { "op": "eq", "field": "mode", "value": "session" },
+          { "op": "cond", "condition": "has_reasoning_levels" }
+        ]
+      },
+      "reason": "This model declares no reasoning levels."
+    },
+    {
+      "type": "fairWhen",
+      "field": "reasoning",
+      "when": { "op": "fieldInCond", "field": "reasoning", "condition": "reasoning_levels" },
+      "reason": "Selected reasoning level is not supported by this model."
+    },
+    {
+      "type": "enabledWhen",
+      "field": "placement",
+      "when": {
+        "op": "and",
+        "exprs": [
+          { "op": "eq", "field": "mode", "value": "session" },
+          { "op": "in", "field": "harness", "values": ["agy", "claude", "codex"] },
+          { "op": "fieldInCond", "field": "harness", "condition": "available_harnesses" },
+          { "op": "cond", "condition": "has_placements" }
+        ]
+      },
+      "reason": "No placements are configured for this harness."
+    },
+    {
+      "type": "enabledWhen",
+      "field": "placement",
+      "when": { "op": "not", "expr": { "op": "cond", "condition": "placements_stale" } },
+      "reason": "Policy changed; placements are unavailable until the supervisor restarts."
+    },
+    {
+      "type": "fairWhen",
+      "field": "placement",
+      "when": { "op": "fieldInCond", "field": "placement", "condition": "placement_ids" },
+      "reason": "Selected placement is not available on this host."
+    },
+    {
+      "type": "enabledWhen",
+      "field": "placement_stale_notice",
+      "when": {
+        "op": "and",
+        "exprs": [
+          { "op": "eq", "field": "mode", "value": "session" },
+          { "op": "in", "field": "harness", "values": ["agy", "claude", "codex"] },
+          { "op": "fieldInCond", "field": "harness", "condition": "available_harnesses" },
+          { "op": "cond", "condition": "has_placements" },
+          { "op": "cond", "condition": "placements_stale" }
+        ]
+      },
+      "reason": "Placements are current."
+    },
+    {
+      "type": "enabledWhen",
+      "field": "agy_usage",
+      "when": {
+        "op": "and",
+        "exprs": [
+          { "op": "eq", "field": "mode", "value": "session" },
+          { "op": "eq", "field": "harness", "value": "agy" },
+          { "op": "fieldInCond", "field": "harness", "condition": "available_harnesses" },
+          { "op": "cond", "condition": "has_agy_usage" }
+        ]
+      },
+      "reason": "Usage is only shown for the agy harness."
+    },
+    {
+      "type": "enabledWhen",
+      "field": "room_name",
+      "when": {
+        "op": "and",
+        "exprs": [
+          { "op": "eq", "field": "mode", "value": "room" },
+          { "op": "cond", "condition": "rooms_supported" }
+        ]
+      },
+      "reason": "Only used when creating a room."
+    },
+    {
+      "type": "enabledWhen",
+      "field": "room_dispatch",
+      "when": {
+        "op": "and",
+        "exprs": [
+          { "op": "eq", "field": "mode", "value": "room" },
+          { "op": "cond", "condition": "rooms_supported" }
+        ]
+      },
+      "reason": "Only used when creating a room."
+    },
+    {
+      "type": "enabledWhen",
+      "field": "room_heads",
+      "when": {
+        "op": "and",
+        "exprs": [
+          { "op": "eq", "field": "mode", "value": "room" },
+          { "op": "cond", "condition": "rooms_supported" }
+        ]
+      },
+      "reason": "Only used when creating a room."
+    }
+  ]
+}
