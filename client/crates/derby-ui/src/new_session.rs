@@ -570,6 +570,190 @@ fn room_dispatch_section(s: &State, frame: Frame) -> El {
         )
 }
 
+pub(crate) fn head_harness_chips(
+    s: &State,
+    frame: Frame,
+    target: crate::model::HeadDraftTarget,
+    key_prefix: &str,
+    label_prefix: &str,
+) -> El {
+    let k = frame.k;
+    let c = &k.c;
+    let chip_height = frame.layout.target(26.0);
+    let current = s
+        .model
+        .head_draft(target)
+        .map(|head| head.harness.as_str())
+        .unwrap_or("poo");
+    let mut controls = row()
+        .w_full()
+        .gap(4.0)
+        .center_y()
+        .flex_wrap()
+        .child(section_label(frame, "HARNESS"));
+    for choice in s.model.room_harness_choices() {
+        let active = current == choice;
+        let harness = choice.clone();
+        controls = controls.child(
+            row()
+                .key(format!("{key_prefix}-harness-{choice}"))
+                .role("button")
+                .label(format!("{label_prefix}: {choice}"))
+                .a11y_selected(active)
+                .focusable(true)
+                .press_on_return()
+                .h(chip_height)
+                .px(8.0)
+                .gap(6.0)
+                .center_y()
+                .radius(k.radius.md)
+                .border(1.0, if active { c.bg_accent } else { c.border_base })
+                .hover_fill(c.hover)
+                .fill(if active {
+                    c.layer_01
+                } else {
+                    Color::TRANSPARENT
+                })
+                .child(
+                    icon(crate::icons::harness_icon(&choice), 14.0)
+                        .color(if active { c.text_base } else { c.text_muted })
+                        .a11y_hidden(),
+                )
+                .child(
+                    text(&choice)
+                        .font(if active { k.ty.ui_medium } else { k.ty.ui })
+                        .color(if active { c.text_base } else { c.text_muted }),
+                )
+                .on_press(move |s: &mut State, _tx: &mut Tx| {
+                    s.model.dispatch(Action::SetHeadHarness {
+                        target,
+                        harness: harness.clone(),
+                    });
+                }),
+        );
+    }
+    controls
+}
+
+pub(crate) fn head_reasoning_section(
+    s: &State,
+    frame: Frame,
+    target: crate::model::HeadDraftTarget,
+    key_prefix: &str,
+) -> Option<El> {
+    let head = s.model.head_draft(target)?;
+    let levels = s
+        .model
+        .reasoning_levels_for(&head.harness, head.model.as_deref());
+    if levels.is_empty() {
+        return None;
+    }
+    let selected = head.reasoning.clone();
+    let mut chips = row()
+        .w_full()
+        .gap(4.0)
+        .flex_wrap()
+        .center_y()
+        .child(section_label(frame, "REASONING"));
+    chips = chips.child(crate::option_chip(
+        frame,
+        format!("{key_prefix}-reasoning-default"),
+        "Default",
+        "Reasoning: Default".into(),
+        selected.is_none(),
+        move |s, _| {
+            s.model.dispatch(Action::SetHeadReasoning {
+                target,
+                level: None,
+            });
+        },
+    ));
+    for level in &levels {
+        let active = selected.as_deref() == Some(level.as_str());
+        let label = display_level(level);
+        let value = Some(level.clone());
+        chips = chips.child(crate::option_chip(
+            frame,
+            format!("{key_prefix}-reasoning-{level}"),
+            &label,
+            format!("Reasoning: {label}"),
+            active,
+            move |s, _| {
+                s.model.dispatch(Action::SetHeadReasoning {
+                    target,
+                    level: value.clone(),
+                });
+            },
+        ));
+    }
+    Some(chips)
+}
+
+pub(crate) fn head_placement_section(
+    s: &State,
+    frame: Frame,
+    target: crate::model::HeadDraftTarget,
+    key_prefix: &str,
+) -> Option<El> {
+    let head = s.model.head_draft(target)?;
+    let (placements, stale) = s.model.placement_options_for_harness(&head.harness)?;
+    let k = frame.k;
+    let c = &k.c;
+    if stale {
+        return Some(
+            text(derby_state::new_session_form::STALE_PLACEMENTS_REASON)
+                .font(k.ty.small)
+                .color(c.text_muted)
+                .wrap(),
+        );
+    }
+    let selected = head.placement.clone();
+    let mut chips = row()
+        .w_full()
+        .gap(4.0)
+        .flex_wrap()
+        .center_y()
+        .child(section_label(frame, "PLACEMENT"));
+    chips = chips.child(crate::option_chip(
+        frame,
+        format!("{key_prefix}-placement-local"),
+        "On this machine",
+        "Placement: On this machine".into(),
+        selected.is_empty(),
+        move |s, _| {
+            s.model.dispatch(Action::SetHeadPlacement {
+                target,
+                placement: String::new(),
+            });
+        },
+    ));
+    for placement in placements {
+        let value = placement.id.as_str().to_owned();
+        let active = selected == value;
+        let label = placement.description.clone();
+        let accessible = if placement.paddock {
+            format!("Placement: {label} (Paddock)")
+        } else {
+            format!("Placement: {label}")
+        };
+        let next = value.clone();
+        chips = chips.child(crate::option_chip(
+            frame,
+            format!("{key_prefix}-placement-{value}"),
+            &label,
+            accessible,
+            active,
+            move |s, _| {
+                s.model.dispatch(Action::SetHeadPlacement {
+                    target,
+                    placement: next.clone(),
+                });
+            },
+        ));
+    }
+    Some(chips)
+}
+
 fn room_head_card(s: &State, frame: Frame, index: usize) -> El {
     let k = frame.k;
     let c = &k.c;
@@ -630,58 +814,20 @@ fn room_head_card(s: &State, frame: Frame, index: usize) -> El {
         .fill(c.bg_base)
         .border(1.0, c.border_base)
         .child(header);
-    let mut controls = row()
-        .w_full()
-        .gap(6.0)
-        .center_y()
-        .flex_wrap()
-        .child(section_label(frame, "HARNESS"));
-    for choice in s.model.room_harness_choices() {
-        let active = head.harness == choice;
-        let target = choice.clone();
-        controls = controls.child(
-            row()
-                .key(format!("new-room-head-{index}-harness-{choice}"))
-                .role("button")
-                .label(format!("Agent {} harness: {choice}", index + 1))
-                .a11y_selected(active)
-                .focusable(true)
-                .press_on_return()
-                .h(chip_height)
-                .px(8.0)
-                .gap(6.0)
-                .center_y()
-                .radius(k.radius.md)
-                .border(1.0, if active { c.bg_accent } else { c.border_base })
-                .hover_fill(c.hover)
-                .fill(if active {
-                    c.layer_01
-                } else {
-                    Color::TRANSPARENT
-                })
-                .child(
-                    icon(crate::icons::harness_icon(&choice), 14.0)
-                        .color(if active { c.text_base } else { c.text_muted })
-                        .a11y_hidden(),
-                )
-                .child(
-                    text(&choice)
-                        .font(if active { k.ty.ui_medium } else { k.ty.ui })
-                        .color(if active { c.text_base } else { c.text_muted }),
-                )
-                .on_press(move |s: &mut State, _tx: &mut Tx| {
-                    s.model.dispatch(Action::SetRoomHeadHarness {
-                        index,
-                        harness: target.clone(),
-                    });
-                }),
-        );
-    }
+    let target = crate::model::HeadDraftTarget::RoomHead(index);
+    let key_prefix = format!("new-room-head-{index}");
+    let controls = head_harness_chips(
+        s,
+        frame,
+        target,
+        &key_prefix,
+        &format!("Agent {} harness", index + 1),
+    );
     let model = model_trigger_for(
         s,
         frame,
-        ModelPickerTarget::RoomHead(index),
-        &format!("new-room-head-{index}-model"),
+        target.picker_target(),
+        &format!("{key_prefix}-model"),
         "Choose the model for this agent",
     );
     card = card.child(controls.child(row().grow(1.0).min_w(180.0).shrink().child(model)));
@@ -699,130 +845,13 @@ fn room_head_card(s: &State, frame: Frame, index: usize) -> El {
                 .map(|head| &mut head.role)
         })
         .build(k)
-        .key(format!("new-room-head-{index}-role"));
+        .key(format!("{key_prefix}-role"));
     card = card.child(role_input);
-    let levels = s
-        .model
-        .reasoning_levels_for(&head.harness, head.model.as_deref());
-    if !levels.is_empty() {
-        let mut chips = row()
-            .w_full()
-            .gap(4.0)
-            .flex_wrap()
-            .center_y()
-            .child(section_label(frame, "REASONING"));
-        let selected = head.reasoning.clone();
-        let make = |key: String, label: String, value: Option<String>| -> El {
-            let active = selected == value;
-            let target = value.clone();
-            row()
-                .key(key)
-                .role("button")
-                .label(format!("Reasoning: {label}"))
-                .a11y_selected(active)
-                .focusable(true)
-                .press_on_return()
-                .h(chip_height)
-                .px(8.0)
-                .center_y()
-                .radius(k.radius.md)
-                .border(1.0, if active { c.bg_accent } else { c.border_base })
-                .hover_fill(c.hover)
-                .fill(if active {
-                    c.layer_01
-                } else {
-                    Color::TRANSPARENT
-                })
-                .child(
-                    text(&label)
-                        .font(if active { k.ty.ui_medium } else { k.ty.ui })
-                        .color(if active { c.text_base } else { c.text_muted }),
-                )
-                .on_press(move |s: &mut State, _tx: &mut Tx| {
-                    s.model.dispatch(Action::SetRoomHeadReasoning {
-                        index,
-                        level: target.clone(),
-                    });
-                })
-        };
-        chips = chips.child(make(
-            format!("new-room-head-{index}-reasoning-default"),
-            "Default".into(),
-            None,
-        ));
-        for level in &levels {
-            chips = chips.child(make(
-                format!("new-room-head-{index}-reasoning-{level}"),
-                display_level(level),
-                Some(level.clone()),
-            ));
-        }
-        card = card.child(chips);
+    if let Some(reasoning) = head_reasoning_section(s, frame, target, &key_prefix) {
+        card = card.child(reasoning);
     }
-    if let Some((placements, stale)) = s.model.placement_options_for_harness(&head.harness) {
-        if stale {
-            card = card.child(
-                text("Policy changed; placements are unavailable until the supervisor restarts.")
-                    .font(k.ty.small)
-                    .color(c.text_muted)
-                    .wrap(),
-            );
-        } else {
-            let mut chips = row()
-                .w_full()
-                .gap(4.0)
-                .flex_wrap()
-                .center_y()
-                .child(section_label(frame, "PLACEMENT"));
-            let mut options = vec![(
-                format!("new-room-head-{index}-placement-local"),
-                "On this machine".to_owned(),
-                String::new(),
-            )];
-            for placement in placements {
-                options.push((
-                    format!("new-room-head-{index}-placement-{}", placement.id.as_str()),
-                    placement.description.clone(),
-                    placement.id.as_str().to_owned(),
-                ));
-            }
-            for (key, label, value) in options {
-                let active = head.placement == value;
-                let target = value;
-                chips = chips.child(
-                    row()
-                        .key(key)
-                        .role("button")
-                        .label(format!("Placement: {label}"))
-                        .a11y_selected(active)
-                        .focusable(true)
-                        .press_on_return()
-                        .h(chip_height)
-                        .px(8.0)
-                        .center_y()
-                        .radius(k.radius.md)
-                        .border(1.0, if active { c.bg_accent } else { c.border_base })
-                        .hover_fill(c.hover)
-                        .fill(if active {
-                            c.layer_01
-                        } else {
-                            Color::TRANSPARENT
-                        })
-                        .child(
-                            text(&label)
-                                .font(if active { k.ty.ui_medium } else { k.ty.ui })
-                                .color(if active { c.text_base } else { c.text_muted }),
-                        )
-                        .on_press(move |s: &mut State, _tx: &mut Tx| {
-                            s.model.dispatch(Action::SetRoomHeadPlacement {
-                                index,
-                                placement: target.clone(),
-                            });
-                        }),
-                );
-            }
-            card = card.child(chips);
-        }
+    if let Some(placement) = head_placement_section(s, frame, target, &key_prefix) {
+        card = card.child(placement);
     }
     let attached = head
         .session_id

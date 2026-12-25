@@ -5,8 +5,7 @@ use crate::{
     chat_room::{
         self, MessageAuthor, MessageCard, ParticipantChip, ParticipantStatus, PermissionCard,
     },
-    model::{Action, ActiveView, ModelPickerTarget, Primary},
-    option_chip,
+    model::{Action, ActiveView, HeadDraftTarget, Primary},
     room_target::{self, ActionVerb, EffectiveTarget, RoomTarget},
 };
 use derby_theme::{COLUMN, ComposerStyle, HEADING, Layout, TranscriptStyle, on_yellow, yellow};
@@ -268,79 +267,92 @@ fn header(
     bar
 }
 
-fn add_head_bar(s: &State, frame: Frame, room_id: &str) -> El {
+fn head_editor_bar(
+    s: &State,
+    frame: Frame,
+    target: HeadDraftTarget,
+    key_prefix: &str,
+    cancel: Option<El>,
+    submit: El,
+    error: Option<&str>,
+) -> El {
     let k = frame.k;
     let c = &k.c;
     let height = frame.layout.target(32.0);
-    let view = &s.model.room_view;
-    let name = TextInput::new(&view.add_name)
+    let empty = crate::model::RoomHeadDraft::default();
+    let head = s.model.head_draft(target).unwrap_or(&empty);
+    let name = TextInput::new(&head.name)
         .label("New agent name")
         .placeholder("Agent name")
         .width(None)
         .height(height)
-        .on_edit(|s: &mut State| &mut s.model.room_view.add_name)
+        .on_edit_opt(move |s: &mut State| s.model.head_draft_mut(target).map(|h| &mut h.name))
         .build(k)
-        .key("room-add-head-name");
-    let mut harness = row()
-        .w_full()
-        .gap(4.0)
-        .center_y()
-        .flex_wrap()
-        .child(text("HARNESS").font(k.ty.small_medium).color(c.text_muted));
-    for choice in s.model.room_harness_choices() {
-        let active = view.add_harness == choice;
-        let target = choice.clone();
-        harness = harness.child(
-            row()
-                .key(format!("room-add-head-harness-{choice}"))
-                .role("button")
-                .label(format!("Harness: {choice}"))
-                .a11y_selected(active)
-                .focusable(true)
-                .press_on_return()
-                .h(frame.layout.target(26.0))
-                .px(8.0)
-                .gap(6.0)
-                .center_y()
-                .radius(k.radius.md)
-                .border(1.0, if active { c.bg_accent } else { c.border_base })
-                .hover_fill(c.hover)
-                .fill(if active {
-                    c.layer_01
-                } else {
-                    Color::TRANSPARENT
-                })
-                .child(
-                    icon(crate::icons::harness_icon(&choice), 14.0)
-                        .color(if active { c.text_base } else { c.text_muted })
-                        .a11y_hidden(),
-                )
-                .child(
-                    text(&choice)
-                        .font(if active { k.ty.ui_medium } else { k.ty.ui })
-                        .color(if active { c.text_base } else { c.text_muted }),
-                )
-                .on_press(move |s: &mut State, _: &mut Tx| {
-                    s.model
-                        .dispatch(Action::SetRoomAddHeadHarness(target.clone()));
-                }),
-        );
-    }
-    let model = crate::new_session::model_trigger_for(
-        s,
-        frame,
-        ModelPickerTarget::RoomAddHead,
-        "room-add-head-model",
-        "Choose the model for the new agent",
-    );
-    let role = TextInput::new(&view.add_role)
+        .key(format!("{key_prefix}-name"));
+    let role = TextInput::new(&head.role)
         .label("New agent role")
         .placeholder("Role (optional)")
         .width(None)
         .height(height)
-        .on_edit(|s: &mut State| &mut s.model.room_view.add_role)
+        .on_edit_opt(move |s: &mut State| s.model.head_draft_mut(target).map(|h| &mut h.role))
         .build(k)
-        .key("room-add-head-role");
+        .key(format!("{key_prefix}-role"));
+    let mut top = row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(name.grow(1.0).min_w(140.0).shrink())
+        .child(role.grow(1.0).min_w(120.0).shrink());
+    if let Some(cancel) = cancel {
+        top = top.child(cancel);
+    }
+    top = top.child(submit);
+    let harness = crate::new_session::head_harness_chips(s, frame, target, key_prefix, "Harness");
+    let model = crate::new_session::model_trigger_for(
+        s,
+        frame,
+        target.picker_target(),
+        &format!("{key_prefix}-model"),
+        "Choose the model for the new agent",
+    );
+    let mut bar = col()
+        .key(format!("{key_prefix}-bar"))
+        .w_full()
+        .gap(8.0)
+        .padding(10.0)
+        .radius(k.radius.md)
+        .fill(c.layer_01)
+        .border(1.0, c.border_base)
+        .child(top)
+        .child(harness)
+        .child(model);
+    if let Some(reasoning) =
+        crate::new_session::head_reasoning_section(s, frame, target, key_prefix)
+    {
+        bar = bar.child(reasoning);
+    }
+    if let Some(placement) =
+        crate::new_session::head_placement_section(s, frame, target, key_prefix)
+    {
+        bar = bar.child(placement);
+    }
+    if let Some(error) = error {
+        bar = bar.child(
+            text(error)
+                .key(format!("{key_prefix}-error"))
+                .role("alert")
+                .font(k.ty.ui)
+                .color(c.danger.fg)
+                .wrap(),
+        );
+    }
+    bar
+}
+
+fn add_head_bar(s: &State, frame: Frame, room_id: &str) -> El {
+    let k = frame.k;
+    let c = &k.c;
+    let height = frame.layout.target(32.0);
     let rid = room_id.to_owned();
     let allow_yellow = s.model.primary() == Some(Primary::Send);
     let mut submit = row()
@@ -370,12 +382,13 @@ fn add_head_bar(s: &State, frame: Frame, room_id: &str) -> El {
         submit.fill(c.bg_base).border(1.0, c.border_base)
     }
     .on_press(move |s: &mut State, _: &mut Tx| {
-        let name = s.model.room_view.add_name.text.clone();
-        let harness = s.model.room_view.add_harness.clone();
-        let model = s.model.room_view.add_model.clone();
-        let reasoning = s.model.room_view.add_reasoning.clone();
-        let placement = s.model.room_view.add_placement.clone();
-        let role = s.model.room_view.add_role.text.trim().to_owned();
+        let head = &s.model.room_view.add_head;
+        let name = head.name.text.clone();
+        let harness = head.harness.clone();
+        let model = head.model.clone();
+        let reasoning = head.reasoning.clone();
+        let placement = head.placement.clone();
+        let role = head.role.text.trim().to_owned();
         s.model.dispatch(Action::AddRoomHead {
             room_id: rid.clone(),
             name,
@@ -386,123 +399,15 @@ fn add_head_bar(s: &State, frame: Frame, room_id: &str) -> El {
             role: (!role.is_empty()).then_some(role),
         });
     });
-    let mut bar = col()
-        .key("room-add-head-bar")
-        .w_full()
-        .gap(8.0)
-        .padding(10.0)
-        .radius(k.radius.md)
-        .fill(c.layer_01)
-        .border(1.0, c.border_base)
-        .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .center_y()
-                .child(name.grow(1.0).min_w(140.0).shrink())
-                .child(role.grow(1.0).min_w(120.0).shrink())
-                .child(submit),
-        )
-        .child(harness)
-        .child(model);
-    let levels = s
-        .model
-        .reasoning_levels_for(&view.add_harness, view.add_model.as_deref());
-    if !levels.is_empty() {
-        let selected = view.add_reasoning.clone();
-        let mut chips = row().w_full().gap(4.0).flex_wrap().center_y().child(
-            text("REASONING")
-                .font(k.ty.small_medium)
-                .color(c.text_muted),
-        );
-        chips = chips.child(option_chip(
-            frame,
-            "room-add-head-reasoning-default".into(),
-            "Default",
-            "Reasoning: Default".into(),
-            selected.is_none(),
-            |s, _| s.model.dispatch(Action::SetRoomAddHeadReasoning(None)),
-        ));
-        for level in levels {
-            let active = selected.as_deref() == Some(level.as_str());
-            let label = crate::new_session::display_level(&level);
-            let value = Some(level.clone());
-            chips = chips.child(option_chip(
-                frame,
-                format!("room-add-head-reasoning-{level}"),
-                &label,
-                format!("Reasoning: {label}"),
-                active,
-                move |s, _| {
-                    s.model
-                        .dispatch(Action::SetRoomAddHeadReasoning(value.clone()));
-                },
-            ));
-        }
-        bar = bar.child(chips);
-    }
-    if let Some((placements, stale)) = s.model.placement_options_for_harness(&view.add_harness) {
-        if stale {
-            bar = bar.child(
-                text("Policy changed; placements are unavailable until the supervisor restarts.")
-                    .font(k.ty.small)
-                    .color(c.text_muted)
-                    .wrap(),
-            );
-        } else {
-            let selected = view.add_placement.clone();
-            let mut chips = row().w_full().gap(4.0).flex_wrap().center_y().child(
-                text("PLACEMENT")
-                    .font(k.ty.small_medium)
-                    .color(c.text_muted),
-            );
-            chips = chips.child(option_chip(
-                frame,
-                "room-add-head-placement-local".into(),
-                "On this machine",
-                "Placement: On this machine".into(),
-                selected.is_empty(),
-                |s, _| {
-                    s.model
-                        .dispatch(Action::SetRoomAddHeadPlacement(String::new()));
-                },
-            ));
-            for placement in placements {
-                let value = placement.id.as_str().to_owned();
-                let active = selected == value;
-                let label = placement.description.clone();
-                let accessible = if placement.paddock {
-                    format!("Placement: {label} (Paddock)")
-                } else {
-                    format!("Placement: {label}")
-                };
-                let target = value.clone();
-                chips = chips.child(option_chip(
-                    frame,
-                    format!("room-add-head-placement-{value}"),
-                    &label,
-                    accessible,
-                    active,
-                    move |s, _| {
-                        s.model
-                            .dispatch(Action::SetRoomAddHeadPlacement(target.clone()));
-                    },
-                ));
-            }
-            bar = bar.child(chips);
-        }
-    }
-    if let Some(error) = &view.add_error {
-        bar = bar.child(
-            text(error)
-                .key("room-add-head-error")
-                .role("alert")
-                .font(k.ty.ui)
-                .color(c.danger.fg)
-                .wrap(),
-        );
-    }
-    bar
+    head_editor_bar(
+        s,
+        frame,
+        HeadDraftTarget::RoomAddHead,
+        "room-add-head",
+        None,
+        submit,
+        s.model.room_view.add_error.as_deref(),
+    )
 }
 
 /// Compact inline `+ Add agent` promotion bar mounted inside a 1-agent session.
@@ -511,74 +416,6 @@ pub(crate) fn promote_bar(s: &State, frame: Frame) -> El {
     let c = &k.c;
     let height = frame.layout.target(32.0);
     let promote = &s.model.session_promote;
-    let name = TextInput::new(&promote.name)
-        .label("New agent name")
-        .placeholder("Agent name")
-        .width(None)
-        .height(height)
-        .on_edit(|s: &mut State| &mut s.model.session_promote.name)
-        .build(k)
-        .key("session-promote-name");
-    let role = TextInput::new(&promote.role)
-        .label("New agent role")
-        .placeholder("Role (optional)")
-        .width(None)
-        .height(height)
-        .on_edit(|s: &mut State| &mut s.model.session_promote.role)
-        .build(k)
-        .key("session-promote-role");
-    let mut harness = row()
-        .w_full()
-        .gap(4.0)
-        .center_y()
-        .flex_wrap()
-        .child(text("HARNESS").font(k.ty.small_medium).color(c.text_muted));
-    for choice in s.model.room_harness_choices() {
-        let active = promote.harness == choice;
-        let target = choice.clone();
-        harness = harness.child(
-            row()
-                .key(format!("session-promote-harness-{choice}"))
-                .role("button")
-                .label(format!("Harness: {choice}"))
-                .a11y_selected(active)
-                .focusable(true)
-                .press_on_return()
-                .h(frame.layout.target(26.0))
-                .px(8.0)
-                .gap(6.0)
-                .center_y()
-                .radius(k.radius.md)
-                .border(1.0, if active { c.bg_accent } else { c.border_base })
-                .hover_fill(c.hover)
-                .fill(if active {
-                    c.layer_01
-                } else {
-                    Color::TRANSPARENT
-                })
-                .child(
-                    icon(crate::icons::harness_icon(&choice), 14.0)
-                        .color(if active { c.text_base } else { c.text_muted })
-                        .a11y_hidden(),
-                )
-                .child(
-                    text(&choice)
-                        .font(if active { k.ty.ui_medium } else { k.ty.ui })
-                        .color(if active { c.text_base } else { c.text_muted }),
-                )
-                .on_press(move |s: &mut State, _: &mut Tx| {
-                    s.model
-                        .dispatch(Action::SetSessionPromoteHarness(target.clone()));
-                }),
-        );
-    }
-    let model = crate::new_session::model_trigger_for(
-        s,
-        frame,
-        ModelPickerTarget::SessionPromote,
-        "session-promote-model",
-        "Choose the model for the new agent",
-    );
     let cancel = row()
         .key("session-promote-cancel")
         .role("button")
@@ -628,124 +465,15 @@ pub(crate) fn promote_bar(s: &State, frame: Frame) -> El {
                 s.model.dispatch(Action::PromoteSessionToRoom);
             })
     };
-    let mut bar = col()
-        .key("session-promote-bar")
-        .w_full()
-        .gap(8.0)
-        .padding(10.0)
-        .radius(k.radius.md)
-        .fill(c.layer_01)
-        .border(1.0, c.border_base)
-        .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .center_y()
-                .child(name.grow(1.0).min_w(140.0).shrink())
-                .child(role.grow(1.0).min_w(120.0).shrink())
-                .child(cancel)
-                .child(submit),
-        )
-        .child(harness)
-        .child(model);
-    let levels = s
-        .model
-        .reasoning_levels_for(&promote.harness, promote.model.as_deref());
-    if !levels.is_empty() {
-        let selected = promote.reasoning.clone();
-        let mut chips = row().w_full().gap(4.0).flex_wrap().center_y().child(
-            text("REASONING")
-                .font(k.ty.small_medium)
-                .color(c.text_muted),
-        );
-        chips = chips.child(option_chip(
-            frame,
-            "session-promote-reasoning-default".into(),
-            "Default",
-            "Reasoning: Default".into(),
-            selected.is_none(),
-            |s, _| s.model.dispatch(Action::SetSessionPromoteReasoning(None)),
-        ));
-        for level in levels {
-            let active = selected.as_deref() == Some(level.as_str());
-            let label = crate::new_session::display_level(&level);
-            let value = Some(level.clone());
-            chips = chips.child(option_chip(
-                frame,
-                format!("session-promote-reasoning-{level}"),
-                &label,
-                format!("Reasoning: {label}"),
-                active,
-                move |s, _| {
-                    s.model
-                        .dispatch(Action::SetSessionPromoteReasoning(value.clone()));
-                },
-            ));
-        }
-        bar = bar.child(chips);
-    }
-    if let Some((placements, stale)) = s.model.placement_options_for_harness(&promote.harness) {
-        if stale {
-            bar = bar.child(
-                text("Policy changed; placements are unavailable until the supervisor restarts.")
-                    .font(k.ty.small)
-                    .color(c.text_muted)
-                    .wrap(),
-            );
-        } else {
-            let selected = promote.placement.clone();
-            let mut chips = row().w_full().gap(4.0).flex_wrap().center_y().child(
-                text("PLACEMENT")
-                    .font(k.ty.small_medium)
-                    .color(c.text_muted),
-            );
-            chips = chips.child(option_chip(
-                frame,
-                "session-promote-placement-local".into(),
-                "On this machine",
-                "Placement: On this machine".into(),
-                selected.is_empty(),
-                |s, _| {
-                    s.model
-                        .dispatch(Action::SetSessionPromotePlacement(String::new()));
-                },
-            ));
-            for placement in placements {
-                let value = placement.id.as_str().to_owned();
-                let active = selected == value;
-                let label = placement.description.clone();
-                let accessible = if placement.paddock {
-                    format!("Placement: {label} (Paddock)")
-                } else {
-                    format!("Placement: {label}")
-                };
-                let target = value.clone();
-                chips = chips.child(option_chip(
-                    frame,
-                    format!("session-promote-placement-{value}"),
-                    &label,
-                    accessible,
-                    active,
-                    move |s, _| {
-                        s.model
-                            .dispatch(Action::SetSessionPromotePlacement(target.clone()));
-                    },
-                ));
-            }
-            bar = bar.child(chips);
-        }
-    }
-    if let Some(error) = &promote.error {
-        bar = bar.child(
-            text(error)
-                .key("session-promote-error")
-                .role("alert")
-                .font(k.ty.ui)
-                .color(c.danger.fg)
-                .wrap(),
-        );
-    }
-    bar
+    head_editor_bar(
+        s,
+        frame,
+        HeadDraftTarget::SessionPromote,
+        "session-promote",
+        Some(cancel),
+        submit,
+        promote.error.as_deref(),
+    )
 }
 
 fn stream(

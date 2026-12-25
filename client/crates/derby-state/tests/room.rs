@@ -837,6 +837,23 @@ fn room_refusals_surface_on_catalog_and_watched_room() {
         Some("placement stale")
     );
 
+    let remove = store.request_room_remove_head(ROOM_ID, "lead");
+    let id = submit(&mut store, &mut pending, connection, &remove);
+    reject(
+        &mut pending,
+        &mut store,
+        connection,
+        id,
+        "busy",
+        "cannot remove an active head",
+    );
+    let watched = store.watched_room().unwrap();
+    assert_eq!(
+        watched.error.as_deref(),
+        Some("cannot remove an active head")
+    );
+    assert_eq!(watched.detail.heads.len(), 1);
+
     let delete = store.request_room_delete(ROOM_ID);
     let id = submit(&mut store, &mut pending, connection, &delete);
     reject(

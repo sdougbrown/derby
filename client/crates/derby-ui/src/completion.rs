@@ -65,66 +65,18 @@ fn back_char(text: &str, at: usize) -> Option<(usize, char)> {
     text[..at].char_indices().next_back()
 }
 
-fn is_mention_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_' || c == '-'
-}
-
-fn inside_inline_code(text: &str, pos: usize) -> bool {
-    let mut in_fence = false;
-    let mut offset = 0usize;
-    for line in text.split_inclusive('\n') {
-        let line_end = offset + line.len();
-        if crate::room_target::is_fence_delimiter(line) {
-            in_fence = !in_fence;
-            if pos < line_end {
-                return true;
-            }
-            offset = line_end;
-            continue;
-        }
-        if pos <= line_end {
-            if in_fence {
-                return true;
-            }
-            let bytes = line[..pos.saturating_sub(offset).min(line.len())].as_bytes();
-            let mut i = 0usize;
-            let mut code_ticks: Option<usize> = None;
-            while i < bytes.len() {
-                if bytes[i] == b'`' {
-                    let mut j = i;
-                    while j < bytes.len() && bytes[j] == b'`' {
-                        j += 1;
-                    }
-                    let run = j - i;
-                    match code_ticks {
-                        None => code_ticks = Some(run),
-                        Some(open) if open == run => code_ticks = None,
-                        Some(_) => {}
-                    }
-                    i = j;
-                } else {
-                    i += 1;
-                }
-            }
-            return code_ticks.is_some();
-        }
-        offset = line_end;
-    }
-    in_fence
-}
-
 pub(crate) fn mention_word_for_edit(edit: &rune::TextEdit) -> Option<Word> {
     let text = &edit.text;
     let mut cursor = edit.focus.min(text.len());
     while cursor > 0 && !text.is_char_boundary(cursor) {
         cursor -= 1;
     }
-    if inside_inline_code(text, cursor) {
+    if crate::room_target::in_code_span_or_fence(text, cursor) {
         return None;
     }
     let mut start = cursor;
     while let Some((at, c)) = back_char(text, start) {
-        if !is_mention_char(c) {
+        if !crate::room_target::is_mention_char(c) {
             break;
         }
         start = at;
@@ -141,7 +93,7 @@ pub(crate) fn mention_word_for_edit(edit: &rune::TextEdit) -> Option<Word> {
     }
     let mut end = cursor;
     while let Some((_, c)) = text[end..].char_indices().next() {
-        if !is_mention_char(c) {
+        if !crate::room_target::is_mention_char(c) {
             break;
         }
         end += c.len_utf8();

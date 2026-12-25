@@ -172,6 +172,11 @@ pub fn cycle_target(current: &RoomTarget, agent_names: &[String], forward: bool)
     }
 }
 
+/// Whether a character is valid inside an `@mention` token.
+pub(crate) fn is_mention_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || c == '-'
+}
+
 /// Whether a line is a fenced code block delimiter (starts with 3+ backticks
 /// with no matching closing run on the same line).
 pub(crate) fn is_fence_delimiter(line: &str) -> bool {
@@ -184,6 +189,107 @@ pub(crate) fn is_fence_delimiter(line: &str) -> bool {
     !rest.contains('`')
 }
 
+struct CodeSpan {
+    range: Range<usize>,
+    is_fence: bool,
+    open_at_end: bool,
+}
+
+struct CodeSpans {
+    ranges: Vec<CodeSpan>,
+    ends_in_fence: bool,
+}
+
+fn scan_code_spans(text: &str) -> CodeSpans {
+    let mut ranges = Vec::new();
+    let mut in_fence = false;
+    let mut offset = 0usize;
+    for line in text.split_inclusive('\n') {
+        let line_end = offset + line.len();
+        if is_fence_delimiter(line) {
+            in_fence = !in_fence;
+            ranges.push(CodeSpan {
+                range: offset..line_end,
+                is_fence: true,
+                open_at_end: in_fence,
+            });
+            offset = line_end;
+            continue;
+        }
+        if in_fence {
+            ranges.push(CodeSpan {
+                range: offset..line_end,
+                is_fence: true,
+                open_at_end: true,
+            });
+            offset = line_end;
+            continue;
+        }
+        let bytes = line.as_bytes();
+        let mut i = 0usize;
+        let mut open: Option<(usize, usize)> = None;
+        while i < bytes.len() {
+            if bytes[i] == b'`' {
+                let mut j = i;
+                while j < bytes.len() && bytes[j] == b'`' {
+                    j += 1;
+                }
+                let run = j - i;
+                match open {
+                    None => open = Some((i, run)),
+                    Some((start, open_run)) if open_run == run => {
+                        ranges.push(CodeSpan {
+                            range: (offset + start)..(offset + j),
+                            is_fence: false,
+                            open_at_end: false,
+                        });
+                        open = None;
+                    }
+                    Some(_) => {}
+                }
+                i = j;
+            } else {
+                i += 1;
+            }
+        }
+        if let Some((start, _)) = open {
+            let end = if line.ends_with('\n') {
+                line_end - 1
+            } else {
+                line_end
+            };
+            ranges.push(CodeSpan {
+                range: (offset + start)..end,
+                is_fence: false,
+                open_at_end: true,
+            });
+        }
+        offset = line_end;
+    }
+    CodeSpans {
+        ranges,
+        ends_in_fence: in_fence,
+    }
+}
+
+/// Whether byte position `pos` falls inside a fenced code block or inline code
+/// span, using the same scanner as [`find_mentions`].
+pub(crate) fn in_code_span_or_fence(text: &str, pos: usize) -> bool {
+    let spans = scan_code_spans(text);
+    if pos == text.len() && spans.ends_in_fence {
+        return true;
+    }
+    spans.ranges.iter().any(|span| {
+        if span.is_fence {
+            (span.range.start <= pos && pos < span.range.end)
+                || (span.open_at_end && pos == span.range.end)
+        } else {
+            span.range.start < pos
+                && (pos < span.range.end || (span.open_at_end && pos == span.range.end))
+        }
+    })
+}
+
 /// Parse complete `@agent` and `@all` mentions outside fenced code blocks,
 /// inline backtick spans (of any run length), and pill ranges.
 pub fn find_mentions(
@@ -194,89 +300,64 @@ pub fn find_mentions(
     if agent_names.len() <= 1 || text.is_empty() {
         return Vec::new();
     }
+    let spans = scan_code_spans(text);
     let mut out = Vec::new();
-    let mut in_fence = false;
-    let mut offset = 0usize;
-    for line in text.split_inclusive('\n') {
-        if is_fence_delimiter(line) {
-            in_fence = !in_fence;
-            offset += line.len();
-            continue;
-        }
-        if in_fence {
-            offset += line.len();
-            continue;
-        }
-        let bytes = line.as_bytes();
-        let mut i = 0usize;
-        let mut code_ticks: Option<usize> = None;
-        while i < bytes.len() {
-            let b = bytes[i];
-            if b == b'`' {
-                let mut j = i;
-                while j < bytes.len() && bytes[j] == b'`' {
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'@' {
+            let in_code = spans
+                .ranges
+                .iter()
+                .any(|span| span.range.start <= i && i < span.range.end);
+            let prev_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+            if !in_code && prev_ok {
+                let mut j = i + 1;
+                while j < bytes.len() && is_mention_char(bytes[j] as char) {
                     j += 1;
                 }
-                let run = j - i;
-                match code_ticks {
-                    None => code_ticks = Some(run),
-                    Some(open) if open == run => code_ticks = None,
-                    Some(_) => {}
-                }
-                i = j;
-                continue;
-            }
-            if b == b'@' && code_ticks.is_none() {
-                let prev_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
-                if prev_ok {
-                    let mut j = i + 1;
-                    while j < bytes.len()
-                        && (bytes[j].is_ascii_alphanumeric()
-                            || bytes[j] == b'_'
-                            || bytes[j] == b'-')
-                    {
-                        j += 1;
-                    }
-                    if j > i + 1 {
-                        let start = offset + i;
-                        let end = offset + j;
-                        let overlaps_pill = pills
+                if j > i + 1 {
+                    let start = i;
+                    let end = j;
+                    let overlaps_pill = pills
+                        .iter()
+                        .any(|pill| pill.start < end && start < pill.end);
+                    let overlaps_code = spans
+                        .ranges
+                        .iter()
+                        .any(|span| span.range.start < end && start < span.range.end);
+                    if !overlaps_pill && !overlaps_code {
+                        let token = &text[i + 1..j];
+                        let key = token.to_ascii_lowercase();
+                        if key == "all" {
+                            out.push(MentionSpan {
+                                start,
+                                end,
+                                key,
+                                kind: MentionKind::All,
+                            });
+                        } else if let Some((index, name)) = agent_names
                             .iter()
-                            .any(|pill| pill.start < end && start < pill.end);
-                        if !overlaps_pill {
-                            let token = &line[i + 1..j];
-                            let key = token.to_ascii_lowercase();
-                            if key == "all" {
-                                out.push(MentionSpan {
-                                    start,
-                                    end,
-                                    key,
-                                    kind: MentionKind::All,
-                                });
-                            } else if let Some((index, name)) = agent_names
-                                .iter()
-                                .enumerate()
-                                .find(|(_, candidate)| candidate.eq_ignore_ascii_case(token))
-                            {
-                                out.push(MentionSpan {
-                                    start,
-                                    end,
-                                    key,
-                                    kind: MentionKind::Agent {
-                                        index,
-                                        name: name.clone(),
-                                    },
-                                });
-                            }
+                            .enumerate()
+                            .find(|(_, candidate)| candidate.eq_ignore_ascii_case(token))
+                        {
+                            out.push(MentionSpan {
+                                start,
+                                end,
+                                key,
+                                kind: MentionKind::Agent {
+                                    index,
+                                    name: name.clone(),
+                                },
+                            });
                         }
-                        i = j;
-                        continue;
                     }
+                    i = j;
+                    continue;
                 }
             }
-            i += 1;
         }
-        offset += line.len();
+        i += 1;
     }
     out
 }
@@ -811,5 +892,29 @@ mod tests {
         assert_eq!(p.verb, ActionVerb::Steer);
         assert!(!p.has_content);
         assert_eq!(p.stop_head, None);
+    }
+
+    #[test]
+    fn in_code_span_or_fence_handles_inline_and_fence_boundaries() {
+        // Cursor right before opening backtick is outside; inside is true; right after is false.
+        let inline = "Ask @cl`code`";
+        assert!(!in_code_span_or_fence(inline, 7));
+        assert!(in_code_span_or_fence(inline, 8));
+        assert!(!in_code_span_or_fence(inline, inline.len()));
+
+        // Unclosed inline backtick does not bleed onto column 0 of the next line.
+        let unclosed_nl = "foo `bar\n@lead";
+        assert!(!in_code_span_or_fence(unclosed_nl, 4));
+        assert!(in_code_span_or_fence(unclosed_nl, 5));
+        assert!(in_code_span_or_fence(unclosed_nl, 8));
+        assert!(!in_code_span_or_fence(unclosed_nl, 9));
+
+        // Open fence stays active at EOF; closed fence ends on the closing delimiter.
+        let open_fence = "```\n@lead";
+        assert!(in_code_span_or_fence(open_fence, 4));
+        assert!(in_code_span_or_fence(open_fence, open_fence.len()));
+        let closed_fence = "```\ncode\n```\n@lead";
+        assert!(!in_code_span_or_fence(closed_fence, 13));
+        assert!(!in_code_span_or_fence(closed_fence, closed_fence.len()));
     }
 }
