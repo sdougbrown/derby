@@ -484,6 +484,14 @@ impl Sidebar {
                     let can_fork = row.mode == "logged"
                         && store.capabilities().is_some_and(|c| c.fork == Some(true));
                     let name = row.name.filter(|s| !s.is_empty());
+                    let created_at = chrono::DateTime::parse_from_rfc3339(&row.created_at)
+                        .ok()
+                        .map(|dt| dt.timestamp());
+                    let last_activity = row
+                        .last_activity
+                        .as_deref()
+                        .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+                        .map(|dt| dt.timestamp());
                     self.building.sessions.insert(
                         id.clone(),
                         Session {
@@ -501,6 +509,8 @@ impl Sidebar {
                             active_jobs: row.active_jobs.unwrap_or(0),
                             active_feeds: row.active_feeds.unwrap_or(0),
                             terminal,
+                            created_at,
+                            last_activity,
                         },
                     );
                 }

@@ -25,7 +25,7 @@ use std::{
     sync::{Arc, mpsc},
     thread,
 };
-pub(crate) use view::{places, screen};
+pub(crate) use view::{places, screen, screen_showing};
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
 type Worker = Arc<dyn Fn(Task, Option<PathBuf>) -> Local + Send + Sync>;
@@ -405,7 +405,7 @@ impl State {
     pub(crate) fn filter_inactive(&mut self) {
         if let Some(l) = &mut self.launch {
             for model in l.inactive.values_mut() {
-                model.dispatch(crate::Action::Filter(self.filter.text.clone()));
+                model.set_filters(&self.filter.text, self.session_filter);
             }
         }
     }
@@ -519,7 +519,7 @@ fn poll_launch(s: &mut State) -> bool {
         {
             l.inactive.entry(id.clone()).or_insert_with(|| {
                 let mut model = live(host.clone(), l.root.clone().unwrap(), l.wake.clone());
-                model.dispatch(crate::Action::Filter(s.filter.text.clone()));
+                model.set_filters(&s.filter.text, s.session_filter);
                 model
             });
             changed = true;

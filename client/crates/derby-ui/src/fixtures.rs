@@ -26,6 +26,8 @@ fn session(id: &str, title: &str, project: Option<&str>) -> Session {
         active_jobs: 0,
         active_feeds: 0,
         terminal: false,
+        created_at: None,
+        last_activity: None,
     }
 }
 

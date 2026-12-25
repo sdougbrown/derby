@@ -87,6 +87,7 @@ pub struct State {
     pane: PaneState,
     filter: TextEdit,
     filter_open: bool,
+    session_filter: model::SessionFilter,
     pub(crate) show_reasoning: bool,
     rename: TextEdit,
     menu_anchor: Option<String>,
@@ -119,6 +120,7 @@ impl State {
             pane: PaneState::new(288.0).range(derby_theme::SIDEBAR_MIN, 380.0),
             filter: TextEdit::default(),
             filter_open: false,
+            session_filter: model::SessionFilter::default(),
             show_reasoning: true,
             rename: TextEdit::default(),
             menu_anchor: None,
@@ -300,6 +302,42 @@ pub(crate) fn format_size(bytes: u64) -> String {
     } else {
         format!("{} KB", bytes.div_ceil(KB))
     }
+}
+
+pub(crate) fn option_chip(
+    frame: Frame,
+    key: String,
+    label: &str,
+    accessible: String,
+    active: bool,
+    on_press: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    let k = frame.k;
+    let c = &k.c;
+    row()
+        .key(key)
+        .role("button")
+        .label(&accessible)
+        .a11y_selected(active)
+        .focusable(true)
+        .press_on_return()
+        .h(frame.layout.target(26.0))
+        .px(8.0)
+        .center_y()
+        .radius(k.radius.md)
+        .border(1.0, if active { c.bg_accent } else { c.border_base })
+        .hover_fill(c.hover)
+        .fill(if active {
+            c.layer_01
+        } else {
+            rune::Color::TRANSPARENT
+        })
+        .child(
+            text(label)
+                .font(if active { k.ty.ui_medium } else { k.ty.ui })
+                .color(if active { c.text_base } else { c.text_muted }),
+        )
+        .on_press(on_press)
 }
 
 fn button(frame: Frame, key: &str, label: &str, action: Action) -> El {
@@ -626,6 +664,25 @@ pub fn app() -> App<State> {
             }
         }),
         ..AppSpec::new("Derby", (1280.0, 800.0), State::default, view)
+    });
+    let app = app.on_key_capture(|s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx| {
+        if !(ev.mods.ctrl || ev.mods.cmd) || ev.mods.shift || ev.mods.alt {
+            return false;
+        }
+        let k = match &ev.key {
+            rune::Key::Command(ch) => ch.eq_ignore_ascii_case(&'k'),
+            rune::Key::Text(text) => text.eq_ignore_ascii_case("k"),
+            _ => false,
+        };
+        if !k {
+            return false;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if launch::screen_showing(s) {
+            return false;
+        }
+        s.open_filter(tx);
+        true
     });
     #[cfg(not(target_arch = "wasm32"))]
     let app = app.titlebar(rune::Titlebar::new(48.0));

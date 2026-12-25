@@ -390,7 +390,7 @@ fn session_row(id: &str, name: &str, working_dir: &str) -> Value {
         "session_id": id,
         "mode": "logged",
         "name": name,
-        "created_at": "2026-12-13T17:00:00Z",
+        "created_at": "today",
         "open": false,
         "working_dir": working_dir,
     })
@@ -429,7 +429,7 @@ fn first_prompt_renames_an_untitled_session() {
         "derby/projects.list",
         json!({"items":[{"id":"atlas","name":"Atlas","source_path_display":"~/Code/atlas","created_at":"2026-12-13T17:00:00Z","updated_at":"2026-12-13T17:00:00Z"}],"page":{"page_size":50}}),
     );
-    p.reply("session/list", json!({"sessions":[{"session_id":"s","mode":"logged","created_at":"2026-12-13T17:00:00Z","open":true,"working_dir":"/tmp/atlas"}],"has_more":false}));
+    p.reply("session/list", json!({"sessions":[{"session_id":"s","mode":"logged","created_at":"today","open":true,"working_dir":"/tmp/atlas"}],"has_more":false}));
     p.reply(
         "derby/conversations.bindings",
         json!({"bindings":[{"session_id":"s","project_id":"atlas"}]}),
@@ -3079,6 +3079,92 @@ fn live_room_create_passes_claude_and_codex_head_options() {
             "parallel_fanout": false
         })
     );
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
+fn session_list_rfc3339_timestamps_hide_old_idle_sessions_until_all_chip_clicked() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    let now = chrono::DateTime::parse_from_rfc3339("2026-06-10T12:00:00Z")
+        .unwrap()
+        .timestamp();
+    ui.state.model.set_now_secs(Some(now));
+    p.initialize();
+    p.reply(
+        "derby/projects.list",
+        json!({"items":[],"page":{"page_size":50}}),
+    );
+    p.reply(
+        "session/list",
+        json!({
+            "sessions": [
+                {
+                    "session_id": "old_last",
+                    "mode": "logged",
+                    "name": "Old last activity",
+                    "created_at": "2026-06-08T00:00:00Z",
+                    "last_activity": "2026-06-09T11:59:59Z",
+                    "open": false,
+                    "working_dir": "-"
+                },
+                {
+                    "session_id": "old_created",
+                    "mode": "logged",
+                    "name": "Old created only",
+                    "created_at": "2026-06-09T13:00:00+02:00",
+                    "open": false,
+                    "working_dir": "-"
+                },
+                {
+                    "session_id": "recent",
+                    "mode": "logged",
+                    "name": "Recent idle",
+                    "created_at": "2026-06-08T00:00:00Z",
+                    "last_activity": "2026-06-10T11:30:00Z",
+                    "open": false,
+                    "working_dir": "-"
+                }
+            ],
+            "has_more": false
+        }),
+    );
+    p.reply("derby/conversations.bindings", json!({"bindings":[]}));
+    p.until(&mut ui, |m| m.session("recent").is_some());
+    ui.frame(0.3);
+
+    let old_last = ui.state.model.session("old_last").unwrap();
+    assert_eq!(
+        old_last.last_activity,
+        Some(
+            chrono::DateTime::parse_from_rfc3339("2026-06-09T11:59:59Z")
+                .unwrap()
+                .timestamp()
+        )
+    );
+    let old_created = ui.state.model.session("old_created").unwrap();
+    assert_eq!(old_created.last_activity, None);
+    assert_eq!(
+        old_created.created_at,
+        Some(
+            chrono::DateTime::parse_from_rfc3339("2026-06-09T13:00:00+02:00")
+                .unwrap()
+                .timestamp()
+        )
+    );
+
+    assert!(ui.find("session-recent").is_some());
+    assert!(ui.find("session-old_last").is_none());
+    assert!(ui.find("session-old_created").is_none());
+    assert_eq!(ui.state.model.hidden_inactive_count(), 2);
+    assert!(ui.accessibility_json().to_string().contains("All (+2)"));
+
+    click(&mut ui, "session-filter-all");
+    assert!(ui.find("session-old_last").is_some());
+    assert!(ui.find("session-old_created").is_some());
+    assert_eq!(ui.state.model.hidden_inactive_count(), 0);
+
     drop(ui);
     p.thread.join().unwrap();
 }

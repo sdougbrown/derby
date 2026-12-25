@@ -16,6 +16,10 @@ pub struct Project {
     pub work: crate::work::Work,
 }
 
+/// A quiet session with no activity for this long is hidden by the default
+/// sidebar filter.
+pub const INACTIVE_AFTER_SECS: i64 = 24 * 60 * 60;
+
 #[derive(Clone, Debug)]
 pub struct Session {
     pub id: String,
@@ -32,9 +36,15 @@ pub struct Session {
     pub active_jobs: i64,
     pub active_feeds: i64,
     pub terminal: bool,
+    pub created_at: Option<i64>,
+    pub last_activity: Option<i64>,
 }
 
 impl Session {
+    pub fn activity_ts(&self) -> Option<i64> {
+        self.last_activity.or(self.created_at)
+    }
+
     pub(crate) fn can_rename(&self) -> bool {
         matches!(self.harness.as_ref(), None | Some(HarnessName::Poo))
     }
@@ -47,6 +57,75 @@ impl Session {
         } else {
             Section::Isolated
         }
+    }
+}
+
+/// Sidebar status for one session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SessionStatus {
+    Waiting,
+    Running,
+    Errored,
+    LiveIdle,
+    Idle,
+}
+
+pub(crate) fn session_status(model: &Model, session: &Session) -> SessionStatus {
+    let transcript = model.transcript(&session.id);
+    if transcript.is_some_and(|t| {
+        (t.ask().is_some() && t.answer().is_none())
+            || t.sub_runs()
+                .iter()
+                .any(|run| run.state == crate::transcript::RunState::Permission)
+    }) {
+        return SessionStatus::Waiting;
+    }
+    if session.running || transcript.is_some_and(|t| t.streaming()) {
+        return SessionStatus::Running;
+    }
+    let blocked = model.blocked.is_some() && model.selected_id() == Some(session.id.as_str());
+    if blocked || transcript.is_some_and(|t| t.errored()) {
+        return SessionStatus::Errored;
+    }
+    if session.live {
+        return SessionStatus::LiveIdle;
+    }
+    SessionStatus::Idle
+}
+
+pub(crate) fn room_status(room: &derby_wire::derby::RoomSummary) -> SessionStatus {
+    if room.pending_permissions > 0 {
+        return SessionStatus::Waiting;
+    }
+    if room.turn_active {
+        return SessionStatus::Running;
+    }
+    if room
+        .heads
+        .iter()
+        .any(|head| head.status == derby_wire::derby::RoomHeadStatus::Errored)
+    {
+        return SessionStatus::Errored;
+    }
+    SessionStatus::LiveIdle
+}
+
+/// Sidebar urgency order: waiting first, then running/working, errored,
+/// live idle, idle.
+fn session_rank(status: SessionStatus, session: &Session) -> u8 {
+    if status == SessionStatus::Waiting {
+        0
+    } else if status == SessionStatus::Running
+        || session.active_jobs > 0
+        || session.active_feeds > 0
+    {
+        1
+    } else if status == SessionStatus::Errored {
+        2
+    } else if status == SessionStatus::LiveIdle {
+        3
+    } else {
+        4
     }
 }
 
@@ -63,6 +142,16 @@ pub enum Mode {
     Rename,
     Bind,
     Delete,
+}
+
+/// Which sessions the sidebar lists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SessionFilter {
+    #[default]
+    Active,
+    Waiting,
+    Running,
+    All,
 }
 
 #[derive(Clone, Debug)]
@@ -201,6 +290,7 @@ pub enum Action {
     Share(String),
     Toggle(Section),
     Filter(String),
+    SetSessionFilter(SessionFilter),
     Answer(Answer),
     Send(String),
     Stop(String),
@@ -412,6 +502,9 @@ pub struct Model {
     expanded_threads: BTreeSet<String>,
     expanded_rooms: BTreeSet<String>,
     filter: String,
+    session_filter: SessionFilter,
+    hidden_inactive_count: usize,
+    now_secs: Option<i64>,
     selected: Option<String>,
     selected_room: Option<String>,
     pub(crate) room_view: RoomView,
@@ -433,6 +526,7 @@ pub struct Model {
     pub(crate) harness_models: BTreeMap<String, derby_state::HarnessModelsState>,
     pub(crate) harness_usage: Option<derby_state::HarnessUsageState>,
     pub(crate) overview: Option<crate::overview::Overview>,
+    background_attention_waiting: bool,
     mode: Mode,
     pub(crate) runs: crate::live::run::Inspector,
     pub(crate) overview_poll: crate::live::overview::Poller,
@@ -466,6 +560,24 @@ fn run_row(
             .cloned(),
         _ => None,
     })
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_namespace = Date, js_name = now)]
+    fn js_date_now_ms() -> f64;
+}
+
+fn current_unix_secs() -> i64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        (js_date_now_ms() / 1000.0) as i64
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        chrono::Utc::now().timestamp()
+    }
 }
 
 impl Model {
@@ -521,15 +633,43 @@ impl Model {
             live,
             overview,
             overview_poll,
+            background_attention_waiting,
             ..
         } = self;
-        let (Some(live), Some(overview)) = (live, overview) else {
+        let Some(live) = live else {
             overview_poll.reset();
+            *background_attention_waiting = false;
             return false;
         };
-        overview_poll.poll(live.host(), overview, capability, now, tx)
+        let host = live.host();
+        if !host.visible() {
+            return false;
+        }
+        if let Some(overview) = overview {
+            overview_poll.reset_background();
+            let changed = overview_poll.poll(host, overview, capability, now, tx);
+            *background_attention_waiting = overview
+                .attention
+                .rows
+                .iter()
+                .any(|row| row.pending_permission);
+            changed
+        } else if capability.is_some() {
+            overview_poll.reset_overview();
+            overview_poll.poll_background_attention(host, background_attention_waiting, now, tx)
+        } else {
+            overview_poll.reset();
+            *background_attention_waiting = false;
+            false
+        }
     }
     fn poll_host(&mut self, #[cfg(target_arch = "wasm32")] tx: &mut rune::Tx) -> bool {
+        let blocked_before = self.blocked;
+        let selected_before = self.selected.clone();
+        let status_before = selected_before
+            .as_deref()
+            .and_then(|id| self.sessions.get(id))
+            .map(|session| session_status(self, session));
         let Some(live) = &mut self.live else {
             return false;
         };
@@ -694,7 +834,17 @@ impl Model {
                 self.view = ActiveView::Session;
             }
         }
-        if changed || rooms_changed {
+        let status_after = self
+            .selected
+            .as_deref()
+            .and_then(|id| self.sessions.get(id))
+            .map(|session| session_status(self, session));
+        if changed
+            || rooms_changed
+            || self.blocked != blocked_before
+            || self.selected != selected_before
+            || status_after != status_before
+        {
             self.group()
         }
         true
@@ -719,6 +869,9 @@ impl Model {
             expanded_threads: BTreeSet::new(),
             expanded_rooms: BTreeSet::new(),
             filter: String::new(),
+            session_filter: SessionFilter::default(),
+            hidden_inactive_count: 0,
+            now_secs: None,
             selected: None,
             selected_room: None,
             room_view: RoomView::default(),
@@ -740,6 +893,7 @@ impl Model {
             harness_models: BTreeMap::new(),
             harness_usage: None,
             overview: None,
+            background_attention_waiting: false,
             mode: Mode::Browse,
             runs: Default::default(),
             overview_poll: Default::default(),
@@ -796,19 +950,108 @@ impl Model {
     }
     /// Whether any known conversation or session is waiting for a decision.
     pub(crate) fn attention_waiting(&self) -> bool {
-        let conversation = self.overview.as_ref().is_some_and(|overview| {
-            overview
-                .attention
-                .rows
-                .iter()
-                .any(|row| row.pending_permission)
-        });
+        let conversation = self.background_attention_waiting
+            || self.overview.as_ref().is_some_and(|overview| {
+                overview
+                    .attention
+                    .rows
+                    .iter()
+                    .any(|row| row.pending_permission)
+            });
         let ask = self.sessions.keys().any(|id| {
             self.transcripts.get(id).is_some_and(|transcript| {
                 transcript.ask().is_some() && transcript.answer().is_none()
             })
         });
         conversation || ask
+    }
+
+    /// Override the wall clock used by the inactivity predicate, for tests.
+    pub fn set_now_secs(&mut self, now_secs: Option<i64>) {
+        self.now_secs = now_secs;
+        self.group();
+    }
+
+    fn now_secs(&self) -> i64 {
+        self.now_secs.unwrap_or_else(current_unix_secs)
+    }
+
+    pub fn session_filter(&self) -> SessionFilter {
+        self.session_filter
+    }
+
+    pub(crate) fn set_filters(&mut self, query: &str, session_filter: SessionFilter) {
+        self.filter = query.trim().to_lowercase();
+        self.session_filter = session_filter;
+        self.mode = Mode::Browse;
+        self.group();
+    }
+
+    fn session_inactive(&self, session: &Session, now_secs: i64) -> bool {
+        let quiet = session_status(self, session) == SessionStatus::Idle
+            && session.active_jobs == 0
+            && session.active_feeds == 0;
+        if !quiet {
+            return false;
+        }
+        session
+            .activity_ts()
+            .is_some_and(|ts| now_secs.saturating_sub(ts) >= INACTIVE_AFTER_SECS)
+    }
+
+    /// How many inactive sessions the default `Active` filter is currently hiding.
+    pub fn hidden_inactive_count(&self) -> usize {
+        self.hidden_inactive_count
+    }
+
+    fn session_visible(&self, session: &Session, now_secs: i64) -> bool {
+        let status = session_status(self, session);
+        match self.session_filter {
+            SessionFilter::All => true,
+            SessionFilter::Waiting => status == SessionStatus::Waiting,
+            SessionFilter::Running => {
+                status == SessionStatus::Running
+                    || session.active_jobs > 0
+                    || session.active_feeds > 0
+            }
+            SessionFilter::Active => {
+                self.selected_id() == Some(session.id.as_str())
+                    || !self.session_inactive(session, now_secs)
+            }
+        }
+    }
+
+    fn session_matches(&self, session: &Session, query: &str) -> bool {
+        if query.is_empty() {
+            return true;
+        }
+        if session.title.to_lowercase().contains(query) {
+            return true;
+        }
+        if session
+            .project_id
+            .as_deref()
+            .and_then(|id| self.projects.get(id))
+            .is_some_and(|project| project.name.to_lowercase().contains(query))
+        {
+            return true;
+        }
+        let harness = match session.harness.as_ref() {
+            None | Some(HarnessName::Poo) => "poo",
+            Some(HarnessName::Agy) => "agy",
+            Some(HarnessName::Claude) => "claude",
+            Some(HarnessName::Codex) => "codex",
+        };
+        if harness.contains(query) {
+            return true;
+        }
+        let dir = session
+            .working_dir
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .unwrap_or_default();
+        dir != "-" && dir.to_lowercase().contains(query)
     }
     pub(crate) fn thread_expanded(&self, id: &str) -> bool {
         self.expanded_threads.contains(id)
@@ -1756,6 +1999,7 @@ impl Model {
         }
         self.selected = Some(id);
         self.mode = Mode::Browse;
+        self.group();
     }
     pub fn selected_room_id(&self) -> Option<&str> {
         self.selected_room.as_deref()
@@ -1845,6 +2089,7 @@ impl Model {
     }
 
     fn group(&mut self) {
+        let now_secs = self.now_secs();
         let room_list: Vec<derby_wire::derby::RoomSummary> = match &self.room_catalog {
             derby_state::RoomCatalogState::Ready(rooms) => rooms.clone(),
             _ => vec![],
@@ -1859,6 +2104,8 @@ impl Model {
                 groups.insert(Section::Project(id.clone()), vec![]);
             }
         }
+        let mut sessions_by_section = BTreeMap::<Section, Vec<String>>::new();
+        let mut hidden_inactive = 0usize;
         for session in self.sessions.values() {
             if session
                 .room_id
@@ -1867,14 +2114,47 @@ impl Model {
             {
                 continue;
             }
-            if self.filter.is_empty() || session.title.to_lowercase().contains(&self.filter) {
-                groups
-                    .entry(session.section())
-                    .or_default()
-                    .push(Row::Session(session.id.clone()));
+            if !self.session_matches(session, &self.filter) {
+                continue;
             }
+            if !self.session_visible(session, now_secs) {
+                if self.session_filter == SessionFilter::Active {
+                    hidden_inactive += 1;
+                }
+                continue;
+            }
+            sessions_by_section
+                .entry(session.section())
+                .or_default()
+                .push(session.id.clone());
+        }
+        self.hidden_inactive_count = hidden_inactive;
+        for ids in sessions_by_section.values_mut() {
+            ids.sort_by_key(|id| {
+                let session = &self.sessions[id];
+                let status = session_status(self, session);
+                (
+                    session_rank(status, session),
+                    std::cmp::Reverse(session.activity_ts().unwrap_or(0)),
+                    id.clone(),
+                )
+            });
+        }
+        for (section, ids) in sessions_by_section {
+            groups
+                .entry(section)
+                .or_default()
+                .extend(ids.into_iter().map(Row::Session));
         }
         for room in room_list {
+            let room_visible = match self.session_filter {
+                SessionFilter::All | SessionFilter::Active => true,
+                SessionFilter::Waiting => room_status(&room) == SessionStatus::Waiting,
+                SessionFilter::Running => room_status(&room) == SessionStatus::Running,
+            };
+            if !room_visible {
+                continue;
+            }
             if !self.filter.is_empty() {
                 let name_matches = room.name.to_lowercase().contains(&self.filter);
                 let head_matches = room
@@ -1979,6 +2259,8 @@ impl Model {
                 active_jobs: 0,
                 active_feeds: 0,
                 terminal: false,
+                created_at: None,
+                last_activity: None,
             },
         );
         self.select(id);
@@ -2521,6 +2803,7 @@ impl Model {
             Answer(answer) if self.active(&answer.session_id, Mode::Browse) => {
                 if let Some(t) = self.transcripts.get_mut(&answer.session_id) {
                     t.dispatch(answer);
+                    self.group();
                 }
                 return;
             }
@@ -2809,6 +3092,7 @@ impl Model {
                 return;
             }
             Filter(query) => self.filter = query.trim().to_lowercase(),
+            SetSessionFilter(filter) => self.session_filter = filter,
             _ => return,
         }
         self.mode = Mode::Browse;
@@ -2986,6 +3270,8 @@ impl Model {
                         active_jobs: 0,
                         active_feeds: 0,
                         terminal: false,
+                        created_at: None,
+                        last_activity: None,
                     },
                 );
                 id
@@ -3211,6 +3497,8 @@ impl Model {
                 active_jobs: 0,
                 active_feeds: 0,
                 terminal: false,
+                created_at: None,
+                last_activity: None,
             },
         );
         let Ok(session_id) = derby_wire::derby::SessionId::try_from(session_id) else {
@@ -3451,6 +3739,8 @@ mod tests {
             active_jobs: 0,
             active_feeds: 0,
             terminal: false,
+            created_at: None,
+            last_activity: None,
         }
     }
 
@@ -3527,6 +3817,423 @@ mod tests {
         assert_eq!(model.new_selected_reasoning(), None);
         model.dispatch(SetNewReasoning(Some("high".into())));
         assert_eq!(model.new_selected_reasoning(), None);
+    }
+
+    fn visible_ids(model: &Model) -> Vec<String> {
+        model
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Session(id) => Some(id.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn open_ask(model: &mut Model, id: &str) {
+        model
+            .transcript_mut(id)
+            .unwrap()
+            .open(crate::transcript::Ask {
+                ask_id: format!("ask-{id}"),
+                run_id: format!("run-{id}"),
+                tool: "bash".into(),
+                summary: "Run the tests".into(),
+                related_handle: None,
+                disclosure: Default::default(),
+            });
+    }
+
+    fn error_session(model: &mut Model, id: &str) {
+        model
+            .transcript_mut(id)
+            .unwrap()
+            .entries
+            .push(crate::transcript::Entry::Tool(
+                crate::transcript::ToolCall {
+                    run_id: "run".into(),
+                    handle: "call".into(),
+                    tool: "bash".into(),
+                    summary: "Run the tests".into(),
+                    arguments: "{}".into(),
+                    result: Some(Err("failed".into())),
+                    disclosure: Default::default(),
+                },
+            ));
+    }
+
+    #[test]
+    fn sidebar_sorts_waiting_running_errored_live_and_idle_then_recency() {
+        let mut model = Model::load(
+            vec![],
+            vec![
+                Session {
+                    last_activity: Some(400),
+                    ..session("idle_new")
+                },
+                Session {
+                    last_activity: Some(200),
+                    ..session("idle_old")
+                },
+                Session {
+                    last_activity: Some(150),
+                    ..session("idle_a")
+                },
+                Session {
+                    last_activity: Some(150),
+                    ..session("idle_b")
+                },
+                Session {
+                    live: true,
+                    last_activity: Some(300),
+                    ..session("live")
+                },
+                Session {
+                    last_activity: Some(999),
+                    ..session("errored")
+                },
+                Session {
+                    active_jobs: 1,
+                    last_activity: Some(50),
+                    ..session("jobs")
+                },
+                Session {
+                    running: true,
+                    last_activity: Some(100),
+                    ..session("running")
+                },
+                Session {
+                    last_activity: Some(10),
+                    ..session("waiting")
+                },
+            ],
+            BTreeSet::new(),
+        );
+        open_ask(&mut model, "waiting");
+        error_session(&mut model, "errored");
+        model.set_now_secs(Some(1000));
+        assert_eq!(
+            visible_ids(&model),
+            vec![
+                "waiting", "running", "jobs", "errored", "live", "idle_new", "idle_old", "idle_a",
+                "idle_b",
+            ]
+        );
+    }
+
+    #[test]
+    fn idle_sessions_auto_hide_after_a_day() {
+        let now = 10 * INACTIVE_AFTER_SECS;
+        let old = now - INACTIVE_AFTER_SECS - 1;
+        let mut model = Model::load(
+            vec![],
+            vec![
+                Session {
+                    last_activity: Some(old),
+                    ..session("old")
+                },
+                Session {
+                    created_at: Some(old),
+                    ..session("created_old")
+                },
+                Session {
+                    live: true,
+                    last_activity: Some(old),
+                    ..session("live")
+                },
+                Session {
+                    running: true,
+                    last_activity: Some(old),
+                    ..session("running")
+                },
+                Session {
+                    last_activity: Some(old),
+                    ..session("streaming")
+                },
+                Session {
+                    active_jobs: 1,
+                    last_activity: Some(old),
+                    ..session("jobs")
+                },
+                Session {
+                    last_activity: Some(old),
+                    ..session("waiting")
+                },
+                Session {
+                    last_activity: Some(old),
+                    ..session("errored")
+                },
+                session("fixture"),
+            ],
+            BTreeSet::new(),
+        );
+        open_ask(&mut model, "waiting");
+        error_session(&mut model, "errored");
+        model
+            .transcript_mut("streaming")
+            .unwrap()
+            .entries
+            .push(crate::transcript::Entry::message("working", true));
+        model.set_now_secs(Some(now));
+        assert_eq!(
+            visible_ids(&model),
+            vec![
+                "waiting",
+                "jobs",
+                "running",
+                "streaming",
+                "errored",
+                "live",
+                "fixture"
+            ]
+        );
+        assert_eq!(model.hidden_inactive_count(), 2);
+
+        model.dispatch(Select("old".into()));
+        assert!(visible_ids(&model).contains(&"old".into()));
+        assert_eq!(model.hidden_inactive_count(), 1);
+
+        model.dispatch(SetSessionFilter(SessionFilter::All));
+        assert_eq!(visible_ids(&model).len(), 9);
+        assert_eq!(model.hidden_inactive_count(), 0);
+
+        model.dispatch(SetSessionFilter(SessionFilter::Active));
+        assert!(visible_ids(&model).contains(&"old".into()));
+        assert!(!visible_ids(&model).contains(&"created_old".into()));
+        assert_eq!(model.hidden_inactive_count(), 1);
+
+        model.dispatch(Filter("no-match".into()));
+        assert_eq!(model.hidden_inactive_count(), 0);
+        model.dispatch(Filter("created_old".into()));
+        assert_eq!(model.hidden_inactive_count(), 1);
+    }
+
+    #[test]
+    fn hidden_inactive_count_matches_grouped_rows_without_clock_drift() {
+        let start = 10 * INACTIVE_AFTER_SECS;
+        let mut model = Model::load(
+            vec![],
+            vec![Session {
+                last_activity: Some(start - INACTIVE_AFTER_SECS + 10),
+                ..session("borderline")
+            }],
+            BTreeSet::new(),
+        );
+        model.set_now_secs(Some(start));
+        assert_eq!(visible_ids(&model), vec!["borderline"]);
+        assert_eq!(model.hidden_inactive_count(), 0);
+
+        // Simulate wall clock advancing past the 24h threshold without a dispatch/re-group.
+        model.now_secs = Some(start + 20);
+        assert_eq!(visible_ids(&model), vec!["borderline"]);
+        assert_eq!(model.hidden_inactive_count(), 0);
+
+        model.group();
+        assert!(visible_ids(&model).is_empty());
+        assert_eq!(model.hidden_inactive_count(), 1);
+    }
+
+    #[test]
+    fn room_filter_visibility_and_member_exclusion_from_hidden_inactive_count() {
+        let now = 10 * INACTIVE_AFTER_SECS;
+        let old = now - INACTIVE_AFTER_SECS - 1;
+        let ts: derby_wire::derby::Timestamp =
+            chrono::DateTime::parse_from_rfc3339("2026-12-20T00:00:00Z")
+                .unwrap()
+                .with_timezone(&chrono::Utc)
+                .into();
+        let make_room = |id: &str, name: &str, pending_permissions: u64, turn_active: bool| {
+            derby_wire::derby::RoomSummary {
+                created_at: ts.clone(),
+                head_count: 0,
+                heads: vec![],
+                name: name.into(),
+                pending_permissions,
+                project_id: None,
+                room_id: derby_wire::derby::RoomId::try_from(id).unwrap(),
+                turn_active,
+                updated_at: ts.clone(),
+                working_dir: "-".into(),
+            }
+        };
+        let mut model = Model::load(
+            vec![],
+            vec![
+                Session {
+                    room_id: Some("rm-01ARZ3NDEKTSV4RRFFQ69G5FA1".into()),
+                    last_activity: Some(old),
+                    ..session("member_idle")
+                },
+                Session {
+                    room_id: Some("rm-01ARZ3NDEKTSV4RRFFQ69G5FA2".into()),
+                    last_activity: Some(old),
+                    ..session("member_running")
+                },
+                Session {
+                    last_activity: Some(old),
+                    ..session("standalone_old")
+                },
+                Session {
+                    last_activity: Some(now - 60),
+                    ..session("standalone_recent")
+                },
+            ],
+            BTreeSet::new(),
+        );
+        model.room_catalog = derby_state::RoomCatalogState::Ready(vec![
+            make_room("rm-01ARZ3NDEKTSV4RRFFQ69G5FA0", "Waiting room", 1, false),
+            make_room("rm-01ARZ3NDEKTSV4RRFFQ69G5FA1", "Idle room", 0, false),
+            make_room("rm-01ARZ3NDEKTSV4RRFFQ69G5FA2", "Running room", 0, true),
+        ]);
+        model.set_now_secs(Some(now));
+
+        let visible_rooms = |m: &Model| -> Vec<String> {
+            m.rows
+                .iter()
+                .filter_map(|row| match row {
+                    Row::Room(id) => Some(id.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        assert_eq!(visible_rooms(&model).len(), 3);
+        assert_eq!(visible_ids(&model), vec!["standalone_recent"]);
+        assert_eq!(model.hidden_inactive_count(), 1);
+
+        model.dispatch(SetSessionFilter(SessionFilter::Waiting));
+        assert_eq!(visible_rooms(&model), vec!["rm-01ARZ3NDEKTSV4RRFFQ69G5FA0"]);
+        assert_eq!(model.hidden_inactive_count(), 0);
+
+        model.dispatch(SetSessionFilter(SessionFilter::Running));
+        assert_eq!(visible_rooms(&model), vec!["rm-01ARZ3NDEKTSV4RRFFQ69G5FA2"]);
+        assert_eq!(model.hidden_inactive_count(), 0);
+
+        model.dispatch(SetSessionFilter(SessionFilter::Active));
+        assert_eq!(visible_rooms(&model).len(), 3);
+        assert_eq!(model.hidden_inactive_count(), 1);
+    }
+
+    #[test]
+    fn answering_permission_updates_waiting_filter_and_sort_order() {
+        let mut model = Model::load(
+            vec![],
+            vec![
+                Session {
+                    last_activity: Some(10),
+                    ..session("waiting")
+                },
+                Session {
+                    running: true,
+                    last_activity: Some(200),
+                    ..session("running")
+                },
+            ],
+            BTreeSet::new(),
+        );
+        open_ask(&mut model, "waiting");
+        model.set_now_secs(Some(1000));
+        model.dispatch(Select("waiting".into()));
+        model.dispatch(SetSessionFilter(SessionFilter::Waiting));
+        assert_eq!(visible_ids(&model), vec!["waiting"]);
+
+        model.dispatch(Answer(crate::transcript::Answer {
+            session_id: "waiting".into(),
+            ask_id: "ask-waiting".into(),
+            decision: crate::transcript::Decision::Allow,
+        }));
+        assert!(visible_ids(&model).is_empty());
+
+        model.dispatch(SetSessionFilter(SessionFilter::Active));
+        assert_eq!(visible_ids(&model), vec!["running", "waiting"]);
+    }
+
+    #[test]
+    fn waiting_and_running_filters_select_their_sessions() {
+        let mut model = Model::load(
+            vec![],
+            vec![
+                session("idle"),
+                Session {
+                    active_feeds: 1,
+                    ..session("feeds")
+                },
+                Session {
+                    active_jobs: 1,
+                    ..session("jobs")
+                },
+                Session {
+                    running: true,
+                    ..session("running")
+                },
+                session("waiting"),
+            ],
+            BTreeSet::new(),
+        );
+        open_ask(&mut model, "waiting");
+        model.set_now_secs(Some(1000));
+
+        model.dispatch(SetSessionFilter(SessionFilter::Waiting));
+        assert_eq!(visible_ids(&model), vec!["waiting"]);
+
+        model.dispatch(SetSessionFilter(SessionFilter::Running));
+        assert_eq!(visible_ids(&model), vec!["feeds", "jobs", "running"]);
+
+        model.dispatch(SetSessionFilter(SessionFilter::All));
+        assert_eq!(
+            visible_ids(&model),
+            vec!["waiting", "feeds", "jobs", "running", "idle"]
+        );
+    }
+
+    fn text_filter_session(
+        id: &str,
+        title: &str,
+        project_id: Option<&str>,
+        harness: Option<HarnessName>,
+    ) -> Session {
+        Session {
+            title: title.into(),
+            project_id: project_id.map(String::from),
+            harness,
+            ..session(id)
+        }
+    }
+
+    #[test]
+    fn text_filter_matches_title_project_harness_and_working_dir() {
+        let project = Project {
+            id: "atlas".into(),
+            name: "Atlas Workspace".into(),
+            path: "~/Code/atlas".into(),
+            work: Default::default(),
+        };
+        let mut model = Model::load(
+            vec![project],
+            vec![
+                text_filter_session("title", "Fix cache invalidation", None, None),
+                text_filter_session("project", "Misc", Some("atlas"), None),
+                text_filter_session("claude", "Other", None, Some(HarnessName::Claude)),
+                text_filter_session("codex", "Other", None, Some(HarnessName::Codex)),
+                Session {
+                    title: "Dir".into(),
+                    working_dir: "/srv/unique-dir-name".into(),
+                    ..session("dir")
+                },
+            ],
+            BTreeSet::new(),
+        );
+        model.set_now_secs(Some(1000));
+        for (query, expected) in [
+            ("CACHE", vec!["title"]),
+            ("workspace", vec!["project"]),
+            ("claude", vec!["claude"]),
+            ("codex", vec!["codex"]),
+            ("unique-dir", vec!["dir"]),
+        ] {
+            model.dispatch(Filter(query.into()));
+            assert_eq!(visible_ids(&model), expected, "query {query}");
+        }
     }
 
     #[test]

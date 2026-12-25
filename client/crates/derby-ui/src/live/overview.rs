@@ -14,6 +14,8 @@ use serde_json::json;
 
 /// The hub has no change stream; the attention list is a timed poll.
 const ATTENTION_EVERY: f64 = 15.0;
+/// While the overview is closed, the attention list still polls for the nav dot.
+const BACKGROUND_ATTENTION_EVERY: f64 = 30.0;
 /// A group's post log is polled while its detail is visible.
 const POSTS_EVERY: f64 = 10.0;
 /// One hub page.
@@ -24,6 +26,8 @@ pub(crate) struct Poller {
     attention: Option<Pending>,
     attention_due: Option<f64>,
     attention_visible: bool,
+    background: Option<Pending>,
+    background_due: Option<f64>,
 
     /// The cursor the in-flight list read continues from, if any.
     groups: Option<(Option<String>, Pending)>,
@@ -47,6 +51,62 @@ pub(crate) struct Poller {
 impl Poller {
     pub(crate) fn reset(&mut self) {
         *self = Self::default();
+    }
+
+    pub(crate) fn reset_overview(&mut self) {
+        let background = self.background.take();
+        let background_due = self.background_due.take();
+        *self = Self::default();
+        self.background = background;
+        self.background_due = background_due;
+    }
+
+    pub(crate) fn reset_background(&mut self) {
+        self.background = None;
+        self.background_due = None;
+    }
+
+    pub(crate) fn poll_background_attention(
+        &mut self,
+        host: &LiveHost,
+        waiting: &mut bool,
+        now: f64,
+        tx: &mut Tx,
+    ) -> bool {
+        let mut changed = false;
+        if let Some(mut pending) = self.background.take() {
+            match pending.poll() {
+                None => self.background = Some(pending),
+                Some(reply) => {
+                    if let Ok(CallResult::AvenorConversations(result)) = reply {
+                        let pending_permission = result
+                            .conversations
+                            .iter()
+                            .any(|row| row.pending_permission);
+                        changed = *waiting != pending_permission;
+                        *waiting = pending_permission;
+                    }
+                    self.background_due = Some(now + BACKGROUND_ATTENTION_EVERY);
+                }
+            }
+        }
+        if self.background.is_some() {
+            return changed;
+        }
+        let due = match self.background_due {
+            Some(due) => due,
+            None => {
+                let due = now + BACKGROUND_ATTENTION_EVERY;
+                self.background_due = Some(due);
+                due
+            }
+        };
+        if now < due {
+            tx.wake_after(std::time::Duration::from_secs_f64((due - now).max(0.0)));
+            return changed;
+        }
+        self.background = Some(host.request(Method::AvenorConversations, json!({})));
+        true
     }
 
     pub(crate) fn poll(

@@ -152,7 +152,7 @@ fn items(s: &State) -> [Item; 5] {
             key: "nav-new",
             label: "New session",
             description: "Start a new session",
-            icon: &icons::ADD,
+            icon: &icons::ADD_COMMENT,
             active: view == ActiveView::NewSession,
             highlight: view == ActiveView::NewSession || primary,
             attention: false,
