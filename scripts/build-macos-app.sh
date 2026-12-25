@@ -27,8 +27,17 @@ if [ "$compact" != '{"has_peer_api_server":false}' ]; then
   exit 1
 fi
 echo "Building Derby ..." >&2
-(cd client && cargo build --release --locked -p derby-ui --bin derby)
-cp client/target/release/derby "$app/Contents/MacOS/derby"
+derby=$(cd client && cargo build --release --locked -p derby-ui --bin derby --message-format=json-render-diagnostics |
+  python3 -c 'import json, sys
+for message in map(json.loads, sys.stdin):
+    if (message["reason"] == "compiler-artifact" and message["target"]["name"] == "derby"
+            and "bin" in message["target"]["kind"] and message["executable"]):
+        print(message["executable"])')
+if [[ ! -f "$derby" || ! -x "$derby" ]]; then
+  echo "Cargo did not produce an executable derby binary: ${derby:-no artifact reported}" >&2
+  exit 1
+fi
+cp "$derby" "$app/Contents/MacOS/derby"
 chmod 755 "$app/Contents/MacOS/derby" "$app/Contents/MacOS/derbyd"
 icon="client/crates/derby-ui/assets/AppIcon-macOS.png"
 iconset="$app/Contents/Resources/AppIcon.iconset"
