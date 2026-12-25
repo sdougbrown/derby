@@ -256,14 +256,28 @@
                                                 "scroll-into-view"
                                               ],
                                               "bounds": [
-                                                190.5,
-                                                136.0,
-                                                81.5,
-                                                12.0
+                                                172.5,
+                                                135.0,
+                                                99.5,
+                                                14.0
+                                              ],
+                                              "children": [
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    193.5,
+                                                    136.0,
+                                                    73.5,
+                                                    12.0
+                                                  ],
+                                                  "name": "agy · sandbox",
+                                                  "role": "label"
+                                                }
                                               ],
                                               "key": "harness-label-a",
-                                              "name": "agy · sandbox",
-                                              "role": "label"
+                                              "role": "group"
                                             }
                                           ],
                                           "key": "session-a",

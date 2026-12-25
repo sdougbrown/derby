@@ -793,6 +793,7 @@ fn member_participants(s: &State, detail: &GroupDetail) -> Vec<ParticipantChip> 
             ParticipantChip {
                 id: name.clone(),
                 name,
+                harness: None,
                 subtitle: member_subtitle(member),
                 role: Some(role.to_owned()),
                 status: member_status(member),
@@ -868,6 +869,7 @@ fn posts(
             key: &key,
             author: from,
             author_kind,
+            author_harness: None,
             targets: &[],
             timestamp: Some(&timestamp),
             depth: 0,

@@ -347,6 +347,7 @@ fn harness_section(
             .press_on_return()
             .h(height)
             .px(8.0)
+            .gap(6.0)
             .center_y()
             .radius(k.radius.md)
             .border(1.0, if active { c.bg_accent } else { c.border_base })
@@ -357,6 +358,11 @@ fn harness_section(
             } else {
                 Color::TRANSPARENT
             })
+            .child(
+                icon(crate::icons::harness_icon(&choice), 14.0)
+                    .color(if active { c.text_base } else { c.text_muted })
+                    .a11y_hidden(),
+            )
             .child(
                 text(&choice)
                     .font(if active { k.ty.ui_medium } else { k.ty.ui })
@@ -651,6 +657,7 @@ fn room_head_card(s: &State, frame: Frame, index: usize) -> El {
                 .press_on_return()
                 .h(chip_height)
                 .px(8.0)
+                .gap(6.0)
                 .center_y()
                 .radius(k.radius.md)
                 .border(1.0, if active { c.bg_accent } else { c.border_base })
@@ -660,6 +667,11 @@ fn room_head_card(s: &State, frame: Frame, index: usize) -> El {
                 } else {
                     Color::TRANSPARENT
                 })
+                .child(
+                    icon(crate::icons::harness_icon(&choice), 14.0)
+                        .color(if active { c.text_base } else { c.text_muted })
+                        .a11y_hidden(),
+                )
                 .child(
                     text(&choice)
                         .font(if active { k.ty.ui_medium } else { k.ty.ui })
@@ -1460,6 +1472,7 @@ fn room_composer(s: &State, frame: Frame) -> El {
             Some(ParticipantChip {
                 id: name.to_owned(),
                 name: name.to_owned(),
+                harness: Some(head.harness.clone()),
                 subtitle,
                 role: (!role.is_empty()).then(|| format!("{role} (#{})", index + 1)),
                 status,

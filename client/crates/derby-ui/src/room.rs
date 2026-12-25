@@ -42,6 +42,7 @@ fn head_participants(
             ParticipantChip {
                 id: head.name.to_string(),
                 name: head.name.to_string(),
+                harness: Some(head.harness.to_string()),
                 subtitle,
                 role: head.role.clone(),
                 status: participant_status(head.status),
@@ -321,6 +322,7 @@ fn add_head_bar(s: &State, frame: Frame, room_id: &str) -> El {
                 .press_on_return()
                 .h(frame.layout.target(26.0))
                 .px(8.0)
+                .gap(6.0)
                 .center_y()
                 .radius(k.radius.md)
                 .border(1.0, if active { c.bg_accent } else { c.border_base })
@@ -330,6 +332,11 @@ fn add_head_bar(s: &State, frame: Frame, room_id: &str) -> El {
                 } else {
                     rune::Color::TRANSPARENT
                 })
+                .child(
+                    icon(crate::icons::harness_icon(&choice), 14.0)
+                        .color(if active { c.text_base } else { c.text_muted })
+                        .a11y_hidden(),
+                )
                 .child(
                     text(&choice)
                         .font(if active { k.ty.ui_medium } else { k.ty.ui })
@@ -539,6 +546,11 @@ fn stream(
         let key = format!("room-event-{}", event.seq);
         let timestamp = event.at.format("%H:%M").to_string();
         let mode = event.mode.as_ref().map(|mode| mode.to_string());
+        let author_harness = detail
+            .heads
+            .iter()
+            .find(|head| head.name.as_str() == event.author.as_str())
+            .map(|head| head.harness.to_string());
         let card = MessageCard {
             key: &key,
             author: &event.author,
@@ -548,6 +560,7 @@ fn stream(
                 derby_wire::derby::RoomEventKind::Governor
                 | derby_wire::derby::RoomEventKind::System => MessageAuthor::System,
             },
+            author_harness: author_harness.as_deref(),
             targets: &event.targets,
             timestamp: Some(&timestamp),
             depth: event.depth,
@@ -564,10 +577,16 @@ fn stream(
             continue;
         }
         let key = format!("room-stream-{head}");
+        let author_harness = detail
+            .heads
+            .iter()
+            .find(|item| item.name.as_str() == head.as_str())
+            .map(|item| item.harness.to_string());
         let card = MessageCard {
             key: &key,
             author: head,
             author_kind: MessageAuthor::Participant,
+            author_harness: author_harness.as_deref(),
             targets: &[],
             timestamp: None,
             depth: 0,

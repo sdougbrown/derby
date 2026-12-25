@@ -4048,16 +4048,19 @@ impl Model {
             let Ok(session_id) = derby_wire::derby::SessionId::try_from(session_id) else {
                 continue;
             };
+            let harness = spec.harness.unwrap_or(derby_wire::derby::HarnessName::Poo);
             room_heads.push(derby_wire::derby::RoomHead {
                 active_tool: None,
-                harness: spec.harness.unwrap_or(derby_wire::derby::HarnessName::Poo),
+                harness,
                 model: spec.model.clone(),
                 name: spec.name.clone(),
                 placement: spec.placement.clone(),
+                queued_count: None,
                 reasoning: spec.reasoning.clone(),
                 role: spec.role.clone(),
                 session_id,
                 status: derby_wire::derby::RoomHeadStatus::Idle,
+                steer: Some(harness == derby_wire::derby::HarnessName::Poo),
             });
         }
         let Ok(room_id_value) = derby_wire::derby::RoomId::try_from(room_id.clone()) else {
@@ -4086,6 +4089,7 @@ impl Model {
             at: fixture_timestamp(),
             author: "human".into(),
             body: prompt.to_owned(),
+            deliveries: vec![],
             depth: 0,
             id: "ev_1".into(),
             kind: derby_wire::derby::RoomEventKind::HumanInput,
@@ -4136,6 +4140,7 @@ impl Model {
                 at: fixture_timestamp(),
                 author: "human".into(),
                 body: text.to_owned(),
+                deliveries: vec![],
                 depth: 0,
                 id: format!("ev_{seq}"),
                 kind: derby_wire::derby::RoomEventKind::HumanInput,
@@ -4225,6 +4230,7 @@ impl Model {
                 at: fixture_timestamp(),
                 author: "room".into(),
                 body: format!("Permission {decision} for {head}: {}", ask.tool),
+                deliveries: vec![],
                 depth: 0,
                 id: format!("ev_{seq}"),
                 kind: derby_wire::derby::RoomEventKind::System,
@@ -4276,16 +4282,19 @@ impl Model {
         let Ok(session_id) = derby_wire::derby::SessionId::try_from(session_id) else {
             return;
         };
+        let harness = spec.harness.unwrap_or(derby_wire::derby::HarnessName::Poo);
         let head = derby_wire::derby::RoomHead {
             active_tool: None,
-            harness: spec.harness.unwrap_or(derby_wire::derby::HarnessName::Poo),
+            harness,
             model: spec.model.clone(),
             name: spec.name.clone(),
             placement: spec.placement.clone(),
+            queued_count: None,
             reasoning: spec.reasoning.clone(),
             role: spec.role.clone(),
             session_id,
             status: derby_wire::derby::RoomHeadStatus::Idle,
+            steer: Some(harness == derby_wire::derby::HarnessName::Poo),
         };
         let updated = {
             let mut next_summary = summary;
