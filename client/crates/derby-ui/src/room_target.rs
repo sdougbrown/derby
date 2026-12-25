@@ -67,6 +67,25 @@ impl ActionVerb {
             Self::StopAll => "Stop all",
         }
     }
+
+    /// Resolve `(fill, bordered, foreground)` for the primary submit button so
+    /// single-agent and multi-agent composers share one color mapping.
+    pub fn button_style(
+        self,
+        k: &Kit,
+        enabled: bool,
+        primary_is_send: bool,
+    ) -> (Option<Color>, bool, Color) {
+        if !enabled {
+            (Some(k.c.bg_base), true, k.c.text_muted)
+        } else if primary_is_send && self == Self::Send {
+            (Some(derby_theme::yellow()), false, derby_theme::on_yellow())
+        } else if primary_is_send && self == Self::Steer {
+            (Some(k.c.bg_accent), false, k.c.submit_fg)
+        } else {
+            (Some(k.c.bg_base), true, k.c.text_base)
+        }
+    }
 }
 
 /// Composer button, placeholder, and footer hint state.
@@ -291,14 +310,15 @@ pub(crate) fn in_code_span_or_fence(text: &str, pos: usize) -> bool {
     })
 }
 
-/// Parse complete `@agent` and `@all` mentions outside fenced code blocks,
-/// inline backtick spans (of any run length), and pill ranges.
-pub fn find_mentions(
+/// Parse complete `@name` mentions (and optionally `@all`) outside fenced code
+/// blocks, inline backtick spans, and pill ranges.
+pub(crate) fn find_mentions_for_names(
     text: &str,
-    agent_names: &[String],
+    names: &[String],
     pills: &[Range<usize>],
+    include_all: bool,
 ) -> Vec<MentionSpan> {
-    if agent_names.len() <= 1 || text.is_empty() {
+    if names.is_empty() || text.is_empty() {
         return Vec::new();
     }
     let spans = scan_code_spans(text);
@@ -330,14 +350,14 @@ pub fn find_mentions(
                     if !overlaps_pill && !overlaps_code {
                         let token = &text[i + 1..j];
                         let key = token.to_ascii_lowercase();
-                        if key == "all" {
+                        if include_all && key == "all" {
                             out.push(MentionSpan {
                                 start,
                                 end,
                                 key,
                                 kind: MentionKind::All,
                             });
-                        } else if let Some((index, name)) = agent_names
+                        } else if let Some((index, name)) = names
                             .iter()
                             .enumerate()
                             .find(|(_, candidate)| candidate.eq_ignore_ascii_case(token))
@@ -361,6 +381,19 @@ pub fn find_mentions(
         i += 1;
     }
     out
+}
+
+/// Parse complete `@agent` and `@all` mentions outside fenced code blocks,
+/// inline backtick spans (of any run length), and pill ranges.
+pub fn find_mentions(
+    text: &str,
+    agent_names: &[String],
+    pills: &[Range<usize>],
+) -> Vec<MentionSpan> {
+    if agent_names.len() <= 1 {
+        return Vec::new();
+    }
+    find_mentions_for_names(text, agent_names, pills, true)
 }
 
 /// Remove entries from `skipped_mentions` that are no longer present in the draft.

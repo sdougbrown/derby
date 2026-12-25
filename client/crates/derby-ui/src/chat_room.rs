@@ -239,59 +239,20 @@ fn strip_room_tokens(body: &str) -> (String, Vec<String>) {
 }
 
 fn highlight_mentions(body: &str, names: &[String]) -> String {
-    if names.is_empty() {
+    let spans = crate::room_target::find_mentions_for_names(body, names, &[], false);
+    if spans.is_empty() {
         return body.to_owned();
     }
-    let mut out = String::with_capacity(body.len());
-    let mut in_fence = false;
-    for line in body.split_inclusive('\n') {
-        if line.trim_start().starts_with("```") {
-            in_fence = !in_fence;
-            out.push_str(line);
-            continue;
-        }
-        if in_fence {
-            out.push_str(line);
-            continue;
-        }
-        let chars: Vec<char> = line.chars().collect();
-        let mut i = 0;
-        let mut in_code = false;
-        while i < chars.len() {
-            let ch = chars[i];
-            if ch == '`' {
-                in_code = !in_code;
-                out.push(ch);
-                i += 1;
-                continue;
-            }
-            if ch == '@' && !in_code {
-                let prev_ok = i == 0 || !chars[i - 1].is_ascii_alphanumeric();
-                let mut j = i + 1;
-                while j < chars.len()
-                    && (chars[j].is_ascii_alphanumeric() || chars[j] == '_' || chars[j] == '-')
-                {
-                    j += 1;
-                }
-                if prev_ok && j > i + 1 {
-                    let name: String = chars[i + 1..j].iter().collect();
-                    if names
-                        .iter()
-                        .any(|candidate| candidate.eq_ignore_ascii_case(&name))
-                    {
-                        out.push('`');
-                        out.push('@');
-                        out.push_str(&name);
-                        out.push('`');
-                        i = j;
-                        continue;
-                    }
-                }
-            }
-            out.push(ch);
-            i += 1;
-        }
+    let mut out = String::with_capacity(body.len() + spans.len() * 2);
+    let mut cursor = 0usize;
+    for span in spans {
+        out.push_str(&body[cursor..span.start]);
+        out.push('`');
+        out.push_str(&body[span.start..span.end]);
+        out.push('`');
+        cursor = span.end;
     }
+    out.push_str(&body[cursor..]);
     out
 }
 
@@ -688,6 +649,136 @@ fn target_chip(
             .on_press(move |s: &mut State, _: &mut Tx| on_press(s));
     }
     chip
+}
+
+/// Shared horizontal `All` + per-agent target chip strip driven by
+/// [`crate::room_target::EffectiveTarget`], used by both the multi-agent room
+/// composer and the multi-agent New Session composer.
+pub(crate) fn agent_target_strip(
+    frame: Frame,
+    key_prefix: &str,
+    participants: &[ParticipantChip],
+    effective: &crate::room_target::EffectiveTarget,
+    on_select_all: impl Fn(&mut State, &mut Tx) + 'static,
+    on_select_agent: impl Fn(&mut State, &mut Tx, &ParticipantChip) + 'static,
+) -> El {
+    let k = frame.k;
+    let c = &k.c;
+    let chip_height = if frame.layout == derby_theme::Layout::Wide {
+        28.0
+    } else {
+        44.0
+    };
+    let all_selected = matches!(effective, crate::room_target::EffectiveTarget::All);
+    let select_agent = Rc::new(on_select_agent);
+    let mut strip = row()
+        .key(format!("{key_prefix}-targets"))
+        .role("group")
+        .label("Target agent")
+        .w_full()
+        .gap(4.0)
+        .px(8.0)
+        .pt(8.0)
+        .center_y()
+        .scroll_x()
+        .child(
+            row()
+                .key(format!("{key_prefix}-target-all"))
+                .role("button")
+                .label("Target: All agents")
+                .a11y_selected(all_selected)
+                .focusable(true)
+                .press_on_return()
+                .h(chip_height)
+                .px(9.0)
+                .center_y()
+                .shrink()
+                .radius(k.radius.md)
+                .border(
+                    1.0,
+                    if all_selected {
+                        c.bg_accent
+                    } else {
+                        Color::TRANSPARENT
+                    },
+                )
+                .fill(if all_selected {
+                    c.bg_accent.alpha(0.14)
+                } else {
+                    Color::TRANSPARENT
+                })
+                .hover_fill(c.hover)
+                .focus_ring(2.0, -1.0, c.bg_accent)
+                .child(text("All").font(k.ty.ui_medium).color(if all_selected {
+                    c.text_base
+                } else {
+                    c.text_muted
+                }))
+                .on_press(on_select_all),
+        );
+    for participant in participants {
+        let selected = match effective {
+            crate::room_target::EffectiveTarget::All => false,
+            crate::room_target::EffectiveTarget::Agents(names) => names
+                .iter()
+                .any(|n| n.eq_ignore_ascii_case(&participant.name)),
+        };
+        let status_label = match participant.status {
+            ParticipantStatus::Idle => "idle",
+            ParticipantStatus::Working => "working",
+            ParticipantStatus::Waiting => "waiting for permission",
+            ParticipantStatus::Errored => "errored",
+            ParticipantStatus::Offline => "offline",
+        };
+        let mut chip = row()
+            .key(format!("{key_prefix}-target-{}", participant.id))
+            .role("button")
+            .label(format!("Target: {}, {status_label}", participant.name))
+            .a11y_selected(selected)
+            .focusable(true)
+            .press_on_return()
+            .h(chip_height)
+            .px(8.0)
+            .gap(6.0)
+            .center_y()
+            .shrink()
+            .radius(k.radius.md)
+            .border(
+                1.0,
+                if selected {
+                    c.bg_accent
+                } else {
+                    Color::TRANSPARENT
+                },
+            )
+            .fill(if selected {
+                c.bg_accent.alpha(0.14)
+            } else {
+                Color::TRANSPARENT
+            })
+            .hover_fill(c.hover)
+            .focus_ring(2.0, -1.0, c.bg_accent);
+        if let Some(harness) = participant.harness.as_deref() {
+            chip = chip.child(
+                icon(crate::icons::harness_icon(harness), 14.0)
+                    .color(if selected { c.text_base } else { c.text_muted })
+                    .a11y_hidden(),
+            );
+        }
+        let cloned = participant.clone();
+        let on_agent = Rc::clone(&select_agent);
+        chip = chip
+            .child(
+                text(&participant.name)
+                    .font(k.ty.ui_medium)
+                    .color(if selected { c.text_base } else { c.text_muted })
+                    .shrink(),
+            )
+            .child(crate::room::status_slot(frame, participant.status))
+            .on_press(move |s: &mut State, tx: &mut Tx| on_agent(s, tx, &cloned));
+        strip = strip.child(chip);
+    }
+    strip
 }
 
 /// The shared target-chip composer with `@mention` suggestions and Stop.

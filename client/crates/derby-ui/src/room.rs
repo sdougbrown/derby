@@ -8,7 +8,7 @@ use crate::{
     model::{Action, ActiveView, HeadDraftTarget, Primary},
     room_target::{self, ActionVerb, EffectiveTarget, RoomTarget},
 };
-use derby_theme::{COLUMN, ComposerStyle, HEADING, Layout, TranscriptStyle, on_yellow, yellow};
+use derby_theme::{COLUMN, ComposerStyle, HEADING, TranscriptStyle, on_yellow, yellow};
 use derby_wire::derby::RoomHeadStatus;
 use rune::{Align, Color, El, HasPopup, Key, ScrollSpec, Side, Tx, col, el, icon, row, text};
 use rune_kit_core::{Spinner, TextArea, TextInput, glyphs};
@@ -609,142 +609,40 @@ fn target_chip_row(
     effective: &EffectiveTarget,
     pending_asks: &[derby_wire::derby::RoomPendingAsk],
 ) -> El {
-    let k = frame.k;
-    let c = &k.c;
-    let chip_height = if frame.layout == Layout::Wide {
-        28.0
-    } else {
-        44.0
-    };
-    let all_selected = matches!(effective, EffectiveTarget::All);
     let rid_all = room_id.to_owned();
-    let mut strip = row()
-        .key("room-targets")
-        .role("group")
-        .label("Target agent")
-        .w_full()
-        .gap(4.0)
-        .px(8.0)
-        .pt(8.0)
-        .center_y()
-        .scroll_x();
-    strip = strip.child(
-        row()
-            .key("room-target-all")
-            .role("button")
-            .label("Target: All agents")
-            .a11y_selected(all_selected)
-            .focusable(true)
-            .press_on_return()
-            .h(chip_height)
-            .px(9.0)
-            .center_y()
-            .shrink()
-            .radius(k.radius.md)
-            .border(
-                1.0,
-                if all_selected {
-                    c.bg_accent
-                } else {
-                    Color::TRANSPARENT
-                },
+    let rid_agent = room_id.to_owned();
+    let ask_keys: std::collections::BTreeMap<String, String> = pending_asks
+        .iter()
+        .map(|ask| {
+            (
+                ask.head.to_string().to_ascii_lowercase(),
+                format!("room-permission-{}", ask.ask_id),
             )
-            .fill(if all_selected {
-                c.bg_accent.alpha(0.14)
-            } else {
-                Color::TRANSPARENT
-            })
-            .hover_fill(c.hover)
-            .focus_ring(2.0, -1.0, c.bg_accent)
-            .child(text("All").font(k.ty.ui_medium).color(if all_selected {
-                c.text_base
-            } else {
-                c.text_muted
-            }))
-            .on_press(move |s: &mut State, _: &mut Tx| {
-                s.model.dispatch(Action::SelectRoomTarget {
-                    room_id: rid_all.clone(),
-                    target: RoomTarget::All,
-                });
-            }),
-    );
-    for participant in participants {
-        let selected = match effective {
-            EffectiveTarget::All => false,
-            EffectiveTarget::Agents(names) => names
-                .iter()
-                .any(|n| n.eq_ignore_ascii_case(&participant.name)),
-        };
-        let rid = room_id.to_owned();
-        let name = participant.name.clone();
-        let waiting_ask_key = (participant.status == ParticipantStatus::Waiting).then(|| {
-            pending_asks
-                .iter()
-                .find(|ask| ask.head.to_string().eq_ignore_ascii_case(&participant.name))
-                .map(|ask| format!("room-permission-{}", ask.ask_id))
-        });
-        let status_label = match participant.status {
-            ParticipantStatus::Idle => "idle",
-            ParticipantStatus::Working => "working",
-            ParticipantStatus::Waiting => "waiting for permission",
-            ParticipantStatus::Errored => "errored",
-            ParticipantStatus::Offline => "offline",
-        };
-        let mut chip = row()
-            .key(format!("room-target-{}", participant.id))
-            .role("button")
-            .label(format!("Target: {}, {status_label}", participant.name))
-            .a11y_selected(selected)
-            .focusable(true)
-            .press_on_return()
-            .h(chip_height)
-            .px(8.0)
-            .gap(6.0)
-            .center_y()
-            .shrink()
-            .radius(k.radius.md)
-            .border(
-                1.0,
-                if selected {
-                    c.bg_accent
-                } else {
-                    Color::TRANSPARENT
-                },
-            )
-            .fill(if selected {
-                c.bg_accent.alpha(0.14)
-            } else {
-                Color::TRANSPARENT
-            })
-            .hover_fill(c.hover)
-            .focus_ring(2.0, -1.0, c.bg_accent);
-        if let Some(harness) = participant.harness.as_deref() {
-            chip = chip.child(
-                icon(crate::icons::harness_icon(harness), 14.0)
-                    .color(if selected { c.text_base } else { c.text_muted })
-                    .a11y_hidden(),
-            );
-        }
-        chip = chip
-            .child(
-                text(&participant.name)
-                    .font(k.ty.ui_medium)
-                    .color(if selected { c.text_base } else { c.text_muted })
-                    .shrink(),
-            )
-            .child(status_slot(frame, participant.status))
-            .on_press(move |s: &mut State, tx: &mut Tx| {
-                s.model.dispatch(Action::SelectRoomTarget {
-                    room_id: rid.clone(),
-                    target: RoomTarget::Agent(name.clone()),
-                });
-                if let Some(Some(ask_key)) = &waiting_ask_key {
-                    tx.scroll_into_view(ask_key.clone());
-                }
+        })
+        .collect();
+    chat_room::agent_target_strip(
+        frame,
+        "room",
+        participants,
+        effective,
+        move |s, _| {
+            s.model.dispatch(Action::SelectRoomTarget {
+                room_id: rid_all.clone(),
+                target: RoomTarget::All,
             });
-        strip = strip.child(chip);
-    }
-    strip
+        },
+        move |s, tx, participant| {
+            s.model.dispatch(Action::SelectRoomTarget {
+                room_id: rid_agent.clone(),
+                target: RoomTarget::Agent(participant.name.clone()),
+            });
+            if participant.status == ParticipantStatus::Waiting
+                && let Some(ask_key) = ask_keys.get(&participant.name.to_ascii_lowercase())
+            {
+                tx.scroll_into_view(ask_key.clone());
+            }
+        },
+    )
 }
 
 fn compact_target_button(
@@ -1086,15 +984,7 @@ fn composer(
                         .child(text("Sending").font(k.ty.ui_medium).color(c.text_muted))
                 } else {
                     let enabled = submit_allowed;
-                    let (fill, border, fg) = if !enabled {
-                        (Some(c.bg_base), true, c.text_muted)
-                    } else if verb == ActionVerb::Send && primary_is_send {
-                        (Some(yellow()), false, on_yellow())
-                    } else if verb == ActionVerb::Steer && primary_is_send {
-                        (Some(c.bg_accent), false, c.submit_fg)
-                    } else {
-                        (Some(c.bg_base), true, c.text_base)
-                    };
+                    let (fill, border, fg) = verb.button_style(k, enabled, primary_is_send);
                     let mut btn = row()
                         .key("room-send")
                         .role("button")

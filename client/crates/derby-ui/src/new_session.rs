@@ -4,7 +4,7 @@ use crate::{
     Frame, State,
     chat_room::{ParticipantChip, ParticipantStatus},
     model::{Action, ActiveView, ModelPickerTarget, NewSessionWorktree},
-    room_target::{self, EffectiveTarget, RoomTarget},
+    room_target::{self, RoomTarget},
 };
 use derby_theme::{COLUMN, ComposerStyle, HEADING, PickerStyle, on_yellow, yellow};
 use rune::{
@@ -1491,7 +1491,7 @@ fn room_composer(s: &State, frame: Frame) -> El {
                 ParticipantStatus::Offline
             };
             Some(ParticipantChip {
-                id: name.to_owned(),
+                id: index.to_string(),
                 name: name.to_owned(),
                 harness: Some(head.harness.clone()),
                 subtitle,
@@ -1520,119 +1520,22 @@ fn room_composer(s: &State, frame: Frame) -> El {
         &agent_names,
         &draft.room.skipped_mentions,
     );
-    let chip_height = if frame.layout == derby_theme::Layout::Wide {
-        28.0
-    } else {
-        44.0
-    };
-    let all_selected = matches!(effective, EffectiveTarget::All);
-    let mut chips = row()
-        .key("new-session-targets")
-        .role("group")
-        .label("Target agent")
-        .w_full()
-        .gap(4.0)
-        .px(8.0)
-        .pt(8.0)
-        .center_y()
-        .scroll_x()
-        .child(
-            row()
-                .key("new-session-target-all")
-                .role("button")
-                .label("Target: All agents")
-                .a11y_selected(all_selected)
-                .focusable(true)
-                .press_on_return()
-                .h(chip_height)
-                .px(9.0)
-                .center_y()
-                .shrink()
-                .radius(k.radius.md)
-                .border(
-                    1.0,
-                    if all_selected {
-                        c.bg_accent
-                    } else {
-                        Color::TRANSPARENT
-                    },
-                )
-                .fill(if all_selected {
-                    c.bg_accent.alpha(0.14)
-                } else {
-                    Color::TRANSPARENT
-                })
-                .hover_fill(c.hover)
-                .focus_ring(2.0, -1.0, c.bg_accent)
-                .child(text("All").font(k.ty.ui_medium).color(if all_selected {
-                    c.text_base
-                } else {
-                    c.text_muted
-                }))
-                .on_press(|s: &mut State, _tx: &mut Tx| {
-                    s.model
-                        .dispatch(Action::SelectNewRoomTarget(RoomTarget::All));
-                }),
-        );
-    for (index, participant) in participants.iter().enumerate() {
-        let selected = match &effective {
-            EffectiveTarget::All => false,
-            EffectiveTarget::Agents(names) => names
-                .iter()
-                .any(|n| n.eq_ignore_ascii_case(&participant.name)),
-        };
-        let target_name = participant.name.clone();
-        let mut chip = row()
-            .key(format!("new-session-target-{index}"))
-            .role("button")
-            .label(format!("Target: {}", participant.name))
-            .a11y_selected(selected)
-            .focusable(true)
-            .press_on_return()
-            .h(chip_height)
-            .px(8.0)
-            .gap(6.0)
-            .center_y()
-            .shrink()
-            .radius(k.radius.md)
-            .border(
-                1.0,
-                if selected {
-                    c.bg_accent
-                } else {
-                    Color::TRANSPARENT
-                },
-            )
-            .fill(if selected {
-                c.bg_accent.alpha(0.14)
-            } else {
-                Color::TRANSPARENT
-            })
-            .hover_fill(c.hover)
-            .focus_ring(2.0, -1.0, c.bg_accent);
-        if let Some(harness) = participant.harness.as_deref() {
-            chip = chip.child(
-                icon(crate::icons::harness_icon(harness), 14.0)
-                    .color(if selected { c.text_base } else { c.text_muted })
-                    .a11y_hidden(),
-            );
-        }
-        chip = chip
-            .child(
-                text(&participant.name)
-                    .font(k.ty.ui_medium)
-                    .color(if selected { c.text_base } else { c.text_muted })
-                    .shrink(),
-            )
-            .child(crate::room::status_slot(frame, participant.status))
-            .on_press(move |s: &mut State, _tx: &mut Tx| {
-                s.model
-                    .dispatch(Action::SelectNewRoomTarget(RoomTarget::Agent(
-                        target_name.clone(),
-                    )));
-            });
-        chips = chips.child(chip);
-    }
+    let chips = crate::chat_room::agent_target_strip(
+        frame,
+        "new-session",
+        &participants,
+        effective,
+        |s, _| {
+            s.model
+                .dispatch(Action::SelectNewRoomTarget(RoomTarget::All));
+        },
+        |s, _, participant| {
+            s.model
+                .dispatch(Action::SelectNewRoomTarget(RoomTarget::Agent(
+                    participant.name.clone(),
+                )));
+        },
+    );
     let sendable = presentation.has_content && !draft.creating && !draft.prompt.is_composing();
     let mut field_kit = k.clone();
     field_kit.c.text_faint = c.text_muted;

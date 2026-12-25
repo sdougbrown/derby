@@ -496,3 +496,77 @@ fn create_and_send_locks_composer_until_initial_send_settles_and_preserves_draft
     drop(ui);
     p.thread.join().unwrap();
 }
+
+#[test]
+fn promote_session_refusal_clears_promoting_and_surfaces_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.reply(
+        "poo/initialize",
+        json!({
+            "protocol_version": 1,
+            "build": {"name": "fake", "version": "1", "poo_version": "v0.34.1"},
+            "capabilities": {
+                "compaction": false,
+                "decider": false,
+                "feeds": false,
+                "history_origin": false,
+                "jobs": false,
+                "attach": true,
+                "input_submissions": true,
+                "attachment_refs": true,
+                "live_state": true,
+                "view": {"version": 1},
+                "derby": {"version": 1},
+                "derby.room": {"version": 1}
+            },
+            "models": {}
+        }),
+    );
+    let list = p.wait_for("derby/room.list");
+    p.answer(&list, json!({"rooms": []}));
+    let projects = p.wait_for("derby/projects.list");
+    p.answer(&projects, json!({"items": [], "page": {"page_size": 50}}));
+    let sessions = p.wait_for("session/list");
+    p.answer(
+        &sessions,
+        json!({
+            "sessions": [session_row("s1", "Route check", "-")],
+            "has_more": false
+        }),
+    );
+    let bindings = p.wait_for("derby/conversations.bindings");
+    p.answer(&bindings, json!({"bindings": []}));
+    p.until(&mut ui, |m| m.session("s1").is_some());
+
+    ui.update(|s, _| {
+        s.model.dispatch(crate::model::Action::Select("s1".into()));
+        s.model
+            .dispatch(crate::model::Action::ToggleSessionAddAgent);
+        s.model.dispatch(crate::model::Action::PromoteSessionToRoom);
+    });
+    assert!(ui.state.model.session_promote.promoting);
+    let create = p.wait_pump(&mut ui, "derby/room.create");
+    p.put(json!({
+        "jsonrpc": "2.0",
+        "id": create["id"],
+        "error": {
+            "code": -32000,
+            "message": "session already attached",
+            "data": {"code": "unavailable"}
+        }
+    }));
+
+    p.until(&mut ui, |m| {
+        !m.session_promote.promoting
+            && m.session_promote.seen_error_seq == 1
+            && m.session_promote
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("session already attached"))
+            && m.view() == ActiveView::Session
+    });
+    assert!(ui.state.model.watched_room().is_none());
+    drop(ui);
+    p.thread.join().unwrap();
+}
