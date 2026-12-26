@@ -26,13 +26,31 @@ final class DerbyRuneUITests: XCTestCase {
     }
 
     private func openLiveSession(_ app: XCUIApplication) -> XCUIElement {
+        let sessions = element(app, key: "open-sessions")
         XCTAssertTrue(
-            element(app, key: "open-sessions").waitForExistence(timeout: 20),
+            sessions.waitForExistence(timeout: 20),
             "Derby's Rune view did not connect"
         )
         let attach = element(app, key: "attach")
         if attach.waitForExistence(timeout: 5) {
             return attach
+        }
+        sessions.tap()
+        let firstSession = app.buttons.matching(
+            NSPredicate(
+                format: "identifier BEGINSWITH %@ AND NOT (identifier IN %@)",
+                "session-",
+                ["session-actions", "session-add-agent", "session-title"]
+            )
+        ).firstMatch
+        if firstSession.waitForExistence(timeout: 5) {
+            firstSession.tap()
+            XCTAssertTrue(attach.waitForExistence(timeout: 20), "selected session composer did not open")
+            return attach
+        }
+        let closeDrawer = element(app, key: "close-sessions")
+        if closeDrawer.exists {
+            closeDrawer.tap()
         }
         let navNew = element(app, key: "nav-new")
         XCTAssertTrue(navNew.waitForExistence(timeout: 10), "new session tab did not appear")
