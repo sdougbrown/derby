@@ -222,7 +222,7 @@ Node info is diagnostics only: nothing in it starts a process or changes configu
 |---|---|---|---|
 | `derby/node.info` | node identity, harnesses, Avenor/Paddock versions, launch-wrapper placements; `refresh` bypasses the 60 s probe cache | — | `service_unavailable` |
 
-`poo/initialize` advertises `derby.node: {version: 1}` beside `derby`. Placements come from the Avenor launch-wrapper policy (`avenor.launch_wrapper_policy`, else `$XDG_CONFIG_HOME/avenor/launch-wrapper-policy.json`, else `~/.config/avenor/launch-wrapper-policy.json`); a missing explicit path or an invalid policy reports `placements_error`. A placement is `paddock` when `argv[0]` is named `paddock`. `placements_stale` is true when the file differs from the policy binding recorded with the current Avenor supervisor generation.
+`poo/initialize` advertises `derby.node: {version: 1}` beside `derby`. Placements come from the Avenor launch-wrapper policy (`avenor.launch_wrapper_policy`, else `$XDG_CONFIG_HOME/avenor/launch-wrapper-policy.json`, else `~/.config/avenor/launch-wrapper-policy.json`); a missing explicit path or an invalid policy reports `placements_error`. A placement is `paddock` when `argv[0]` is named `paddock`. `placements_stale` is true when the file differs from the policy binding recorded with the current Avenor supervisor generation. A room engine that failed to start reports `room_error` (bounded to 1024 UTF-8 bytes) while leaving `derby.room` unadvertised.
 
 ## Harness (2026-12)
 

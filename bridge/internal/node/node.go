@@ -47,6 +47,7 @@ type Options struct {
 	OS             string
 	Arch           string
 	Version        string
+	RoomError      string
 }
 
 // Info is the node snapshot advertised through derby/node.info.
@@ -58,6 +59,7 @@ type Info struct {
 	Placements      []Placement   `json:"placements"`
 	PlacementsError string        `json:"placements_error,omitempty"`
 	PlacementsStale bool          `json:"placements_stale,omitempty"`
+	RoomError       string        `json:"room_error,omitempty"`
 	ProbedAt        string        `json:"probed_at"`
 }
 
@@ -223,6 +225,10 @@ func RunVersion(ctx context.Context, bin string, args ...string) (string, error)
 	return string(out), nil
 }
 
+func diagnosticError(message string) string {
+	return strings.ToValidUTF8(message[:min(len(message), 1024)], "")
+}
+
 func probeAll(ctx context.Context, opts Options, lookPath func(string) (string, error), runVersion func(context.Context, string, ...string) (string, error), version string, now time.Time) Info {
 	probeCtx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
@@ -234,6 +240,7 @@ func probeAll(ctx context.Context, opts Options, lookPath func(string) (string, 
 			DerbydVersion: version,
 		},
 		Placements: []Placement{},
+		RoomError:  diagnosticError(opts.RoomError),
 		ProbedAt:   now.UTC().Format(time.RFC3339),
 	}
 	if info.Node.Hostname == "" {
@@ -359,7 +366,7 @@ func probeAll(ctx context.Context, opts Options, lookPath func(string) (string, 
 	info.Avenor = avenor
 	info.Paddock = paddock
 	if placementsErr != nil {
-		info.PlacementsError = placementsErr.Error()
+		info.PlacementsError = diagnosticError(placementsErr.Error())
 		info.Placements = []Placement{}
 	} else {
 		info.Placements = make([]Placement, 0, len(policy.Placements))

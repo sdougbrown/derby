@@ -16,8 +16,9 @@ import (
 )
 
 const (
-	metaFile    = "meta.json"
-	journalFile = "journal.ndjson"
+	creatingPrefix = ".creating-"
+	metaFile       = "meta.json"
+	journalFile    = "journal.ndjson"
 )
 
 type roomMeta struct {
@@ -50,7 +51,11 @@ func createRoomDir(path string) error {
 	if err := os.Mkdir(path, 0o700); err != nil {
 		return err
 	}
-	return store.EnsurePrivateDirectory(path)
+	if err := store.EnsurePrivateDirectory(path); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	return nil
 }
 
 func verifyPrivateFile(path, name string) (os.FileInfo, error) {
@@ -116,9 +121,13 @@ func verifyExistingMetaTarget(path string) error {
 	return nil
 }
 
+func newRoomJournal(dir string) *roomJournal {
+	return &roomJournal{dir: dir, path: filepath.Join(dir, journalFile)}
+}
+
 func openRoomJournal(dir string) (*roomJournal, []Event, map[string]int, int64, error) {
-	path := filepath.Join(dir, journalFile)
-	journal := &roomJournal{dir: dir, path: path}
+	journal := newRoomJournal(dir)
+	path := journal.path
 	info, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return journal, []Event{}, map[string]int{}, 1, nil

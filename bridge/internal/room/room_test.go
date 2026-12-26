@@ -31,6 +31,7 @@ type scriptedDriver struct {
 	creates   []HeadSpec
 	valid     map[string]struct{ Harness, WorkingDir string }
 	createErr map[string]error
+	onCreate  func(roomID string)
 	prompts   []scriptedPrompt
 	cancels   []Head
 	answers   []scriptedAnswer
@@ -39,7 +40,10 @@ type scriptedDriver struct {
 	answerFn  func(Head, string, string) (bool, error)
 }
 
-func (d *scriptedDriver) CreateHead(_ context.Context, _, _, _ string, spec HeadSpec) (string, error) {
+func (d *scriptedDriver) CreateHead(_ context.Context, _, _, roomID string, spec HeadSpec) (string, error) {
+	if d.onCreate != nil {
+		d.onCreate(roomID)
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.creates = append(d.creates, spec)
@@ -244,6 +248,231 @@ func headPrompt(prompts []scriptedPrompt, name string, index int) (string, bool)
 		seen++
 	}
 	return "", false
+}
+
+func TestCreateReservesRoomIDWithoutPublishingDuringHeadCreation(t *testing.T) {
+	root := t.TempDir()
+	driver := &scriptedDriver{}
+	const first = "rm-01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	const second = "rm-01ARZ3NDEKTSV4RRFFQ69G5FAW"
+	mgr := openTestManager(t, root, driver, func(opts *Options) {
+		attempts := 0
+		opts.NewID = func() string {
+			attempts++
+			if attempts <= 2 {
+				return first
+			}
+			return second
+		}
+	})
+	req := CreateRequest{Heads: []HeadSpec{{Name: "a", Harness: HarnessPoo}}}
+	driver.onCreate = func(id string) {
+		driver.onCreate = nil
+		if _, err := os.Lstat(filepath.Join(root, "rooms", id)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("room visible before the head was created: %v", err)
+		}
+		if other := createTestRoom(t, mgr, req); other.RoomID == id {
+			t.Fatalf("overlapping create reused %s", id)
+		}
+	}
+	createTestRoom(t, mgr, req)
+	if rooms := mgr.List(); len(rooms) != 2 {
+		t.Fatalf("rooms after overlapping creates = %+v, want two", rooms)
+	}
+}
+
+func TestNewManagerCleansInterruptedCreationAndLoadsPublishedRooms(t *testing.T) {
+	root := t.TempDir()
+	mgr := openTestManager(t, root, &scriptedDriver{})
+	detail := createTestRoom(t, mgr, CreateRequest{Heads: []HeadSpec{{Name: "a", Harness: HarnessPoo}}})
+	if err := mgr.Close(); err != nil {
+		t.Fatal(err)
+	}
+	staging := filepath.Join(root, "rooms", ".creating-rm-01ARZ3NDEKTSV4RRFFQ69G5FAV")
+	if err := os.Mkdir(staging, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staging, "meta.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reopened := openTestManager(t, root, &scriptedDriver{})
+	if rooms := reopened.List(); len(rooms) != 1 || rooms[0].RoomID != detail.RoomID {
+		t.Fatalf("rooms after restart = %+v, want only %s", rooms, detail.RoomID)
+	}
+	if _, err := os.Lstat(staging); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("staging directory was not removed: %v", err)
+	}
+}
+
+func TestNewManagerRejectsPublishedRoomWithoutMetadata(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "rooms", "rm-01ARZ3NDEKTSV4RRFFQ69G5FAV")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := NewManager(context.Background(), Options{StateRoot: root, Driver: &scriptedDriver{}})
+	if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "meta.json") {
+		t.Fatalf("NewManager error = %v, want missing meta.json", err)
+	}
+}
+
+type bindingRecorderDriver struct {
+	*scriptedDriver
+	bound []string
+}
+
+func (d *bindingRecorderDriver) BindSessionToRoom(sessionID, roomID string) error {
+	d.bound = append(d.bound, sessionID+"="+roomID)
+	return nil
+}
+
+func TestCreateDoesNotBindAttachedSessionWhenLaterHeadFails(t *testing.T) {
+	root := t.TempDir()
+	base := &scriptedDriver{
+		valid: map[string]struct{ Harness, WorkingDir string }{
+			"sess-existing": {Harness: HarnessPoo, WorkingDir: root},
+		},
+		createErr: map[string]error{
+			"b": errors.New("boom"),
+		},
+	}
+	driver := &bindingRecorderDriver{scriptedDriver: base}
+	mgr, openErr := NewManager(context.Background(), Options{StateRoot: root, Driver: driver})
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
+	t.Cleanup(func() { _ = mgr.Close() })
+	_, err := mgr.Create(context.Background(), CreateRequest{
+		Name:       "attach-rollback",
+		WorkingDir: root,
+		Heads: []HeadSpec{
+			{Name: "a", SessionID: "sess-existing"},
+			{Name: "b", Harness: HarnessPoo},
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("Create err = %v, want head b failure", err)
+	}
+	if len(driver.bound) != 0 {
+		t.Fatalf("attached session bound despite failed Create: %v", driver.bound)
+	}
+	entries, readErr := os.ReadDir(filepath.Join(root, "rooms"))
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("leftover room entries after failed Create: %v", entries)
+	}
+}
+
+func TestCreateRollsBackOnSyncDirFailureAndReleasesID(t *testing.T) {
+	root := t.TempDir()
+	const id = "rm-01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	mgr := openTestManager(t, root, &scriptedDriver{}, func(opts *Options) {
+		opts.NewID = func() string { return id }
+	})
+	failOnce := true
+	origSync := mgr.syncDir
+	mgr.syncDir = func(dir string) error {
+		if failOnce {
+			failOnce = false
+			return errors.New("injected sync failure")
+		}
+		return origSync(dir)
+	}
+	req := CreateRequest{Name: "sync-rollback", WorkingDir: root, Heads: []HeadSpec{{Name: "a", Harness: HarnessPoo}}}
+	if _, err := mgr.Create(context.Background(), req); err == nil || err.DataCode != DataServiceUnavailable {
+		t.Fatalf("Create err = %v, want service_unavailable", err)
+	}
+	if rooms := mgr.List(); len(rooms) != 0 {
+		t.Fatalf("rooms after SyncDir rollback = %+v, want empty", rooms)
+	}
+	entries, err := os.ReadDir(filepath.Join(root, "rooms"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("leftover entries after SyncDir rollback: %v", entries)
+	}
+	// Reserved ID was released so a retry with the same NewID succeeds.
+	detail := createTestRoom(t, mgr, req)
+	if detail.RoomID != id {
+		t.Fatalf("retry RoomID = %s, want %s", detail.RoomID, id)
+	}
+}
+
+func TestCreateRollsBackWhenManagerClosesInFlight(t *testing.T) {
+	t.Run("during head creation", func(t *testing.T) {
+		root := t.TempDir()
+		started := make(chan struct{})
+		release := make(chan struct{})
+		driver := &scriptedDriver{
+			onCreate: func(string) {
+				close(started)
+				<-release
+			},
+		}
+		mgr := openTestManager(t, root, driver)
+		done := make(chan *EngineError, 1)
+		go func() {
+			_, err := mgr.Create(context.Background(), CreateRequest{
+				Name:       "close-during-head",
+				WorkingDir: root,
+				Heads:      []HeadSpec{{Name: "a", Harness: HarnessPoo}},
+			})
+			done <- err
+		}()
+		select {
+		case <-started:
+		case err := <-done:
+			t.Fatalf("Create finished before CreateHead started: %v", err)
+		}
+		if err := mgr.Close(); err != nil {
+			t.Fatal(err)
+		}
+		close(release)
+		if err := <-done; err == nil || err.DataCode != DataServiceUnavailable {
+			t.Fatalf("Create err = %v, want service_unavailable", err)
+		}
+		if rooms := mgr.List(); len(rooms) != 0 {
+			t.Fatalf("rooms after Close race = %+v, want empty", rooms)
+		}
+		entries, err := os.ReadDir(filepath.Join(root, "rooms"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 0 {
+			t.Fatalf("leftover entries after Close during head creation: %v", entries)
+		}
+	})
+
+	t.Run("between publish rename and map registration", func(t *testing.T) {
+		root := t.TempDir()
+		mgr := openTestManager(t, root, &scriptedDriver{})
+		mgr.afterSync = func() {
+			if err := mgr.Close(); err != nil {
+				t.Errorf("Close during publish: %v", err)
+			}
+		}
+		_, err := mgr.Create(context.Background(), CreateRequest{
+			Name:       "close-after-sync",
+			WorkingDir: root,
+			Heads:      []HeadSpec{{Name: "a", Harness: HarnessPoo}},
+		})
+		if err == nil || err.DataCode != DataServiceUnavailable {
+			t.Fatalf("Create err = %v, want service_unavailable", err)
+		}
+		if rooms := mgr.List(); len(rooms) != 0 {
+			t.Fatalf("rooms after post-rename Close race = %+v, want empty", rooms)
+		}
+		entries, readErr := os.ReadDir(filepath.Join(root, "rooms"))
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if len(entries) != 0 {
+			t.Fatalf("leftover entries after post-rename Close race: %v", entries)
+		}
+	})
 }
 
 func TestJournalRecoveryDropsTornTailAndRestoresCounters(t *testing.T) {

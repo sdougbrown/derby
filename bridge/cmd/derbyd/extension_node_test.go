@@ -51,7 +51,8 @@ func TestNodeInfoMethodAndCapability(t *testing.T) {
 		Version:        "test-version",
 		Refresh:        true,
 	}
-	ext := derbyExtension{node: newNodeSurface(options)}
+	roomErr := errors.New("room manager: missing meta.json")
+	ext := derbyExtension{node: newNodeSurface(options, roomErr)}
 	p := newProxy(unixUpstream{path: fixture.socket}, ext, "test-version")
 	ws, _ := startTestProxy(t, p)
 
@@ -69,6 +70,9 @@ func TestNodeInfoMethodAndCapability(t *testing.T) {
 	if got, want := string(initialized.Capabilities["derby.node"]), `{"version":1}`; got != want {
 		t.Fatalf("capabilities.derby.node = %s, want %s", got, want)
 	}
+	if _, ok := initialized.Capabilities["derby.room"]; ok {
+		t.Fatal("advertised derby.room without a room engine")
+	}
 
 	writeWSFrame(t, ws, `{"jsonrpc":"2.0","id":"info","method":"derby/node.info","params":{}}`)
 	infoReply := decodeTestFrame(t, readWSFrame(t, ws))
@@ -81,6 +85,9 @@ func TestNodeInfoMethodAndCapability(t *testing.T) {
 	}
 	if info.Node.Hostname != "rocky" || info.Node.OS != "linux" || info.Node.Arch != "amd64" || info.Node.DerbydVersion != "test-version" {
 		t.Fatalf("node = %+v", info.Node)
+	}
+	if info.RoomError != roomErr.Error() {
+		t.Fatalf("room_error = %q, want %q", info.RoomError, roomErr)
 	}
 	byID := map[string]node.HarnessInfo{}
 	for _, harness := range info.Harnesses {

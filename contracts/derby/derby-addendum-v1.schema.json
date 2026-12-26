@@ -4210,12 +4210,16 @@
         "placements_stale": {
           "type": "boolean"
         },
+        "room_error": {
+          "type": "string",
+          "maxLength": 1024
+        },
         "probed_at": {
           "type": "string",
           "format": "date-time"
         }
       },
-      "description": "Diagnostics snapshot of the node: installed tools, supported harnesses and launch-wrapper placements."
+      "description": "Diagnostics snapshot of the node: installed tools, supported harnesses, launch-wrapper placements and room engine status."
     },
     "NodeInfoErrorCode": {
       "type": "string",
