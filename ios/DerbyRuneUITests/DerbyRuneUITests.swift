@@ -37,8 +37,9 @@ final class DerbyRuneUITests: XCTestCase {
         }
         sessions.tap()
         let sessionPredicate = NSPredicate(
-            format: "identifier BEGINSWITH %@ AND NOT (identifier IN %@)",
+            format: "identifier BEGINSWITH %@ AND NOT (identifier BEGINSWITH %@) AND NOT (identifier IN %@)",
             "session-",
+            "session-filter-",
             [
                 "session-actions",
                 "session-add-agent",
@@ -50,7 +51,7 @@ final class DerbyRuneUITests: XCTestCase {
         )
         let firstSession = app.descendants(matching: .any).matching(sessionPredicate).firstMatch
         if !firstSession.waitForExistence(timeout: 3) {
-            let filterAll = element(app, key: "filter-all")
+            let filterAll = element(app, key: "session-filter-all")
             if filterAll.exists {
                 filterAll.tap()
             }
