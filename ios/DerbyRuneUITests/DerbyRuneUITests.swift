@@ -26,20 +26,32 @@ final class DerbyRuneUITests: XCTestCase {
     }
 
     private func openLiveSession(_ app: XCUIApplication) -> XCUIElement {
+        XCTAssertTrue(
+            element(app, key: "open-sessions").waitForExistence(timeout: 20),
+            "Derby's Rune view did not connect"
+        )
         let attach = element(app, key: "attach")
         if attach.waitForExistence(timeout: 5) {
             return attach
         }
         let navNew = element(app, key: "nav-new")
-        XCTAssertTrue(navNew.waitForExistence(timeout: 20), "new session tab did not appear")
+        XCTAssertTrue(navNew.waitForExistence(timeout: 10), "new session tab did not appear")
         navNew.tap()
         let prompt = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier == %@ AND label == %@", "input", "Prompt"))
             .firstMatch
         XCTAssertTrue(prompt.waitForExistence(timeout: 10), "new session prompt did not appear")
         prompt.tap()
-        _ = app.keyboards.firstMatch.waitForExistence(timeout: 5)
-        app.typeText("iOS UI test session")
+        let keyH = app.keys["H"].firstMatch
+        if keyH.waitForExistence(timeout: 5) && keyH.isHittable {
+            keyH.tap()
+            let keyI = app.keys["i"].firstMatch
+            if keyI.exists && keyI.isHittable {
+                keyI.tap()
+            }
+        } else {
+            app.typeText("Hi")
+        }
         let send = element(app, key: "new-session-send")
         XCTAssertTrue(send.waitForExistence(timeout: 10), "new session send button did not appear")
         send.tap()
