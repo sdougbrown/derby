@@ -98,7 +98,7 @@ fn worktree_chip(
 ) -> El {
     let k = frame.k;
     let c = &k.c;
-    let height = frame.layout.target(28.0);
+    let height = frame.target(28.0);
     row()
         .key(key)
         .role("button")
@@ -190,7 +190,7 @@ fn worktree_section(
             .label("Worktree name")
             .placeholder("Worktree name (e.g. fix-cache)")
             .width(None)
-            .height(frame.layout.target(32.0))
+            .height(frame.target(32.0))
             .on_edit(|s: &mut State| &mut s.model.new_draft.new_worktree_name)
             .build(k)
             .key("new-worktree-name");
@@ -198,7 +198,7 @@ fn worktree_section(
             .label("Branch (optional)")
             .placeholder("Branch (optional — defaults to name)")
             .width(None)
-            .height(frame.layout.target(32.0))
+            .height(frame.target(32.0))
             .on_edit(|s: &mut State| &mut s.model.new_draft.new_worktree_branch)
             .build(k)
             .key("new-worktree-branch");
@@ -236,7 +236,7 @@ fn host_section(s: &State, frame: Frame) -> El {
         let k = frame.k;
         let c = &k.c;
         if s.multi_host() {
-            let height = frame.layout.target(30.0);
+            let height = frame.target(30.0);
             let mut group = col()
                 .key("host-choice")
                 .role("group")
@@ -328,7 +328,7 @@ fn add_agent_button(frame: Frame, key: &str) -> El {
         .description("Add another agent to start a multi-agent session")
         .focusable(true)
         .press_on_return()
-        .h(frame.layout.target(24.0))
+        .h(frame.target(24.0))
         .px(8.0)
         .center_y()
         .radius(k.radius.md)
@@ -366,7 +366,7 @@ fn harness_section(
     let choices = s.model.harness_choices()?;
     let k = frame.k;
     let c = &k.c;
-    let height = frame.layout.target(28.0);
+    let height = frame.target(28.0);
     let mut header = row()
         .w_full()
         .center_y()
@@ -502,7 +502,7 @@ fn room_name_section(s: &State, frame: Frame) -> El {
         .label("Session name")
         .placeholder("Session name (optional — defaults from prompt)")
         .width(None)
-        .height(frame.layout.target(32.0))
+        .height(frame.target(32.0))
         .on_edit(|s: &mut State| &mut s.model.new_draft.room.name)
         .build(k)
         .key("new-room-name");
@@ -517,7 +517,7 @@ fn room_name_section(s: &State, frame: Frame) -> El {
 fn room_dispatch_section(s: &State, frame: Frame) -> El {
     let k = frame.k;
     let c = &k.c;
-    let height = frame.layout.target(28.0);
+    let height = frame.target(28.0);
     let current = s.model.new_draft.room.parallel;
     let item = |parallel: bool, key: &'static str, label: &'static str| -> El {
         let active = current == parallel;
@@ -977,7 +977,7 @@ fn room_heads_section(s: &State, frame: Frame) -> El {
         .focusable(can_add)
         .press_on_return()
         .disabled(!can_add)
-        .h(frame.layout.target(30.0))
+        .h(frame.target(30.0))
         .px(10.0)
         .center()
         .gap(6.0)
@@ -1117,7 +1117,7 @@ fn model_section(
             .label("Model")
             .placeholder("Model (agy default)")
             .width(None)
-            .height(frame.layout.target(32.0))
+            .height(frame.target(32.0))
             .on_edit(|s: &mut State| s.model.new_model_edit_mut())
             .build(k)
             .key("harness-model");

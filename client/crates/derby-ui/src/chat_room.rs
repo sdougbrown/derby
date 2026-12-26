@@ -116,7 +116,7 @@ pub fn roster_strip(
                 "group"
             })
             .label(&label)
-            .h(frame.layout.target(30.0))
+            .h(frame.target(30.0))
             .px(8.0)
             .gap(6.0)
             .center_y()
@@ -213,7 +213,7 @@ pub struct MessageCard<'a> {
     pub participants: &'a [String],
 }
 
-fn strip_room_tokens(body: &str) -> (String, Vec<String>) {
+pub(crate) fn strip_room_tokens(body: &str) -> (String, Vec<String>) {
     let mut out = String::new();
     let mut tokens = Vec::new();
     let mut rest = body;
@@ -473,7 +473,7 @@ pub fn permission_card(
             .label(label)
             .focusable(true)
             .press_on_return()
-            .h(style.layout.target(32.0))
+            .h(frame.target(32.0))
             .px(14.0)
             .center()
             .radius(k.radius.md)
@@ -615,7 +615,7 @@ fn target_chip(
         .focusable(enabled)
         .press_on_return()
         .disabled(!enabled)
-        .h(frame.layout.target(26.0))
+        .h(frame.target(26.0))
         .px(8.0)
         .gap(5.0)
         .center_y()
@@ -1090,7 +1090,7 @@ pub fn composer(frame: Frame, props: ComposerProps<'_>, handlers: ComposerHandle
                     .label(format!("Mention @{name}"))
                     .focusable(true)
                     .press_on_return()
-                    .h(frame.layout.target(24.0))
+                    .h(frame.target(24.0))
                     .px(7.0)
                     .gap(5.0)
                     .center_y()

@@ -313,8 +313,7 @@ impl State {
             tx.scroll_to_instant(
                 "sidebar-scroll",
                 0.0,
-                i.saturating_sub(4) as f32
-                    * frame.layout.target(self.appearance.density.row_height()),
+                i.saturating_sub(4) as f32 * frame.target(self.appearance.density.row_height()),
             );
         }
         match self.model.mode() {
@@ -589,41 +588,7 @@ fn main_pane(s: &State, frame: Frame) -> El {
     let mut main = if frame.compact() {
         main
     } else {
-        let back_link = session
-            .room_id
-            .as_deref()
-            .and_then(|room_id| {
-                s.model
-                    .room_summary(room_id)
-                    .map(|room| (room_id.to_owned(), room.name.clone()))
-            })
-            .map(|(room_id, name)| {
-                let label = format!("← {name}");
-                let accessible = format!("Return to multi-agent session: {name}");
-                row()
-                    .key("back-to-room")
-                    .role("button")
-                    .label(&accessible)
-                    .description("Return to multi-agent session")
-                    .focusable(true)
-                    .press_on_return()
-                    .h(frame.target(28.0))
-                    .px(8.0)
-                    .center_y()
-                    .radius(k.radius.md)
-                    .border(1.0, k.c.border_base)
-                    .hover_fill(k.c.hover)
-                    .focus_ring(2.0, -1.0, k.c.bg_accent)
-                    .child(
-                        text(&label)
-                            .font(k.ty.small_medium)
-                            .color(k.c.text_muted)
-                            .truncate(),
-                    )
-                    .on_press(move |s: &mut State, tx: &mut Tx| {
-                        s.perform(frame, Action::SelectRoom(room_id.clone()), tx)
-                    })
-            });
+        let back_link = room::back_to_room_button(s, frame, session);
         let add_agent =
             (s.model.room_capability().is_some() && session.room_id.is_none()).then(|| {
                 let enabled = !s.model.working();

@@ -15,7 +15,7 @@ pub(crate) fn section(s: &State, frame: Frame, keys: Keys, compact: bool) -> Opt
     }
     let k = frame.k;
     let c = &k.c;
-    let target = frame.layout.target(if compact { 26.0 } else { 28.0 });
+    let target = frame.target(if compact { 26.0 } else { 28.0 });
     let refresh = row()
         .key(keys.refresh)
         .role("button")

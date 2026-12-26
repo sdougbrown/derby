@@ -158,7 +158,7 @@ pub(crate) fn view(s: &State, frame: Frame) -> El {
             };
             let mut trigger = col()
                 .key(tab.key())
-                .h(frame.layout.target(36.0))
+                .h(frame.target(36.0))
                 .min_w(derby_theme::TOUCH)
                 .focus_ring(1.0, -1.0, k.c.bg_accent)
                 .hover_fill(k.c.hover)

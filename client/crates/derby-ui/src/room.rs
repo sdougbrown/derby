@@ -260,6 +260,50 @@ fn header(
     bar
 }
 
+/// Shared `← <room>` back button shown on single-agent sessions that belong
+/// to a multi-agent room (compact drawer header on phones, main header on tablet/desktop).
+pub(crate) fn back_to_room_button(
+    s: &State,
+    frame: Frame,
+    session: &crate::model::Session,
+) -> Option<El> {
+    let room_id = session.room_id.as_deref()?;
+    let room = s.model.room_summary(room_id)?;
+    let room_id = room_id.to_owned();
+    let label = format!("← {}", room.name);
+    let accessible = format!("Return to multi-agent session: {}", room.name);
+    let k = frame.k;
+    let mut btn = row()
+        .key("back-to-room")
+        .role("button")
+        .label(&accessible)
+        .description("Return to multi-agent session")
+        .focusable(true)
+        .press_on_return()
+        .h(frame.target(28.0))
+        .min_w(frame.target(0.0))
+        .px(8.0)
+        .center_y()
+        .shrink()
+        .radius(k.radius.md)
+        .border(1.0, k.c.border_base)
+        .hover_fill(k.c.hover)
+        .focus_ring(2.0, -1.0, k.c.bg_accent)
+        .child(
+            text(&label)
+                .font(k.ty.small_medium)
+                .color(k.c.text_muted)
+                .truncate(),
+        )
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            s.perform(frame, Action::SelectRoom(room_id.clone()), tx)
+        });
+    if frame.compact() {
+        btn = btn.max_w(132.0);
+    }
+    Some(btn)
+}
+
 fn head_editor_bar(
     s: &State,
     frame: Frame,
@@ -298,6 +342,8 @@ fn head_editor_bar(
         &format!("{key_prefix}-model"),
         "Choose the model for the new agent",
     );
+    let reasoning = crate::new_session::head_reasoning_section(s, frame, target, key_prefix);
+    let placement = crate::new_session::head_placement_section(s, frame, target, key_prefix);
     let mut bar = col()
         .key(format!("{key_prefix}-bar"))
         .w_full()
@@ -306,38 +352,13 @@ fn head_editor_bar(
         .radius(k.radius.md)
         .fill(c.layer_01)
         .border(1.0, c.border_base);
-    if frame.compact() {
+    let compact_actions = if frame.compact() {
+        bar = bar.child(name.w_full()).child(role.w_full());
         let mut actions = row().w_full().gap(8.0).center_y().justify_end();
         if let Some(cancel) = cancel {
             actions = actions.child(cancel);
         }
-        actions = actions.child(submit);
-        bar = bar
-            .child(name.w_full())
-            .child(role.w_full())
-            .child(harness)
-            .child(model);
-        if let Some(reasoning) =
-            crate::new_session::head_reasoning_section(s, frame, target, key_prefix)
-        {
-            bar = bar.child(reasoning);
-        }
-        if let Some(placement) =
-            crate::new_session::head_placement_section(s, frame, target, key_prefix)
-        {
-            bar = bar.child(placement);
-        }
-        if let Some(error) = error {
-            bar = bar.child(
-                text(error)
-                    .key(format!("{key_prefix}-error"))
-                    .role("alert")
-                    .font(k.ty.ui)
-                    .color(c.danger.fg)
-                    .wrap(),
-            );
-        }
-        bar = bar.child(actions);
+        Some(actions.child(submit))
     } else {
         let mut top = row()
             .w_full()
@@ -348,28 +369,28 @@ fn head_editor_bar(
         if let Some(cancel) = cancel {
             top = top.child(cancel);
         }
-        top = top.child(submit);
-        bar = bar.child(top).child(harness).child(model);
-        if let Some(reasoning) =
-            crate::new_session::head_reasoning_section(s, frame, target, key_prefix)
-        {
-            bar = bar.child(reasoning);
-        }
-        if let Some(placement) =
-            crate::new_session::head_placement_section(s, frame, target, key_prefix)
-        {
-            bar = bar.child(placement);
-        }
-        if let Some(error) = error {
-            bar = bar.child(
-                text(error)
-                    .key(format!("{key_prefix}-error"))
-                    .role("alert")
-                    .font(k.ty.ui)
-                    .color(c.danger.fg)
-                    .wrap(),
-            );
-        }
+        bar = bar.child(top.child(submit));
+        None
+    };
+    bar = bar.child(harness).child(model);
+    if let Some(reasoning) = reasoning {
+        bar = bar.child(reasoning);
+    }
+    if let Some(placement) = placement {
+        bar = bar.child(placement);
+    }
+    if let Some(actions) = compact_actions {
+        bar = bar.child(actions);
+    }
+    if let Some(error) = error {
+        bar = bar.child(
+            text(error)
+                .key(format!("{key_prefix}-error"))
+                .role("alert")
+                .font(k.ty.ui)
+                .color(c.danger.fg)
+                .wrap(),
+        );
     }
     if frame.compact() || frame.height < 640.0 {
         bar = bar

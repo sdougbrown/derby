@@ -98,6 +98,7 @@ pub fn view(s: &State, frame: crate::Frame, session: &str, path: &str) -> El {
         }
         let card = Card {
             k,
+            frame,
             style: &style,
             session,
             index: i,
@@ -106,7 +107,7 @@ pub fn view(s: &State, frame: crate::Frame, session: &str, path: &str) -> El {
         if let Some((end, source)) = &copy
             && *end == i
         {
-            scroll = scroll.child(copy_button(source.clone(), k, &style));
+            scroll = scroll.child(copy_button(source.clone(), frame));
         }
     }
     if t.runs_truncated {
@@ -122,6 +123,7 @@ pub fn view(s: &State, frame: crate::Frame, session: &str, path: &str) -> El {
     if let Some(ask) = t.ask() {
         let card = Card {
             k,
+            frame,
             style: &style,
             session,
             index: t.entries.len(),
@@ -137,7 +139,7 @@ pub fn view(s: &State, frame: crate::Frame, session: &str, path: &str) -> El {
             Some(a) if t.answer().is_none() => format!("Review permission · {}", a.tool),
             _ => "Jump to latest".into(),
         };
-        let side = frame.layout.target(36.0);
+        let side = frame.target(36.0);
         pane = pane.child(
             row()
                 .key("latest")
@@ -165,8 +167,9 @@ pub fn view(s: &State, frame: crate::Frame, session: &str, path: &str) -> El {
     pane
 }
 
-fn copy_button(copied: String, k: &Kit, style: &TranscriptStyle) -> El {
-    let side = style.layout.target(28.0);
+fn copy_button(copied: String, frame: crate::Frame) -> El {
+    let k = frame.k;
+    let side = frame.target(28.0);
     row().w_full().child(
         row()
             .key("copy-response")
@@ -457,6 +460,7 @@ fn run_pill(k: &Kit, state: RunState) -> El {
 
 struct Card<'a> {
     k: &'a Kit,
+    frame: crate::Frame,
     style: &'a TranscriptStyle,
     session: &'a str,
     index: usize,
@@ -833,7 +837,7 @@ impl Card<'_> {
         let id = self.session.to_owned();
         let i = self.index;
         control
-            .min_h(self.style.layout.target(0.0))
+            .min_h(self.frame.target(0.0))
             .role("button")
             .focusable(true)
             .press_on_return()
@@ -995,7 +999,7 @@ impl Card<'_> {
                 .label(label)
                 .focusable(true)
                 .press_on_return()
-                .h(self.style.layout.target(32.0))
+                .h(self.frame.target(32.0))
                 .px(16.0)
                 .center()
                 .radius(k.radius.md)

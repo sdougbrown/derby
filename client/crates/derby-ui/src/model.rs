@@ -2632,7 +2632,7 @@ impl Model {
         let mut out = watched.detail.name.clone();
         let mut open = true;
         for event in &watched.events {
-            let body = event.body.trim();
+            let (body, _) = crate::chat_room::strip_room_tokens(&event.body);
             if body.is_empty() {
                 continue;
             }
@@ -2651,7 +2651,7 @@ impl Model {
         }
         if open {
             for (head, live) in &watched.streams {
-                let body = live.text.trim();
+                let (body, _) = crate::chat_room::strip_room_tokens(&live.text);
                 if body.is_empty() {
                     continue;
                 }

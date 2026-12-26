@@ -260,12 +260,27 @@ fn drawer_preserves_scroll() {
     tap(&mut rt, "close-sessions");
     tap(&mut rt, "open-sessions");
     assert_eq!(rt.scroll_offset_f64("sidebar-scroll").unwrap().1, 3000.0);
+    // After touch input, rotating to a Wide viewport (e.g. iPad landscape) keeps 44pt touch rows.
     for width in [720.0, 1024.0, 719.0] {
         rt.set_viewport((width, 844.0), 1.0);
         rt.frame(0.3);
         let offset = rt.scroll_offset_f64("sidebar-scroll").unwrap().1;
+        assert_eq!((offset / 44.0) as u32, 68, "touch {width}: {offset}");
+    }
+    // Without touch controls (desktop window resize), Wide shrinks rows to 28pt and rescales scroll.
+    let mut desktop = scene("sidebar-long-list", (719.0, 844.0));
+    let (ox, oy) = desktop.find("open-sessions").unwrap();
+    desktop.pointer_down(ox, oy);
+    desktop.pointer_up(ox, oy);
+    desktop.frame(0.3);
+    desktop.update(|_, tx| tx.scroll_to_instant("sidebar-scroll", 0.0, 3000.0));
+    desktop.frame(0.3);
+    for width in [720.0, 1024.0, 719.0] {
+        desktop.set_viewport((width, 844.0), 1.0);
+        desktop.frame(0.3);
+        let offset = desktop.scroll_offset_f64("sidebar-scroll").unwrap().1;
         let height = if width == 1024.0 { 28.0 } else { 44.0 };
-        assert_eq!((offset / height) as u32, 68, "{width}: {offset}");
+        assert_eq!((offset / height) as u32, 68, "desktop {width}: {offset}");
     }
 }
 
@@ -627,6 +642,10 @@ fn phone_back_to_room_bottom_nav_and_room_share_text_preserve_room() {
     assert!(shared.contains("You: Plan the rollout for the new cache."));
     assert!(shared.contains("alpha: I’ll inspect the build first."));
     assert!(shared.contains("alpha: Running the test suite…"));
+    assert!(
+        !shared.contains("<|room:"),
+        "shared room transcript must strip internal room tokens: {shared}"
+    );
 
     // Drill into an agent's session from the compact room menu, then return via back-to-room.
     tap(&mut rt, "room-actions");

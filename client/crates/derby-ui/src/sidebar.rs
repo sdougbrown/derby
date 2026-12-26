@@ -197,7 +197,7 @@ impl State {
                 tx.scroll_to_instant(
                     "sidebar-scroll",
                     0.0,
-                    i as f32 * frame.layout.target(self.appearance.density.row_height()),
+                    i as f32 * frame.target(self.appearance.density.row_height()),
                 );
             }
             if self.activate_host(host.as_ref()) {
@@ -264,7 +264,7 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
     let owner = group.id().cloned();
     let current = s.active_host() == group.id();
     let key = group.key(item.key());
-    let height = frame.layout.target(s.appearance.density.row_height());
+    let height = frame.target(s.appearance.density.row_height());
     match item {
         Row::Heading { section, count } => {
             let project_id = match section {
@@ -355,7 +355,7 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                     .child(
                         toggle
                             .key(group.key(format!("project-{id}")))
-                            .w(frame.layout.target(28.0))
+                            .w(frame.target(28.0))
                             .center()
                             .label(format!("{name} sessions, {count}")),
                     )
@@ -455,7 +455,7 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                     .press_on_return()
                     .center()
                     .gap(2.0)
-                    .size(frame.layout.target(24.0).max(24.0), height)
+                    .size(frame.target(24.0).max(24.0), height)
                     .radius(k.radius.md)
                     .focus_ring(1.0, -1.0, c.bg_accent)
                     .hover_fill(c.hover)
@@ -635,7 +635,7 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                 .focusable(true)
                 .press_on_return()
                 .center()
-                .size(frame.layout.target(24.0).max(24.0), height)
+                .size(frame.target(24.0).max(24.0), height)
                 .radius(k.radius.md)
                 .focus_ring(1.0, -1.0, c.bg_accent)
                 .hover_fill(c.hover)
@@ -985,41 +985,8 @@ pub fn header(s: &State, frame: Frame) -> El {
     let Some(session) = s.model.selected() else {
         return header.child(text("Derby").font(k.text(HEADING)).color(k.c.text_base));
     };
-    if let Some((room_id, name)) = session.room_id.as_deref().and_then(|room_id| {
-        s.model
-            .room_summary(room_id)
-            .map(|room| (room_id.to_owned(), room.name.clone()))
-    }) {
-        let label = format!("← {name}");
-        let accessible = format!("Return to multi-agent session: {name}");
-        header = header.child(
-            row()
-                .key("back-to-room")
-                .role("button")
-                .label(&accessible)
-                .description("Return to multi-agent session")
-                .focusable(true)
-                .press_on_return()
-                .h(TOUCH)
-                .min_w(TOUCH)
-                .max_w(132.0)
-                .px(8.0)
-                .center_y()
-                .shrink()
-                .radius(k.radius.md)
-                .border(1.0, k.c.border_base)
-                .hover_fill(k.c.hover)
-                .focus_ring(2.0, -1.0, k.c.bg_accent)
-                .child(
-                    text(&label)
-                        .font(k.ty.small_medium)
-                        .color(k.c.text_muted)
-                        .truncate(),
-                )
-                .on_press(move |s: &mut State, tx: &mut Tx| {
-                    s.perform(frame, Action::SelectRoom(room_id.clone()), tx)
-                }),
-        );
+    if let Some(back) = crate::room::back_to_room_button(s, frame, session) {
+        header = header.child(back);
     }
     let id = session.id.clone();
     let title = if s.model.mode() == Mode::Rename {
@@ -1110,7 +1077,7 @@ fn activity_block(s: &State, frame: Frame) -> Option<El> {
             row()
                 .key(format!("activity-{index}"))
                 .w_full()
-                .h(frame.layout.target(24.0))
+                .h(frame.target(24.0))
                 .gap(8.0)
                 .px(8.0)
                 .center_y()
@@ -1146,7 +1113,7 @@ fn activity_block(s: &State, frame: Frame) -> Option<El> {
 fn sessions_header(s: &State, frame: Frame) -> El {
     let k = frame.k;
     let c = &k.c;
-    let height = frame.layout.target(32.0);
+    let height = frame.target(32.0);
     let filter_button = row()
         .key("open-filter")
         .role("button")
@@ -1295,7 +1262,7 @@ fn session_filter_chips(s: &State, frame: Frame, hidden_inactive: usize) -> El {
 pub fn view(s: &State, frame: Frame) -> El {
     let k = frame.k;
     let c = &k.c;
-    let height = frame.layout.target(s.appearance.density.row_height());
+    let height = frame.target(s.appearance.density.row_height());
     let mut sidebar = Sidebar::new()
         .label("Sessions")
         .header_padding(12.0, 8.0)

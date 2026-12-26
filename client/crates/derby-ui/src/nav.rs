@@ -92,10 +92,7 @@ fn button(
                     .a11y_hidden(),
             );
     } else {
-        item = item
-            .w(RAIL_WIDTH - 12.0)
-            .h(frame.layout.target(40.0))
-            .child(glyph);
+        item = item.w(RAIL_WIDTH - 12.0).h(frame.target(40.0)).child(glyph);
         if def.active {
             item = item.child(
                 el().pin(None, Some(0.0), Some(0.0), None)
