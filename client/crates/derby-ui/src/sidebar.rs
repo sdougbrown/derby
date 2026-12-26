@@ -981,10 +981,46 @@ pub fn compact_header(s: &State, frame: Frame) -> El {
 
 pub fn header(s: &State, frame: Frame) -> El {
     let k = frame.k;
-    let header = compact_header(s, frame);
+    let mut header = compact_header(s, frame);
     let Some(session) = s.model.selected() else {
         return header.child(text("Derby").font(k.text(HEADING)).color(k.c.text_base));
     };
+    if let Some((room_id, name)) = session.room_id.as_deref().and_then(|room_id| {
+        s.model
+            .room_summary(room_id)
+            .map(|room| (room_id.to_owned(), room.name.clone()))
+    }) {
+        let label = format!("← {name}");
+        let accessible = format!("Return to multi-agent session: {name}");
+        header = header.child(
+            row()
+                .key("back-to-room")
+                .role("button")
+                .label(&accessible)
+                .description("Return to multi-agent session")
+                .focusable(true)
+                .press_on_return()
+                .h(TOUCH)
+                .min_w(TOUCH)
+                .max_w(132.0)
+                .px(8.0)
+                .center_y()
+                .shrink()
+                .radius(k.radius.md)
+                .border(1.0, k.c.border_base)
+                .hover_fill(k.c.hover)
+                .focus_ring(2.0, -1.0, k.c.bg_accent)
+                .child(
+                    text(&label)
+                        .font(k.ty.small_medium)
+                        .color(k.c.text_muted)
+                        .truncate(),
+                )
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    s.perform(frame, Action::SelectRoom(room_id.clone()), tx)
+                }),
+        );
+    }
     let id = session.id.clone();
     let title = if s.model.mode() == Mode::Rename {
         rune::text_input(&s.rename, k.text(HEADING))

@@ -47,6 +47,8 @@ pub fn room_trigger(s: &State, frame: Frame) -> El {
         s.menu_anchor = Some(ROOM_TRIGGER.into());
         let first = if compact {
             "room-menu-agents"
+        } else if cfg!(target_os = "ios") {
+            "room-share-transcript"
         } else {
             "room-delete"
         };
@@ -79,7 +81,7 @@ fn overflow(s: &State, frame: Frame, anchor: &str) -> El {
         .focusable(true)
         .press_on_return()
         .focus_ring(2.0, 1.0, k.c.bg_accent)
-        .size(frame.layout.target(32.0), frame.layout.target(28.0))
+        .size(frame.target(32.0), frame.target(28.0))
         .center()
         .gap(3.0)
         .radius(k.radius.md)
@@ -178,7 +180,7 @@ fn item(frame: Frame, key: &str, label: &str, action: Action) -> El {
         .press_on_return()
         .focus_ring(1.0, -1.0, k.c.bg_accent)
         .center_y()
-        .h(frame.layout.target(32.0))
+        .h(frame.target(32.0))
         .w_full()
         .px(10.0)
         .radius(k.radius.md)
@@ -229,7 +231,7 @@ fn folder_item(frame: Frame) -> El {
         .press_on_return()
         .focus_ring(1.0, -1.0, k.c.bg_accent)
         .center_y()
-        .h(frame.layout.target(32.0))
+        .h(frame.target(32.0))
         .w_full()
         .px(10.0)
         .radius(k.radius.md)
@@ -299,6 +301,13 @@ pub fn view(s: &State, frame: Frame) -> Option<El> {
                 Action::ToggleRoomAddHead,
             ));
         }
+        #[cfg(target_os = "ios")]
+        items.push(item(
+            frame,
+            "room-share-transcript",
+            "Share transcript",
+            Action::ShareRoom(room_id.clone()),
+        ));
         items.push(item(
             frame,
             "room-delete",
@@ -384,7 +393,7 @@ pub fn view(s: &State, frame: Frame) -> Option<El> {
                     .description("Stop the current run before adding an agent")
                     .disabled(true)
                     .center_y()
-                    .h(frame.layout.target(32.0))
+                    .h(frame.target(32.0))
                     .w_full()
                     .px(10.0)
                     .radius(frame.k.radius.md)

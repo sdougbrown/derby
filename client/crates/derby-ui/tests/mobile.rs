@@ -4,7 +4,7 @@ mod git;
 mod settings;
 #[path = "work/source.rs"]
 mod source;
-use derby_ui::{SCENES, State, app};
+use derby_ui::{SCENES, State, app, model::ActiveView, room_scene};
 use rune::{Env, Key, KeyEvent, Runtime, TouchPhase};
 
 type Ui = Runtime<State>;
@@ -542,4 +542,189 @@ fn real_insets_keep_composer_and_status_inside_safe_bounds() {
             }
         }
     }
+}
+
+fn room_ui(size: (f32, f32)) -> Ui {
+    let mut state = State::default();
+    room_scene(&mut state);
+    let mut rt = app()
+        .with_state(state)
+        .headless_runtime(size, Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt
+}
+
+#[test]
+fn phone_room_add_agent_bar_delete_dialog_and_compact_targets_fit_viewport() {
+    let mut rt = room_ui(PHONE);
+    rt.set_safe_area([47.0, 0.0, 34.0, 0.0]);
+    rt.frame(0.3);
+
+    assert!(
+        !rt.accessibility_json().to_string().contains("Alt+↑↓"),
+        "desktop hotkey hints must stay hidden on touch viewports"
+    );
+
+    tap(&mut rt, "room-actions");
+    tap(&mut rt, "room-menu-add-agent");
+    assert_eq!(focus(&rt), "input");
+    assert!(
+        rt.accessibility_json()
+            .to_string()
+            .contains("\"name\":\"New agent name\"")
+    );
+    for keyboard in [0.0, 300.0] {
+        rt.set_keyboard_inset(keyboard);
+        rt.frame(0.3);
+        let [bx, _, bw, _] = rect(&rt, "room-add-head-bar");
+        assert!(
+            bx >= 0.0 && bx + bw <= PHONE.0,
+            "add-head bar overflowed horizontally at keyboard={keyboard}: {bx} + {bw}"
+        );
+        let [_, cy, _, ch] = rect(&rt, "room-composer");
+        let strip = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.label.as_deref() == Some("Workspace"))
+            .unwrap()
+            .rect;
+        assert!(
+            cy + ch <= strip[1],
+            "room-composer pushed past status strip at keyboard={keyboard}: {cy}+{ch} > {}",
+            strip[1]
+        );
+    }
+
+    // With keyboard open, compact target button replaces the chip row and opens the target dialog.
+    tap(&mut rt, "room-target-compact");
+    assert!(rt.find("room-compact-targets-popover").is_some());
+    tap(&mut rt, "room-compact-target-beta");
+    assert!(rt.find("room-compact-targets-popover").is_none());
+
+    // Close add-agent bar via its compact Cancel button and verify modal delete dialog.
+    rt.set_keyboard_inset(0.0);
+    rt.frame(0.3);
+    tap(&mut rt, "room-add-head-cancel");
+    assert!(rt.find("room-add-head-bar").is_none());
+    tap(&mut rt, "room-actions");
+    tap(&mut rt, "room-delete");
+    assert_eq!(focus(&rt), "room-delete-cancel");
+    assert!(rt.find("room-delete-confirm").is_some());
+    tap(&mut rt, "room-delete-cancel");
+    assert!(rt.find("room-delete-confirm").is_none());
+}
+
+#[test]
+fn phone_back_to_room_bottom_nav_and_room_share_text_preserve_room() {
+    let mut rt = room_ui(PHONE);
+    let room_id = rt.state.model.selected_room_id().unwrap().to_owned();
+    let shared = rt
+        .state
+        .model
+        .room_share_text(&room_id)
+        .expect("room_share_text should format watched room events");
+    assert!(shared.contains("alpha"));
+
+    // Drill into an agent's session from the compact room menu, then return via back-to-room.
+    tap(&mut rt, "room-actions");
+    tap(&mut rt, "room-menu-agents");
+    assert_eq!(focus(&rt), "room-agent-open-alpha");
+    tap(&mut rt, "room-agent-open-alpha");
+    assert_eq!(rt.state.model.view(), ActiveView::Session);
+    target(&rt, "back-to-room");
+    tap(&mut rt, "back-to-room");
+    assert_eq!(rt.state.model.view(), ActiveView::Room);
+
+    // Bottom-bar Sessions tab returns to the open multi-agent room from Nodes / NewSession.
+    tap(&mut rt, "nav-nodes");
+    assert_eq!(rt.state.model.view(), ActiveView::Nodes);
+    tap(&mut rt, "nav-sessions");
+    assert_eq!(rt.state.model.view(), ActiveView::Room);
+    assert!(rt.find("drawer").is_none());
+
+    // Opening Work for a different project and tapping Back to sessions selects that project's session.
+    tap(&mut rt, "open-sessions");
+    tap(&mut rt, "work-quarry");
+    assert_eq!(rt.state.model.view(), ActiveView::Work);
+    tap(&mut rt, "back-sessions");
+    assert_eq!(rt.state.model.view(), ActiveView::Session);
+    assert_eq!(
+        rt.state.model.selected().unwrap().project_id.as_deref(),
+        Some("quarry")
+    );
+}
+
+#[test]
+fn phone_new_session_multi_agent_compact_targets_and_model_popover_fit() {
+    let mut rt = room_ui(PHONE);
+    tap(&mut rt, "nav-new");
+    assert_eq!(rt.state.model.view(), ActiveView::NewSession);
+    tap(&mut rt, "new-session-add-agent");
+    rt.set_keyboard_inset(360.0);
+    rt.frame(0.3);
+
+    target(&rt, "new-session-target-compact");
+    tap(&mut rt, "new-session-target-compact");
+    assert!(rt.find("new-session-compact-targets-popover").is_some());
+    assert_eq!(focus(&rt), "new-session-compact-target-all");
+    tap(&mut rt, "new-session-compact-target-0");
+    assert!(rt.find("new-session-compact-targets-popover").is_none());
+
+    // Model popover clamps within narrow phone width.
+    rt.set_keyboard_inset(0.0);
+    rt.frame(0.3);
+    tap(&mut rt, "new-room-head-0-model");
+    let [mx, _, mw, _] = rect(&rt, "new-model-popover");
+    assert!(
+        mx >= 0.0 && mx + mw <= PHONE.0,
+        "new-model-popover overflowed phone width: {mx} + {mw}"
+    );
+}
+
+#[test]
+fn phone_promote_bar_and_medium_header_buttons_keep_touch_targets() {
+    let mut rt = room_ui(PHONE);
+    tap(&mut rt, "open-sessions");
+    tap(&mut rt, "session-a");
+    assert_eq!(rt.state.model.view(), ActiveView::Session);
+    tap(&mut rt, "session-actions");
+    tap(&mut rt, "menu-add-agent");
+    assert_eq!(focus(&rt), "input");
+    assert!(
+        rt.accessibility_json()
+            .to_string()
+            .contains("\"name\":\"New agent name\"")
+    );
+
+    rt.set_safe_area([47.0, 0.0, 34.0, 0.0]);
+    rt.set_keyboard_inset(300.0);
+    rt.frame(0.3);
+    let [bx, _, bw, _] = rect(&rt, "session-promote-bar");
+    assert!(
+        bx >= 0.0 && bx + bw <= PHONE.0,
+        "session-promote-bar overflowed horizontally: {bx} + {bw}"
+    );
+    let [_, cy, _, ch] = rect(&rt, "composer");
+    let strip = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.label.as_deref() == Some("Workspace"))
+        .unwrap()
+        .rect;
+    assert!(
+        cy + ch <= strip[1],
+        "composer pushed past status strip while promoting: {cy}+{ch} > {}",
+        strip[1]
+    );
+
+    // On Layout::Medium (iPad portrait), header action buttons keep >= 44pt touch targets.
+    let mut tablet = room_ui((820.0, 1180.0));
+    tap(&mut tablet, "session-a");
+    let [_, _, _, add_h] = rect(&tablet, "session-add-agent");
+    assert!(add_h >= 44.0, "session-add-agent height on Medium: {add_h}");
+    tap(&mut tablet, "room-rm-01ARZ3NDEKTSV4RRFFQ69G5FA0");
+    tap(&mut tablet, "room-agents-trigger");
+    tap(&mut tablet, "room-agent-open-alpha");
+    let [_, _, _, back_h] = rect(&tablet, "back-to-room");
+    assert!(back_h >= 44.0, "back-to-room height on Medium: {back_h}");
 }

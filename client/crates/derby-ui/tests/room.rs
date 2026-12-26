@@ -169,6 +169,8 @@ fn mid_session_add_agent_promotes_single_session_and_targets_original_agent() {
 fn sidebar_room_rows_expand_to_heads_and_jump_to_sessions_with_back_link() {
     let mut rt = room_rt();
     click(&mut rt, "nav-sessions");
+    assert_eq!(rt.state.model.view(), ActiveView::Room);
+    click(&mut rt, "session-a");
     assert_eq!(rt.state.model.view(), ActiveView::Session);
     assert!(rt.find(&format!("room-{ROOM_ID}")).is_some());
     assert!(rt.find("session-room-alpha").is_none());

@@ -39,6 +39,14 @@ impl Frame {
         self.layout == Layout::Compact
     }
 
+    pub fn target(self, desktop: f32) -> f32 {
+        if self.touch {
+            desktop.max(TOUCH)
+        } else {
+            desktop
+        }
+    }
+
     pub fn chips_in_header(self) -> bool {
         !self.compact() && self.height < 390.0
     }

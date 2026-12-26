@@ -12,6 +12,7 @@ __pycache__/
 *.pyc
 ios/Config/LocalSigning.xcconfig
 ios/DerivedData/
+ios/RuneView/RuneView.xcframework/
 ios/*.xcworkspace/xcuserdata/
 ios/*.xcodeproj/project.xcworkspace/xcuserdata/
 ios/*.xcodeproj/xcuserdata/

@@ -25,20 +25,34 @@ final class DerbyRuneUITests: XCTestCase {
         }
     }
 
+    private func openLiveSession(_ app: XCUIApplication) -> XCUIElement {
+        let attach = element(app, key: "attach")
+        if attach.waitForExistence(timeout: 5) {
+            return attach
+        }
+        let navNew = element(app, key: "nav-new")
+        XCTAssertTrue(navNew.waitForExistence(timeout: 20), "new session tab did not appear")
+        navNew.tap()
+        let prompt = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == %@ AND label == %@", "input", "Prompt"))
+            .firstMatch
+        XCTAssertTrue(prompt.waitForExistence(timeout: 10), "new session prompt did not appear")
+        prompt.tap()
+        prompt.typeText("iOS UI test session")
+        let send = element(app, key: "new-session-send")
+        XCTAssertTrue(send.waitForExistence(timeout: 10), "new session send button did not appear")
+        send.tap()
+        XCTAssertTrue(attach.waitForExistence(timeout: 20), "live session composer did not open")
+        return attach
+    }
+
     func testLiveSessionAttachmentDialogAndShare() throws {
         guard ProcessInfo.processInfo.environment["DERBY_ENDPOINT"] != nil else {
             throw XCTSkip("requires DERBY_ENDPOINT in the simulator environment")
         }
         let app = XCUIApplication()
         app.launch()
-        let sessions = element(app, key: "open-sessions")
-        XCTAssertTrue(sessions.waitForExistence(timeout: 20))
-        sessions.tap()
-        let new = element(app, key: "new")
-        XCTAssertTrue(new.waitForExistence(timeout: 10))
-        new.tap()
-        let attach = element(app, key: "attach")
-        XCTAssertTrue(attach.waitForExistence(timeout: 20), "new session composer did not open")
+        let attach = openLiveSession(app)
         attach.tap()
         sleep(1)
         XCTAssertTrue(element(app, key: "attach-photos").waitForExistence(timeout: 10))
@@ -67,12 +81,7 @@ final class DerbyRuneUITests: XCTestCase {
         }
         let app = XCUIApplication()
         app.launch()
-        let sessions = element(app, key: "open-sessions")
-        XCTAssertTrue(sessions.waitForExistence(timeout: 20))
-        sessions.tap()
-        element(app, key: "new").tap()
-        let attach = element(app, key: "attach")
-        XCTAssertTrue(attach.waitForExistence(timeout: 20))
+        let attach = openLiveSession(app)
 
         attach.tap()
         XCTAssertTrue(element(app, key: "attach-files").waitForExistence(timeout: 10))

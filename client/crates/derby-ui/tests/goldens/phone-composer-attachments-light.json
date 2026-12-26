@@ -582,7 +582,6 @@
                                 336.0,
                                 72.0
                               ],
-                              "description": "Shift+Enter or Ctrl+J adds a line. Shift+Tab cycles reasoning while idle.",
                               "key": "input",
                               "name": "Message",
                               "placeholder": "Message",

@@ -39,7 +39,6 @@ use {
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "ios")))]
 pub(crate) type PickedFile = PathBuf;
 #[cfg(target_os = "ios")]
-#[derive(Clone)]
 pub(crate) struct PickedFile {
     pub handle: rune::FileHandle,
     pub filename: Option<String>,

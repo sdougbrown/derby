@@ -3,6 +3,7 @@
 # package it as the RuneView XCFramework consumed by ios/RuneView.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/shared-cache-env.sh
 if [ "$(uname -s)" != "Darwin" ]; then
   echo "build-ios-xcframework.sh must run on macOS" >&2
   exit 1
@@ -41,14 +42,15 @@ module RuneViewBinary {
     link framework "Network"
 }
 MM
+target_dir="${CARGO_TARGET_DIR:-client/target}"
 args=()
 for target in $targets; do
   case "$target" in
     aarch64-apple-ios)
-      args+=(-library "client/target/$target/$profile/libderby_ios.a" -headers "$headers")
+      args+=(-library "$target_dir/$target/$profile/libderby_ios.a" -headers "$headers")
       ;;
     aarch64-apple-ios-sim)
-      args+=(-library "client/target/$target/$profile/libderby_ios.a" -headers "$headers")
+      args+=(-library "$target_dir/$target/$profile/libderby_ios.a" -headers "$headers")
       ;;
     *)
       echo "Unsupported iOS target: $target" >&2

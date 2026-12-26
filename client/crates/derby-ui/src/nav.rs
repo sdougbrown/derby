@@ -170,7 +170,7 @@ fn wire(frame: Frame, s: &State, compact: bool) -> Vec<El> {
                 if compact {
                     let on_sessions =
                         matches!(s.model.view(), ActiveView::Session | ActiveView::Room);
-                    if on_sessions || s.model.selected_id().is_none() {
+                    if on_sessions || !s.model.has_active_session_or_room() {
                         s.drawer = !s.drawer;
                         if s.drawer {
                             tx.focus_when_shown("close-sessions", true);

@@ -108,10 +108,7 @@ fn header(
         .map(|detail| detail.heads.len())
         .or_else(|| summary.map(|summary| summary.head_count as usize))
         .unwrap_or(0);
-    let height = frame.layout.target(30.0);
-    let first_agent_open = detail
-        .and_then(|d| d.heads.first())
-        .map(|h| format!("room-agent-open-{}", h.name));
+    let height = frame.target(30.0);
 
     let mut bar = if frame.compact() {
         crate::sidebar::compact_header(s, frame)
@@ -166,11 +163,7 @@ fn header(
             )
             .child(icon(k.glyph.chevron_down, 13.0).color(c.icon_muted))
             .on_press(move |s: &mut State, tx: &mut Tx| {
-                let opening = !s.model.room_view.agents_open;
-                s.model.dispatch(Action::ToggleRoomAgents);
-                if opening && let Some(focus_key) = &first_agent_open {
-                    tx.focus_when_shown(focus_key.clone(), true);
-                }
+                s.perform(frame, Action::ToggleRoomAgents, tx);
             });
         let add_open = s.model.room_view.add_open;
         let add = row()
@@ -189,8 +182,8 @@ fn header(
             .hover_fill(c.hover)
             .focus_ring(2.0, -1.0, c.bg_accent)
             .child(text("+ Add agent").font(k.ty.ui).color(c.text_base))
-            .on_press(|s: &mut State, _: &mut Tx| {
-                s.model.dispatch(Action::ToggleRoomAddHead);
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                s.perform(frame, Action::ToggleRoomAddHead, tx);
             });
         bar = bar
             .child(
@@ -215,7 +208,7 @@ fn header(
             .child(add);
     }
 
-    if s.model.room_view.delete_confirm {
+    if s.model.room_view.delete_confirm && !frame.compact() {
         let rid = room_id.to_owned();
         bar = bar
             .child(
@@ -278,7 +271,7 @@ fn head_editor_bar(
 ) -> El {
     let k = frame.k;
     let c = &k.c;
-    let height = frame.layout.target(32.0);
+    let height = frame.target(32.0);
     let empty = crate::model::RoomHeadDraft::default();
     let head = s.model.head_draft(target).unwrap_or(&empty);
     let name = TextInput::new(&head.name)
@@ -297,16 +290,6 @@ fn head_editor_bar(
         .on_edit_opt(move |s: &mut State| s.model.head_draft_mut(target).map(|h| &mut h.role))
         .build(k)
         .key(format!("{key_prefix}-role"));
-    let mut top = row()
-        .w_full()
-        .gap(8.0)
-        .center_y()
-        .child(name.grow(1.0).min_w(140.0).shrink())
-        .child(role.grow(1.0).min_w(120.0).shrink());
-    if let Some(cancel) = cancel {
-        top = top.child(cancel);
-    }
-    top = top.child(submit);
     let harness = crate::new_session::head_harness_chips(s, frame, target, key_prefix, "Harness");
     let model = crate::new_session::model_trigger_for(
         s,
@@ -322,29 +305,78 @@ fn head_editor_bar(
         .padding(10.0)
         .radius(k.radius.md)
         .fill(c.layer_01)
-        .border(1.0, c.border_base)
-        .child(top)
-        .child(harness)
-        .child(model);
-    if let Some(reasoning) =
-        crate::new_session::head_reasoning_section(s, frame, target, key_prefix)
-    {
-        bar = bar.child(reasoning);
+        .border(1.0, c.border_base);
+    if frame.compact() {
+        let mut actions = row().w_full().gap(8.0).center_y().justify_end();
+        if let Some(cancel) = cancel {
+            actions = actions.child(cancel);
+        }
+        actions = actions.child(submit);
+        bar = bar
+            .child(name.w_full())
+            .child(role.w_full())
+            .child(harness)
+            .child(model);
+        if let Some(reasoning) =
+            crate::new_session::head_reasoning_section(s, frame, target, key_prefix)
+        {
+            bar = bar.child(reasoning);
+        }
+        if let Some(placement) =
+            crate::new_session::head_placement_section(s, frame, target, key_prefix)
+        {
+            bar = bar.child(placement);
+        }
+        if let Some(error) = error {
+            bar = bar.child(
+                text(error)
+                    .key(format!("{key_prefix}-error"))
+                    .role("alert")
+                    .font(k.ty.ui)
+                    .color(c.danger.fg)
+                    .wrap(),
+            );
+        }
+        bar = bar.child(actions);
+    } else {
+        let mut top = row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(name.grow(1.0).min_w(140.0).shrink())
+            .child(role.grow(1.0).min_w(120.0).shrink());
+        if let Some(cancel) = cancel {
+            top = top.child(cancel);
+        }
+        top = top.child(submit);
+        bar = bar.child(top).child(harness).child(model);
+        if let Some(reasoning) =
+            crate::new_session::head_reasoning_section(s, frame, target, key_prefix)
+        {
+            bar = bar.child(reasoning);
+        }
+        if let Some(placement) =
+            crate::new_session::head_placement_section(s, frame, target, key_prefix)
+        {
+            bar = bar.child(placement);
+        }
+        if let Some(error) = error {
+            bar = bar.child(
+                text(error)
+                    .key(format!("{key_prefix}-error"))
+                    .role("alert")
+                    .font(k.ty.ui)
+                    .color(c.danger.fg)
+                    .wrap(),
+            );
+        }
     }
-    if let Some(placement) =
-        crate::new_session::head_placement_section(s, frame, target, key_prefix)
-    {
-        bar = bar.child(placement);
-    }
-    if let Some(error) = error {
-        bar = bar.child(
-            text(error)
-                .key(format!("{key_prefix}-error"))
-                .role("alert")
-                .font(k.ty.ui)
-                .color(c.danger.fg)
-                .wrap(),
-        );
+    if frame.compact() || frame.height < 640.0 {
+        bar = bar
+            .max_h((frame.height * 0.45).max(160.0))
+            .min_h(0.0)
+            .shrink()
+            .scroll(Default::default());
     }
     bar
 }
@@ -352,7 +384,7 @@ fn head_editor_bar(
 fn add_head_bar(s: &State, frame: Frame, room_id: &str) -> El {
     let k = frame.k;
     let c = &k.c;
-    let height = frame.layout.target(32.0);
+    let height = frame.target(32.0);
     let rid = room_id.to_owned();
     let allow_yellow = s.model.primary() == Some(Primary::Send);
     let mut submit = row()
@@ -399,12 +431,30 @@ fn add_head_bar(s: &State, frame: Frame, room_id: &str) -> El {
             role: (!role.is_empty()).then_some(role),
         });
     });
+    let cancel = frame.compact().then(|| {
+        row()
+            .key("room-add-head-cancel")
+            .role("button")
+            .label("Cancel")
+            .focusable(true)
+            .press_on_return()
+            .h(height)
+            .px(10.0)
+            .center()
+            .radius(k.radius.md)
+            .border(1.0, c.border_base)
+            .hover_fill(c.hover)
+            .child(text("Cancel").font(k.ty.ui).color(c.text_muted))
+            .on_press(|s: &mut State, _: &mut Tx| {
+                s.model.dispatch(Action::ToggleRoomAddHead);
+            })
+    });
     head_editor_bar(
         s,
         frame,
         HeadDraftTarget::RoomAddHead,
         "room-add-head",
-        None,
+        cancel,
         submit,
         s.model.room_view.add_error.as_deref(),
     )
@@ -414,7 +464,7 @@ fn add_head_bar(s: &State, frame: Frame, room_id: &str) -> El {
 pub(crate) fn promote_bar(s: &State, frame: Frame) -> El {
     let k = frame.k;
     let c = &k.c;
-    let height = frame.layout.target(32.0);
+    let height = frame.target(32.0);
     let promote = &s.model.session_promote;
     let cancel = row()
         .key("session-promote-cancel")
@@ -692,7 +742,7 @@ fn compact_target_button(
         .expanded(open)
         .focusable(true)
         .press_on_return()
-        .h(frame.layout.target(32.0))
+        .h(frame.target(32.0))
         .px(8.0)
         .gap(6.0)
         .center_y()
@@ -824,7 +874,11 @@ fn composer(
         .plain()
         .spans(spans)
         .label("Message")
-        .description("Enter sends. Shift+Enter or Ctrl+J adds a line. Alt+Up/Down switches agent.")
+        .description(if touch {
+            ""
+        } else {
+            "Enter sends. Shift+Enter or Ctrl+J adds a line. Alt+Up/Down switches agent."
+        })
         .placeholder(&presentation.placeholder)
         .width(None)
         .auto_grow(1, max_rows)
@@ -1068,19 +1122,23 @@ fn composer(
                 .wrap(),
         );
     }
-    let hint_text = presentation.footer_hint.unwrap_or_else(|| {
-        if multi {
-            "Enter to send · Alt+↑↓ to switch agent".into()
-        } else {
-            "Enter to send · Shift+Enter for a new line".into()
-        }
-    });
+    let hint_text = if frame.touch {
+        presentation.footer_hint
+    } else {
+        Some(presentation.footer_hint.unwrap_or_else(|| {
+            if multi {
+                "Enter to send · Alt+↑↓ to switch agent".into()
+            } else {
+                "Enter to send · Shift+Enter for a new line".into()
+            }
+        }))
+    };
     let mut footer = row().w_full().px(8.0).pb(8.0).gap(8.0).center_y();
     if compact_target_mode {
         footer = footer.child(compact_target_button(s, frame, &participants, &effective));
     }
-    footer = footer
-        .child(
+    footer = match hint_text {
+        Some(hint_text) => footer.child(
             text(&hint_text)
                 .key("room-composer-hint")
                 .font(k.ty.small)
@@ -1088,8 +1146,10 @@ fn composer(
                 .grow(1.0)
                 .min_w(0.0)
                 .truncate(),
-        )
-        .child(action_btn);
+        ),
+        None => footer.child(el().grow(1.0)),
+    }
+    .child(action_btn);
     wrapper.child(panel.child(field).child(footer))
 }
 
@@ -1141,7 +1201,7 @@ pub(crate) fn popover(s: &State, frame: Frame) -> Option<El> {
                 .label(format!("Open {name} session"))
                 .focusable(true)
                 .press_on_return()
-                .h(frame.layout.target(26.0))
+                .h(frame.target(26.0))
                 .px(8.0)
                 .center()
                 .radius(k.radius.md)
@@ -1170,7 +1230,7 @@ pub(crate) fn popover(s: &State, frame: Frame) -> Option<El> {
                 .focusable(remove_enabled)
                 .press_on_return()
                 .disabled(!remove_enabled)
-                .h(frame.layout.target(26.0))
+                .h(frame.target(26.0))
                 .px(8.0)
                 .center()
                 .radius(k.radius.md)
@@ -1306,7 +1366,7 @@ pub(crate) fn popover(s: &State, frame: Frame) -> Option<El> {
                     .focusable(true)
                     .press_on_return()
                     .w_full()
-                    .h(frame.layout.target(36.0))
+                    .h(frame.target(36.0))
                     .px(10.0)
                     .center_y()
                     .radius(k.radius.md)
@@ -1348,7 +1408,7 @@ pub(crate) fn popover(s: &State, frame: Frame) -> Option<El> {
                 .focusable(true)
                 .press_on_return()
                 .w_full()
-                .h(frame.layout.target(36.0))
+                .h(frame.target(36.0))
                 .px(10.0)
                 .gap(8.0)
                 .center_y()

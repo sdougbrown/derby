@@ -664,11 +664,7 @@ pub(crate) fn agent_target_strip(
 ) -> El {
     let k = frame.k;
     let c = &k.c;
-    let chip_height = if frame.layout == derby_theme::Layout::Wide {
-        28.0
-    } else {
-        44.0
-    };
+    let chip_height = frame.target(28.0);
     let all_selected = matches!(effective, crate::room_target::EffectiveTarget::All);
     let select_agent = Rc::new(on_select_agent);
     let mut strip = row()
@@ -939,14 +935,23 @@ pub fn composer(frame: Frame, props: ComposerProps<'_>, handlers: ComposerHandle
         .min_h(style.target)
         .key(format!("{prefix}-input"));
 
-    let mut tail = row().w_full().px(8.0).pb(8.0).gap(8.0).center_y().child(
-        text(props.hint)
-            .font(k.ty.small)
-            .color(c.text_muted)
-            .grow(1.0)
-            .min_w(0.0)
-            .truncate(),
-    );
+    let mut tail =
+        row()
+            .w_full()
+            .px(8.0)
+            .pb(8.0)
+            .gap(8.0)
+            .center_y()
+            .child(if props.hint.is_empty() {
+                el().grow(1.0)
+            } else {
+                text(props.hint)
+                    .font(k.ty.small)
+                    .color(c.text_muted)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .truncate()
+            });
     if props.turn_active
         && props.allow_stop
         && let Some(stop) = stop

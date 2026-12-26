@@ -1,6 +1,6 @@
+use super::{Launch, Page, launch};
 #[cfg(not(target_os = "ios"))]
-use super::service;
-use super::{Launch, Page, Task, launch};
+use super::{Task, service};
 use crate::{Frame, State, horse};
 use derby_hosts::HostId;
 #[cfg(not(target_os = "ios"))]
@@ -156,6 +156,7 @@ fn back(s: &mut State, tx: &mut Tx) {
         _ => return,
     }
     l.page = Page::Chooser;
+    #[cfg(not(target_os = "ios"))]
     if l.local.is_none() {
         l.begin(Task::Check, None);
     }

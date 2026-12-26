@@ -51,10 +51,19 @@ pub(crate) fn trigger(s: &State, f: Frame) -> Option<El> {
                     .find(|h| Some(&h.id) != l.current.as_ref())
                     .map_or_else(
                         || {
-                            if l.places.local().is_some() {
-                                "host-add"
-                            } else {
-                                "host-local"
+                            {
+                                #[cfg(target_os = "ios")]
+                                {
+                                    "host-add"
+                                }
+                                #[cfg(not(target_os = "ios"))]
+                                {
+                                    if l.places.local().is_some() {
+                                        "host-add"
+                                    } else {
+                                        "host-local"
+                                    }
+                                }
                             }
                             .into()
                         },

@@ -208,9 +208,45 @@ impl State {
                 self.model.dispatch(Action::OpenWork(id));
             }
             Action::OpenNodes => {
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(all(not(target_arch = "wasm32"), not(target_os = "ios")))]
                 crate::launch::check_local(self);
                 self.model.dispatch(Action::OpenNodes);
+            }
+            Action::ToggleRoomAgents => {
+                self.model.dispatch(Action::ToggleRoomAgents);
+                self.drawer = false;
+                if self.model.room_view.agents_open {
+                    let focus = self
+                        .model
+                        .watched_room()
+                        .and_then(|watched| watched.detail.heads.first())
+                        .map(|head| format!("room-agent-open-{}", head.name))
+                        .unwrap_or_else(|| "room-agents-popover".into());
+                    tx.focus_when_shown(focus, true);
+                    return;
+                }
+            }
+            Action::ToggleRoomAddHead => {
+                self.model.dispatch(Action::ToggleRoomAddHead);
+                self.drawer = false;
+                if self.model.room_view.add_open {
+                    tx.focus_when_shown("room-add-head-name", true);
+                    return;
+                }
+            }
+            Action::ToggleSessionAddAgent => {
+                self.model.dispatch(Action::ToggleSessionAddAgent);
+                self.drawer = false;
+                if self.model.session_promote.open {
+                    tx.focus_when_shown("session-promote-name", true);
+                    return;
+                }
+            }
+            Action::BeginDeleteRoom(id) => {
+                self.model.dispatch(Action::BeginDeleteRoom(id));
+                self.drawer = false;
+                tx.focus_when_shown("room-delete-cancel", true);
+                return;
             }
             Action::ToggleReasoning => {
                 self.show_reasoning = !self.show_reasoning;
@@ -226,6 +262,30 @@ impl State {
                     tx.share(
                         rune::Share::new().title(title).text(text),
                         menu::TRIGGER,
+                        |s: &mut State, result, _| {
+                            if let Err(error) = result {
+                                s.model.notice =
+                                    Some(format!("Could not share transcript: {error}"));
+                            }
+                        },
+                    );
+                } else {
+                    self.model.notice = Some("Nothing to share yet".into());
+                }
+            }
+            Action::ShareRoom(ref id) => {
+                let id = id.clone();
+                let title = self
+                    .model
+                    .watched_room()
+                    .filter(|watched| watched.detail.room_id.to_string() == id)
+                    .map(|watched| watched.detail.name.clone())
+                    .or_else(|| self.model.room_summary(&id).map(|room| room.name.clone()))
+                    .unwrap_or_else(|| "Derby transcript".into());
+                if let Some(text) = self.model.room_share_text(&id) {
+                    tx.share(
+                        rune::Share::new().title(title).text(text),
+                        menu::ROOM_TRIGGER,
                         |s: &mut State, result, _| {
                             if let Err(error) = result {
                                 s.model.notice =
@@ -322,7 +382,7 @@ pub(crate) fn option_chip(
         .a11y_selected(active)
         .focusable(true)
         .press_on_return()
-        .h(frame.layout.target(26.0))
+        .h(frame.target(26.0))
         .px(8.0)
         .center_y()
         .radius(k.radius.md)
@@ -354,6 +414,60 @@ fn overlay(s: &State, frame: Frame, layer: &mut Vec<El>) {
     #[cfg(target_os = "ios")]
     composer::picker_dialog(s, frame, layer);
     let k = frame.k;
+    if frame.compact()
+        && s.model.view() == ActiveView::Room
+        && s.model.room_view.delete_confirm
+        && let Some(room_id) = s.model.selected_room_id().map(str::to_owned)
+    {
+        let room_name = s
+            .model
+            .watched_room()
+            .filter(|watched| watched.detail.room_id.to_string() == room_id)
+            .map(|watched| watched.detail.name.clone())
+            .or_else(|| s.model.room_summary(&room_id).map(|room| room.name.clone()))
+            .unwrap_or_else(|| "Session".into());
+        Dialog::new("room-delete-dialog", "Delete session?")
+            .width(416.0f32.min(frame.width - 24.0))
+            .fit()
+            .open(true)
+            .on_close_tx(move |s: &mut State, tx| s.perform(frame, Action::CancelDeleteRoom, tx))
+            .child(
+                col()
+                    .px(16.0)
+                    .pb(16.0)
+                    .gap(12.0)
+                    .child(
+                        text(&room_name)
+                            .font(k.ty.ui_medium)
+                            .color(k.c.text_base)
+                            .wrap(),
+                    )
+                    .child(
+                        text("This permanently removes the multi-agent session.")
+                            .font(k.ty.ui)
+                            .color(k.c.text_muted)
+                            .wrap(),
+                    )
+                    .child(
+                        row()
+                            .gap(8.0)
+                            .child(button(
+                                frame,
+                                "room-delete-cancel",
+                                "Cancel",
+                                Action::CancelDeleteRoom,
+                            ))
+                            .child(button(
+                                frame,
+                                "room-delete-confirm",
+                                "Delete",
+                                Action::DeleteRoom(room_id),
+                            )),
+                    ),
+            )
+            .build(k, layer);
+        return;
+    }
     let Some(session) = s.model.selected() else {
         return;
     };
@@ -493,7 +607,7 @@ fn main_pane(s: &State, frame: Frame) -> El {
                     .description("Return to multi-agent session")
                     .focusable(true)
                     .press_on_return()
-                    .h(28.0)
+                    .h(frame.target(28.0))
                     .px(8.0)
                     .center_y()
                     .radius(k.radius.md)
@@ -527,7 +641,7 @@ fn main_pane(s: &State, frame: Frame) -> El {
                     .focusable(enabled)
                     .press_on_return()
                     .disabled(!enabled)
-                    .h(28.0)
+                    .h(frame.target(28.0))
                     .px(8.0)
                     .center_y()
                     .radius(k.radius.md)
@@ -545,8 +659,8 @@ fn main_pane(s: &State, frame: Frame) -> El {
                     btn = btn
                         .hover_fill(k.c.hover)
                         .focus_ring(2.0, -1.0, k.c.bg_accent)
-                        .on_press(|s: &mut State, _: &mut Tx| {
-                            s.model.dispatch(Action::ToggleSessionAddAgent);
+                        .on_press(move |s: &mut State, tx: &mut Tx| {
+                            s.perform(frame, Action::ToggleSessionAddAgent, tx);
                         });
                 }
                 btn
@@ -618,7 +732,12 @@ fn main_pane(s: &State, frame: Frame) -> El {
                 )),
         );
     }
-    let mut body = col().h_full().w_full().max_w(derby_theme::COLUMN).gap(14.0);
+    let mut body = col()
+        .h_full()
+        .min_h(0.0)
+        .w_full()
+        .max_w(derby_theme::COLUMN)
+        .gap(14.0);
     if s.model.session_promote.open && !s.model.working() && session.room_id.is_none() {
         body = body.child(room::promote_bar(s, frame));
     }
@@ -638,6 +757,7 @@ fn main_pane(s: &State, frame: Frame) -> El {
             .key("session-body")
             .w_full()
             .grow(1.0)
+            .min_h(0.0)
             .center()
             .px(gutter)
             .pb(gutter)
