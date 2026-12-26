@@ -36,13 +36,25 @@ final class DerbyRuneUITests: XCTestCase {
             return attach
         }
         sessions.tap()
-        let firstSession = app.buttons.matching(
-            NSPredicate(
-                format: "identifier BEGINSWITH %@ AND NOT (identifier IN %@)",
-                "session-",
-                ["session-actions", "session-add-agent", "session-title"]
-            )
-        ).firstMatch
+        let sessionPredicate = NSPredicate(
+            format: "identifier BEGINSWITH %@ AND NOT (identifier IN %@)",
+            "session-",
+            [
+                "session-actions",
+                "session-add-agent",
+                "session-title",
+                "session-header",
+                "session-body",
+                "session-dialog",
+            ]
+        )
+        let firstSession = app.descendants(matching: .any).matching(sessionPredicate).firstMatch
+        if !firstSession.waitForExistence(timeout: 3) {
+            let filterAll = element(app, key: "filter-all")
+            if filterAll.exists {
+                filterAll.tap()
+            }
+        }
         if firstSession.waitForExistence(timeout: 5) {
             firstSession.tap()
             XCTAssertTrue(attach.waitForExistence(timeout: 20), "selected session composer did not open")
