@@ -38,7 +38,8 @@ final class DerbyRuneUITests: XCTestCase {
             .firstMatch
         XCTAssertTrue(prompt.waitForExistence(timeout: 10), "new session prompt did not appear")
         prompt.tap()
-        prompt.typeText("iOS UI test session")
+        _ = app.keyboards.firstMatch.waitForExistence(timeout: 5)
+        app.typeText("iOS UI test session")
         let send = element(app, key: "new-session-send")
         XCTAssertTrue(send.waitForExistence(timeout: 10), "new session send button did not appear")
         send.tap()
