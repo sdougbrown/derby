@@ -379,8 +379,18 @@
 {"jsonrpc":"2.0","id":"room.add_head/unavailable","error":{"code":-32000,"message":"rooms are unavailable","data":{"code":"unavailable"}}}
 {"jsonrpc":"2.0","id":"room.add_head/service_unavailable","method":"derby/room.add_head","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","head":{"name":"reviewer","harness":"agy"}}}
 {"jsonrpc":"2.0","id":"room.add_head/service_unavailable","error":{"code":-32000,"message":"room engine unavailable","data":{"code":"service_unavailable"}}}
+{"jsonrpc":"2.0","id":"room.remove_head","method":"derby/room.remove_head","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","head":"reviewer"}}
+{"jsonrpc":"2.0","id":"room.remove_head","result":{"room":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","name":"Sprint room","project_id":"derby","working_dir":"/tmp/derby","max_depth":2,"max_auto":6,"parallel_fanout":false,"heads":[{"name":"lead","session_id":"01M9NEXGEXKA2SC84PDD627SKZ","harness":"poo","status":"idle","steer":true,"queued_count":0}],"turn_active":false,"active_heads":[],"pending_asks":[],"created_at":"2026-12-24T12:00:00Z","updated_at":"2026-12-24T12:00:00Z"}}}
+{"jsonrpc":"2.0","id":"room.remove_head/not_found","method":"derby/room.remove_head","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","head":"reviewer"}}
+{"jsonrpc":"2.0","id":"room.remove_head/not_found","error":{"code":-32000,"message":"room or head not found","data":{"code":"not_found"}}}
+{"jsonrpc":"2.0","id":"room.remove_head/busy","method":"derby/room.remove_head","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","head":"reviewer"}}
+{"jsonrpc":"2.0","id":"room.remove_head/busy","error":{"code":-32000,"message":"head reviewer is working","data":{"code":"busy"}}}
+{"jsonrpc":"2.0","id":"room.remove_head/unavailable","method":"derby/room.remove_head","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","head":"reviewer"}}
+{"jsonrpc":"2.0","id":"room.remove_head/unavailable","error":{"code":-32000,"message":"rooms are unavailable","data":{"code":"unavailable"}}}
+{"jsonrpc":"2.0","id":"room.remove_head/service_unavailable","method":"derby/room.remove_head","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","head":"reviewer"}}
+{"jsonrpc":"2.0","id":"room.remove_head/service_unavailable","error":{"code":-32000,"message":"room engine unavailable","data":{"code":"service_unavailable"}}}
 {"jsonrpc":"2.0","id":"room.send","method":"derby/room.send","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","text":"Start","targets":["lead"]}}
-{"jsonrpc":"2.0","id":"room.send","result":{"event":{"id":"ev_1","seq":1,"at":"2026-12-24T12:00:00Z","author":"human","kind":"human_input","body":"Start","targets":["lead"],"depth":0}}}
+{"jsonrpc":"2.0","id":"room.send","result":{"event":{"id":"ev_1","seq":1,"at":"2026-12-24T12:00:00Z","author":"human","kind":"human_input","body":"Start","targets":["lead"],"depth":0,"deliveries":[{"head":"lead","action":"started"}]},"deliveries":[{"head":"lead","action":"started"}]}}
 {"jsonrpc":"2.0","id":"room.send/not_found","method":"derby/room.send","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","text":"Start"}}
 {"jsonrpc":"2.0","id":"room.send/not_found","error":{"code":-32000,"message":"room not found","data":{"code":"not_found"}}}
 {"jsonrpc":"2.0","id":"room.send/busy","method":"derby/room.send","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","text":"Start"}}
@@ -389,7 +399,7 @@
 {"jsonrpc":"2.0","id":"room.send/unavailable","error":{"code":-32000,"message":"rooms are unavailable","data":{"code":"unavailable"}}}
 {"jsonrpc":"2.0","id":"room.send/service_unavailable","method":"derby/room.send","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","text":"Start"}}
 {"jsonrpc":"2.0","id":"room.send/service_unavailable","error":{"code":-32000,"message":"room engine unavailable","data":{"code":"service_unavailable"}}}
-{"jsonrpc":"2.0","id":"room.abort","method":"derby/room.abort","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0"}}
+{"jsonrpc":"2.0","id":"room.abort","method":"derby/room.abort","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","head":"lead"}}
 {"jsonrpc":"2.0","id":"room.abort","result":{"aborted":true}}
 {"jsonrpc":"2.0","id":"room.abort/not_found","method":"derby/room.abort","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0"}}
 {"jsonrpc":"2.0","id":"room.abort/not_found","error":{"code":-32000,"message":"room not found","data":{"code":"not_found"}}}

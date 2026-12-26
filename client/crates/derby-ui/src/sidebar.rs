@@ -486,21 +486,29 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                 .as_ref()
                 .filter(|harness| **harness != derby_wire::derby::HarnessName::Poo)
                 .map(|harness| {
+                    let harness_name = harness.to_string();
                     let label = match session
                         .placement
                         .as_deref()
                         .filter(|placement| !placement.is_empty())
                     {
-                        Some(placement) => format!("{harness} · {placement}"),
-                        None => harness.to_string(),
+                        Some(placement) => format!("{harness_name} · {placement}"),
+                        None => harness_name.clone(),
                     };
-                    text(&label)
+                    row()
                         .key(format!("harness-label-{id}"))
-                        .font(k.ty.small_medium)
-                        .color(c.text_muted)
-                        .px(4.0)
+                        .center_y()
+                        .gap(4.0)
+                        .px(5.0)
+                        .py(1.0)
                         .radius(k.radius.md)
                         .fill(c.layer_01)
+                        .child(
+                            icon(crate::icons::harness_icon(&harness_name), 12.0)
+                                .color(c.text_muted)
+                                .a11y_hidden(),
+                        )
+                        .child(text(&label).font(k.ty.small_medium).color(c.text_muted))
                 });
             let worktree_label = session.worktree_name.as_deref().map(|name| {
                 text(name)
@@ -795,7 +803,11 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                 } else {
                     rune::Color::TRANSPARENT
                 })
-                .child(el().size(7.0, 7.0).radius(3.5).fill(color).a11y_hidden())
+                .child(
+                    icon(crate::icons::harness_icon(&head.harness.to_string()), 13.0)
+                        .color(color)
+                        .a11y_hidden(),
+                )
                 .child(
                     text(head.name.to_string())
                         .font(k.ty.ui)

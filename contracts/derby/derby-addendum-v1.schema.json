@@ -1947,6 +1947,9 @@
           "$ref": "#/$defs/RoomAddHeadRequest"
         },
         {
+          "$ref": "#/$defs/RoomRemoveHeadRequest"
+        },
+        {
           "$ref": "#/$defs/RoomSendRequest"
         },
         {
@@ -4030,6 +4033,9 @@
               "$ref": "#/$defs/RoomAddHeadResult"
             },
             {
+              "$ref": "#/$defs/RoomRemoveHeadResult"
+            },
+            {
               "$ref": "#/$defs/RoomSendResult"
             },
             {
@@ -4316,6 +4322,9 @@
       "properties": {
         "room_id": {
           "$ref": "#/$defs/RoomId"
+        },
+        "head": {
+          "$ref": "#/$defs/RoomHeadName"
         }
       }
     },
@@ -4768,6 +4777,12 @@
         },
         "stop_reason": {
           "type": "string"
+        },
+        "deliveries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RoomSendDelivery"
+          }
         }
       }
     },
@@ -4943,6 +4958,13 @@
         },
         "active_tool": {
           "type": "string"
+        },
+        "steer": {
+          "type": "boolean"
+        },
+        "queued_count": {
+          "type": "integer",
+          "minimum": 0
         }
       }
     },
@@ -5074,6 +5096,91 @@
         }
       }
     },
+    "RoomRemoveHeadErrorCode": {
+      "type": "string",
+      "enum": [
+        "not_found",
+        "busy",
+        "unavailable",
+        "service_unavailable"
+      ]
+    },
+    "RoomRemoveHeadParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "room_id",
+        "head"
+      ],
+      "properties": {
+        "room_id": {
+          "$ref": "#/$defs/RoomId"
+        },
+        "head": {
+          "$ref": "#/$defs/RoomHeadName"
+        }
+      }
+    },
+    "RoomRemoveHeadRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/room.remove_head"
+        },
+        "params": {
+          "$ref": "#/$defs/RoomRemoveHeadParams"
+        }
+      }
+    },
+    "RoomRemoveHeadResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "room"
+      ],
+      "properties": {
+        "room": {
+          "$ref": "#/$defs/RoomDetail"
+        }
+      }
+    },
+    "RoomSendDelivery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "head",
+        "action"
+      ],
+      "properties": {
+        "head": {
+          "$ref": "#/$defs/RoomHeadName"
+        },
+        "action": {
+          "$ref": "#/$defs/RoomSendDeliveryAction"
+        }
+      }
+    },
+    "RoomSendDeliveryAction": {
+      "type": "string",
+      "enum": [
+        "started",
+        "steered",
+        "queued"
+      ]
+    },
     "RoomSendErrorCode": {
       "type": "string",
       "enum": [
@@ -5139,6 +5246,12 @@
       "properties": {
         "event": {
           "$ref": "#/$defs/RoomEvent"
+        },
+        "deliveries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RoomSendDelivery"
+          }
         }
       }
     },
@@ -5830,6 +5943,18 @@
         },
         "error_code": {
           "$ref": "#/$defs/RoomAddHeadErrorCode"
+        }
+      },
+      "derby/room.remove_head": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/RoomRemoveHeadParams"
+        },
+        "result": {
+          "$ref": "#/$defs/RoomRemoveHeadResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/RoomRemoveHeadErrorCode"
         }
       },
       "derby/room.send": {

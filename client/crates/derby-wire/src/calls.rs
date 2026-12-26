@@ -227,6 +227,7 @@ methods! {
     "derby/room.create" => RoomCreate(Box<derby::RoomCreateResult>),
     "derby/room.get" => RoomGet(Box<derby::RoomGetResult>),
     "derby/room.add_head" => RoomAddHead(Box<derby::RoomAddHeadResult>),
+    "derby/room.remove_head" => RoomRemoveHead(Box<derby::RoomRemoveHeadResult>),
     "derby/room.send" => RoomSend(derby::RoomSendResult),
     "derby/room.abort" => RoomAbort(derby::RoomAbortResult),
     "derby/room.answer_permission" => RoomAnswerPermission(derby::RoomAnswerPermissionResult),

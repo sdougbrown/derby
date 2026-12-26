@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -16,6 +17,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 
@@ -1027,5 +1029,192 @@ func roomHarnessHeadName(harnessName string) string {
 		return "codex-head"
 	default:
 		return "poo-head"
+	}
+}
+
+func TestRoomRemoveHeadAndPerHeadAbortRPC(t *testing.T) {
+	driver := &cmdRoomDriver{}
+	ext, _, _, _ := roomTestExtension(t, driver)
+	createParams, _ := json.Marshal(map[string]any{
+		"name":        "rpc-multi",
+		"working_dir": "-",
+		"heads": []map[string]any{
+			{"name": "lead", "harness": room.HarnessPoo},
+			{"name": "reviewer", "harness": room.HarnessCodex},
+		},
+	})
+	createRes, rerr := ext.Dispatch("derby/room.create", createParams, nil)
+	if rerr != nil {
+		t.Fatalf("room.create: %+v", rerr)
+	}
+	rawCreate, _ := json.Marshal(createRes)
+	var created struct {
+		Room room.Detail `json:"room"`
+	}
+	if err := json.Unmarshal(rawCreate, &created); err != nil {
+		t.Fatal(err)
+	}
+
+	removeParams, _ := json.Marshal(map[string]any{
+		"room_id": created.Room.RoomID,
+		"head":    "reviewer",
+	})
+	removeRes, rerr := ext.Dispatch("derby/room.remove_head", removeParams, nil)
+	if rerr != nil {
+		t.Fatalf("room.remove_head: %+v", rerr)
+	}
+	rawRemove, _ := json.Marshal(removeRes)
+	var removed struct {
+		Room room.Detail `json:"room"`
+	}
+	if err := json.Unmarshal(rawRemove, &removed); err != nil || len(removed.Room.Heads) != 1 || removed.Room.Heads[0].Name != "lead" {
+		t.Fatalf("room.remove_head result = %s (%v)", rawRemove, err)
+	}
+
+	abortParams, _ := json.Marshal(map[string]any{
+		"room_id": created.Room.RoomID,
+		"head":    "lead",
+	})
+	abortRes, rerr := ext.Dispatch("derby/room.abort", abortParams, nil)
+	if rerr != nil {
+		t.Fatalf("room.abort(head): %+v", rerr)
+	}
+	rawAbort, _ := json.Marshal(abortRes)
+	var aborted struct {
+		Aborted bool `json:"aborted"`
+	}
+	if err := json.Unmarshal(rawAbort, &aborted); err != nil || aborted.Aborted {
+		t.Fatalf("idle room.abort(head) = %s (%v)", rawAbort, err)
+	}
+
+	emptyHeadAbort, _ := json.Marshal(map[string]any{
+		"room_id": created.Room.RoomID,
+		"head":    "",
+	})
+	if _, rerr := ext.Dispatch("derby/room.abort", emptyHeadAbort, nil); rerr == nil || rerr.Code != codeInvalidParams {
+		t.Fatalf("room.abort(head=\"\") = %+v, want invalid_params", rerr)
+	}
+}
+
+func TestPooHeadDriverSteerAndHandoffDigest(t *testing.T) {
+	socket := localPath(t)
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	var steerMu sync.Mutex
+	var gotSteerMode, gotSteerText string
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				reader := bufio.NewReader(c)
+				write := func(v any) {
+					b, _ := json.Marshal(v)
+					_, _ = c.Write(append(b, '\n'))
+				}
+				for {
+					line, err := reader.ReadBytes('\n')
+					if err != nil {
+						return
+					}
+					var env struct {
+						ID     json.RawMessage `json:"id"`
+						Method string          `json:"method"`
+						Params json.RawMessage `json:"params"`
+					}
+					if json.Unmarshal(line, &env) != nil || env.Method == "" {
+						continue
+					}
+					switch env.Method {
+					case "poo/initialize":
+						write(map[string]any{"jsonrpc": "2.0", "id": env.ID, "result": map[string]any{"protocol_version": 1}})
+					case "run/message":
+						var p struct {
+							Mode string `json:"mode"`
+							Text string `json:"text"`
+						}
+						_ = json.Unmarshal(env.Params, &p)
+						steerMu.Lock()
+						gotSteerMode = p.Mode
+						gotSteerText = p.Text
+						steerMu.Unlock()
+						write(map[string]any{"jsonrpc": "2.0", "id": env.ID, "result": map[string]any{"input_id": "in-1"}})
+					case "session/history":
+						write(map[string]any{"jsonrpc": "2.0", "id": env.ID, "result": map[string]any{
+							"has_more": false,
+							"items": []map[string]any{
+								{"seq": 1, "type": "message.user", "role": "user", "text": "inspect cache"},
+								{"seq": 2, "type": "tool.call", "tool": "read_file"},
+								{"seq": 3, "type": "message.assistant", "role": "assistant", "text": "found stale key"},
+							},
+						}})
+					}
+				}
+			}(conn)
+		}
+	}()
+
+	driver := &pooHeadDriver{socket: socket, version: "test"}
+	head := room.Head{Name: "poo", SessionID: "sess-1", Harness: room.HarnessPoo}
+	if !driver.CanSteer(head) {
+		t.Fatal("pooHeadDriver.CanSteer = false, want true")
+	}
+	// Steer without active run returns DataNotFound so Send falls back to starting a run.
+	err = driver.Steer(context.Background(), head, "hi")
+	var steerEngErr *room.EngineError
+	if !errors.As(err, &steerEngErr) || steerEngErr.DataCode != room.DataNotFound {
+		t.Fatalf("Steer without active run = %v, want *room.EngineError with data code %q", err, room.DataNotFound)
+	}
+	run := &pooActiveRun{key: roomHeadKey(head)}
+	driver.registerActive(run)
+	defer driver.unregisterActive(run)
+	if err := driver.Steer(context.Background(), head, "change plan"); err != nil {
+		t.Fatalf("Steer: %v", err)
+	}
+	steerMu.Lock()
+	mode, txt := gotSteerMode, gotSteerText
+	steerMu.Unlock()
+	if mode != "steer" || txt != "change plan" {
+		t.Fatalf("run/message got mode=%q text=%q, want steer / change plan", mode, txt)
+	}
+
+	digest, err := driver.ReadSessionHandoff(context.Background(), "sess-1", room.HarnessPoo, "/tmp/repo")
+	if err != nil {
+		t.Fatalf("ReadSessionHandoff: %v", err)
+	}
+	for _, want := range []string{"Attached session handoff (session sess-1, harness poo, dir /tmp/repo):", "Tools used: read_file", "User: inspect cache", "Assistant: found stale key"} {
+		if !strings.Contains(digest, want) {
+			t.Errorf("digest missing %q:\n%s", want, digest)
+		}
+	}
+	if got := mapPooDataCode("not_running"); got != room.DataNotFound {
+		t.Fatalf("mapPooDataCode(not_running) = %q, want %q", got, room.DataNotFound)
+	}
+	userRole := "user"
+	longText := strings.Repeat("é", 1000)
+	longItems := make([]harness.HistoryItem, 0, 20)
+	for i := 0; i < 20; i++ {
+		longItems = append(longItems, harness.HistoryItem{
+			Seq:  int64(i + 1),
+			Type: "message.user",
+			Role: &userRole,
+			Text: &longText,
+		})
+	}
+	bounded := formatSessionHandoff("sess-long", room.HarnessPoo, "/tmp/repo", longItems)
+	if len(bounded) > handoffMaxBytes {
+		t.Fatalf("formatSessionHandoff len = %d, exceeds %d", len(bounded), handoffMaxBytes)
+	}
+	if !utf8.ValidString(bounded) {
+		t.Fatalf("formatSessionHandoff returned invalid UTF-8")
+	}
+	if !strings.Contains(bounded, "…") {
+		t.Fatalf("formatSessionHandoff did not truncate oversized multi-byte item")
 	}
 }

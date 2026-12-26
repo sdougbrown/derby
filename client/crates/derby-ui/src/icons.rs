@@ -73,3 +73,31 @@ pub static CHECK_CIRCLE: Icon = Icon::svg(
     "md-check-circle",
     r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960"><path fill="currentColor" d="M424-296 282-438l56-56 86 86 214-214 56 56-270 270Zm56 216q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm0-80q134 0 227-93t93-227q0-134-93-227t-227-93q-134 0-227 93t-93 227q0 134 93 227t227 93Z"/></svg>"#,
 );
+
+pub static HARNESS_POO: Icon = Icon::svg(
+    "derby-harness-poo",
+    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960"><path fill="currentColor" d="M240-340H720a100 100 0 0 1 0 200H240a100 100 0 0 1 0-200ZM350-610H610a95 95 0 0 1 0 190H350a95 95 0 0 1 0-190ZM440-860C560-830 620-760 560-690H400C360-760 470-770 440-860Z"/></svg>"#,
+);
+pub static HARNESS_CLAUDE: Icon = Icon::svg(
+    "derby-harness-claude",
+    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960"><path fill="none" stroke="currentColor" stroke-width="88" stroke-linecap="round" stroke-linejoin="round" d="M480-820V-600M480-360V-140M140-480H360M600-480H820M240-720L395-565M565-395L720-240M720-720L565-565M395-395L240-240"/></svg>"#,
+);
+pub static HARNESS_CODEX: Icon = Icon::svg(
+    "derby-harness-codex",
+    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960"><path fill="none" stroke="currentColor" stroke-width="88" stroke-linecap="round" stroke-linejoin="round" d="M180-720L420-480L180-240M520-240H800"/></svg>"#,
+);
+pub static HARNESS_AGY: Icon = Icon::svg(
+    "derby-harness-agy",
+    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960"><path fill="none" stroke="currentColor" stroke-width="88" stroke-linecap="round" stroke-linejoin="round" d="M130-190C300-190 320-780 480-780C640-780 660-190 830-190"/></svg>"#,
+);
+
+/// Monochrome harness mark for `poo`, `claude`, `codex`, and `agy`.
+pub fn harness_icon(harness: &str) -> &'static Icon {
+    match harness.trim().to_ascii_lowercase().as_str() {
+        "poo" => &HARNESS_POO,
+        "claude" => &HARNESS_CLAUDE,
+        "codex" => &HARNESS_CODEX,
+        "agy" => &HARNESS_AGY,
+        _ => &SMART_TOY,
+    }
+}

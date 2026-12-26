@@ -42,6 +42,7 @@ impl ParticipantStatus {
 pub struct ParticipantChip {
     pub id: String,
     pub name: String,
+    pub harness: Option<String>,
     pub subtitle: Option<String>,
     pub role: Option<String>,
     pub status: ParticipantStatus,
@@ -123,13 +124,20 @@ pub fn roster_strip(
             .child(
                 status_dot(frame, participant.status)
                     .key(format!("roster-{}-status", participant.id)),
-            )
-            .child(
-                text(&participant.name)
-                    .font(k.ty.ui_medium)
-                    .color(accent)
-                    .shrink(),
             );
+        if let Some(harness) = participant.harness.as_deref() {
+            chip = chip.child(
+                icon(crate::icons::harness_icon(harness), 14.0)
+                    .color(c.text_muted)
+                    .a11y_hidden(),
+            );
+        }
+        chip = chip.child(
+            text(&participant.name)
+                .font(k.ty.ui_medium)
+                .color(accent)
+                .shrink(),
+        );
         if let Some(role) = participant.role.as_deref().filter(|role| !role.is_empty()) {
             chip = chip.child(
                 text(format!("· {role}"))
@@ -192,6 +200,7 @@ pub struct MessageCard<'a> {
     pub key: &'a str,
     pub author: &'a str,
     pub author_kind: MessageAuthor,
+    pub author_harness: Option<&'a str>,
     pub targets: &'a [String],
     pub timestamp: Option<&'a str>,
     pub depth: u64,
@@ -298,20 +307,28 @@ pub fn message_card(frame: Frame, style: &TranscriptStyle, card: MessageCard<'_>
     } else {
         c.border_base
     };
-    let mut header = row().w_full().center_y().gap(6.0).child(
-        row()
-            .key(format!("{}-author", card.key))
-            .px(7.0)
-            .py(2.0)
-            .radius(k.radius.md)
-            .fill(author_fill)
-            .child(
-                text(card.author)
-                    .font(k.ty.small_medium)
-                    .color(author_color)
-                    .truncate(),
-            ),
+    let mut author_badge = row()
+        .key(format!("{}-author", card.key))
+        .px(7.0)
+        .py(2.0)
+        .gap(5.0)
+        .center_y()
+        .radius(k.radius.md)
+        .fill(author_fill);
+    if let Some(harness) = card.author_harness {
+        author_badge = author_badge.child(
+            icon(crate::icons::harness_icon(harness), 12.0)
+                .color(author_color)
+                .a11y_hidden(),
+        );
+    }
+    author_badge = author_badge.child(
+        text(card.author)
+            .font(k.ty.small_medium)
+            .color(author_color)
+            .truncate(),
     );
+    let mut header = row().w_full().center_y().gap(6.0).child(author_badge);
     if !card.targets.is_empty() {
         let mut targets = row()
             .gap(4.0)
@@ -597,6 +614,7 @@ fn target_chip(
     frame: Frame,
     key: String,
     label: String,
+    harness: Option<&str>,
     active: bool,
     accent: Color,
     enabled: bool,
@@ -614,6 +632,7 @@ fn target_chip(
         .disabled(!enabled)
         .h(frame.layout.target(26.0))
         .px(8.0)
+        .gap(5.0)
         .center_y()
         .radius(k.radius.md)
         .border(1.0, if active { accent } else { c.border_base })
@@ -621,16 +640,23 @@ fn target_chip(
             accent.alpha(0.14)
         } else {
             Color::TRANSPARENT
-        })
-        .child(
-            text(label)
-                .font(if active {
-                    k.ty.small_medium
-                } else {
-                    k.ty.small
-                })
-                .color(if active { accent } else { c.text_muted }),
+        });
+    if let Some(harness) = harness {
+        chip = chip.child(
+            icon(crate::icons::harness_icon(harness), 13.0)
+                .color(if active { accent } else { c.text_muted })
+                .a11y_hidden(),
         );
+    }
+    chip = chip.child(
+        text(label)
+            .font(if active {
+                k.ty.small_medium
+            } else {
+                k.ty.small
+            })
+            .color(if active { accent } else { c.text_muted }),
+    );
     if enabled {
         chip = chip
             .hover_fill(c.hover)
@@ -668,6 +694,7 @@ pub fn composer(frame: Frame, props: ComposerProps<'_>, handlers: ComposerHandle
         frame,
         format!("{prefix}-target-all"),
         "All".into(),
+        None,
         props.selected_targets.is_empty(),
         c.bg_accent,
         !read_only,
@@ -685,6 +712,7 @@ pub fn composer(frame: Frame, props: ComposerProps<'_>, handlers: ComposerHandle
             frame,
             format!("{prefix}-target-{}", participant.id),
             format!("@{name}"),
+            participant.harness.as_deref(),
             active,
             accent,
             !read_only,
@@ -721,20 +749,29 @@ pub fn composer(frame: Frame, props: ComposerProps<'_>, handlers: ComposerHandle
                 let name = participant.name.clone();
                 let insert = Rc::clone(&insert_mention);
                 let accent = derby_theme::participant_color(k, &name);
+                let mut mention = row()
+                    .key(format!("{prefix}-mention-{}", participant.id))
+                    .role("button")
+                    .label(format!("Mention @{name}"))
+                    .focusable(true)
+                    .press_on_return()
+                    .h(frame.layout.target(24.0))
+                    .px(7.0)
+                    .gap(5.0)
+                    .center_y()
+                    .radius(k.radius.md)
+                    .border(1.0, c.border_base)
+                    .fill(c.layer_01)
+                    .hover_fill(c.hover);
+                if let Some(harness) = participant.harness.as_deref() {
+                    mention = mention.child(
+                        icon(crate::icons::harness_icon(harness), 12.0)
+                            .color(c.text_muted)
+                            .a11y_hidden(),
+                    );
+                }
                 suggestions_row = suggestions_row.child(
-                    row()
-                        .key(format!("{prefix}-mention-{}", participant.id))
-                        .role("button")
-                        .label(format!("Mention @{name}"))
-                        .focusable(true)
-                        .press_on_return()
-                        .h(frame.layout.target(24.0))
-                        .px(7.0)
-                        .center_y()
-                        .radius(k.radius.md)
-                        .border(1.0, c.border_base)
-                        .fill(c.layer_01)
-                        .hover_fill(c.hover)
+                    mention
                         .child(
                             text(format!("@{name}"))
                                 .font(k.ty.small_medium)

@@ -139,6 +139,8 @@
 {"jsonrpc":"2.0","id":"room.get/extra-param/unknown_field","error":{"code":-32602,"message":"Unknown field","data":{"code":"unknown_field"}}}
 {"jsonrpc":"2.0","id":"room.add_head/extra-param/unknown_field","method":"derby/room.add_head","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","head":{"name":"reviewer","harness":"agy"},"unknown_field":true}}
 {"jsonrpc":"2.0","id":"room.add_head/extra-param/unknown_field","error":{"code":-32602,"message":"Unknown field","data":{"code":"unknown_field"}}}
+{"jsonrpc":"2.0","id":"room.remove_head/extra-param/unknown_field","method":"derby/room.remove_head","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","head":"reviewer","unknown_field":true}}
+{"jsonrpc":"2.0","id":"room.remove_head/extra-param/unknown_field","error":{"code":-32602,"message":"Unknown field","data":{"code":"unknown_field"}}}
 {"jsonrpc":"2.0","id":"room.send/extra-param/unknown_field","method":"derby/room.send","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","text":"Start","targets":["lead"],"unknown_field":true}}
 {"jsonrpc":"2.0","id":"room.send/extra-param/unknown_field","error":{"code":-32602,"message":"Unknown field","data":{"code":"unknown_field"}}}
 {"jsonrpc":"2.0","id":"room.abort/extra-param/unknown_field","method":"derby/room.abort","params":{"room_id":"rm-01ARZ3NDEKTSV4RRFFQ69G5FA0","unknown_field":true}}

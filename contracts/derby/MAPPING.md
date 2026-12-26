@@ -236,3 +236,15 @@ Avenor-backed harness sessions join the addendum under a `harness` area. Native 
 | `derby/harness.usage` | `agy usage --json` groups and buckets, cached 60 seconds; `refresh` bypasses the cache. CLI failures return empty `groups` with a bounded `error` | — | `invalid_params`, `unsupported`, `unavailable` |
 
 `poo/initialize` advertises `derby.harness: {version: 1, harnesses: ["agy"], models: true, usage: true}` beside the unchanged `derby` key, only when both `agy` and `avenor` are on the node's PATH. `models` and `usage` report whether the host's catalog probes are wired. Both catalog probes run `agy` with the same sanitized environment as the Avenor supervisor: `PATH`, `HOME` and `XDG_RUNTIME_DIR` plus non-reserved `avenor.supervisor_env` entries, including `SSH_CONNECTION` so `agy` uses its saved token file. Only `harness: "agy"` is supported; `harness: "poo"` is `unsupported` and an invalid selector is `invalid_params`. `derby/session.caps` returns `{steer, interrupt, fork, attachments, configure_model, subthreads}`; agy sessions advertise `interrupt` only, native poo sessions report handshake-derived capabilities. `derby/harness.create` takes an optional `placement` validated against the node's current placements; `placement_stale` refuses a placed create while the policy differs from the supervisor generation, and a `poo` harness with a placement is `invalid_params`. `derby/conversations.bindings` rows carry optional `harness` and `placement` selectors (`agy` and the chosen placement id on Avenor-created sessions). Everything else on an `av-` session id is answered `unsupported` naming the method.
+
+## Rooms (2026-12)
+
+Multi-agent rooms share one durable journal (`derby.room` v1) while letting heads run independently.
+
+| Method | Behavior |
+|---|---|
+| `derby/room.create` | Creates or attaches heads; attaching an existing `session_id` records a bounded deterministic handoff digest from `session/history` (zero LLM calls) that is excluded from that head's own room context channel. |
+| `derby/room.add_head` | Adds a head while other heads are working; attaching an existing `session_id` records the same bounded handoff digest. |
+| `derby/room.remove_head` | Detaches an idle head down to 1 remaining head; refuses `not_found`, `invalid_params` (last head), or `busy` (working/waiting head). |
+| `derby/room.send` | Routes per target: starts idle heads immediately, steers working heads when supported (`steer: true`), or queues follow-up messages FIFO (`queued_count`) for non-steerable working heads and heads waiting in a relay. Reports per-target `deliveries` (`started`, `steered`, `queued`) on the result and `human_input` event. |
+| `derby/room.abort` | Optional `head` cancels only that head's active run and clears its queued follow-ups; omitted cancels all active heads and clears all queues. |

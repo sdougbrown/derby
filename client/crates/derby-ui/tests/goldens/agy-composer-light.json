@@ -277,14 +277,28 @@
                                                 "scroll-into-view"
                                               ],
                                               "bounds": [
-                                                244.6,
-                                                164.0,
-                                                27.4,
-                                                12.0
+                                                226.6,
+                                                163.0,
+                                                45.4,
+                                                14.0
+                                              ],
+                                              "children": [
+                                                {
+                                                  "actions": [
+                                                    "scroll-into-view"
+                                                  ],
+                                                  "bounds": [
+                                                    247.6,
+                                                    164.0,
+                                                    19.4,
+                                                    12.0
+                                                  ],
+                                                  "name": "agy",
+                                                  "role": "label"
+                                                }
                                               ],
                                               "key": "harness-label-b",
-                                              "name": "agy",
-                                              "role": "label"
+                                              "role": "group"
                                             }
                                           ],
                                           "key": "session-b",

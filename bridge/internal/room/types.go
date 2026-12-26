@@ -44,6 +44,9 @@ const (
 	AuthorSystem    = "system"
 	ModeAnswer      = "answer"
 	ModeReact       = "react"
+	DeliveryStarted = "started"
+	DeliverySteered = "steered"
+	DeliveryQueued  = "queued"
 	PhaseStart      = "start"
 	PhaseDelta      = "delta"
 	PhaseTool       = "tool"
@@ -209,15 +212,23 @@ type HeadSpec struct {
 
 // Head is one room participant backed by a real Derby session.
 type Head struct {
-	Name       string `json:"name"`
-	SessionID  string `json:"session_id"`
-	Harness    string `json:"harness"`
-	Model      string `json:"model,omitempty"`
-	Reasoning  string `json:"reasoning,omitempty"`
-	Placement  string `json:"placement,omitempty"`
-	Role       string `json:"role,omitempty"`
-	Status     string `json:"status"`
-	ActiveTool string `json:"active_tool,omitempty"`
+	Name        string `json:"name"`
+	SessionID   string `json:"session_id"`
+	Harness     string `json:"harness"`
+	Model       string `json:"model,omitempty"`
+	Reasoning   string `json:"reasoning,omitempty"`
+	Placement   string `json:"placement,omitempty"`
+	Role        string `json:"role,omitempty"`
+	Status      string `json:"status"`
+	ActiveTool  string `json:"active_tool,omitempty"`
+	Steer       bool   `json:"steer,omitempty"`
+	QueuedCount int    `json:"queued_count,omitempty"`
+}
+
+// SendDelivery records how one targeted head received a human room message.
+type SendDelivery struct {
+	Head   string `json:"head"`
+	Action string `json:"action"`
 }
 
 // PendingAsk is one head permission request waiting on the operator.
@@ -231,17 +242,18 @@ type PendingAsk struct {
 
 // Event is one durable room journal entry.
 type Event struct {
-	ID         string   `json:"id"`
-	Seq        int64    `json:"seq"`
-	At         string   `json:"at"`
-	Author     string   `json:"author"`
-	Kind       string   `json:"kind"`
-	Body       string   `json:"body"`
-	Targets    []string `json:"targets,omitempty"`
-	Parents    []string `json:"parents,omitempty"`
-	Depth      int      `json:"depth"`
-	Mode       string   `json:"mode,omitempty"`
-	StopReason string   `json:"stop_reason,omitempty"`
+	ID         string         `json:"id"`
+	Seq        int64          `json:"seq"`
+	At         string         `json:"at"`
+	Author     string         `json:"author"`
+	Kind       string         `json:"kind"`
+	Body       string         `json:"body"`
+	Targets    []string       `json:"targets,omitempty"`
+	Parents    []string       `json:"parents,omitempty"`
+	Depth      int            `json:"depth"`
+	Mode       string         `json:"mode,omitempty"`
+	StopReason string         `json:"stop_reason,omitempty"`
+	Deliveries []SendDelivery `json:"deliveries,omitempty"`
 }
 
 // Summary is the list-row view of one room.

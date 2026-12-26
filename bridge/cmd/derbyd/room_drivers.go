@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sdougbrown/derby/bridge/internal/harness"
 	"github.com/sdougbrown/derby/bridge/internal/room"
@@ -92,7 +93,7 @@ func mapPooDataCode(code string) string {
 	switch code {
 	case "invalid_params", "unknown_field", "invalid_settings", "unsupported_mode":
 		return room.DataInvalidParams
-	case "session_not_found", "run_not_found":
+	case "session_not_found", "run_not_found", "not_running":
 		return room.DataNotFound
 	case "busy", "submission_conflict":
 		return room.DataBusy
@@ -206,6 +207,180 @@ func (d compositeHeadDriver) AnswerPermission(ctx context.Context, head room.Hea
 		return d.avenor.AnswerPermission(ctx, head, askID, decision)
 	}
 	return false, nil
+}
+
+func (d compositeHeadDriver) CanSteer(head room.Head) bool {
+	if head.Harness == room.HarnessPoo && d.poo != nil {
+		return d.poo.CanSteer(head)
+	}
+	if room.IsAvenorHarness(head.Harness) && d.avenor != nil {
+		return d.avenor.CanSteer(head)
+	}
+	return false
+}
+
+func (d compositeHeadDriver) Steer(ctx context.Context, head room.Head, text string) error {
+	if head.Harness == room.HarnessPoo {
+		if d.poo == nil {
+			return roomDriverError(room.DataUnavailable, "poo head driver is unavailable")
+		}
+		return d.poo.Steer(ctx, head, text)
+	}
+	if room.IsAvenorHarness(head.Harness) {
+		if d.avenor == nil {
+			return roomDriverError(room.DataUnavailable, "avenor head driver is unavailable")
+		}
+		return d.avenor.Steer(ctx, head, text)
+	}
+	return roomDriverError(room.DataUnavailable, "harness %q does not support steering", head.Harness)
+}
+
+func (d compositeHeadDriver) ReadSessionHandoff(ctx context.Context, sessionID, harnessName, workingDir string) (string, error) {
+	if strings.HasPrefix(sessionID, "av-") {
+		if d.avenor == nil {
+			return "", nil
+		}
+		return d.avenor.ReadSessionHandoff(ctx, sessionID, harnessName, workingDir)
+	}
+	if d.poo == nil {
+		return "", nil
+	}
+	return d.poo.ReadSessionHandoff(ctx, sessionID, harnessName, workingDir)
+}
+
+func (d compositeHeadDriver) CloseHeadSession(ctx context.Context, harnessName, sessionID string) error {
+	if strings.HasPrefix(sessionID, "av-") || room.IsAvenorHarness(harnessName) {
+		if d.avenor == nil {
+			return nil
+		}
+		return d.avenor.CloseHeadSession(ctx, harnessName, sessionID)
+	}
+	if d.poo == nil {
+		return nil
+	}
+	return d.poo.CloseHeadSession(ctx, harnessName, sessionID)
+}
+
+const (
+	handoffHistoryLimit = 200
+	handoffMaxBytes     = 12 << 10
+	handoffItemMaxBytes = 1200
+)
+
+func derefString(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+func truncateHandoffUTF8(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	const ellipsis = "…"
+	if maxBytes <= len(ellipsis) {
+		cut := maxBytes
+		for cut > 0 && !utf8.RuneStart(s[cut]) {
+			cut--
+		}
+		return s[:cut]
+	}
+	cut := maxBytes - len(ellipsis)
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return strings.TrimRight(s[:cut], " \t\n\r") + ellipsis
+}
+
+// formatSessionHandoff builds a bounded deterministic context digest from
+// already-stored session history with zero extra LLM calls.
+func formatSessionHandoff(sessionID, harnessName, workingDir string, items []harness.HistoryItem) string {
+	if len(items) == 0 {
+		return ""
+	}
+	var compactions []string
+	var turns []string
+	var tools []string
+	seenTools := map[string]bool{}
+	for _, item := range items {
+		t := strings.TrimSpace(derefString(item.Text))
+		if t == "" {
+			t = strings.TrimSpace(derefString(item.Summary))
+		}
+		if tool := derefString(item.Tool); tool != "" && !seenTools[tool] {
+			seenTools[tool] = true
+			tools = append(tools, tool)
+		}
+		role := derefString(item.Role)
+		origin := derefString(item.Origin)
+		if item.Type == "compaction.ended" || strings.EqualFold(origin, "compaction") {
+			if t != "" {
+				compactions = append(compactions, truncateHandoffUTF8(t, handoffItemMaxBytes))
+			}
+			continue
+		}
+		if t == "" {
+			continue
+		}
+		switch {
+		case role == "user" || item.Type == "message.user" || item.Type == "input.user" || item.Type == "prompt":
+			turns = append(turns, "User: "+truncateHandoffUTF8(t, handoffItemMaxBytes))
+		case role == "assistant" || item.Type == "message.assistant" || item.Type == "assistant":
+			turns = append(turns, "Assistant: "+truncateHandoffUTF8(t, handoffItemMaxBytes))
+		}
+	}
+	if len(compactions) == 0 && len(turns) == 0 && len(tools) == 0 {
+		return ""
+	}
+	var header strings.Builder
+	fmt.Fprintf(&header, "Attached session handoff (session %s", sessionID)
+	if harnessName != "" {
+		fmt.Fprintf(&header, ", harness %s", harnessName)
+	}
+	if workingDir != "" {
+		fmt.Fprintf(&header, ", dir %s", workingDir)
+	}
+	header.WriteString("):")
+	if len(tools) > 0 {
+		header.WriteString("\nTools used: " + strings.Join(tools, ", "))
+	}
+	if len(compactions) > 0 {
+		header.WriteString("\nPrior compaction:\n" + compactions[len(compactions)-1])
+	}
+	const recentHeader = "\nRecent turns:\n"
+	budget := handoffMaxBytes - header.Len() - len(recentHeader)
+	if budget <= 0 {
+		return truncateHandoffUTF8(header.String(), handoffMaxBytes)
+	}
+	var selected []string
+	used := 0
+	for i := len(turns) - 1; i >= 0; i-- {
+		line := turns[i]
+		need := len(line)
+		if len(selected) > 0 {
+			need++
+		}
+		if used+need > budget {
+			if len(selected) == 0 && budget > 16 {
+				selected = append(selected, truncateHandoffUTF8(line, budget))
+			}
+			break
+		}
+		selected = append(selected, line)
+		used += need
+	}
+	for i, j := 0, len(selected)-1; i < j; i, j = i+1, j-1 {
+		selected[i], selected[j] = selected[j], selected[i]
+	}
+	if len(selected) > 0 {
+		header.WriteString(recentHeader)
+		header.WriteString(strings.Join(selected, "\n"))
+	}
+	return truncateHandoffUTF8(header.String(), handoffMaxBytes)
 }
 
 type pooClientCapabilities struct {
@@ -758,6 +933,102 @@ func (d *pooHeadDriver) AnswerPermission(ctx context.Context, head room.Head, as
 	return resolved, nil
 }
 
+func (d *pooHeadDriver) CanSteer(head room.Head) bool {
+	return head.Harness == room.HarnessPoo
+}
+
+func (d *pooHeadDriver) Steer(ctx context.Context, head room.Head, text string) error {
+	if head.SessionID == "" {
+		return roomDriverError(room.DataInvalidParams, "head has no session")
+	}
+	if d.lookupActive(head) == nil {
+		return roomDriverError(room.DataNotFound, "head %q has no active run", head.Name)
+	}
+	conn, err := d.dial(ctx)
+	if err != nil {
+		return roomDriverError(room.DataUnavailable, "connect poo server: %v", err)
+	}
+	defer conn.Close()
+	if err := d.initialize(ctx, conn, false); err != nil {
+		return err
+	}
+	_, rerr, err := pooCall(ctx, conn, "run/message", map[string]any{
+		"session_id":    head.SessionID,
+		"text":          text,
+		"mode":          "steer",
+		"submission_id": newRoomSubmissionID(),
+	})
+	if err != nil {
+		return roomDriverError(room.DataUnavailable, "run/message: %v", err)
+	}
+	if rerr != nil {
+		return mapPooError(rerr, room.DataServiceUnavailable)
+	}
+	return nil
+}
+
+func (d *pooHeadDriver) ReadSessionHandoff(ctx context.Context, sessionID, harnessName, workingDir string) (string, error) {
+	conn, err := d.dial(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer conn.Close()
+	if err := d.initialize(ctx, conn, false); err != nil {
+		return "", err
+	}
+	params := map[string]any{
+		"session_id":       sessionID,
+		"limit":            handoffHistoryLimit,
+		"include_thinking": false,
+	}
+	raw, rerr, err := pooCall(ctx, conn, "session/history", params)
+	if err != nil {
+		return "", err
+	}
+	if rerr != nil {
+		if mapped := mapPooError(rerr, room.DataServiceUnavailable); mapped.DataCode == room.DataNotFound {
+			if _, loadErr, lErr := pooCall(ctx, conn, "session/load", map[string]any{"session_id": sessionID}); lErr == nil && loadErr == nil {
+				raw, rerr, err = pooCall(ctx, conn, "session/history", params)
+				if err != nil {
+					return "", err
+				}
+			}
+		}
+		if rerr != nil {
+			return "", mapPooError(rerr, room.DataServiceUnavailable)
+		}
+	}
+	var result struct {
+		Items []harness.HistoryItem `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return "", err
+	}
+	return formatSessionHandoff(sessionID, harnessName, workingDir, result.Items), nil
+}
+
+func (d *pooHeadDriver) CloseHeadSession(ctx context.Context, _, sessionID string) error {
+	if strings.TrimSpace(sessionID) == "" {
+		return nil
+	}
+	conn, err := d.dial(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if err := d.initialize(ctx, conn, false); err != nil {
+		return err
+	}
+	_, rerr, err := pooCall(ctx, conn, "session/close", map[string]any{"session_id": sessionID})
+	if err != nil {
+		return err
+	}
+	if rerr != nil {
+		return mapPooError(rerr, room.DataServiceUnavailable)
+	}
+	return nil
+}
+
 // avenorHeadDriver adapts in-process Avenor sessions to the room HeadDriver.
 type avenorHeadDriver struct {
 	engine   *harness.Manager
@@ -1114,6 +1385,9 @@ func (d *avenorHeadDriver) Prompt(ctx context.Context, head room.Head, prompt st
 	if err != nil {
 		return room.PromptResult{}, err
 	}
+	if err := ctx.Err(); err != nil {
+		return room.PromptResult{FinalText: target.finalText(), StopReason: "aborted", Blocked: true}, err
+	}
 	result, rerr := d.engine.Dispatch("run/prompt", promptParams, target)
 	if rerr != nil {
 		return room.PromptResult{FinalText: target.finalText()}, mapHarnessError(rerr)
@@ -1183,4 +1457,54 @@ func (d *avenorHeadDriver) AnswerPermission(ctx context.Context, head room.Head,
 		return false, nil
 	}
 	return run.target.AnswerPermission(askID, decision)
+}
+
+func (d *avenorHeadDriver) CanSteer(room.Head) bool { return false }
+
+func (d *avenorHeadDriver) Steer(_ context.Context, head room.Head, _ string) error {
+	return roomDriverError(room.DataUnavailable, "harness %q does not support steering", head.Harness)
+}
+
+func (d *avenorHeadDriver) ReadSessionHandoff(_ context.Context, sessionID, harnessName, workingDir string) (string, error) {
+	if d.engine == nil {
+		return "", nil
+	}
+	rawParams, err := json.Marshal(map[string]any{
+		"session_id":       sessionID,
+		"limit":            handoffHistoryLimit,
+		"include_thinking": false,
+	})
+	if err != nil {
+		return "", err
+	}
+	res, rerr := d.engine.Dispatch("session/history", rawParams, nil)
+	if rerr != nil {
+		return "", mapHarnessError(rerr)
+	}
+	data, err := json.Marshal(res)
+	if err != nil {
+		return "", err
+	}
+	var parsed struct {
+		Items []harness.HistoryItem `json:"items"`
+	}
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return "", err
+	}
+	return formatSessionHandoff(sessionID, harnessName, workingDir, parsed.Items), nil
+}
+
+func (d *avenorHeadDriver) CloseHeadSession(_ context.Context, _, sessionID string) error {
+	if d.engine == nil || strings.TrimSpace(sessionID) == "" {
+		return nil
+	}
+	params, err := json.Marshal(map[string]string{"session_id": sessionID})
+	if err != nil {
+		return err
+	}
+	_, rerr := d.engine.Dispatch("session/close", params, nil)
+	if rerr != nil {
+		return mapHarnessError(rerr)
+	}
+	return nil
 }
