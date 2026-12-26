@@ -2,7 +2,44 @@
 #![cfg(debug_assertions)]
 
 use serde_json::Value;
-use std::{env, fs, io::Write, path::Path, process::Command};
+use std::{
+    env, fs,
+    io::Write,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+fn shared_cache_dir(repo_root: &Path) -> PathBuf {
+    if let Ok(override_dir) = env::var("DERBY_SHARED_CACHE_DIR")
+        && !override_dir.is_empty()
+    {
+        return PathBuf::from(override_dir);
+    }
+    if let Ok(output) = Command::new("git")
+        .arg("-C")
+        .arg(repo_root)
+        .args(["rev-parse", "--git-common-dir"])
+        .output()
+        && output.status.success()
+    {
+        let raw = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        if !raw.is_empty() {
+            let common = Path::new(&raw);
+            let resolved = if common.is_absolute() {
+                common.to_path_buf()
+            } else {
+                repo_root.join(common)
+            };
+            if let Ok(canon) = fs::canonicalize(&resolved)
+                && canon.file_name().and_then(|name| name.to_str()) == Some(".git")
+                && let Some(parent) = canon.parent()
+            {
+                return parent.join(".cache");
+            }
+        }
+    }
+    repo_root.join(".cache")
+}
 
 #[test]
 fn fixture_goldens() {
@@ -10,7 +47,7 @@ fn fixture_goldens() {
         .ancestors()
         .nth(3)
         .unwrap();
-    let cache = root.join(".cache");
+    let cache = shared_cache_dir(root);
     let renderer = cache.join("swiftshader");
     let icd = renderer.join("vk_swiftshader_icd.json");
     let bless = env::var("DERBY_BLESS").as_deref() == Ok("1");

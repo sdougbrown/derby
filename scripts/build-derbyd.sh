@@ -2,6 +2,7 @@
 set -euo pipefail
 export GOTOOLCHAIN=auto
 cd "$(dirname "$0")/.."
+source scripts/shared-cache-env.sh
 output=${1:?usage: scripts/build-derbyd.sh OUTPUT}
 scripts/build-derby-web.sh
 web=bridge/cmd/derbyd/web

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-GOCACHE=$PWD/.gocache GOMODCACHE=$PWD/.gomodcache go vet ./...
+source scripts/shared-cache-env.sh
+go vet ./...

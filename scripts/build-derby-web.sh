@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd "$(dirname "$0")/../client"
+cd "$(dirname "$0")/.."
+source scripts/shared-cache-env.sh
+cd client
 export GOTOOLCHAIN=auto
 
 # Use Cargo's checkout, including its pinned loader and font handling. Rune
@@ -10,7 +12,7 @@ rune=$(cargo metadata --format-version 1 --locked --filter-platform wasm32-unkno
 manifest = next(p["manifest_path"] for p in json.load(sys.stdin)["packages"] if p["name"] == "rune")
 print(pathlib.Path(manifest).parents[2])')
 mkdir -p target
-out=$(mktemp -d "$PWD/target/web.XXXXXXXX")
+out=$(mktemp -d target/web.XXXXXXXX)
 trap 'rm -rf "$out"' EXIT
 bash "$rune/scripts/web-build.sh" derby-ui --dual-gpu --out "$out"
 cp web/* "$out/"
