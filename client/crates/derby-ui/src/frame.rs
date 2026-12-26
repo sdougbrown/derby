@@ -47,6 +47,14 @@ impl Frame {
         }
     }
 
+    pub fn keyboard_hint(self, hint: &'static str) -> Option<&'static str> {
+        (!self.touch).then_some(hint)
+    }
+
+    pub fn keyboard_description(self, description: &'static str) -> &'static str {
+        self.keyboard_hint(description).unwrap_or("")
+    }
+
     pub fn chips_in_header(self) -> bool {
         !self.compact() && self.height < 390.0
     }

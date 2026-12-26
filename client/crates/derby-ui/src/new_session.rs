@@ -1394,11 +1394,7 @@ fn composer(s: &State, frame: Frame) -> El {
             k.c.bg_accent,
         ))
         .label("Prompt")
-        .description(if frame.touch {
-            ""
-        } else {
-            "Enter sends. Shift+Enter or Ctrl+J adds a line."
-        })
+        .description(frame.keyboard_description("Enter sends. Shift+Enter or Ctrl+J adds a line."))
         .on_key_preview(|s: &mut State, event, tx: &mut Tx| {
             if crate::completion::new_session_key(s, event, tx) {
                 return true;
@@ -1452,16 +1448,11 @@ fn composer(s: &State, frame: Frame) -> El {
                 .pb(8.0)
                 .gap(8.0)
                 .center_y()
-                .child(if frame.touch {
-                    el().grow(1.0)
-                } else {
-                    text("Enter to send · Shift+Enter for a new line")
-                        .font(k.ty.small)
-                        .color(k.c.text_muted)
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .truncate()
-                })
+                .child(crate::chat_room::composer_footer_hint(
+                    frame,
+                    frame.keyboard_hint("Enter to send · Shift+Enter for a new line"),
+                    None,
+                ))
                 .child(send_button(s, frame, &style)),
         )
 }
@@ -1510,52 +1501,23 @@ fn compact_target_button(
     participants: &[ParticipantChip],
     effective: &room_target::EffectiveTarget,
 ) -> El {
-    let k = frame.k;
-    let c = &k.c;
-    let (label, harness) = match effective {
-        room_target::EffectiveTarget::All => ("All".to_owned(), None),
-        room_target::EffectiveTarget::Agents(names) if names.len() == 1 => {
-            let p = participants
-                .iter()
-                .find(|p| p.name.eq_ignore_ascii_case(&names[0]));
-            (names[0].clone(), p.and_then(|p| p.harness.clone()))
-        }
-        room_target::EffectiveTarget::Agents(names) => (format!("{} agents", names.len()), None),
-    };
-    let open = s.model.new_draft.room.compact_targets_open;
-    let mut btn = row()
-        .key("new-session-target-compact")
-        .role("button")
-        .label(format!("Target: {label}"))
-        .has_popup(HasPopup::Dialog)
-        .expanded(open)
-        .focusable(true)
-        .press_on_return()
-        .h(frame.target(32.0))
-        .px(8.0)
-        .gap(6.0)
-        .center_y()
-        .shrink()
-        .radius(k.radius.md)
-        .border(1.0, if open { c.bg_accent } else { c.border_base })
-        .hover_fill(c.hover)
-        .focus_ring(2.0, -1.0, c.bg_accent);
-    if let Some(harness) = harness.as_deref() {
-        btn = btn.child(
-            icon(crate::icons::harness_icon(harness), 14.0)
-                .color(c.text_base)
-                .a11y_hidden(),
-        );
-    }
-    btn.child(text(&label).font(k.ty.ui_medium).color(c.text_base))
-        .child(icon(k.glyph.chevron_down, 13.0).color(c.icon_muted))
-        .on_press(|s: &mut State, tx: &mut Tx| {
+    crate::chat_room::compact_target_button(
+        frame,
+        crate::chat_room::CompactTargetSpec {
+            key_prefix: "new-session",
+            participants,
+            effective,
+            show_status: false,
+        },
+        s.model.new_draft.room.compact_targets_open,
+        |s, tx| {
             let opening = !s.model.new_draft.room.compact_targets_open;
             s.model.dispatch(Action::ToggleNewRoomCompactTargets);
             if opening {
                 tx.focus_when_shown("new-session-compact-target-all", true);
             }
-        })
+        },
+    )
 }
 
 fn room_composer(s: &State, frame: Frame) -> El {
@@ -1571,8 +1533,7 @@ fn room_composer(s: &State, frame: Frame) -> El {
         6
     };
     let participants = new_room_participants(s);
-    let compact_target_mode = participants.len() > 1
-        && (frame.height < 320.0 || (frame.compact() && frame.height < 500.0));
+    let compact_target_mode = crate::chat_room::compact_target_mode(frame, participants.len());
     let agent_names: Vec<String> = participants.iter().map(|p| p.name.clone()).collect();
     let presentation = room_target::present_composer(
         &draft.prompt,
@@ -1612,11 +1573,9 @@ fn room_composer(s: &State, frame: Frame) -> El {
         .plain()
         .spans(spans)
         .label("Prompt")
-        .description(if frame.touch {
-            ""
-        } else {
-            "Enter sends. Shift+Enter or Ctrl+J adds a line. Alt+Up/Down switches agent."
-        })
+        .description(frame.keyboard_description(
+            "Enter sends. Shift+Enter or Ctrl+J adds a line. Alt+Up/Down switches agent.",
+        ))
         .on_key_preview(|s: &mut State, event, tx: &mut Tx| {
             if crate::completion::new_session_key(s, event, tx) {
                 return true;
@@ -1736,16 +1695,11 @@ fn room_composer(s: &State, frame: Frame) -> El {
         footer = footer.child(compact_target_button(s, frame, &participants, effective));
     }
     footer = footer
-        .child(if frame.touch {
-            el().grow(1.0)
-        } else {
-            text("Enter to send · Alt+↑↓ to switch agent")
-                .font(k.ty.small)
-                .color(c.text_muted)
-                .grow(1.0)
-                .min_w(0.0)
-                .truncate()
-        })
+        .child(crate::chat_room::composer_footer_hint(
+            frame,
+            frame.keyboard_hint("Enter to send · Alt+↑↓ to switch agent"),
+            None,
+        ))
         .child(send_btn);
     panel.child(field).child(footer)
 }
@@ -1783,11 +1737,7 @@ pub(crate) fn popover(s: &State, frame: Frame) -> Option<El> {
     let view = s.model.view();
     if view == ActiveView::NewSession && s.model.new_draft.room.compact_targets_open {
         let participants = new_room_participants(s);
-        let compact_target_mode = participants.len() > 1
-            && (frame.height < 320.0 || (frame.compact() && frame.height < 500.0));
-        if compact_target_mode {
-            let k = frame.k;
-            let c = &k.c;
+        if crate::chat_room::compact_target_mode(frame, participants.len()) {
             let draft = &s.model.new_draft;
             let agent_names: Vec<String> = participants.iter().map(|p| p.name.clone()).collect();
             let pills: Vec<_> = draft.prompt.pills().map(|(r, _)| r).collect();
@@ -1798,109 +1748,26 @@ pub(crate) fn popover(s: &State, frame: Frame) -> Option<El> {
                 &draft.room.target,
                 &draft.room.skipped_mentions,
             );
-            let all_selected = matches!(effective, room_target::EffectiveTarget::All);
-            let mut list = col()
-                .role("listbox")
-                .label("Target agent")
-                .w_full()
-                .gap(2.0)
-                .min_h(0.0)
-                .shrink()
-                .scroll(Default::default())
-                .child(
-                    row()
-                        .key("new-session-compact-target-all")
-                        .role("option")
-                        .label("All agents")
-                        .a11y_selected(all_selected)
-                        .focusable(true)
-                        .press_on_return()
-                        .w_full()
-                        .h(frame.target(36.0))
-                        .px(10.0)
-                        .center_y()
-                        .radius(k.radius.md)
-                        .fill(if all_selected {
-                            c.bg_accent.alpha(0.14)
-                        } else {
-                            Color::TRANSPARENT
-                        })
-                        .hover_fill(c.hover)
-                        .child(text("All").font(k.ty.ui_medium).color(c.text_base))
-                        .on_press(|s: &mut State, _: &mut Tx| {
-                            s.model
-                                .dispatch(Action::SelectNewRoomTarget(RoomTarget::All));
-                        }),
-                );
-            for p in &participants {
-                let selected = match &effective {
-                    room_target::EffectiveTarget::All => false,
-                    room_target::EffectiveTarget::Agents(names) => {
-                        names.iter().any(|n| n.eq_ignore_ascii_case(&p.name))
-                    }
-                };
-                let name = p.name.clone();
-                let mut item = row()
-                    .key(format!("new-session-compact-target-{}", p.id))
-                    .role("option")
-                    .label(&p.name)
-                    .a11y_selected(selected)
-                    .focusable(true)
-                    .press_on_return()
-                    .w_full()
-                    .h(frame.target(36.0))
-                    .px(10.0)
-                    .gap(8.0)
-                    .center_y()
-                    .radius(k.radius.md)
-                    .fill(if selected {
-                        c.bg_accent.alpha(0.14)
-                    } else {
-                        Color::TRANSPARENT
-                    })
-                    .hover_fill(c.hover);
-                if let Some(harness) = p.harness.as_deref() {
-                    item = item.child(
-                        icon(crate::icons::harness_icon(harness), 14.0)
-                            .color(c.text_muted)
-                            .a11y_hidden(),
-                    );
-                }
-                item = item
-                    .child(
-                        text(&p.name)
-                            .font(k.ty.ui_medium)
-                            .color(c.text_base)
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .truncate(),
-                    )
-                    .on_press(move |s: &mut State, _: &mut Tx| {
-                        s.model
-                            .dispatch(Action::SelectNewRoomTarget(RoomTarget::Agent(name.clone())));
-                    });
-                list = list.child(item);
-            }
-            return Some(
-                col()
-                    .key("new-session-compact-targets-popover")
-                    .role("dialog")
-                    .label("Choose target agent")
-                    .modal(true, |s: &mut State| {
-                        s.model.new_draft.room.compact_targets_open = false
-                    })
-                    .focus_return("new-session-target-compact")
-                    .w((frame.width - 24.0).min(260.0))
-                    .max_h(frame.height * 0.55)
-                    .anchored_fit("new-session-target-compact", Side::Top, Align::Start, 4.0)
-                    .anchored_in("main")
-                    .radius(k.radius.lg)
-                    .fill(c.surface_float)
-                    .border(1.0, c.border_base)
-                    .shadow(2.0, 8.0, Color::BLACK.alpha(0.24))
-                    .padding(6.0)
-                    .child(list),
-            );
+            return Some(crate::chat_room::compact_target_popover(
+                frame,
+                crate::chat_room::CompactTargetSpec {
+                    key_prefix: "new-session",
+                    participants: &participants,
+                    effective: &effective,
+                    show_status: false,
+                },
+                |s| s.model.new_draft.room.compact_targets_open = false,
+                |s, _| {
+                    s.model
+                        .dispatch(Action::SelectNewRoomTarget(RoomTarget::All));
+                },
+                |s, _, participant| {
+                    s.model
+                        .dispatch(Action::SelectNewRoomTarget(RoomTarget::Agent(
+                            participant.name.clone(),
+                        )));
+                },
+            ));
         }
     }
     if !(view == ActiveView::NewSession || view == ActiveView::Room || view == ActiveView::Session)

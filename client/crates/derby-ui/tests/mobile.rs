@@ -623,7 +623,10 @@ fn phone_back_to_room_bottom_nav_and_room_share_text_preserve_room() {
         .model
         .room_share_text(&room_id)
         .expect("room_share_text should format watched room events");
-    assert!(shared.contains("alpha"));
+    assert!(shared.starts_with("Rollout room\n\n"));
+    assert!(shared.contains("You: Plan the rollout for the new cache."));
+    assert!(shared.contains("alpha: I’ll inspect the build first."));
+    assert!(shared.contains("alpha: Running the test suite…"));
 
     // Drill into an agent's session from the compact room menu, then return via back-to-room.
     tap(&mut rt, "room-actions");

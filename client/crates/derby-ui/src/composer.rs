@@ -454,11 +454,9 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
             k.c.bg_accent,
         ))
         .label("Message")
-        .description(if touch {
-            ""
-        } else {
-            "Shift+Enter or Ctrl+J adds a line. Shift+Tab cycles reasoning while idle."
-        })
+        .description(frame.keyboard_description(
+            "Shift+Enter or Ctrl+J adds a line. Shift+Tab cycles reasoning while idle.",
+        ))
         .on_key_preview(|s: &mut State, event, _| {
             if event.mods.ctrl || event.mods.cmd {
                 let j = match &event.key {
