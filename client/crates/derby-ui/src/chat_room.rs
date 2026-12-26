@@ -2,7 +2,7 @@
 //! cards and target-chip composer. Rooms and groups render the same pieces.
 use crate::{Frame, State};
 use derby_theme::TranscriptStyle;
-use rune::{Color, El, Key, TextEdit, Tx, col, el, icon, row, text};
+use rune::{Align, Color, El, HasPopup, Key, Side, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit_core::{Markdown, Spinner, TextArea};
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -116,7 +116,7 @@ pub fn roster_strip(
                 "group"
             })
             .label(&label)
-            .h(frame.layout.target(30.0))
+            .h(frame.target(30.0))
             .px(8.0)
             .gap(6.0)
             .center_y()
@@ -213,7 +213,7 @@ pub struct MessageCard<'a> {
     pub participants: &'a [String],
 }
 
-fn strip_room_tokens(body: &str) -> (String, Vec<String>) {
+pub(crate) fn strip_room_tokens(body: &str) -> (String, Vec<String>) {
     let mut out = String::new();
     let mut tokens = Vec::new();
     let mut rest = body;
@@ -473,7 +473,7 @@ pub fn permission_card(
             .label(label)
             .focusable(true)
             .press_on_return()
-            .h(style.layout.target(32.0))
+            .h(frame.target(32.0))
             .px(14.0)
             .center()
             .radius(k.radius.md)
@@ -615,7 +615,7 @@ fn target_chip(
         .focusable(enabled)
         .press_on_return()
         .disabled(!enabled)
-        .h(frame.layout.target(26.0))
+        .h(frame.target(26.0))
         .px(8.0)
         .gap(5.0)
         .center_y()
@@ -664,11 +664,7 @@ pub(crate) fn agent_target_strip(
 ) -> El {
     let k = frame.k;
     let c = &k.c;
-    let chip_height = if frame.layout == derby_theme::Layout::Wide {
-        28.0
-    } else {
-        44.0
-    };
+    let chip_height = frame.target(28.0);
     let all_selected = matches!(effective, crate::room_target::EffectiveTarget::All);
     let select_agent = Rc::new(on_select_agent);
     let mut strip = row()
@@ -781,6 +777,229 @@ pub(crate) fn agent_target_strip(
     strip
 }
 
+/// Returns true when multi-agent composers should replace the horizontal target
+/// chip strip with a compact footer button and modal target picker.
+pub(crate) fn compact_target_mode(frame: Frame, participant_count: usize) -> bool {
+    participant_count > 1 && (frame.height < 320.0 || (frame.compact() && frame.height < 500.0))
+}
+
+pub(crate) struct CompactTargetSpec<'a> {
+    pub key_prefix: &'a str,
+    pub participants: &'a [ParticipantChip],
+    pub effective: &'a crate::room_target::EffectiveTarget,
+    pub show_status: bool,
+}
+
+/// Shared compact-height footer target button used by both the multi-agent room
+/// composer and the multi-agent New Session composer.
+pub(crate) fn compact_target_button(
+    frame: Frame,
+    spec: CompactTargetSpec<'_>,
+    open: bool,
+    on_toggle: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    let k = frame.k;
+    let c = &k.c;
+    let any_waiting = spec.show_status
+        && spec
+            .participants
+            .iter()
+            .any(|p| p.status == ParticipantStatus::Waiting);
+    let (label, harness, status) = match spec.effective {
+        crate::room_target::EffectiveTarget::All => {
+            ("All".to_owned(), None, ParticipantStatus::Idle)
+        }
+        crate::room_target::EffectiveTarget::Agents(names) if names.len() == 1 => {
+            let p = spec
+                .participants
+                .iter()
+                .find(|p| p.name.eq_ignore_ascii_case(&names[0]));
+            (
+                names[0].clone(),
+                p.and_then(|p| p.harness.clone()),
+                p.map_or(ParticipantStatus::Idle, |p| p.status),
+            )
+        }
+        crate::room_target::EffectiveTarget::Agents(names) => (
+            format!("{} agents", names.len()),
+            None,
+            ParticipantStatus::Idle,
+        ),
+    };
+    let display_status = if any_waiting {
+        ParticipantStatus::Waiting
+    } else if spec.show_status {
+        status
+    } else {
+        ParticipantStatus::Idle
+    };
+    let mut btn = row()
+        .key(format!("{}-target-compact", spec.key_prefix))
+        .role("button")
+        .label(if any_waiting {
+            format!("Target: {label}, waiting for permission")
+        } else {
+            format!("Target: {label}")
+        })
+        .has_popup(HasPopup::Dialog)
+        .expanded(open)
+        .focusable(true)
+        .press_on_return()
+        .h(frame.target(32.0))
+        .px(8.0)
+        .gap(6.0)
+        .center_y()
+        .shrink()
+        .radius(k.radius.md)
+        .border(1.0, if open { c.bg_accent } else { c.border_base })
+        .hover_fill(c.hover)
+        .focus_ring(2.0, -1.0, c.bg_accent);
+    if let Some(harness) = harness.as_deref() {
+        btn = btn.child(
+            icon(crate::icons::harness_icon(harness), 14.0)
+                .color(c.text_base)
+                .a11y_hidden(),
+        );
+    }
+    btn = btn.child(text(&label).font(k.ty.ui_medium).color(c.text_base));
+    if display_status != ParticipantStatus::Idle {
+        btn = btn.child(crate::room::status_slot(frame, display_status));
+    }
+    btn.child(icon(k.glyph.chevron_down, 13.0).color(c.icon_muted))
+        .on_press(move |s: &mut State, tx: &mut Tx| on_toggle(s, tx))
+}
+
+/// Shared compact-height modal target picker popover used by both the multi-agent
+/// room composer and the multi-agent New Session composer.
+pub(crate) fn compact_target_popover(
+    frame: Frame,
+    spec: CompactTargetSpec<'_>,
+    on_dismiss: impl Fn(&mut State) + 'static,
+    on_select_all: impl Fn(&mut State, &mut Tx) + 'static,
+    on_select_agent: impl Fn(&mut State, &mut Tx, &ParticipantChip) + 'static,
+) -> El {
+    let k = frame.k;
+    let c = &k.c;
+    let prefix = spec.key_prefix;
+    let anchor = format!("{prefix}-target-compact");
+    let all_selected = matches!(spec.effective, crate::room_target::EffectiveTarget::All);
+    let select_agent = Rc::new(on_select_agent);
+    let mut list = col()
+        .role("listbox")
+        .label("Target agent")
+        .w_full()
+        .gap(2.0)
+        .min_h(0.0)
+        .shrink()
+        .scroll(Default::default())
+        .child(
+            row()
+                .key(format!("{prefix}-compact-target-all"))
+                .role("option")
+                .label("All agents")
+                .a11y_selected(all_selected)
+                .focusable(true)
+                .press_on_return()
+                .w_full()
+                .h(frame.target(36.0))
+                .px(10.0)
+                .center_y()
+                .radius(k.radius.md)
+                .fill(if all_selected {
+                    c.bg_accent.alpha(0.14)
+                } else {
+                    Color::TRANSPARENT
+                })
+                .hover_fill(c.hover)
+                .child(text("All").font(k.ty.ui_medium).color(c.text_base))
+                .on_press(move |s: &mut State, tx: &mut Tx| on_select_all(s, tx)),
+        );
+    for participant in spec.participants {
+        let selected = match spec.effective {
+            crate::room_target::EffectiveTarget::All => false,
+            crate::room_target::EffectiveTarget::Agents(names) => names
+                .iter()
+                .any(|n| n.eq_ignore_ascii_case(&participant.name)),
+        };
+        let cloned = participant.clone();
+        let on_agent = Rc::clone(&select_agent);
+        let mut item = row()
+            .key(format!("{prefix}-compact-target-{}", participant.id))
+            .role("option")
+            .label(&participant.name)
+            .a11y_selected(selected)
+            .focusable(true)
+            .press_on_return()
+            .w_full()
+            .h(frame.target(36.0))
+            .px(10.0)
+            .gap(8.0)
+            .center_y()
+            .radius(k.radius.md)
+            .fill(if selected {
+                c.bg_accent.alpha(0.14)
+            } else {
+                Color::TRANSPARENT
+            })
+            .hover_fill(c.hover);
+        if let Some(harness) = participant.harness.as_deref() {
+            item = item.child(
+                icon(crate::icons::harness_icon(harness), 14.0)
+                    .color(c.text_muted)
+                    .a11y_hidden(),
+            );
+        }
+        item = item.child(
+            text(&participant.name)
+                .font(k.ty.ui_medium)
+                .color(c.text_base)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
+        );
+        if spec.show_status {
+            item = item.child(crate::room::status_slot(frame, participant.status));
+        }
+        list =
+            list.child(item.on_press(move |s: &mut State, tx: &mut Tx| on_agent(s, tx, &cloned)));
+    }
+    col()
+        .key(format!("{prefix}-compact-targets-popover"))
+        .role("dialog")
+        .label("Choose target agent")
+        .modal(true, on_dismiss)
+        .focus_return(anchor.clone())
+        .w((frame.width - 24.0).min(260.0))
+        .max_h(frame.height * 0.55)
+        .anchored_fit(anchor, Side::Top, Align::Start, 4.0)
+        .anchored_in("main")
+        .radius(k.radius.lg)
+        .fill(c.surface_float)
+        .border(1.0, c.border_base)
+        .shadow(2.0, 8.0, Color::BLACK.alpha(0.24))
+        .padding(6.0)
+        .child(list)
+}
+
+/// Shared composer footer hint label that collapses to a spacer when empty.
+pub(crate) fn composer_footer_hint(frame: Frame, hint: Option<&str>, key: Option<&str>) -> El {
+    match hint.filter(|text| !text.is_empty()) {
+        Some(hint_text) => {
+            let mut label = text(hint_text)
+                .font(frame.k.ty.small)
+                .color(frame.k.c.text_muted)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate();
+            if let Some(key) = key {
+                label = label.key(key);
+            }
+            label
+        }
+        None => el().grow(1.0),
+    }
+}
+
 /// The shared target-chip composer with `@mention` suggestions and Stop.
 pub fn composer(frame: Frame, props: ComposerProps<'_>, handlers: ComposerHandlers) -> El {
     let k = frame.k;
@@ -871,7 +1090,7 @@ pub fn composer(frame: Frame, props: ComposerProps<'_>, handlers: ComposerHandle
                     .label(format!("Mention @{name}"))
                     .focusable(true)
                     .press_on_return()
-                    .h(frame.layout.target(24.0))
+                    .h(frame.target(24.0))
                     .px(7.0)
                     .gap(5.0)
                     .center_y()
@@ -939,14 +1158,13 @@ pub fn composer(frame: Frame, props: ComposerProps<'_>, handlers: ComposerHandle
         .min_h(style.target)
         .key(format!("{prefix}-input"));
 
-    let mut tail = row().w_full().px(8.0).pb(8.0).gap(8.0).center_y().child(
-        text(props.hint)
-            .font(k.ty.small)
-            .color(c.text_muted)
-            .grow(1.0)
-            .min_w(0.0)
-            .truncate(),
-    );
+    let mut tail = row()
+        .w_full()
+        .px(8.0)
+        .pb(8.0)
+        .gap(8.0)
+        .center_y()
+        .child(composer_footer_hint(frame, Some(props.hint), None));
     if props.turn_active
         && props.allow_stop
         && let Some(stop) = stop

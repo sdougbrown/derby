@@ -1279,7 +1279,6 @@
                                             336.0,
                                             24.0
                                           ],
-                                          "description": "Enter to send · Shift+Enter for a new line",
                                           "key": "input",
                                           "name": "Post to the group",
                                           "placeholder": "Post to the group…",
@@ -1301,19 +1300,6 @@
                                   ],
                                   "key": "group-input",
                                   "role": "group"
-                                },
-                                {
-                                  "actions": [
-                                    "scroll-into-view"
-                                  ],
-                                  "bounds": [
-                                    24.0,
-                                    1060.0,
-                                    253.7,
-                                    12.0
-                                  ],
-                                  "name": "Enter to send · Shift+Enter for a new line",
-                                  "role": "label"
                                 },
                                 {
                                   "actions": [

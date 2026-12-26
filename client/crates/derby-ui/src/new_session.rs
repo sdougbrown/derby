@@ -37,7 +37,7 @@ fn section_label(frame: Frame, label: &str) -> El {
 fn location_control(s: &State, frame: Frame) -> El {
     let k = frame.k;
     let c = &k.c;
-    let height = frame.layout.target(32.0);
+    let height = frame.target(32.0);
     let project = s
         .model
         .new_project
@@ -98,7 +98,7 @@ fn worktree_chip(
 ) -> El {
     let k = frame.k;
     let c = &k.c;
-    let height = frame.layout.target(28.0);
+    let height = frame.target(28.0);
     row()
         .key(key)
         .role("button")
@@ -190,7 +190,7 @@ fn worktree_section(
             .label("Worktree name")
             .placeholder("Worktree name (e.g. fix-cache)")
             .width(None)
-            .height(frame.layout.target(32.0))
+            .height(frame.target(32.0))
             .on_edit(|s: &mut State| &mut s.model.new_draft.new_worktree_name)
             .build(k)
             .key("new-worktree-name");
@@ -198,7 +198,7 @@ fn worktree_section(
             .label("Branch (optional)")
             .placeholder("Branch (optional — defaults to name)")
             .width(None)
-            .height(frame.layout.target(32.0))
+            .height(frame.target(32.0))
             .on_edit(|s: &mut State| &mut s.model.new_draft.new_worktree_branch)
             .build(k)
             .key("new-worktree-branch");
@@ -236,7 +236,7 @@ fn host_section(s: &State, frame: Frame) -> El {
         let k = frame.k;
         let c = &k.c;
         if s.multi_host() {
-            let height = frame.layout.target(30.0);
+            let height = frame.target(30.0);
             let mut group = col()
                 .key("host-choice")
                 .role("group")
@@ -328,7 +328,7 @@ fn add_agent_button(frame: Frame, key: &str) -> El {
         .description("Add another agent to start a multi-agent session")
         .focusable(true)
         .press_on_return()
-        .h(frame.layout.target(24.0))
+        .h(frame.target(24.0))
         .px(8.0)
         .center_y()
         .radius(k.radius.md)
@@ -366,7 +366,7 @@ fn harness_section(
     let choices = s.model.harness_choices()?;
     let k = frame.k;
     let c = &k.c;
-    let height = frame.layout.target(28.0);
+    let height = frame.target(28.0);
     let mut header = row()
         .w_full()
         .center_y()
@@ -439,7 +439,7 @@ pub(crate) fn model_trigger_for(
 ) -> El {
     let k = frame.k;
     let c = &k.c;
-    let height = frame.layout.target(32.0);
+    let height = frame.target(32.0);
     let label = s.model.new_model_trigger_label_for(target);
     let available = s.model.new_model_picker_available_for(target);
     let expanded = s.model.new_draft.picker_open && s.model.new_draft.picker_target == Some(target);
@@ -502,7 +502,7 @@ fn room_name_section(s: &State, frame: Frame) -> El {
         .label("Session name")
         .placeholder("Session name (optional — defaults from prompt)")
         .width(None)
-        .height(frame.layout.target(32.0))
+        .height(frame.target(32.0))
         .on_edit(|s: &mut State| &mut s.model.new_draft.room.name)
         .build(k)
         .key("new-room-name");
@@ -517,7 +517,7 @@ fn room_name_section(s: &State, frame: Frame) -> El {
 fn room_dispatch_section(s: &State, frame: Frame) -> El {
     let k = frame.k;
     let c = &k.c;
-    let height = frame.layout.target(28.0);
+    let height = frame.target(28.0);
     let current = s.model.new_draft.room.parallel;
     let item = |parallel: bool, key: &'static str, label: &'static str| -> El {
         let active = current == parallel;
@@ -579,7 +579,7 @@ pub(crate) fn head_harness_chips(
 ) -> El {
     let k = frame.k;
     let c = &k.c;
-    let chip_height = frame.layout.target(26.0);
+    let chip_height = frame.target(26.0);
     let current = s
         .model
         .head_draft(target)
@@ -757,8 +757,8 @@ pub(crate) fn head_placement_section(
 fn room_head_card(s: &State, frame: Frame, index: usize) -> El {
     let k = frame.k;
     let c = &k.c;
-    let height = frame.layout.target(32.0);
-    let chip_height = frame.layout.target(26.0);
+    let height = frame.target(32.0);
+    let chip_height = frame.target(26.0);
     let head = &s.model.new_draft.room.heads[index];
     let name_input = TextInput::new(&head.name)
         .label(format!("Agent {} name", index + 1))
@@ -977,7 +977,7 @@ fn room_heads_section(s: &State, frame: Frame) -> El {
         .focusable(can_add)
         .press_on_return()
         .disabled(!can_add)
-        .h(frame.layout.target(30.0))
+        .h(frame.target(30.0))
         .px(10.0)
         .center()
         .gap(6.0)
@@ -1060,13 +1060,14 @@ fn reasoning_section(
     if levels.is_empty() {
         return None;
     }
-    let height = frame.layout.target(28.0);
+    let height = frame.target(28.0);
     let selected = s.model.new_selected_reasoning();
     let mut choices = row()
         .key("new-reasoning-choice")
         .role("group")
         .label("Reasoning")
         .w_full()
+        .flex_wrap()
         .gap(4.0)
         .child(reasoning_chip(
             frame,
@@ -1116,7 +1117,7 @@ fn model_section(
             .label("Model")
             .placeholder("Model (agy default)")
             .width(None)
-            .height(frame.layout.target(32.0))
+            .height(frame.target(32.0))
             .on_edit(|s: &mut State| s.model.new_model_edit_mut())
             .build(k)
             .key("harness-model");
@@ -1180,12 +1181,13 @@ fn placement_section(
             placement.paddock,
         ));
     }
-    let height = frame.layout.target(28.0);
+    let height = frame.target(28.0);
     let mut choices = row()
         .key("placement-choice")
         .role("group")
         .label("Placement")
         .w_full()
+        .flex_wrap()
         .gap(4.0);
     for (key, label, value, paddock) in options {
         let active = selected == value;
@@ -1392,7 +1394,7 @@ fn composer(s: &State, frame: Frame) -> El {
             k.c.bg_accent,
         ))
         .label("Prompt")
-        .description("Enter sends. Shift+Enter or Ctrl+J adds a line.")
+        .description(frame.keyboard_description("Enter sends. Shift+Enter or Ctrl+J adds a line."))
         .on_key_preview(|s: &mut State, event, tx: &mut Tx| {
             if crate::completion::new_session_key(s, event, tx) {
                 return true;
@@ -1446,31 +1448,18 @@ fn composer(s: &State, frame: Frame) -> El {
                 .pb(8.0)
                 .gap(8.0)
                 .center_y()
-                .child(
-                    text("Enter to send · Shift+Enter for a new line")
-                        .font(k.ty.small)
-                        .color(k.c.text_muted)
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .truncate(),
-                )
+                .child(crate::chat_room::composer_footer_hint(
+                    frame,
+                    frame.keyboard_hint("Enter to send · Shift+Enter for a new line"),
+                    None,
+                ))
                 .child(send_button(s, frame, &style)),
         )
 }
 
-fn room_composer(s: &State, frame: Frame) -> El {
-    let k = frame.k;
-    let c = &k.c;
-    let style = ComposerStyle::new(k, frame.touch);
-    let draft = &s.model.new_draft;
-    let max_rows = if frame.height < 320.0 {
-        1
-    } else if frame.height < 500.0 {
-        2
-    } else {
-        6
-    };
-    let participants: Vec<ParticipantChip> = draft
+fn new_room_participants(s: &State) -> Vec<ParticipantChip> {
+    s.model
+        .new_draft
         .room
         .heads
         .iter()
@@ -1503,7 +1492,48 @@ fn room_composer(s: &State, frame: Frame) -> El {
                 clickable: true,
             })
         })
-        .collect();
+        .collect()
+}
+
+fn compact_target_button(
+    s: &State,
+    frame: Frame,
+    participants: &[ParticipantChip],
+    effective: &room_target::EffectiveTarget,
+) -> El {
+    crate::chat_room::compact_target_button(
+        frame,
+        crate::chat_room::CompactTargetSpec {
+            key_prefix: "new-session",
+            participants,
+            effective,
+            show_status: false,
+        },
+        s.model.new_draft.room.compact_targets_open,
+        |s, tx| {
+            let opening = !s.model.new_draft.room.compact_targets_open;
+            s.model.dispatch(Action::ToggleNewRoomCompactTargets);
+            if opening {
+                tx.focus_when_shown("new-session-compact-target-all", true);
+            }
+        },
+    )
+}
+
+fn room_composer(s: &State, frame: Frame) -> El {
+    let k = frame.k;
+    let c = &k.c;
+    let style = ComposerStyle::new(k, frame.touch);
+    let draft = &s.model.new_draft;
+    let max_rows = if frame.height < 320.0 {
+        1
+    } else if frame.height < 500.0 {
+        2
+    } else {
+        6
+    };
+    let participants = new_room_participants(s);
+    let compact_target_mode = crate::chat_room::compact_target_mode(frame, participants.len());
     let agent_names: Vec<String> = participants.iter().map(|p| p.name.clone()).collect();
     let presentation = room_target::present_composer(
         &draft.prompt,
@@ -1543,7 +1573,9 @@ fn room_composer(s: &State, frame: Frame) -> El {
         .plain()
         .spans(spans)
         .label("Prompt")
-        .description("Enter sends. Shift+Enter or Ctrl+J adds a line. Alt+Up/Down switches agent.")
+        .description(frame.keyboard_description(
+            "Enter sends. Shift+Enter or Ctrl+J adds a line. Alt+Up/Down switches agent.",
+        ))
         .on_key_preview(|s: &mut State, event, tx: &mut Tx| {
             if crate::completion::new_session_key(s, event, tx) {
                 return true;
@@ -1655,26 +1687,21 @@ fn room_composer(s: &State, frame: Frame) -> El {
                 style.border
             },
         );
-    if frame.height >= 320.0 && !(frame.compact() && frame.height < 500.0) {
+    if !compact_target_mode {
         panel = panel.child(chips);
     }
-    panel.child(field).child(
-        row()
-            .w_full()
-            .px(8.0)
-            .pb(8.0)
-            .gap(8.0)
-            .center_y()
-            .child(
-                text("Enter to send · Alt+↑↓ to switch agent")
-                    .font(k.ty.small)
-                    .color(c.text_muted)
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .truncate(),
-            )
-            .child(send_btn),
-    )
+    let mut footer = row().w_full().px(8.0).pb(8.0).gap(8.0).center_y();
+    if compact_target_mode {
+        footer = footer.child(compact_target_button(s, frame, &participants, effective));
+    }
+    footer = footer
+        .child(crate::chat_room::composer_footer_hint(
+            frame,
+            frame.keyboard_hint("Enter to send · Alt+↑↓ to switch agent"),
+            None,
+        ))
+        .child(send_btn);
+    panel.child(field).child(footer)
 }
 
 fn navigate(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
@@ -1708,6 +1735,41 @@ fn navigate(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 
 pub(crate) fn popover(s: &State, frame: Frame) -> Option<El> {
     let view = s.model.view();
+    if view == ActiveView::NewSession && s.model.new_draft.room.compact_targets_open {
+        let participants = new_room_participants(s);
+        if crate::chat_room::compact_target_mode(frame, participants.len()) {
+            let draft = &s.model.new_draft;
+            let agent_names: Vec<String> = participants.iter().map(|p| p.name.clone()).collect();
+            let pills: Vec<_> = draft.prompt.pills().map(|(r, _)| r).collect();
+            let effective = room_target::effective_target(
+                &draft.prompt.text,
+                &agent_names,
+                &pills,
+                &draft.room.target,
+                &draft.room.skipped_mentions,
+            );
+            return Some(crate::chat_room::compact_target_popover(
+                frame,
+                crate::chat_room::CompactTargetSpec {
+                    key_prefix: "new-session",
+                    participants: &participants,
+                    effective: &effective,
+                    show_status: false,
+                },
+                |s| s.model.new_draft.room.compact_targets_open = false,
+                |s, _| {
+                    s.model
+                        .dispatch(Action::SelectNewRoomTarget(RoomTarget::All));
+                },
+                |s, _, participant| {
+                    s.model
+                        .dispatch(Action::SelectNewRoomTarget(RoomTarget::Agent(
+                            participant.name.clone(),
+                        )));
+                },
+            ));
+        }
+    }
     if !(view == ActiveView::NewSession || view == ActiveView::Room || view == ActiveView::Session)
         || !s.model.new_draft.picker_open
     {
@@ -1760,7 +1822,7 @@ pub(crate) fn popover(s: &State, frame: Frame) -> Option<El> {
         .auto_complete(AutoComplete::List)
         .active_descendant(active_key.as_deref())
         .width(None)
-        .height(frame.layout.target(36.0))
+        .height(frame.target(36.0))
         .text_style(k.ty.ui)
         .on_edit(|s: &mut State| &mut s.model.new_draft.picker_search)
         .on_change(|s: &mut State, tx| {
@@ -1805,7 +1867,7 @@ pub(crate) fn popover(s: &State, frame: Frame) -> Option<El> {
         .label("Choose model")
         .modal(true, |s: &mut State| s.model.close_new_model_picker())
         .focus_return(focus_return)
-        .w(360.0)
+        .w((frame.width - 24.0).min(360.0))
         .max_h(frame.height * 0.6)
         .anchored_fit(anchor, Side::Bottom, Align::Start, 4.0)
         .anchored_in("main")

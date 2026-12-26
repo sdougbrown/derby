@@ -7,6 +7,7 @@ if [ "$(uname -s)" != "Darwin" ]; then
   exit 1
 fi
 cd "$(dirname "$0")/.."
+source scripts/shared-cache-env.sh
 app="${1:-dist/Derby.app}"
 case "$app" in
   /*) ;;

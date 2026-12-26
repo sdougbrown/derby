@@ -69,7 +69,7 @@ pub fn empty(s: &State, frame: Frame) -> El {
         .press_on_return()
         .focus_ring(2.0, -1.0, k.c.bg_accent)
         .center()
-        .h(frame.layout.target(derby_theme::TOUCH).max(40.0))
+        .h(frame.target(derby_theme::TOUCH).max(40.0))
         .px(16.0)
         .radius(k.radius.md)
         .fill(derby_theme::yellow())
@@ -134,7 +134,7 @@ fn worktree_switcher(frame: Frame, project: &Project) -> Option<El> {
             .focus_ring(1.0, -1.0, k.c.bg_accent)
             .hover_fill(k.c.hover)
             .center()
-            .h(frame.layout.target(28.0).max(24.0))
+            .h(frame.target(28.0).max(24.0))
             .px(8.0)
             .radius(k.radius.md)
             .child(
@@ -235,7 +235,7 @@ pub(crate) fn view(s: &State, frame: Frame, project: &Project) -> El {
             };
             let mut trigger = col()
                 .key(tab.key())
-                .h(frame.layout.target(36.0))
+                .h(frame.target(36.0))
                 .min_w(derby_theme::TOUCH)
                 .focus_ring(1.0, -1.0, k.c.bg_accent)
                 .hover_fill(k.c.hover)

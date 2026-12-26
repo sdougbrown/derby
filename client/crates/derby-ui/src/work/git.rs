@@ -241,7 +241,7 @@ impl View {
         f: impl Fn(&mut Git, &mut Tx) + 'static,
     ) -> El {
         let k = self.panel.frame.k;
-        let side = self.panel.frame.layout.target(32.0);
+        let side = self.panel.frame.target(32.0);
         row()
             .key(key)
             .role("button")
@@ -285,7 +285,7 @@ impl View {
             .a11y_selected(active)
             .focusable(true)
             .press_on_return()
-            .h(self.panel.frame.layout.target(28.0))
+            .h(self.panel.frame.target(28.0))
             .px(8.0)
             .center_y()
             .gap(6.0)
@@ -322,7 +322,7 @@ impl View {
                     .label("Worktree name")
                     .placeholder("Worktree name (e.g. fix-cache)")
                     .width(None)
-                    .height(self.panel.frame.layout.target(32.0))
+                    .height(self.panel.frame.target(32.0))
                     .on_edit(|s: &mut State| &mut s.model.work_mut().unwrap().git.new_worktree.name)
                     .build(k)
                     .key("worktree-new-name"),
@@ -332,7 +332,7 @@ impl View {
                     .label("Branch (optional)")
                     .placeholder("Branch (optional — defaults to name)")
                     .width(None)
-                    .height(self.panel.frame.layout.target(32.0))
+                    .height(self.panel.frame.target(32.0))
                     .on_edit(|s: &mut State| {
                         &mut s.model.work_mut().unwrap().git.new_worktree.branch
                     })

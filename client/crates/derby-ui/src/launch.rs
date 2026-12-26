@@ -60,6 +60,7 @@ pub(crate) struct Launch {
     inactive: BTreeMap<HostId, Model>,
     probes: BTreeMap<HostId, mpsc::Receiver<Local>>,
     pending: Option<Pending>,
+    #[cfg(not(target_os = "ios"))]
     local: Option<Local>,
     message: Option<String>,
 }
@@ -142,6 +143,7 @@ impl Launch {
             page: Page::Chooser,
             form: Default::default(),
             pending: None,
+            #[cfg(not(target_os = "ios"))]
             local: None,
             message: None,
         }
@@ -475,6 +477,7 @@ fn remove(s: &mut State, id: &HostId) -> Result<(), String> {
 
 /// Kick off a non-blocking local daemon check when Nodes opens and no status
 /// has been observed yet.
+#[cfg(not(target_os = "ios"))]
 pub(crate) fn check_local(s: &mut State) {
     let Some(l) = s.launch.as_deref_mut() else {
         return;
@@ -549,7 +552,10 @@ fn poll_launch(s: &mut State) -> bool {
         l.begin(Task::Check, None);
         return true;
     }
-    l.local = Some(local);
+    #[cfg(not(target_os = "ios"))]
+    {
+        l.local = Some(local);
+    }
     if ready && let Some(host) = job.connect {
         connect(s, host);
     }
@@ -558,7 +564,9 @@ fn poll_launch(s: &mut State) -> bool {
 
 pub(crate) fn chooser_scene(s: &mut State) {
     let stopped = || Local {
+        #[cfg(not(target_os = "ios"))]
         missing_binary: false,
+        #[cfg(not(target_os = "ios"))]
         update_available: false,
         probe: derby_hosts::LocalProbe {
             installed: true,
@@ -581,7 +589,10 @@ pub(crate) fn chooser_scene(s: &mut State) {
     )
     .unwrap();
     l.places.upsert(host).unwrap();
-    l.local = Some(stopped());
+    #[cfg(not(target_os = "ios"))]
+    {
+        l.local = Some(stopped());
+    }
     s.launch = Some(Box::new(l));
 }
 

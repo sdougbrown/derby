@@ -551,7 +551,7 @@ impl Browser {
             .disabled(!enabled)
             .focus_ring(1.0, 1.0, k.c.bg_accent)
             .center()
-            .h(self.frame.layout.target(30.0))
+            .h(self.frame.target(30.0))
             .px(16.0)
             .radius(k.radius.md)
             .fill(if enabled {

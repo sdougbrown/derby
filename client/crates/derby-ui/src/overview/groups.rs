@@ -956,7 +956,7 @@ fn composer(
             key_prefix: "group",
             label: "Post to the group",
             placeholder: "Post to the group…",
-            hint: "Enter to send · Shift+Enter for a new line",
+            hint: frame.keyboard_description("Enter to send · Shift+Enter for a new line"),
             edit: &detail.composer,
             participants,
             selected_targets: &detail.notify_targets,

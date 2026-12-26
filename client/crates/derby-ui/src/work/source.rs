@@ -246,7 +246,7 @@ impl Browser {
         f: impl Fn(&mut Source, &mut Tx) + 'static,
     ) -> El {
         let k = self.frame.k;
-        let side = self.frame.layout.target(32.0);
+        let side = self.frame.target(32.0);
         row()
             .key(key)
             .role("button")
@@ -330,7 +330,7 @@ impl Browser {
         let search = TextInput::new(&source.query)
             .placeholder("Search project")
             .label("Search project")
-            .height(self.frame.layout.target(32.0))
+            .height(self.frame.target(32.0))
             .width(None)
             .on_edit_opt(|s: &mut State| Some(&mut current(s)?.query))
             .on_change(debounce)
@@ -357,7 +357,7 @@ impl Browser {
             let glob = TextInput::new(&source.glob)
                 .placeholder("File glob")
                 .label("File glob")
-                .height(self.frame.layout.target(32.))
+                .height(self.frame.target(32.))
                 .width(None)
                 .on_edit_opt(|s: &mut State| Some(&mut current(s)?.glob))
                 .on_change(debounce)

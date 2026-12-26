@@ -230,6 +230,8 @@ pub enum Action {
         room_id: String,
         forward: bool,
     },
+    /// Toggle the compact-height footer target picker in the multi-agent New Session composer.
+    ToggleNewRoomCompactTargets,
     /// Select a persisted target in the multi-agent New Session composer.
     SelectNewRoomTarget(crate::room_target::RoomTarget),
     /// Cycle the persisted target in the multi-agent New Session composer.
@@ -329,6 +331,7 @@ pub enum Action {
     Fork(String),
     Kill(String),
     Share(String),
+    ShareRoom(String),
     Toggle(Section),
     Filter(String),
     SetSessionFilter(SessionFilter),
@@ -514,6 +517,7 @@ pub(crate) struct RoomDraft {
     pub heads: Vec<RoomHeadDraft>,
     pub target: crate::room_target::RoomTarget,
     pub skipped_mentions: BTreeSet<String>,
+    pub compact_targets_open: bool,
 }
 
 /// Persistent per-room composer state so drafts, paste pills, target selection,
@@ -592,6 +596,7 @@ pub struct Model {
     now_secs: Option<i64>,
     selected: Option<String>,
     selected_room: Option<String>,
+    last_viewed_room: bool,
     pub(crate) room_view: RoomView,
     pub(crate) room_drafts: BTreeMap<String, RoomSessionDraft>,
     pub(crate) room_send_outcomes: BTreeMap<String, derby_state::RoomSendOutcome>,
@@ -1140,6 +1145,7 @@ impl Model {
                 .is_none_or(|watched| watched.detail.room_id.to_string() != *id)
         {
             self.selected_room = None;
+            self.last_viewed_room = false;
             if self.view == ActiveView::Room {
                 self.view = ActiveView::Session;
             }
@@ -1185,6 +1191,7 @@ impl Model {
             now_secs: None,
             selected: None,
             selected_room: None,
+            last_viewed_room: false,
             room_view: RoomView::default(),
             room_drafts: BTreeMap::new(),
             room_send_outcomes: BTreeMap::new(),
@@ -1246,6 +1253,9 @@ impl Model {
         self.view
     }
     pub(crate) fn set_view(&mut self, view: ActiveView) {
+        if view == ActiveView::NewSession {
+            self.new_draft.room.compact_targets_open = false;
+        }
         self.view = view;
     }
     /// The project Work should open for: the remembered one, then the selected
@@ -1697,6 +1707,7 @@ impl Model {
         self.new_draft.room.heads.clear();
         self.new_draft.room.target = crate::room_target::RoomTarget::All;
         self.new_draft.room.skipped_mentions.clear();
+        self.new_draft.room.compact_targets_open = false;
         self.new_draft.completion = Default::default();
     }
 
@@ -2013,6 +2024,7 @@ impl Model {
         if !self.new_model_picker_available_for(target) {
             return;
         }
+        self.new_draft.room.compact_targets_open = false;
         self.new_draft.picker_open = true;
         self.new_draft.picker_target = Some(target);
         self.new_draft.picker_search = rune::TextEdit::default();
@@ -2053,6 +2065,7 @@ impl Model {
         self.new_draft.prompt = rune::TextEdit::default();
         self.new_draft.completion = Default::default();
         self.new_draft.picker_open = false;
+        self.new_draft.room.compact_targets_open = false;
         self.new_draft.picker_target = None;
         self.new_draft.picker_search = rune::TextEdit::default();
         self.new_draft.picker_active = 0;
@@ -2606,15 +2619,45 @@ impl Model {
                 crate::transcript::Entry::Unknown(text) => text.clone(),
                 _ => continue,
             };
-            if !out.is_empty() {
-                out.push_str("\n\n");
-            }
-            out.push_str(&line);
-            if out.len() > 100_000 {
-                let cut = out.floor_char_boundary(100_000);
-                out.truncate(cut);
-                out.push('…');
+            if !push_share_line(&mut out, &line) {
                 break;
+            }
+        }
+        (!out.trim().is_empty()).then_some(out)
+    }
+    pub fn room_share_text(&self, room_id: &str) -> Option<String> {
+        let watched = self
+            .watched_room()
+            .filter(|watched| watched.detail.room_id.to_string() == room_id)?;
+        let mut out = watched.detail.name.clone();
+        let mut open = true;
+        for event in &watched.events {
+            let (body, _) = crate::chat_room::strip_room_tokens(&event.body);
+            if body.is_empty() {
+                continue;
+            }
+            let line = match event.kind {
+                derby_wire::derby::RoomEventKind::HumanInput => format!("You: {body}"),
+                derby_wire::derby::RoomEventKind::HeadOutput
+                | derby_wire::derby::RoomEventKind::Governor
+                | derby_wire::derby::RoomEventKind::System => {
+                    format!("{}: {body}", event.author)
+                }
+            };
+            if !push_share_line(&mut out, &line) {
+                open = false;
+                break;
+            }
+        }
+        if open {
+            for (head, live) in &watched.streams {
+                let (body, _) = crate::chat_room::strip_room_tokens(&live.text);
+                if body.is_empty() {
+                    continue;
+                }
+                if !push_share_line(&mut out, &format!("{head}: {body}")) {
+                    break;
+                }
             }
         }
         (!out.trim().is_empty()).then_some(out)
@@ -2941,6 +2984,7 @@ impl Model {
         }
         self.work_id = None;
         self.overview = None;
+        self.last_viewed_room = false;
         self.view = ActiveView::Session;
         self.drafts.entry(id.clone()).or_default();
         if self.status.is_none() {
@@ -2956,12 +3000,34 @@ impl Model {
         self.selected_room.as_deref()
     }
 
+    pub fn has_active_session_or_room(&self) -> bool {
+        self.selected.is_some() || self.selected_room.is_some()
+    }
+
+    fn preferred_session_view(&self) -> ActiveView {
+        if self.selected_room.is_some() && (self.last_viewed_room || self.selected.is_none()) {
+            ActiveView::Room
+        } else {
+            ActiveView::Session
+        }
+    }
+
+    fn enter_new_session(&mut self) {
+        self.mode = Mode::Browse;
+        self.overview = None;
+        self.new_draft.room.compact_targets_open = false;
+        self.view = ActiveView::NewSession;
+        let harness = self.new_harness.clone();
+        self.ensure_harness_catalog_for(&harness);
+    }
+
     pub(crate) fn room_expanded(&self, room_id: &str) -> bool {
         self.expanded_rooms.contains(room_id)
     }
 
     pub(crate) fn open_fixture_room(&mut self, room_id: &str) {
         self.selected_room = Some(room_id.to_owned());
+        self.last_viewed_room = true;
         self.room_view.room_id = Some(room_id.to_owned());
         self.view = ActiveView::Room;
         self.mode = Mode::Browse;
@@ -2982,6 +3048,7 @@ impl Model {
             self.room_view.reset(Some(room_id.clone()));
         }
         self.selected_room = Some(room_id.clone());
+        self.last_viewed_room = true;
         self.view = ActiveView::Room;
         self.mode = Mode::Browse;
         self.work_id = None;
@@ -3228,11 +3295,7 @@ impl Model {
                 NewSessionIn(id) if self.projects.contains_key(id) => {
                     live.host().action(SetNewProject(Some(id.clone())));
                     self.set_new_project(Some(id.clone()));
-                    self.mode = Mode::Browse;
-                    self.overview = None;
-                    self.view = ActiveView::NewSession;
-                    let harness = self.new_harness.clone();
-                    self.ensure_harness_catalog_for(&harness);
+                    self.enter_new_session();
                     return;
                 }
                 CreateAndSend { prompt, .. } if !prompt.trim().is_empty() => {
@@ -3323,24 +3386,16 @@ impl Model {
                 self.mode = Mode::Browse;
                 self.work_id = None;
                 self.overview = None;
-                self.view = ActiveView::Session;
+                self.view = self.preferred_session_view();
                 return;
             }
             ShowNewSession => {
-                self.mode = Mode::Browse;
-                self.overview = None;
-                self.view = ActiveView::NewSession;
-                let harness = self.new_harness.clone();
-                self.ensure_harness_catalog_for(&harness);
+                self.enter_new_session();
                 return;
             }
             NewSessionIn(id) if self.projects.contains_key(&id) => {
-                self.mode = Mode::Browse;
-                self.overview = None;
                 self.new_project = Some(id);
-                self.view = ActiveView::NewSession;
-                let harness = self.new_harness.clone();
-                self.ensure_harness_catalog_for(&harness);
+                self.enter_new_session();
                 return;
             }
             SelectRoom(id) => return self.select_room(id),
@@ -3441,10 +3496,19 @@ impl Model {
                 );
                 return;
             }
+            ToggleNewRoomCompactTargets => {
+                let open = !self.new_draft.room.compact_targets_open;
+                self.new_draft.room.compact_targets_open = open;
+                if open {
+                    self.close_new_model_picker();
+                }
+                return;
+            }
             SelectNewRoomTarget(target) => {
                 let agent_names = self.new_room_head_names();
                 self.new_draft.room.target =
                     crate::room_target::reconcile_target(&target, &agent_names);
+                self.new_draft.room.compact_targets_open = false;
                 let pills: Vec<_> = self.new_draft.prompt.pills().map(|(r, _)| r).collect();
                 crate::room_target::skip_current_mentions(
                     &self.new_draft.prompt.text,
@@ -3922,7 +3986,7 @@ impl Model {
             }
             BackToSessions if self.overview.is_some() || self.view == ActiveView::Overview => {
                 self.overview = None;
-                self.view = ActiveView::Session;
+                self.view = self.preferred_session_view();
             }
             BackToSessions if self.work_id.is_some() || self.view == ActiveView::Work => {
                 let project = self.work_id.take();
@@ -3930,28 +3994,44 @@ impl Model {
                     self.collapsed.remove(&Section::Project(id.clone()));
                 }
                 self.filter.clear();
-                self.view = ActiveView::Session;
-                if let Some(project) = &project
-                    && !self
+                let room_in_project = project.as_deref().is_some_and(|project| {
+                    self.preferred_session_view() == ActiveView::Room
+                        && self
+                            .selected_room
+                            .as_deref()
+                            .and_then(|id| self.room_summary(id))
+                            .and_then(|room| room.project_id.as_deref())
+                            .map(String::as_str)
+                            == Some(project)
+                });
+                if room_in_project {
+                    self.view = ActiveView::Room;
+                } else if let Some(project) = &project {
+                    self.view = ActiveView::Session;
+                    self.last_viewed_room = false;
+                    if !self
                         .selected()
                         .is_some_and(|s| s.project_id.as_deref() == Some(project.as_str()))
-                {
-                    self.selected = None;
-                    if let Some(session) = self
-                        .sessions
-                        .values()
-                        .find(|s| s.project_id.as_deref() == Some(project.as_str()))
                     {
-                        let id = session.id.clone();
-                        if let Some(live) = &self.live {
-                            live.host().action(Select(id.clone()));
+                        self.selected = None;
+                        if let Some(session) = self
+                            .sessions
+                            .values()
+                            .find(|s| s.project_id.as_deref() == Some(project.as_str()))
+                        {
+                            let id = session.id.clone();
+                            if let Some(live) = &self.live {
+                                live.host().action(Select(id.clone()));
+                            }
+                            self.select(id);
                         }
-                        self.select(id);
                     }
+                } else {
+                    self.view = self.preferred_session_view();
                 }
             }
-            BackToSessions if self.view != ActiveView::Session => {
-                self.view = ActiveView::Session;
+            BackToSessions if self.view != self.preferred_session_view() => {
+                self.view = self.preferred_session_view();
             }
             Answer(answer) if self.active(&answer.session_id, Mode::Browse) => {
                 if let Some(t) = self.transcripts.get_mut(&answer.session_id) {
@@ -4524,6 +4604,7 @@ impl Model {
         });
         self.room_view.reset(Some(room_id.clone()));
         self.selected_room = Some(room_id);
+        self.last_viewed_room = true;
         self.view = ActiveView::Room;
         self.mode = Mode::Browse;
         self.overview = None;
@@ -4922,6 +5003,7 @@ impl Model {
         }
         if self.selected_room.as_deref() == Some(room_id) {
             self.selected_room = None;
+            self.last_viewed_room = false;
             if self.view == ActiveView::Room {
                 self.view = ActiveView::Session;
             }
@@ -4930,6 +5012,22 @@ impl Model {
         self.room_drafts.remove(room_id);
         self.room_view.delete_confirm = false;
     }
+}
+
+const SHARE_TEXT_LIMIT: usize = 100_000;
+
+fn push_share_line(out: &mut String, line: &str) -> bool {
+    if !out.is_empty() {
+        out.push_str("\n\n");
+    }
+    out.push_str(line);
+    if out.len() > SHARE_TEXT_LIMIT {
+        let cut = out.floor_char_boundary(SHARE_TEXT_LIMIT);
+        out.truncate(cut);
+        out.push('…');
+        return false;
+    }
+    true
 }
 
 fn slug_words(text: &str) -> Vec<String> {

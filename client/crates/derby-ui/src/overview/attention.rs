@@ -201,7 +201,7 @@ fn controls(frame: Frame, attention: &Attention, ended_count: usize) -> El {
         .label("Filter conversations")
         .placeholder("Filter conversations")
         .width(None)
-        .height(frame.layout.target(32.0))
+        .height(frame.target(32.0))
         .text_style(k.ty.ui)
         .on_edit_opt(|s: &mut State| Some(&mut s.model.overview_mut()?.attention.filter))
         .build(k)

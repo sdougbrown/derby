@@ -147,7 +147,7 @@ fn navigate(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 
 fn action(frame: Frame, key: &str, label: &str) -> El {
     let k = frame.k;
-    let target = frame.layout.target(32.0);
+    let target = frame.target(32.0);
     row()
         .key(key)
         .role("button")
@@ -282,7 +282,7 @@ pub(crate) fn chips(s: &State, frame: Frame) -> El {
     let form = s.model.settings();
     let working = s.model.working();
     let k = frame.k;
-    let target = frame.layout.target(32.0);
+    let target = frame.target(32.0);
     let mut chips = row().gap(4.0).center_y();
     for field in [Field::ChatModel, Field::Reasoning] {
         let reason = match form {
@@ -374,7 +374,7 @@ fn search(frame: Frame, picker: &Picker, form: &Settings, active: Option<String>
         .active_descendant(active)
         .invalid(invalid(form, picker.field))
         .width(None)
-        .height(frame.layout.target(36.0))
+        .height(frame.target(36.0))
         .text_style(k.ty.ui)
         .on_edit_opt(|s: &mut State| Some(&mut current(s)?.picker.as_mut()?.search))
         .on_change(|s: &mut State, tx| {

@@ -92,10 +92,7 @@ fn button(
                     .a11y_hidden(),
             );
     } else {
-        item = item
-            .w(RAIL_WIDTH - 12.0)
-            .h(frame.layout.target(40.0))
-            .child(glyph);
+        item = item.w(RAIL_WIDTH - 12.0).h(frame.target(40.0)).child(glyph);
         if def.active {
             item = item.child(
                 el().pin(None, Some(0.0), Some(0.0), None)
@@ -170,7 +167,7 @@ fn wire(frame: Frame, s: &State, compact: bool) -> Vec<El> {
                 if compact {
                     let on_sessions =
                         matches!(s.model.view(), ActiveView::Session | ActiveView::Room);
-                    if on_sessions || s.model.selected_id().is_none() {
+                    if on_sessions || !s.model.has_active_session_or_room() {
                         s.drawer = !s.drawer;
                         if s.drawer {
                             tx.focus_when_shown("close-sessions", true);
