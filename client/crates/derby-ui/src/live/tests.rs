@@ -3030,7 +3030,7 @@ fn live_room_create_passes_claude_and_codex_head_options() {
         m.harness_choices().is_some() && m.node_info().is_some()
     });
     click(&mut ui, "nav-new");
-    click(&mut ui, "new-mode-room");
+    click(&mut ui, "new-session-add-agent");
     click(&mut ui, "new-room-head-0-harness-claude");
     let claude_models = p.wait_pump(&mut ui, "derby/harness.models");
     assert_eq!(claude_models["params"], json!({"harness": "claude"}));
@@ -3089,14 +3089,14 @@ fn live_room_create_passes_claude_and_codex_head_options() {
             "working_dir": "-",
             "heads": [
                 {
-                    "name": "alpha",
+                    "name": "claude-2",
                     "harness": "claude",
                     "model": "claude-opus-4-6",
                     "reasoning": "max",
                     "placement": "sandbox"
                 },
                 {
-                    "name": "beta",
+                    "name": "codex",
                     "harness": "codex",
                     "model": "gpt-5.4",
                     "reasoning": "xhigh",

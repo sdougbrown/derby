@@ -1,4 +1,4 @@
-//! Declarative Umpire form availability for the New Session / New Room screen.
+//! Declarative Umpire form availability for the unified New Session screen.
 
 use serde_json::{Map, Value, json};
 use std::sync::OnceLock;
@@ -9,10 +9,10 @@ const SCHEMA: &[u8] = include_bytes!("new_session.umpire.json");
 pub const STALE_PLACEMENTS_REASON: &str =
     "Policy changed; placements are unavailable until the supervisor restarts.";
 
-/// Current draft field values for the New Session / New Room form.
+/// Current draft field values for the New Session form.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NewSessionValues {
-    pub mode: String,
+    pub agent_count: usize,
     pub worktree: String,
     pub new_worktree_name: String,
     pub new_worktree_branch: String,
@@ -21,13 +21,13 @@ pub struct NewSessionValues {
     pub reasoning: Option<String>,
     pub placement: Option<String>,
     pub room_name: String,
-    pub room_heads_count: usize,
 }
 
 impl NewSessionValues {
     fn to_map(&self) -> Map<String, Value> {
+        let count = self.agent_count.max(1);
         let mut map = Map::new();
-        map.insert("mode".into(), json!(self.mode));
+        map.insert("agent_count".into(), json!(count));
         map.insert("worktree".into(), json!(self.worktree));
         map.insert("new_worktree_name".into(), json!(self.new_worktree_name));
         map.insert(
@@ -50,9 +50,10 @@ impl NewSessionValues {
         map.insert("agy_usage".into(), json!(false));
         map.insert("room_name".into(), json!(self.room_name));
         map.insert("room_dispatch".into(), json!(""));
+        let heads = if count > 1 { count } else { 0 };
         map.insert(
             "room_heads".into(),
-            Value::Array(vec![Value::Bool(true); self.room_heads_count]),
+            Value::Array(vec![Value::Bool(true); heads]),
         );
         map
     }
@@ -100,7 +101,7 @@ impl NewSessionConditions {
     }
 }
 
-/// Evaluated Umpire availability for the New Session / New Room screen.
+/// Evaluated Umpire availability for the unified New Session screen.
 #[derive(Clone, Debug)]
 pub struct NewSessionFormView {
     availability: AvailabilityMap,
@@ -116,12 +117,12 @@ impl NewSessionFormView {
         &self.availability
     }
 
-    pub fn mode_toggle_visible(&self) -> bool {
+    pub fn add_agent_visible(&self) -> bool {
         self.rooms_supported
     }
 
-    pub fn mode_fair(&self) -> bool {
-        self.field("mode").is_none_or(|f| f.fair)
+    pub fn multi_agent_fair(&self) -> bool {
+        self.field("agent_count").is_none_or(|f| f.fair)
     }
 
     pub fn worktree_visible(&self) -> bool {
@@ -165,7 +166,7 @@ impl NewSessionFormView {
     }
 
     /// The stale-policy reason when placement is otherwise applicable for this
-    /// mode/harness/host and blocked solely by a stale supervisor policy.
+    /// agent/harness/host and blocked solely by a stale supervisor policy.
     pub fn placement_stale_reason(&self) -> Option<&str> {
         if !self
             .field("placement_stale_notice")
@@ -185,12 +186,12 @@ impl NewSessionFormView {
         self.field("agy_usage").is_some_and(|f| f.enabled)
     }
 
-    pub fn room_sections_visible(&self) -> bool {
+    pub fn multi_agent_sections_visible(&self) -> bool {
         self.field("room_heads").is_some_and(|f| f.enabled)
     }
 }
 
-/// Shared Umpire engine for the New Session / New Room form.
+/// Shared Umpire engine for the unified New Session form.
 pub struct NewSessionForm {
     engine: Umpire,
 }
@@ -238,7 +239,7 @@ mod tests {
 
     fn base_values() -> NewSessionValues {
         NewSessionValues {
-            mode: "session".into(),
+            agent_count: 1,
             worktree: "main".into(),
             harness: "poo".into(),
             ..Default::default()
@@ -261,14 +262,14 @@ mod tests {
     }
 
     #[test]
-    fn schema_parses_and_drives_session_vs_room_and_worktree_fields() {
+    fn schema_parses_and_drives_single_vs_multi_agent_and_worktree_fields() {
         let form = NewSessionForm::new().expect("schema must parse");
         let mut values = base_values();
         let conds = base_conditions();
 
         let view = form.evaluate(&values, &conds).unwrap();
-        assert!(view.mode_toggle_visible());
-        assert!(view.mode_fair());
+        assert!(view.add_agent_visible());
+        assert!(view.multi_agent_fair());
         assert!(view.worktree_visible());
         assert!(!view.new_worktree_inputs_visible());
         assert!(view.harness_visible());
@@ -277,7 +278,7 @@ mod tests {
         assert!(view.reasoning_enabled());
         assert!(!view.placement_section_visible());
         assert!(!view.agy_usage_visible());
-        assert!(!view.room_sections_visible());
+        assert!(!view.multi_agent_sections_visible());
 
         // Creating a new worktree enables required name + optional branch.
         values.worktree = "new".into();
@@ -285,14 +286,16 @@ mod tests {
         assert!(wt_view.new_worktree_inputs_visible());
         assert!(wt_view.field("new_worktree_name").unwrap().required);
 
-        // Switching to room mode hides session-only fields and enables room fields.
-        values.mode = "room".into();
-        let room_view = form.evaluate(&values, &conds).unwrap();
-        assert!(room_view.room_sections_visible());
-        assert!(!room_view.harness_visible());
-        assert!(!room_view.model_picker_enabled());
-        assert!(!room_view.reasoning_enabled());
-        assert!(!room_view.placement_section_visible());
+        // Adding a second agent transitions to multi-agent sections while keeping worktrees.
+        values.agent_count = 2;
+        let multi_view = form.evaluate(&values, &conds).unwrap();
+        assert!(multi_view.multi_agent_sections_visible());
+        assert!(multi_view.worktree_visible());
+        assert!(multi_view.new_worktree_inputs_visible());
+        assert!(!multi_view.harness_visible());
+        assert!(!multi_view.model_picker_enabled());
+        assert!(!multi_view.reasoning_enabled());
+        assert!(!multi_view.placement_section_visible());
     }
 
     #[test]
@@ -337,28 +340,28 @@ mod tests {
         let form = NewSessionForm::new().unwrap();
         let capable = base_conditions();
 
-        // Room mode becomes foul when switching to a host without derby.room.
-        let room_values = NewSessionValues {
-            mode: "room".into(),
+        // Multi-agent draft becomes foul when switching to a host without derby.room.
+        let multi_values = NewSessionValues {
+            agent_count: 2,
             ..base_values()
         };
-        let before_room = form.evaluate(&room_values, &capable).unwrap();
+        let before_multi = form.evaluate(&multi_values, &capable).unwrap();
         let no_rooms = NewSessionConditions {
             rooms_supported: false,
             ..capable.clone()
         };
-        let after_room = form.evaluate(&room_values, &no_rooms).unwrap();
-        assert!(!after_room.mode_fair());
-        let room_fouls = form.play(&before_room, &after_room, &room_values);
+        let after_multi = form.evaluate(&multi_values, &no_rooms).unwrap();
+        assert!(!after_multi.multi_agent_fair());
+        let multi_fouls = form.play(&before_multi, &after_multi, &multi_values);
         assert!(
-            room_fouls.iter().any(|f| f.field == "mode"),
-            "{room_fouls:?}"
+            multi_fouls.iter().any(|f| f.field == "agent_count"),
+            "{multi_fouls:?}"
         );
 
-        // Session mode: switching to a host lacking agy / xhigh / sandbox flags
+        // Single-agent session: switching to a host lacking agy / xhigh / sandbox flags
         // harness, reasoning, and placement for reset via Umpire play().
         let session_values = NewSessionValues {
-            mode: "session".into(),
+            agent_count: 1,
             harness: "agy".into(),
             reasoning: Some("xhigh".into()),
             placement: Some("sandbox".into()),

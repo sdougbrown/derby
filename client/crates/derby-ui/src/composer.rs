@@ -508,13 +508,14 @@ pub fn view(s: &State, frame: crate::Frame) -> El {
     let primary = s.model.primary() == Some(Primary::Send);
     let label = mode.map_or("Send", MessageMode::label);
     let enabled = draft.sendable();
-    let (send_fill, send_border, send_icon) = if primary && enabled {
-        (Some(derby_theme::yellow()), false, derby_theme::on_yellow())
-    } else if enabled {
-        (Some(k.c.bg_base), true, k.c.text_base)
-    } else {
-        (Some(k.c.bg_base), true, k.c.text_muted)
+    let verb = match mode {
+        None => crate::room_target::ActionVerb::Send,
+        Some(MessageMode::Steer) => crate::room_target::ActionVerb::Steer,
+        Some(MessageMode::FollowUp | MessageMode::Interrupt) => {
+            crate::room_target::ActionVerb::FollowUp
+        }
     };
+    let (send_fill, send_border, send_icon) = verb.button_style(k, enabled, primary);
     let button = if stop {
         let stop = Action::Stop(id.to_owned());
         icon_control(

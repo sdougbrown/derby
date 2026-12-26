@@ -7,6 +7,7 @@ use derby_hosts::HostId;
 use rune::{Align, Color, El, FileDialogOptions, HasPopup, Side, Tx, col, el, row, text};
 
 pub(crate) const TRIGGER: &str = "session-actions";
+pub(crate) const ROOM_TRIGGER: &str = "room-actions";
 const LABEL: &str = "Session actions";
 const PROJECT: &str = "project-actions-";
 
@@ -37,6 +38,20 @@ fn dismiss(s: &mut State, frame: Frame, tx: &mut Tx) {
 
 pub fn trigger(s: &State, frame: Frame) -> El {
     overflow(s, frame, TRIGGER).on_press(|s: &mut State, tx: &mut Tx| open(s, TRIGGER.into(), tx))
+}
+
+pub fn room_trigger(s: &State, frame: Frame) -> El {
+    let compact = frame.compact();
+    overflow(s, frame, ROOM_TRIGGER).on_press(move |s: &mut State, tx: &mut Tx| {
+        s.drawer = false;
+        s.menu_anchor = Some(ROOM_TRIGGER.into());
+        let first = if compact {
+            "room-menu-agents"
+        } else {
+            "room-delete"
+        };
+        tx.focus_when_shown(first, true);
+    })
 }
 
 pub fn row_trigger(s: &State, frame: Frame, host: Option<&HostId>, id: &str) -> El {
@@ -147,7 +162,10 @@ fn card(frame: Frame, anchor: &str, label: &str, items: impl IntoIterator<Item =
 
 fn item(frame: Frame, key: &str, label: &str, action: Action) -> El {
     let k = frame.k;
-    let fg = if matches!(action, Action::Begin(_, Mode::Delete) | Action::Kill(_)) {
+    let fg = if matches!(
+        action,
+        Action::Begin(_, Mode::Delete) | Action::Kill(_) | Action::BeginDeleteRoom(_)
+    ) {
         k.c.danger.fg
     } else {
         k.c.text_base
@@ -264,6 +282,42 @@ pub fn view(s: &State, frame: Frame) -> Option<El> {
             menu.anchored("new-location", Side::Bottom, Align::Start, 4.0)
         });
     }
+    if anchor == ROOM_TRIGGER {
+        let room_id = s.model.selected_room_id()?.to_owned();
+        let mut items = Vec::new();
+        if frame.compact() {
+            items.push(item(
+                frame,
+                "room-menu-agents",
+                "Agents",
+                Action::ToggleRoomAgents,
+            ));
+            items.push(item(
+                frame,
+                "room-menu-add-agent",
+                "Add agent",
+                Action::ToggleRoomAddHead,
+            ));
+        }
+        items.push(item(
+            frame,
+            "room-delete",
+            "Delete session",
+            Action::BeginDeleteRoom(room_id),
+        ));
+        let menu = card(frame, ROOM_TRIGGER, LABEL, items);
+        return Some(if frame.compact() {
+            frame.scrim().justify_end().child(
+                col().padding(12.0).w_full().child(
+                    menu.w_full()
+                        .max_h((frame.height - 24.0).max(0.0))
+                        .scroll(Default::default()),
+                ),
+            )
+        } else {
+            menu.anchored(ROOM_TRIGGER, Side::Bottom, Align::End, 4.0)
+        });
+    }
     let (anchor, card) = if let Some(id) =
         anchor.strip_prefix(&qualify(s.active_host(), PROJECT.into()))
     {
@@ -320,6 +374,35 @@ pub fn view(s: &State, frame: Frame) -> Option<El> {
             items.push(
                 item(frame, "fork", "Fork", Action::Fork(id.clone())).disabled(!session.can_fork),
             );
+        }
+        if frame.compact() && s.model.room_capability().is_some() && session.room_id.is_none() {
+            let add = if s.model.working() {
+                row()
+                    .key("menu-add-agent")
+                    .role("menuitem")
+                    .label("Add agent")
+                    .description("Stop the current run before adding an agent")
+                    .disabled(true)
+                    .center_y()
+                    .h(frame.layout.target(32.0))
+                    .w_full()
+                    .px(10.0)
+                    .radius(frame.k.radius.md)
+                    .fill(frame.k.c.surface_float)
+                    .child(
+                        text("Add agent")
+                            .font(frame.k.ty.ui)
+                            .color(frame.k.c.text_muted),
+                    )
+            } else {
+                item(
+                    frame,
+                    "menu-add-agent",
+                    "Add agent",
+                    Action::ToggleSessionAddAgent,
+                )
+            };
+            items.push(add);
         }
         #[cfg(target_os = "ios")]
         items.push(item(

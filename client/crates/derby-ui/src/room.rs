@@ -1,16 +1,17 @@
-//! The room interaction pane: roster, stream, inline permissions and composer.
+//! The unified multi-agent session view: header with Agents popover,
+//! stream, inline permissions, mid-session promotion bar, and target-chip composer.
 use crate::{
-    Frame, State, option_chip,
+    Frame, State,
     chat_room::{
-        self, ComposerHandlers, ComposerProps, MessageAuthor, MessageCard, ParticipantChip,
-        ParticipantStatus, PermissionCard,
+        self, MessageAuthor, MessageCard, ParticipantChip, ParticipantStatus, PermissionCard,
     },
-    model::{Action, ModelPickerTarget},
+    model::{Action, ActiveView, HeadDraftTarget, Primary},
+    room_target::{self, ActionVerb, EffectiveTarget, RoomTarget},
 };
-use derby_theme::{COLUMN, HEADING, TranscriptStyle};
+use derby_theme::{COLUMN, ComposerStyle, HEADING, TranscriptStyle, on_yellow, yellow};
 use derby_wire::derby::RoomHeadStatus;
-use rune::{El, ScrollSpec, Tx, col, icon, row, text};
-use rune_kit_core::{TextInput, glyphs};
+use rune::{Align, Color, El, HasPopup, Key, ScrollSpec, Side, Tx, col, el, icon, row, text};
+use rune_kit_core::{Spinner, TextArea, TextInput, glyphs};
 
 fn participant_status(status: RoomHeadStatus) -> ParticipantStatus {
     match status {
@@ -21,10 +22,9 @@ fn participant_status(status: RoomHeadStatus) -> ParticipantStatus {
     }
 }
 
-fn head_participants(
+pub(crate) fn head_participants(
     detail: &derby_wire::derby::RoomDetail,
     watched: &derby_state::WatchedRoom,
-    clickable: bool,
 ) -> Vec<ParticipantChip> {
     detail
         .heads
@@ -46,11 +46,36 @@ fn head_participants(
                 subtitle,
                 role: head.role.clone(),
                 status: participant_status(head.status),
+                steer: head.steer.unwrap_or(false),
+                queued_count: head.queued_count.unwrap_or(0),
                 active_tool,
-                clickable,
+                clickable: true,
             }
         })
         .collect()
+}
+
+/// Fixed 12px status slot so target chips never shift width as agents transition.
+pub(crate) fn status_slot(frame: Frame, status: ParticipantStatus) -> El {
+    let k = frame.k;
+    let c = &k.c;
+    match status {
+        ParticipantStatus::Working => Spinner::new()
+            .size(12.0)
+            .color(c.bg_accent)
+            .build(k)
+            .role("status")
+            .label("Working"),
+        ParticipantStatus::Waiting => icon(&crate::icons::PAUSE_CIRCLE, 12.0)
+            .color(c.warning.fg)
+            .role("status")
+            .label("Waiting for permission"),
+        ParticipantStatus::Errored => icon(&crate::icons::ERROR_OUTLINE, 12.0)
+            .color(c.danger.fg)
+            .role("status")
+            .label("Errored"),
+        ParticipantStatus::Idle | ParticipantStatus::Offline => el().size(12.0, 12.0).a11y_hidden(),
+    }
 }
 
 fn header(
@@ -79,123 +104,122 @@ fn header(
     let tint = project.map_or(c.icon_muted, |project| {
         derby_theme::project_color(k, &project.id)
     });
-    let parallel = detail.is_some_and(|detail| detail.parallel_fanout);
     let heads = detail
         .map(|detail| detail.heads.len())
         .or_else(|| summary.map(|summary| summary.head_count as usize))
         .unwrap_or(0);
-    let turn_active = detail.is_some_and(|detail| detail.turn_active);
     let height = frame.layout.target(30.0);
-    let mut bar = row()
-        .key("room-header")
-        .h(52.0)
-        .w_full()
-        .px(gutter)
-        .gap(8.0)
-        .center_y()
-        .child(
-            text(name)
-                .key("room-title")
-                .font(k.text(HEADING))
-                .color(c.text_base)
-                .grow(1.0)
-                .min_w(0.0)
-                .truncate(),
-        )
-        .child(
-            row()
-                .key("room-location")
-                .gap(6.0)
-                .center_y()
-                .max_w(152.0)
-                .h(height)
-                .px(8.0)
-                .radius(k.radius.md)
-                .border(1.0, c.border_base)
-                .child(icon(&glyphs::FOLDER, 13.0).color(tint))
-                .child(
-                    text(project_name)
-                        .font(k.ty.ui)
-                        .color(c.text_muted)
-                        .truncate(),
-                ),
-        )
-        .child(
-            row()
-                .key("room-dispatch")
-                .role("status")
-                .label(if parallel { "Parallel" } else { "Relay" })
-                .h(height)
-                .px(8.0)
-                .center()
-                .radius(k.radius.md)
-                .fill(c.layer_01)
-                .border(1.0, c.border_base)
-                .child(
-                    text(if parallel { "Parallel" } else { "Relay" })
-                        .font(k.ty.small_medium)
-                        .color(c.text_muted),
-                ),
-        )
-        .child(
-            row()
-                .key("room-head-count")
-                .role("status")
-                .label(if heads == 1 {
-                    "1 head".to_owned()
-                } else {
-                    format!("{heads} heads")
-                })
-                .h(height)
-                .px(8.0)
-                .center()
-                .radius(k.radius.md)
-                .border(1.0, c.border_base)
-                .child(
-                    text(if heads == 1 {
-                        "1 head".to_owned()
-                    } else {
-                        format!("{heads} heads")
-                    })
-                    .font(k.ty.small_medium)
-                    .color(c.text_muted),
-                ),
-        );
-    let add_enabled = !turn_active;
-    let add_open = s.model.room_view.add_open;
-    let mut add = row()
-        .key("room-add-head")
-        .role("button")
-        .label("Add head")
-        .expanded(add_open)
-        .focusable(add_enabled)
-        .press_on_return()
-        .disabled(!add_enabled)
-        .h(height)
-        .px(9.0)
-        .center_y()
-        .gap(4.0)
-        .radius(k.radius.md)
-        .border(1.0, c.border_base)
-        .child(text("+ Add head").font(k.ty.ui).color(if add_enabled {
-            c.text_base
+    let first_agent_open = detail
+        .and_then(|d| d.heads.first())
+        .map(|h| format!("room-agent-open-{}", h.name));
+
+    let mut bar = if frame.compact() {
+        crate::sidebar::compact_header(s, frame)
+    } else {
+        row().h(52.0).w_full().px(gutter).gap(8.0).center_y()
+    }
+    .key("room-header")
+    .child(
+        text(name)
+            .key("room-title")
+            .font(k.text(HEADING))
+            .color(c.text_base)
+            .grow(1.0)
+            .min_w(0.0)
+            .truncate(),
+    );
+
+    if !frame.compact() {
+        let agents_label = if heads == 1 {
+            "1 agent".to_owned()
         } else {
-            c.text_muted
-        }));
-    if add_enabled {
-        add = add
+            format!("{heads} agents")
+        };
+        let agents_open = s.model.room_view.agents_open;
+        let agents_button = row()
+            .key("room-agents-trigger")
+            .role("button")
+            .label(format!("Agents: {agents_label}"))
+            .has_popup(HasPopup::Dialog)
+            .expanded(agents_open)
+            .focusable(true)
+            .press_on_return()
+            .h(height)
+            .px(8.0)
+            .gap(5.0)
+            .center_y()
+            .radius(k.radius.md)
+            .border(
+                1.0,
+                if agents_open {
+                    c.bg_accent
+                } else {
+                    c.border_base
+                },
+            )
             .hover_fill(c.hover)
             .focus_ring(2.0, -1.0, c.bg_accent)
+            .child(
+                text(&agents_label)
+                    .font(k.ty.small_medium)
+                    .color(c.text_base),
+            )
+            .child(icon(k.glyph.chevron_down, 13.0).color(c.icon_muted))
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                let opening = !s.model.room_view.agents_open;
+                s.model.dispatch(Action::ToggleRoomAgents);
+                if opening && let Some(focus_key) = &first_agent_open {
+                    tx.focus_when_shown(focus_key.clone(), true);
+                }
+            });
+        let add_open = s.model.room_view.add_open;
+        let add = row()
+            .key("room-add-head")
+            .role("button")
+            .label("Add agent")
+            .expanded(add_open)
+            .focusable(true)
+            .press_on_return()
+            .h(height)
+            .px(9.0)
+            .center_y()
+            .gap(4.0)
+            .radius(k.radius.md)
+            .border(1.0, if add_open { c.bg_accent } else { c.border_base })
+            .hover_fill(c.hover)
+            .focus_ring(2.0, -1.0, c.bg_accent)
+            .child(text("+ Add agent").font(k.ty.ui).color(c.text_base))
             .on_press(|s: &mut State, _: &mut Tx| {
                 s.model.dispatch(Action::ToggleRoomAddHead);
             });
+        bar = bar
+            .child(
+                row()
+                    .key("room-location")
+                    .gap(6.0)
+                    .center_y()
+                    .max_w(152.0)
+                    .h(height)
+                    .px(8.0)
+                    .radius(k.radius.md)
+                    .border(1.0, c.border_base)
+                    .child(icon(&glyphs::FOLDER, 13.0).color(tint))
+                    .child(
+                        text(project_name)
+                            .font(k.ty.ui)
+                            .color(c.text_muted)
+                            .truncate(),
+                    ),
+            )
+            .child(agents_button)
+            .child(add);
     }
-    bar = bar.child(add);
+
     if s.model.room_view.delete_confirm {
         let rid = room_id.to_owned();
         bar = bar
             .child(
-                text("Delete room?")
+                text("Delete session?")
                     .font(k.ty.ui)
                     .color(c.text_base)
                     .shrink(),
@@ -222,7 +246,7 @@ fn header(
                 row()
                     .key("room-delete-confirm")
                     .role("button")
-                    .label("Delete room")
+                    .label("Delete session")
                     .focusable(true)
                     .press_on_return()
                     .h(height)
@@ -238,277 +262,84 @@ fn header(
                     }),
             );
     } else {
-        let rid = room_id.to_owned();
-        bar = bar.child(
-            row()
-                .key("room-delete")
-                .role("button")
-                .label("Delete room")
-                .focusable(true)
-                .press_on_return()
-                .h(height)
-                .px(9.0)
-                .center()
-                .radius(k.radius.md)
-                .border(1.0, c.border_base)
-                .hover_fill(c.hover)
-                .child(text("Delete").font(k.ty.ui).color(c.text_muted))
-                .on_press(move |s: &mut State, _: &mut Tx| {
-                    s.model.dispatch(Action::BeginDeleteRoom(rid.clone()));
-                }),
-        );
+        bar = bar.child(crate::menu::room_trigger(s, frame));
     }
     bar
 }
 
-fn roster(
+fn head_editor_bar(
+    s: &State,
     frame: Frame,
-    detail: &derby_wire::derby::RoomDetail,
-    watched: &derby_state::WatchedRoom,
+    target: HeadDraftTarget,
+    key_prefix: &str,
+    cancel: Option<El>,
+    submit: El,
+    error: Option<&str>,
 ) -> El {
-    let participants = head_participants(detail, watched, true);
-    col()
-        .key("room-roster")
-        .w_full()
-        .child(chat_room::roster_strip(
-            frame,
-            &participants,
-            None,
-            |s, id| {
-                let session_id = s.model.watched_room().and_then(|watched| {
-                    watched
-                        .detail
-                        .heads
-                        .iter()
-                        .find(|head| head.name.to_string() == id)
-                        .map(|head| head.session_id.to_string())
-                });
-                if let Some(session_id) = session_id {
-                    s.model.dispatch(Action::Select(session_id));
-                }
-            },
-        ))
-}
-
-fn add_head_bar(s: &State, frame: Frame, room_id: &str) -> El {
     let k = frame.k;
     let c = &k.c;
     let height = frame.layout.target(32.0);
-    let view = &s.model.room_view;
-    let name = TextInput::new(&view.add_name)
-        .label("New head name")
-        .placeholder("Head name")
+    let empty = crate::model::RoomHeadDraft::default();
+    let head = s.model.head_draft(target).unwrap_or(&empty);
+    let name = TextInput::new(&head.name)
+        .label("New agent name")
+        .placeholder("Agent name")
         .width(None)
         .height(height)
-        .on_edit(|s: &mut State| &mut s.model.room_view.add_name)
+        .on_edit_opt(move |s: &mut State| s.model.head_draft_mut(target).map(|h| &mut h.name))
         .build(k)
-        .key("room-add-head-name");
-    let mut harness = row()
-        .w_full()
-        .gap(4.0)
-        .center_y()
-        .flex_wrap()
-        .child(text("HARNESS").font(k.ty.small_medium).color(c.text_muted));
-    for choice in s.model.room_harness_choices() {
-        let active = view.add_harness == choice;
-        let target = choice.clone();
-        harness = harness.child(
-            row()
-                .key(format!("room-add-head-harness-{choice}"))
-                .role("button")
-                .label(format!("Harness: {choice}"))
-                .a11y_selected(active)
-                .focusable(true)
-                .press_on_return()
-                .h(frame.layout.target(26.0))
-                .px(8.0)
-                .gap(6.0)
-                .center_y()
-                .radius(k.radius.md)
-                .border(1.0, if active { c.bg_accent } else { c.border_base })
-                .hover_fill(c.hover)
-                .fill(if active {
-                    c.layer_01
-                } else {
-                    rune::Color::TRANSPARENT
-                })
-                .child(
-                    icon(crate::icons::harness_icon(&choice), 14.0)
-                        .color(if active { c.text_base } else { c.text_muted })
-                        .a11y_hidden(),
-                )
-                .child(
-                    text(&choice)
-                        .font(if active { k.ty.ui_medium } else { k.ty.ui })
-                        .color(if active { c.text_base } else { c.text_muted }),
-                )
-                .on_press(move |s: &mut State, _: &mut Tx| {
-                    s.model
-                        .dispatch(Action::SetRoomAddHeadHarness(target.clone()));
-                }),
-        );
-    }
-    let model = crate::new_session::model_trigger_for(
-        s,
-        frame,
-        ModelPickerTarget::RoomAddHead,
-        "room-add-head-model",
-        "Choose the model for the new head",
-    );
-    let role = TextInput::new(&view.add_role)
-        .label("New head role")
+        .key(format!("{key_prefix}-name"));
+    let role = TextInput::new(&head.role)
+        .label("New agent role")
         .placeholder("Role (optional)")
         .width(None)
         .height(height)
-        .on_edit(|s: &mut State| &mut s.model.room_view.add_role)
+        .on_edit_opt(move |s: &mut State| s.model.head_draft_mut(target).map(|h| &mut h.role))
         .build(k)
-        .key("room-add-head-role");
-    let rid = room_id.to_owned();
-    let submit = row()
-        .key("room-add-head-submit")
-        .role("button")
-        .label("Add head to room")
-        .focusable(true)
-        .press_on_return()
-        .h(height)
-        .px(12.0)
-        .center()
-        .radius(k.radius.md)
-        .fill(derby_theme::yellow())
-        .hover(c.hover)
-        .press(c.pressed)
-        .child(
-            text("Add head")
-                .font(k.ty.ui_medium)
-                .color(derby_theme::on_yellow()),
-        )
-        .on_press(move |s: &mut State, _: &mut Tx| {
-            let name = s.model.room_view.add_name.text.clone();
-            let harness = s.model.room_view.add_harness.clone();
-            let model = s.model.room_view.add_model.clone();
-            let reasoning = s.model.room_view.add_reasoning.clone();
-            let placement = s.model.room_view.add_placement.clone();
-            let role = s.model.room_view.add_role.text.trim().to_owned();
-            s.model.dispatch(Action::AddRoomHead {
-                room_id: rid.clone(),
-                name,
-                harness,
-                model,
-                reasoning,
-                placement: (!placement.is_empty()).then_some(placement),
-                role: (!role.is_empty()).then_some(role),
-            });
-        });
+        .key(format!("{key_prefix}-role"));
+    let mut top = row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(name.grow(1.0).min_w(140.0).shrink())
+        .child(role.grow(1.0).min_w(120.0).shrink());
+    if let Some(cancel) = cancel {
+        top = top.child(cancel);
+    }
+    top = top.child(submit);
+    let harness = crate::new_session::head_harness_chips(s, frame, target, key_prefix, "Harness");
+    let model = crate::new_session::model_trigger_for(
+        s,
+        frame,
+        target.picker_target(),
+        &format!("{key_prefix}-model"),
+        "Choose the model for the new agent",
+    );
     let mut bar = col()
-        .key("room-add-head-bar")
+        .key(format!("{key_prefix}-bar"))
         .w_full()
         .gap(8.0)
         .padding(10.0)
         .radius(k.radius.md)
         .fill(c.layer_01)
         .border(1.0, c.border_base)
-        .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .center_y()
-                .child(name.grow(1.0).min_w(140.0).shrink())
-                .child(role.grow(1.0).min_w(120.0).shrink())
-                .child(submit),
-        )
+        .child(top)
         .child(harness)
         .child(model);
-    let levels = s
-        .model
-        .reasoning_levels_for(&view.add_harness, view.add_model.as_deref());
-    if !levels.is_empty() {
-        let selected = view.add_reasoning.clone();
-        let mut chips = row().w_full().gap(4.0).flex_wrap().center_y().child(
-            text("REASONING")
-                .font(k.ty.small_medium)
-                .color(c.text_muted),
-        );
-        chips = chips.child(option_chip(
-            frame,
-            "room-add-head-reasoning-default".into(),
-            "Default",
-            "Reasoning: Default".into(),
-            selected.is_none(),
-            |s, _| s.model.dispatch(Action::SetRoomAddHeadReasoning(None)),
-        ));
-        for level in levels {
-            let active = selected.as_deref() == Some(level.as_str());
-            let label = crate::new_session::display_level(&level);
-            let value = Some(level.clone());
-            chips = chips.child(option_chip(
-                frame,
-                format!("room-add-head-reasoning-{level}"),
-                &label,
-                format!("Reasoning: {label}"),
-                active,
-                move |s, _| {
-                    s.model
-                        .dispatch(Action::SetRoomAddHeadReasoning(value.clone()));
-                },
-            ));
-        }
-        bar = bar.child(chips);
+    if let Some(reasoning) =
+        crate::new_session::head_reasoning_section(s, frame, target, key_prefix)
+    {
+        bar = bar.child(reasoning);
     }
-    if let Some((placements, stale)) = s.model.placement_options_for_harness(&view.add_harness) {
-        if stale {
-            bar = bar.child(
-                text("Policy changed; placements are unavailable until the supervisor restarts.")
-                    .font(k.ty.small)
-                    .color(c.text_muted)
-                    .wrap(),
-            );
-        } else {
-            let selected = view.add_placement.clone();
-            let mut chips = row().w_full().gap(4.0).flex_wrap().center_y().child(
-                text("PLACEMENT")
-                    .font(k.ty.small_medium)
-                    .color(c.text_muted),
-            );
-            chips = chips.child(option_chip(
-                frame,
-                "room-add-head-placement-local".into(),
-                "On this machine",
-                "Placement: On this machine".into(),
-                selected.is_empty(),
-                |s, _| {
-                    s.model
-                        .dispatch(Action::SetRoomAddHeadPlacement(String::new()));
-                },
-            ));
-            for placement in placements {
-                let value = placement.id.as_str().to_owned();
-                let active = selected == value;
-                let label = placement.description.clone();
-                let accessible = if placement.paddock {
-                    format!("Placement: {label} (Paddock)")
-                } else {
-                    format!("Placement: {label}")
-                };
-                let target = value.clone();
-                chips = chips.child(option_chip(
-                    frame,
-                    format!("room-add-head-placement-{value}"),
-                    &label,
-                    accessible,
-                    active,
-                    move |s, _| {
-                        s.model
-                            .dispatch(Action::SetRoomAddHeadPlacement(target.clone()));
-                    },
-                ));
-            }
-            bar = bar.child(chips);
-        }
+    if let Some(placement) =
+        crate::new_session::head_placement_section(s, frame, target, key_prefix)
+    {
+        bar = bar.child(placement);
     }
-    if let Some(error) = &view.add_error {
+    if let Some(error) = error {
         bar = bar.child(
             text(error)
-                .key("room-add-head-error")
+                .key(format!("{key_prefix}-error"))
                 .role("alert")
                 .font(k.ty.ui)
                 .color(c.danger.fg)
@@ -516,6 +347,133 @@ fn add_head_bar(s: &State, frame: Frame, room_id: &str) -> El {
         );
     }
     bar
+}
+
+fn add_head_bar(s: &State, frame: Frame, room_id: &str) -> El {
+    let k = frame.k;
+    let c = &k.c;
+    let height = frame.layout.target(32.0);
+    let rid = room_id.to_owned();
+    let allow_yellow = s.model.primary() == Some(Primary::Send);
+    let mut submit = row()
+        .key("room-add-head-submit")
+        .role("button")
+        .label("Add agent to session")
+        .focusable(true)
+        .press_on_return()
+        .h(height)
+        .px(12.0)
+        .center()
+        .radius(k.radius.md)
+        .hover(c.hover)
+        .press(c.pressed)
+        .child(
+            text("Add agent")
+                .font(k.ty.ui_medium)
+                .color(if allow_yellow {
+                    on_yellow()
+                } else {
+                    c.text_base
+                }),
+        );
+    submit = if allow_yellow {
+        submit.fill(yellow())
+    } else {
+        submit.fill(c.bg_base).border(1.0, c.border_base)
+    }
+    .on_press(move |s: &mut State, _: &mut Tx| {
+        let head = &s.model.room_view.add_head;
+        let name = head.name.text.clone();
+        let harness = head.harness.clone();
+        let model = head.model.clone();
+        let reasoning = head.reasoning.clone();
+        let placement = head.placement.clone();
+        let role = head.role.text.trim().to_owned();
+        s.model.dispatch(Action::AddRoomHead {
+            room_id: rid.clone(),
+            name,
+            harness,
+            model,
+            reasoning,
+            placement: (!placement.is_empty()).then_some(placement),
+            role: (!role.is_empty()).then_some(role),
+        });
+    });
+    head_editor_bar(
+        s,
+        frame,
+        HeadDraftTarget::RoomAddHead,
+        "room-add-head",
+        None,
+        submit,
+        s.model.room_view.add_error.as_deref(),
+    )
+}
+
+/// Compact inline `+ Add agent` promotion bar mounted inside a 1-agent session.
+pub(crate) fn promote_bar(s: &State, frame: Frame) -> El {
+    let k = frame.k;
+    let c = &k.c;
+    let height = frame.layout.target(32.0);
+    let promote = &s.model.session_promote;
+    let cancel = row()
+        .key("session-promote-cancel")
+        .role("button")
+        .label("Cancel")
+        .focusable(true)
+        .press_on_return()
+        .h(height)
+        .px(10.0)
+        .center()
+        .radius(k.radius.md)
+        .border(1.0, c.border_base)
+        .hover_fill(c.hover)
+        .child(text("Cancel").font(k.ty.ui).color(c.text_muted))
+        .on_press(|s: &mut State, _: &mut Tx| {
+            s.model.dispatch(Action::ToggleSessionAddAgent);
+        });
+    let submit = if promote.promoting {
+        row()
+            .key("session-promote-submit")
+            .role("status")
+            .label("Adding agent")
+            .busy(true)
+            .h(height)
+            .px(12.0)
+            .center()
+            .gap(6.0)
+            .radius(k.radius.md)
+            .fill(yellow())
+            .child(Spinner::new().size(14.0).color(on_yellow()).build(k))
+            .child(text("Adding…").font(k.ty.ui_medium).color(on_yellow()))
+    } else {
+        row()
+            .key("session-promote-submit")
+            .role("button")
+            .label("Add agent to session")
+            .focusable(true)
+            .press_on_return()
+            .h(height)
+            .px(12.0)
+            .center()
+            .radius(k.radius.md)
+            .fill(yellow())
+            .hover(c.hover)
+            .press(c.pressed)
+            .child(text("Add agent").font(k.ty.ui_medium).color(on_yellow()))
+            .on_press(|s: &mut State, _: &mut Tx| {
+                s.model.dispatch(Action::PromoteSessionToRoom);
+            })
+    };
+    head_editor_bar(
+        s,
+        frame,
+        HeadDraftTarget::SessionPromote,
+        "session-promote",
+        Some(cancel),
+        submit,
+        promote.error.as_deref(),
+    )
 }
 
 fn stream(
@@ -535,7 +493,9 @@ fn stream(
     let mut list = col()
         .key("room-stream")
         .role("region")
-        .label("Room stream")
+        .label("Session stream")
+        .focusable(true)
+        .tab_index(-1)
         .grow(1.0)
         .min_h(0.0)
         .w_full()
@@ -611,6 +571,7 @@ fn stream(
             head: &head,
             tool: &ask.tool,
             summary: &ask.summary,
+            participants: &participants,
         };
         let rid = detail.room_id.to_string();
         let answer_head = head.clone();
@@ -631,7 +592,7 @@ fn stream(
     }
     if watched.events.is_empty() && watched.streams.is_empty() && detail.pending_asks.is_empty() {
         list = list.child(
-            text("Send a message to start the room.")
+            text("Send a message to start the session.")
                 .key("room-empty")
                 .font(k.ty.ui)
                 .color(c.text_muted)
@@ -641,14 +602,141 @@ fn stream(
     list
 }
 
+fn target_chip_row(
+    frame: Frame,
+    room_id: &str,
+    participants: &[ParticipantChip],
+    effective: &EffectiveTarget,
+    pending_asks: &[derby_wire::derby::RoomPendingAsk],
+) -> El {
+    let rid_all = room_id.to_owned();
+    let rid_agent = room_id.to_owned();
+    let ask_keys: std::collections::BTreeMap<String, String> = pending_asks
+        .iter()
+        .map(|ask| {
+            (
+                ask.head.to_string().to_ascii_lowercase(),
+                format!("room-permission-{}", ask.ask_id),
+            )
+        })
+        .collect();
+    chat_room::agent_target_strip(
+        frame,
+        "room",
+        participants,
+        effective,
+        move |s, _| {
+            s.model.dispatch(Action::SelectRoomTarget {
+                room_id: rid_all.clone(),
+                target: RoomTarget::All,
+            });
+        },
+        move |s, tx, participant| {
+            s.model.dispatch(Action::SelectRoomTarget {
+                room_id: rid_agent.clone(),
+                target: RoomTarget::Agent(participant.name.clone()),
+            });
+            if participant.status == ParticipantStatus::Waiting
+                && let Some(ask_key) = ask_keys.get(&participant.name.to_ascii_lowercase())
+            {
+                tx.scroll_into_view(ask_key.clone());
+            }
+        },
+    )
+}
+
+fn compact_target_button(
+    s: &State,
+    frame: Frame,
+    participants: &[ParticipantChip],
+    effective: &EffectiveTarget,
+) -> El {
+    let k = frame.k;
+    let c = &k.c;
+    let any_waiting = participants
+        .iter()
+        .any(|p| p.status == ParticipantStatus::Waiting);
+    let (label, harness, status) = match effective {
+        EffectiveTarget::All => ("All".to_owned(), None, ParticipantStatus::Idle),
+        EffectiveTarget::Agents(names) if names.len() == 1 => {
+            let p = participants
+                .iter()
+                .find(|p| p.name.eq_ignore_ascii_case(&names[0]));
+            (
+                names[0].clone(),
+                p.and_then(|p| p.harness.clone()),
+                p.map_or(ParticipantStatus::Idle, |p| p.status),
+            )
+        }
+        EffectiveTarget::Agents(names) => (
+            format!("{} agents", names.len()),
+            None,
+            ParticipantStatus::Idle,
+        ),
+    };
+    let display_status = if any_waiting {
+        ParticipantStatus::Waiting
+    } else {
+        status
+    };
+    let open = s.model.room_view.compact_targets_open;
+    let mut btn = row()
+        .key("room-target-compact")
+        .role("button")
+        .label(if any_waiting {
+            format!("Target: {label}, waiting for permission")
+        } else {
+            format!("Target: {label}")
+        })
+        .has_popup(HasPopup::Dialog)
+        .expanded(open)
+        .focusable(true)
+        .press_on_return()
+        .h(frame.layout.target(32.0))
+        .px(8.0)
+        .gap(6.0)
+        .center_y()
+        .shrink()
+        .radius(k.radius.md)
+        .border(1.0, if open { c.bg_accent } else { c.border_base })
+        .hover_fill(c.hover)
+        .focus_ring(2.0, -1.0, c.bg_accent);
+    if let Some(harness) = harness.as_deref() {
+        btn = btn.child(
+            icon(crate::icons::harness_icon(harness), 14.0)
+                .color(c.text_base)
+                .a11y_hidden(),
+        );
+    }
+    btn = btn.child(text(&label).font(k.ty.ui_medium).color(c.text_base));
+    if display_status != ParticipantStatus::Idle {
+        btn = btn.child(status_slot(frame, display_status));
+    }
+    btn.child(icon(k.glyph.chevron_down, 13.0).color(c.icon_muted))
+        .on_press(|s: &mut State, tx: &mut Tx| {
+            let opening = !s.model.room_view.compact_targets_open;
+            s.model.dispatch(Action::ToggleRoomCompactTargets);
+            if opening {
+                tx.focus_when_shown("room-compact-target-all", true);
+            }
+        })
+}
+
 fn composer(
     s: &State,
     frame: Frame,
     detail: &derby_wire::derby::RoomDetail,
     watched: &derby_state::WatchedRoom,
 ) -> El {
-    let view = &s.model.room_view;
-    let participants = head_participants(detail, watched, false);
+    let k = frame.k;
+    let c = &k.c;
+    let style = ComposerStyle::new(k, frame.touch);
+    let room_id = detail.room_id.to_string();
+    let participants = head_participants(detail, watched);
+    let agent_names: Vec<String> = participants.iter().map(|p| p.name.clone()).collect();
+    let multi = participants.len() > 1;
+    let compact_target_mode =
+        multi && (frame.height < 320.0 || (frame.compact() && frame.height < 500.0));
     let max_rows = if frame.height < 320.0 {
         1
     } else if frame.height < 500.0 {
@@ -656,71 +744,693 @@ fn composer(
     } else {
         6
     };
-    let sendable = !view.composer.text.trim().is_empty() && !watched.sending;
-    let room_id = detail.room_id.to_string();
-    let send_room = room_id.clone();
-    let stop_room = room_id;
-    chat_room::composer(
-        frame,
-        ComposerProps {
-            key_prefix: "room",
-            label: "Message",
-            placeholder: "Message the room…",
-            hint: "Enter to send · Shift+Enter for a new line",
-            edit: &view.composer,
-            participants: &participants,
-            selected_targets: &view.targets,
-            send_enabled: sendable,
-            busy: watched.sending,
-            turn_active: detail.turn_active,
-            allow_stop: true,
-            read_only: false,
-            max_rows,
-        },
-        ComposerHandlers {
-            on_edit_opt: Box::new(|s| Some(&mut s.model.room_view.composer)),
-            toggle_target: Box::new(|s, name| {
-                s.model.dispatch(Action::ToggleRoomTarget(name.to_owned()));
-            }),
-            insert_mention: Box::new(|s, name| {
-                s.model.dispatch(Action::InsertRoomMention(name.to_owned()));
-            }),
-            send: Box::new(move |s| {
-                let text = s.model.room_view.composer.text.trim().to_owned();
-                if text.is_empty() {
-                    return;
+    let empty_entry = crate::model::RoomSessionDraft::default();
+    let entry = s.model.room_draft(&room_id).unwrap_or(&empty_entry);
+    let sending = entry.sending;
+    let presentation = room_target::present_composer(
+        &entry.draft.edit,
+        &participants,
+        &entry.target,
+        &entry.skipped_mentions,
+        true,
+    );
+    let effective = &presentation.effective;
+    let skills = s.model.room_skills();
+    let spans = room_target::highlight_spans(
+        &entry.draft.edit,
+        k,
+        skills,
+        &agent_names,
+        &entry.skipped_mentions,
+    );
+
+    let mut wrapper = col().w_full();
+    // When dropped back to 1 agent, restore the quiet composer-working strip.
+    if !multi
+        && frame.height >= 320.0
+        && detail.pending_asks.is_empty()
+        && let Some(agent) = participants.first()
+        && matches!(
+            agent.status,
+            ParticipantStatus::Working | ParticipantStatus::Waiting
+        )
+    {
+        let label = match agent.active_tool.as_deref() {
+            Some(tool) => format!("Working · {tool}"),
+            None => "Working".into(),
+        };
+        wrapper = wrapper.child(
+            row()
+                .key("composer-working")
+                .role("status")
+                .label(&label)
+                .w_full()
+                .center_y()
+                .gap(6.0)
+                .px(8.0)
+                .pb(6.0)
+                .child(Spinner::new().size(12.0).color(c.text_muted).build(k))
+                .child(text(&label).font(k.ty.ui).color(c.text_muted)),
+        );
+    }
+
+    let rid_edit = room_id.clone();
+    let rid_change = room_id.clone();
+    let rid_key = room_id.clone();
+    let rid_paste = room_id.clone();
+    let rid_copy = room_id.clone();
+    let rid_submit = room_id.clone();
+    let submit_targets = presentation.explicit_targets.clone();
+    let submit_allowed = presentation.has_content && !sending && !entry.draft.edit.is_composing();
+
+    let single_active_esc_head = match &effective {
+        EffectiveTarget::Agents(names) if names.len() == 1 => participants
+            .iter()
+            .find(|p| {
+                p.name.eq_ignore_ascii_case(&names[0])
+                    && matches!(
+                        p.status,
+                        ParticipantStatus::Working | ParticipantStatus::Waiting
+                    )
+            })
+            .map(|p| p.name.clone()),
+        _ => None,
+    };
+
+    let touch = frame.touch;
+    let mut field_kit = k.clone();
+    field_kit.c.text_faint = c.text_muted;
+    let field = TextArea::new(&entry.draft.edit)
+        .plain()
+        .spans(spans)
+        .label("Message")
+        .description("Enter sends. Shift+Enter or Ctrl+J adds a line. Alt+Up/Down switches agent.")
+        .placeholder(&presentation.placeholder)
+        .width(None)
+        .auto_grow(1, max_rows)
+        .wrap_anywhere()
+        .read_only(sending)
+        .on_key_preview(move |s: &mut State, event, tx: &mut Tx| {
+            if crate::completion::room_key(s, event, tx) {
+                return true;
+            }
+            if !touch
+                && event.mods == rune::Mods::NONE
+                && matches!(event.key, Key::Up | Key::Down | Key::PageUp | Key::PageDown)
+            {
+                let top = matches!(event.key, Key::Up | Key::PageUp);
+                if tx.input_at_visual_edge("room-input", top) == Some(true) {
+                    let direction = if top { -1 } else { 1 };
+                    tx.scroll_page("room-stream", direction);
+                    return true;
                 }
-                let targets = s.model.room_view.targets.iter().cloned().collect();
-                s.model.dispatch(Action::SendRoomMessage {
-                    room_id: send_room.clone(),
-                    text,
-                    targets,
+            }
+            if multi && event.mods.alt && !event.mods.ctrl && !event.mods.cmd && !event.mods.shift {
+                match event.key {
+                    Key::Down => {
+                        s.model.dispatch(Action::CycleRoomTarget {
+                            room_id: rid_key.clone(),
+                            forward: true,
+                        });
+                        return true;
+                    }
+                    Key::Up => {
+                        s.model.dispatch(Action::CycleRoomTarget {
+                            room_id: rid_key.clone(),
+                            forward: false,
+                        });
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
+            if event.mods.ctrl || event.mods.cmd {
+                let j = match &event.key {
+                    Key::Command(ch) => ch.eq_ignore_ascii_case(&'j'),
+                    Key::Text(text) => text.eq_ignore_ascii_case("j") || text == "\n",
+                    _ => false,
+                };
+                if j {
+                    s.model.room_draft_mut(&rid_key).draft.edit.insert("\n");
+                    s.model.refresh_room_draft(&rid_key);
+                    return true;
+                }
+            }
+            if event.key == Key::Escape {
+                if let Some(head) = &single_active_esc_head {
+                    s.model.dispatch(Action::AbortRoom {
+                        room_id: rid_key.clone(),
+                        head: Some(head.clone()),
+                    });
+                    return true;
+                }
+                tx.focus("room-stream", true);
+                return true;
+            }
+            false
+        })
+        .on_edit_opt(move |s: &mut State| {
+            let entry = s.model.room_draft_mut(&rid_edit);
+            (!entry.sending).then_some(&mut entry.draft.edit)
+        })
+        .on_change(move |s: &mut State, _| s.model.refresh_room_draft(&rid_change))
+        .on_input_paste(move |s: &mut State, content, _| {
+            let handled = {
+                let entry = s.model.room_draft_mut(&rid_paste);
+                !entry.sending && entry.draft.paste(content.text())
+            };
+            if handled {
+                s.model.refresh_room_draft(&rid_paste);
+            }
+            handled
+        })
+        .on_input_copy(move |s: &mut State, _, _| {
+            let entry = s.model.room_draft(&rid_copy)?;
+            let (start, end) = entry.draft.edit.range();
+            if start == end {
+                return None;
+            }
+            Some(rune::ClipboardContent::new(entry.draft.selected_text()))
+        })
+        .on_submit(move |s: &mut State, _| {
+            if !submit_allowed {
+                return;
+            }
+            let text = s
+                .model
+                .room_draft(&rid_submit)
+                .map(|entry| entry.draft.expanded_text())
+                .unwrap_or_default();
+            if text.trim().is_empty() {
+                return;
+            }
+            s.model.dispatch(Action::SendRoomMessage {
+                room_id: rid_submit.clone(),
+                text,
+                targets: submit_targets.clone(),
+            });
+        })
+        .build(&field_kit)
+        .min_h(style.target)
+        .key("room-input");
+
+    let primary_is_send = s.model.primary() == Some(Primary::Send);
+    let action_btn = {
+        let rid_btn = room_id.clone();
+        let targets_btn = presentation.explicit_targets.clone();
+        let stop_head = presentation.stop_head.clone();
+        let verb = presentation.verb;
+        match verb {
+            ActionVerb::Stop | ActionVerb::StopAll => row()
+                .key("room-stop")
+                .role("button")
+                .label(verb.label())
+                .focusable(true)
+                .press_on_return()
+                .w(112.0)
+                .h(style.target)
+                .px(10.0)
+                .center()
+                .gap(6.0)
+                .radius(k.radius.md)
+                .fill(c.bg_base)
+                .border(1.0, style.border)
+                .hover_fill(c.hover)
+                .focus_ring(2.0, -1.0, c.bg_accent)
+                .child(icon(&crate::icons::STOP, 15.0).color(c.text_base))
+                .child(text(verb.label()).font(k.ty.ui_medium).color(c.text_base))
+                .on_press(move |s: &mut State, _: &mut Tx| {
+                    s.model.dispatch(Action::AbortRoom {
+                        room_id: rid_btn.clone(),
+                        head: stop_head.clone(),
+                    });
+                }),
+            ActionVerb::Send | ActionVerb::Steer | ActionVerb::FollowUp => {
+                if sending {
+                    row()
+                        .key("room-send")
+                        .role("status")
+                        .label("Sending")
+                        .busy(true)
+                        .w(112.0)
+                        .h(style.target)
+                        .px(10.0)
+                        .center()
+                        .gap(6.0)
+                        .radius(k.radius.md)
+                        .fill(c.bg_base)
+                        .border(1.0, style.border)
+                        .child(Spinner::new().size(14.0).color(c.text_muted).build(k))
+                        .child(text("Sending").font(k.ty.ui_medium).color(c.text_muted))
+                } else {
+                    let enabled = submit_allowed;
+                    let (fill, border, fg) = verb.button_style(k, enabled, primary_is_send);
+                    let mut btn = row()
+                        .key("room-send")
+                        .role("button")
+                        .label(verb.label())
+                        .focusable(enabled)
+                        .press_on_return()
+                        .disabled(!enabled)
+                        .w(112.0)
+                        .h(style.target)
+                        .px(10.0)
+                        .center()
+                        .gap(6.0)
+                        .radius(k.radius.md)
+                        .focus_ring(2.0, -1.0, c.bg_accent)
+                        .child(icon(&crate::icons::ARROW_UPWARD, 15.0).color(fg))
+                        .child(text(verb.label()).font(k.ty.ui_medium).color(fg));
+                    if let Some(bg) = fill {
+                        btn = btn.fill(bg);
+                    }
+                    if border {
+                        btn = btn.border(1.0, style.border);
+                    }
+                    if enabled {
+                        btn = btn.hover(c.hover).press(c.pressed).on_press(
+                            move |s: &mut State, _: &mut Tx| {
+                                let text = s
+                                    .model
+                                    .room_draft(&rid_btn)
+                                    .map(|entry| entry.draft.expanded_text())
+                                    .unwrap_or_default();
+                                if text.trim().is_empty() {
+                                    return;
+                                }
+                                s.model.dispatch(Action::SendRoomMessage {
+                                    room_id: rid_btn.clone(),
+                                    text,
+                                    targets: targets_btn.clone(),
+                                });
+                            },
+                        );
+                    }
+                    btn
+                }
+            }
+        }
+    };
+
+    let mut panel = col()
+        .key("room-composer")
+        .role("group")
+        .label("Composer")
+        .w_full()
+        .fill(style.field)
+        .radius(k.radius.lg)
+        .border(
+            1.0,
+            if entry.draft.edit.focused {
+                style.focus
+            } else {
+                style.border
+            },
+        );
+    if multi && !compact_target_mode {
+        panel = panel.child(target_chip_row(
+            frame,
+            &room_id,
+            &participants,
+            &effective,
+            &detail.pending_asks,
+        ));
+    }
+    if let Some(refusal) = &entry.refusal {
+        panel = panel.child(
+            text(refusal)
+                .key("room-send-refusal")
+                .role("alert")
+                .font(k.ty.ui_medium)
+                .color(style.refusal)
+                .px(12.0)
+                .pt(8.0)
+                .wrap(),
+        );
+    }
+    let hint_text = presentation.footer_hint.unwrap_or_else(|| {
+        if multi {
+            "Enter to send · Alt+↑↓ to switch agent".into()
+        } else {
+            "Enter to send · Shift+Enter for a new line".into()
+        }
+    });
+    let mut footer = row().w_full().px(8.0).pb(8.0).gap(8.0).center_y();
+    if compact_target_mode {
+        footer = footer.child(compact_target_button(s, frame, &participants, &effective));
+    }
+    footer = footer
+        .child(
+            text(&hint_text)
+                .key("room-composer-hint")
+                .font(k.ty.small)
+                .color(c.text_muted)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
+        )
+        .child(action_btn);
+    wrapper.child(panel.child(field).child(footer))
+}
+
+/// Agents management popover and compact-height target picker popover.
+pub(crate) fn popover(s: &State, frame: Frame) -> Option<El> {
+    if s.model.view() != ActiveView::Room {
+        return None;
+    }
+    let watched = s.model.watched_room()?;
+    let detail = &watched.detail;
+    let room_id = detail.room_id.to_string();
+    let k = frame.k;
+    let c = &k.c;
+
+    if s.model.room_view.agents_open {
+        let can_remove_any = detail.heads.len() > 1;
+        let mut rows = col()
+            .w_full()
+            .gap(4.0)
+            .min_h(0.0)
+            .shrink()
+            .scroll(Default::default());
+        for head in &detail.heads {
+            let name = head.name.to_string();
+            let harness = head.harness.to_string();
+            let status = participant_status(head.status);
+            let busy = matches!(
+                status,
+                ParticipantStatus::Working | ParticipantStatus::Waiting
+            );
+            let queued = head.queued_count.unwrap_or(0);
+            let mut meta_parts = Vec::new();
+            if let Some(model) = head.model.as_deref().filter(|m| !m.is_empty()) {
+                meta_parts.push(model.to_owned());
+            } else {
+                meta_parts.push(harness.clone());
+            }
+            if let Some(role) = head.role.as_deref().filter(|r| !r.is_empty()) {
+                meta_parts.push(role.to_owned());
+            }
+            if queued > 0 {
+                meta_parts.push(format!("{queued} queued"));
+            }
+            let meta = meta_parts.join(" · ");
+            let sid = head.session_id.to_string();
+            let open_btn = row()
+                .key(format!("room-agent-open-{name}"))
+                .role("button")
+                .label(format!("Open {name} session"))
+                .focusable(true)
+                .press_on_return()
+                .h(frame.layout.target(26.0))
+                .px(8.0)
+                .center()
+                .radius(k.radius.md)
+                .border(1.0, c.border_base)
+                .hover_fill(c.hover)
+                .child(text("Open").font(k.ty.small_medium).color(c.text_base))
+                .on_press(move |s: &mut State, _: &mut Tx| {
+                    s.model.room_view.agents_open = false;
+                    s.model.dispatch(Action::Select(sid.clone()));
                 });
-            }),
-            stop: Some(Box::new(move |s| {
-                s.model.dispatch(Action::AbortRoom(stop_room.clone()));
-            })),
-        },
-    )
+            let remove_enabled = can_remove_any && !busy;
+            let remove_desc = if busy {
+                format!("Stop {name} first.")
+            } else if !can_remove_any {
+                "At least one agent must remain.".into()
+            } else {
+                format!("Remove {name} from this session")
+            };
+            let rid = room_id.clone();
+            let remove_name = name.clone();
+            let mut remove_btn = row()
+                .key(format!("room-agent-remove-{name}"))
+                .role("button")
+                .label(format!("Remove {name}"))
+                .description(&remove_desc)
+                .focusable(remove_enabled)
+                .press_on_return()
+                .disabled(!remove_enabled)
+                .h(frame.layout.target(26.0))
+                .px(8.0)
+                .center()
+                .radius(k.radius.md)
+                .border(1.0, c.border_base)
+                .child(
+                    text("Remove")
+                        .font(k.ty.small_medium)
+                        .color(if remove_enabled {
+                            c.danger.fg
+                        } else {
+                            c.text_muted
+                        }),
+                );
+            if remove_enabled {
+                remove_btn =
+                    remove_btn
+                        .hover_fill(c.hover)
+                        .on_press(move |s: &mut State, _: &mut Tx| {
+                            s.model.dispatch(Action::RemoveRoomHead {
+                                room_id: rid.clone(),
+                                head: remove_name.clone(),
+                            });
+                        });
+            }
+            let mut info = col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(1.0)
+                .child(
+                    row()
+                        .gap(6.0)
+                        .center_y()
+                        .child(
+                            icon(crate::icons::harness_icon(&harness), 14.0)
+                                .color(c.text_muted)
+                                .a11y_hidden(),
+                        )
+                        .child(
+                            text(&name)
+                                .font(k.ty.ui_medium)
+                                .color(c.text_base)
+                                .truncate(),
+                        )
+                        .child(status_slot(frame, status)),
+                )
+                .child(text(&meta).font(k.ty.small).color(c.text_muted).truncate());
+            if busy {
+                info = info.child(
+                    text(format!("Stop {name} first."))
+                        .font(k.ty.small)
+                        .color(c.text_muted),
+                );
+            }
+            rows = rows.child(
+                row()
+                    .key(format!("room-agent-row-{name}"))
+                    .w_full()
+                    .gap(8.0)
+                    .px(8.0)
+                    .py(6.0)
+                    .center_y()
+                    .radius(k.radius.md)
+                    .fill(c.layer_01)
+                    .border(1.0, c.border_base)
+                    .child(info)
+                    .child(open_btn)
+                    .child(remove_btn),
+            );
+        }
+        let anchor = if frame.compact() {
+            crate::menu::ROOM_TRIGGER
+        } else {
+            "room-agents-trigger"
+        };
+        return Some(
+            col()
+                .key("room-agents-popover")
+                .role("dialog")
+                .label("Session agents")
+                .modal(true, |s: &mut State| s.model.room_view.agents_open = false)
+                .focus_return(anchor)
+                .w((frame.width - 24.0).min(360.0))
+                .max_h(frame.height * 0.6)
+                .anchored_fit(anchor, Side::Bottom, Align::End, 4.0)
+                .anchored_in("main")
+                .radius(k.radius.lg)
+                .fill(c.surface_float)
+                .border(1.0, c.border_base)
+                .shadow(2.0, 8.0, Color::BLACK.alpha(0.24))
+                .padding(8.0)
+                .gap(6.0)
+                .child(
+                    text("AGENTS")
+                        .font(k.ty.small_medium)
+                        .color(c.text_muted)
+                        .px(4.0),
+                )
+                .child(rows),
+        );
+    }
+
+    let compact_target_mode = detail.heads.len() > 1
+        && (frame.height < 320.0 || (frame.compact() && frame.height < 500.0));
+    if s.model.room_view.compact_targets_open && compact_target_mode {
+        let participants = head_participants(detail, watched);
+        let agent_names: Vec<String> = participants.iter().map(|p| p.name.clone()).collect();
+        let empty_entry = crate::model::RoomSessionDraft::default();
+        let entry = s.model.room_draft(&room_id).unwrap_or(&empty_entry);
+        let pills: Vec<_> = entry.draft.edit.pills().map(|(r, _)| r).collect();
+        let effective = room_target::effective_target(
+            &entry.draft.edit.text,
+            &agent_names,
+            &pills,
+            &entry.target,
+            &entry.skipped_mentions,
+        );
+        let rid_all = room_id.clone();
+        let all_selected = matches!(effective, EffectiveTarget::All);
+        let mut list = col()
+            .role("listbox")
+            .label("Target agent")
+            .w_full()
+            .gap(2.0)
+            .min_h(0.0)
+            .shrink()
+            .scroll(Default::default())
+            .child(
+                row()
+                    .key("room-compact-target-all")
+                    .role("option")
+                    .label("All agents")
+                    .a11y_selected(all_selected)
+                    .focusable(true)
+                    .press_on_return()
+                    .w_full()
+                    .h(frame.layout.target(36.0))
+                    .px(10.0)
+                    .center_y()
+                    .radius(k.radius.md)
+                    .fill(if all_selected {
+                        c.bg_accent.alpha(0.14)
+                    } else {
+                        Color::TRANSPARENT
+                    })
+                    .hover_fill(c.hover)
+                    .child(text("All").font(k.ty.ui_medium).color(c.text_base))
+                    .on_press(move |s: &mut State, _: &mut Tx| {
+                        s.model.dispatch(Action::SelectRoomTarget {
+                            room_id: rid_all.clone(),
+                            target: RoomTarget::All,
+                        });
+                    }),
+            );
+        for p in &participants {
+            let selected = match &effective {
+                EffectiveTarget::All => false,
+                EffectiveTarget::Agents(names) => {
+                    names.iter().any(|n| n.eq_ignore_ascii_case(&p.name))
+                }
+            };
+            let rid = room_id.clone();
+            let name = p.name.clone();
+            let waiting_ask_key = (p.status == ParticipantStatus::Waiting).then(|| {
+                detail
+                    .pending_asks
+                    .iter()
+                    .find(|ask| ask.head.to_string().eq_ignore_ascii_case(&p.name))
+                    .map(|ask| format!("room-permission-{}", ask.ask_id))
+            });
+            let mut item = row()
+                .key(format!("room-compact-target-{}", p.id))
+                .role("option")
+                .label(&p.name)
+                .a11y_selected(selected)
+                .focusable(true)
+                .press_on_return()
+                .w_full()
+                .h(frame.layout.target(36.0))
+                .px(10.0)
+                .gap(8.0)
+                .center_y()
+                .radius(k.radius.md)
+                .fill(if selected {
+                    c.bg_accent.alpha(0.14)
+                } else {
+                    Color::TRANSPARENT
+                })
+                .hover_fill(c.hover);
+            if let Some(harness) = p.harness.as_deref() {
+                item = item.child(
+                    icon(crate::icons::harness_icon(harness), 14.0)
+                        .color(c.text_muted)
+                        .a11y_hidden(),
+                );
+            }
+            item = item
+                .child(
+                    text(&p.name)
+                        .font(k.ty.ui_medium)
+                        .color(c.text_base)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
+                )
+                .child(status_slot(frame, p.status))
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    s.model.dispatch(Action::SelectRoomTarget {
+                        room_id: rid.clone(),
+                        target: RoomTarget::Agent(name.clone()),
+                    });
+                    if let Some(Some(ask_key)) = &waiting_ask_key {
+                        tx.scroll_into_view(ask_key.clone());
+                    }
+                });
+            list = list.child(item);
+        }
+        return Some(
+            col()
+                .key("room-compact-targets-popover")
+                .role("dialog")
+                .label("Choose target agent")
+                .modal(true, |s: &mut State| {
+                    s.model.room_view.compact_targets_open = false
+                })
+                .focus_return("room-target-compact")
+                .w((frame.width - 24.0).min(260.0))
+                .max_h(frame.height * 0.55)
+                .anchored_fit("room-target-compact", Side::Top, Align::Start, 4.0)
+                .anchored_in("main")
+                .radius(k.radius.lg)
+                .fill(c.surface_float)
+                .border(1.0, c.border_base)
+                .shadow(2.0, 8.0, Color::BLACK.alpha(0.24))
+                .padding(6.0)
+                .child(list),
+        );
+    }
+
+    None
 }
 
 pub(crate) fn view(s: &State, frame: Frame) -> El {
     let k = frame.k;
     let gutter = frame.layout.gutter();
-    let mut main = col()
+    let main = col()
         .key("main")
-        .label("Room")
+        .label("Session")
         .w_full()
         .h_full()
         .fill(k.c.bg_base);
-    if frame.compact() {
-        main = main.child(crate::sidebar::compact_header(s, frame));
-    }
     let Some(room_id) = s.model.selected_room_id().map(str::to_owned) else {
+        let main = if frame.compact() {
+            main.child(crate::sidebar::compact_header(s, frame))
+        } else {
+            main
+        };
         return main
             .grow(1.0)
             .center()
-            .child(text("Select a room").font(k.ty.ui).color(k.c.text_muted));
+            .child(text("Select a session").font(k.ty.ui).color(k.c.text_muted));
     };
     let watched = s
         .model
@@ -730,7 +1440,7 @@ pub(crate) fn view(s: &State, frame: Frame) -> El {
     let name = watched
         .map(|watched| watched.detail.name.clone())
         .or_else(|| summary.map(|summary| summary.name.clone()))
-        .unwrap_or_else(|| "Room".into());
+        .unwrap_or_else(|| "Session".into());
     let main = main.child(header(
         s,
         frame,
@@ -745,7 +1455,7 @@ pub(crate) fn view(s: &State, frame: Frame) -> El {
                 .w_full()
                 .grow(1.0)
                 .center()
-                .child(text("Opening room…").font(k.ty.ui).color(k.c.text_muted)),
+                .child(text("Opening session…").font(k.ty.ui).color(k.c.text_muted)),
         );
     };
     let detail = &watched.detail;
@@ -755,9 +1465,8 @@ pub(crate) fn view(s: &State, frame: Frame) -> El {
         .h_full()
         .min_h(0.0)
         .max_w(COLUMN)
-        .gap(10.0)
-        .child(roster(frame, detail, watched));
-    if s.model.room_view.add_open && !detail.turn_active {
+        .gap(10.0);
+    if s.model.room_view.add_open {
         body = body.child(add_head_bar(s, frame, &room_id));
     }
     if let Some(error) = &watched.error {

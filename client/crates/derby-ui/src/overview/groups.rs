@@ -797,6 +797,8 @@ fn member_participants(s: &State, detail: &GroupDetail) -> Vec<ParticipantChip> 
                 subtitle: member_subtitle(member),
                 role: Some(role.to_owned()),
                 status: member_status(member),
+                steer: false,
+                queued_count: 0,
                 active_tool,
                 clickable: member_session(s, member).is_some(),
             }

@@ -27,7 +27,7 @@ use derby_wire::{
 };
 use live::Refresh;
 pub use live::{AvenorStatus, Live, Runs};
-pub use room::{RoomCatalogState, RoomHeadStream, WatchedRoom};
+pub use room::{RoomCatalogState, RoomHeadStream, RoomSendOutcome, WatchedRoom};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 pub use transcript::{AttachmentMetadata, Entry, MetadataStatus};
@@ -870,6 +870,12 @@ impl Store {
         }
         self.harness_usage = self.harness_usage.as_ref().map(|_| HarnessUsageState::Idle);
         for (request, op) in self.operations.drain() {
+            if let OperationKind::Room(room::RoomOperation::Send { ref room_id }) = op.kind {
+                self.rooms.fail_send(
+                    room_id,
+                    "Connection lost before the message was confirmed.".into(),
+                );
+            }
             let Some(s) = op
                 .target
                 .and_then(|target| self.sessions.get_mut(&target.session))
@@ -965,7 +971,6 @@ impl Store {
             let (room_id, after_seq) = {
                 let watched = self.rooms.watched.as_mut().unwrap();
                 watched.streams.clear();
-                watched.sending = false;
                 (watched.detail.room_id.to_string(), watched.next_seq)
             };
             commands.push(self.request_room_list());
@@ -1127,6 +1132,9 @@ impl Store {
                 after_seq: params["after_seq"].as_i64(),
             }),
             Method::RoomAddHead => OperationKind::Room(room::RoomOperation::AddHead {
+                room_id: room_id_param(params),
+            }),
+            Method::RoomRemoveHead => OperationKind::Room(room::RoomOperation::RemoveHead {
                 room_id: room_id_param(params),
             }),
             Method::RoomSend => OperationKind::Room(room::RoomOperation::Send {

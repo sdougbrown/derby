@@ -350,9 +350,7 @@ fn create_room_and_send_creates_watches_and_sends_the_first_prompt() {
     initialize_rooms(&p, &mut ui, json!([]));
     ui.update(|s, _| {
         s.model.dispatch(crate::model::Action::ShowNewSession);
-        s.model.dispatch(crate::model::Action::SetNewSessionMode(
-            crate::model::NewSessionMode::Room,
-        ));
+        s.model.dispatch(crate::model::Action::AddRoomHeadDraft);
         s.model.new_draft.prompt = rune::TextEdit::new("Plan the rollout");
         s.model.send_new_session();
     });
@@ -362,9 +360,9 @@ fn create_room_and_send_creates_watches_and_sends_the_first_prompt() {
     assert_eq!(create["params"]["parallel_fanout"], false);
     let heads = create["params"]["heads"].as_array().unwrap();
     assert_eq!(heads.len(), 2);
-    assert_eq!(heads[0]["name"], "alpha");
+    assert_eq!(heads[0]["name"], "poo");
     assert_eq!(heads[0]["harness"], "poo");
-    assert_eq!(heads[1]["name"], "beta");
+    assert_eq!(heads[1]["name"], "poo-2");
     assert_eq!(heads[1]["harness"], "poo");
     p.answer(&create, json!({"room": detail(false, json!([]))}));
 
@@ -373,7 +371,7 @@ fn create_room_and_send_creates_watches_and_sends_the_first_prompt() {
     let send = p.wait_pump(&mut ui, "derby/room.send");
     assert_eq!(
         send["params"],
-        json!({"room_id": ROOM_ID, "text": "Plan the rollout"})
+        json!({"room_id": ROOM_ID, "text": "Plan the rollout", "targets": ["poo", "poo-2"]})
     );
     p.answer(
         &get,
@@ -410,9 +408,7 @@ fn create_room_refusal_clears_pending_and_surfaces_the_error() {
     initialize_rooms(&p, &mut ui, json!([]));
     ui.update(|s, _| {
         s.model.dispatch(crate::model::Action::ShowNewSession);
-        s.model.dispatch(crate::model::Action::SetNewSessionMode(
-            crate::model::NewSessionMode::Room,
-        ));
+        s.model.dispatch(crate::model::Action::AddRoomHeadDraft);
         s.model.new_draft.prompt = rune::TextEdit::new("Plan the rollout");
         s.model.send_new_session();
     });
@@ -441,6 +437,135 @@ fn create_room_refusal_clears_pending_and_surfaces_the_error() {
         ),
         "{extra:?}"
     );
+    assert!(ui.state.model.watched_room().is_none());
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
+fn create_and_send_locks_composer_until_initial_send_settles_and_preserves_draft_on_refusal() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    initialize_rooms(&p, &mut ui, json!([]));
+    ui.update(|s, _| {
+        s.model.dispatch(crate::model::Action::ShowNewSession);
+        s.model.dispatch(crate::model::Action::AddRoomHeadDraft);
+        s.model.new_draft.prompt = rune::TextEdit::new("Initial rollout prompt");
+        s.model.send_new_session();
+    });
+    let create = p.wait_pump(&mut ui, "derby/room.create");
+    p.answer(&create, json!({"room": detail(false, json!([]))}));
+    let get = p.wait_pump(&mut ui, "derby/room.get");
+    let send = p.wait_pump(&mut ui, "derby/room.send");
+    p.answer(
+        &get,
+        json!({
+            "room": detail(false, json!([])),
+            "events": [],
+            "next_seq": 0,
+            "has_more": false,
+        }),
+    );
+
+    // While the initial RoomSend is still in flight, the room composer stays locked.
+    p.until(&mut ui, |m| {
+        m.view() == ActiveView::Room
+            && m.selected_room_id() == Some(ROOM_ID)
+            && m.room_draft(ROOM_ID).is_some_and(|d| d.sending)
+    });
+
+    // Reject the initial send: sending unlocks, refusal surfaces in the composer,
+    // and the initial prompt is preserved instead of silently lost.
+    p.put(json!({
+        "jsonrpc": "2.0",
+        "id": send["id"],
+        "error": {
+            "code": -32000,
+            "message": "head unavailable",
+            "data": {"code": "unavailable"}
+        }
+    }));
+    p.until(&mut ui, |m| {
+        m.room_draft(ROOM_ID).is_some_and(|d| {
+            !d.sending
+                && d.refusal.as_deref() == Some("head unavailable")
+                && d.draft.edit.text == "Initial rollout prompt"
+        })
+    });
+    assert_eq!(ui.state.model.watched_room().unwrap().error, None);
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
+fn promote_session_refusal_clears_promoting_and_surfaces_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.reply(
+        "poo/initialize",
+        json!({
+            "protocol_version": 1,
+            "build": {"name": "fake", "version": "1", "poo_version": "v0.34.1"},
+            "capabilities": {
+                "compaction": false,
+                "decider": false,
+                "feeds": false,
+                "history_origin": false,
+                "jobs": false,
+                "attach": true,
+                "input_submissions": true,
+                "attachment_refs": true,
+                "live_state": true,
+                "view": {"version": 1},
+                "derby": {"version": 1},
+                "derby.room": {"version": 1}
+            },
+            "models": {}
+        }),
+    );
+    let list = p.wait_for("derby/room.list");
+    p.answer(&list, json!({"rooms": []}));
+    let projects = p.wait_for("derby/projects.list");
+    p.answer(&projects, json!({"items": [], "page": {"page_size": 50}}));
+    let sessions = p.wait_for("session/list");
+    p.answer(
+        &sessions,
+        json!({
+            "sessions": [session_row("s1", "Route check", "-")],
+            "has_more": false
+        }),
+    );
+    let bindings = p.wait_for("derby/conversations.bindings");
+    p.answer(&bindings, json!({"bindings": []}));
+    p.until(&mut ui, |m| m.session("s1").is_some());
+
+    ui.update(|s, _| {
+        s.model.dispatch(crate::model::Action::Select("s1".into()));
+        s.model
+            .dispatch(crate::model::Action::ToggleSessionAddAgent);
+        s.model.dispatch(crate::model::Action::PromoteSessionToRoom);
+    });
+    assert!(ui.state.model.session_promote.promoting);
+    let create = p.wait_pump(&mut ui, "derby/room.create");
+    p.put(json!({
+        "jsonrpc": "2.0",
+        "id": create["id"],
+        "error": {
+            "code": -32000,
+            "message": "session already attached",
+            "data": {"code": "unavailable"}
+        }
+    }));
+
+    p.until(&mut ui, |m| {
+        !m.session_promote.promoting
+            && m.session_promote.seen_error_seq == 1
+            && m.session_promote
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("session already attached"))
+            && m.view() == ActiveView::Session
+    });
     assert!(ui.state.model.watched_room().is_none());
     drop(ui);
     p.thread.join().unwrap();

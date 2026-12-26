@@ -31,6 +31,14 @@ pub struct RoomHeadStream {
     pub tool_status: Option<String>,
 }
 
+/// Latest terminal send result for one room.
+/// Clears the UI draft on acceptance or keeps it with an inline refusal on rejection.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RoomSendOutcome {
+    pub seq: u64,
+    pub error: Option<String>,
+}
+
 /// One watched room: its full detail, ordered journal page, and live streams.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WatchedRoom {
@@ -39,7 +47,6 @@ pub struct WatchedRoom {
     pub next_seq: i64,
     pub has_more: bool,
     pub streams: BTreeMap<String, RoomHeadStream>,
-    pub sending: bool,
     pub error: Option<String>,
 }
 
@@ -51,7 +58,6 @@ impl WatchedRoom {
             next_seq: 0,
             has_more: false,
             streams: BTreeMap::new(),
-            sending: false,
             error: None,
         }
     }
@@ -60,6 +66,15 @@ impl WatchedRoom {
     pub fn stream(&self, head: &str) -> Option<&RoomHeadStream> {
         self.streams.get(head)
     }
+
+    fn prune_streams(&mut self) {
+        self.streams.retain(|head, _| {
+            self.detail
+                .heads
+                .iter()
+                .any(|item| item.name.as_str() == head.as_str())
+        });
+    }
 }
 
 #[derive(Debug, Default)]
@@ -67,6 +82,9 @@ pub(crate) struct Rooms {
     pub(crate) catalog: RoomCatalogState,
     pub(crate) watched: Option<WatchedRoom>,
     pub(crate) create_error: Option<String>,
+    pub(crate) created_seq: u64,
+    pub(crate) last_created_room_id: Option<String>,
+    pub(crate) send_outcomes: BTreeMap<String, RoomSendOutcome>,
 }
 
 /// Which room request a pending operation is awaiting.
@@ -79,6 +97,9 @@ pub(crate) enum RoomOperation {
         after_seq: Option<i64>,
     },
     AddHead {
+        room_id: String,
+    },
+    RemoveHead {
         room_id: String,
     },
     Send {
@@ -96,6 +117,12 @@ pub(crate) enum RoomOperation {
 }
 
 impl Rooms {
+    pub(crate) fn fail_send(&mut self, room_id: &str, message: String) {
+        let entry = self.send_outcomes.entry(room_id.to_owned()).or_default();
+        entry.seq = entry.seq.saturating_add(1);
+        entry.error = Some(message);
+    }
+
     fn watched_mut(&mut self, room_id: &str) -> Option<&mut WatchedRoom> {
         self.watched
             .as_mut()
@@ -179,6 +206,7 @@ impl Rooms {
             watched.detail.turn_active = notification.turn_active;
             watched.detail.active_heads = notification.active_heads.clone();
             watched.detail.pending_asks = notification.pending_asks.clone();
+            watched.prune_streams();
         }
         if let RoomCatalogState::Ready(rooms) = &mut self.catalog
             && let Some(summary) = rooms
@@ -267,6 +295,19 @@ impl Store {
         self.rooms.create_error.as_deref()
     }
 
+    /// Monotonic sequence and ID of the most recently created room on this host.
+    pub fn last_created_room(&self) -> (u64, Option<&str>) {
+        (
+            self.rooms.created_seq,
+            self.rooms.last_created_room_id.as_deref(),
+        )
+    }
+
+    /// Latest terminal send outcomes per room, keyed by room ID.
+    pub fn room_send_outcomes(&self) -> &BTreeMap<String, RoomSendOutcome> {
+        &self.rooms.send_outcomes
+    }
+
     pub fn request_room_list(&mut self) -> Command {
         self.rooms.catalog = RoomCatalogState::Loading;
         request(Method::RoomList, json!({}))
@@ -325,21 +366,34 @@ impl Store {
         request(Method::RoomAddHead, Value::Object(params))
     }
 
+    pub fn request_room_remove_head(&mut self, room_id: &str, head: &str) -> Command {
+        let mut params = room_params(room_id);
+        params.insert("head".into(), json!(head));
+        if let Some(watched) = self.rooms.watched_mut(room_id) {
+            watched.error = None;
+        }
+        request(Method::RoomRemoveHead, Value::Object(params))
+    }
+
     pub fn request_room_send(&mut self, room_id: &str, text: &str, targets: &[String]) -> Command {
         let mut params = room_params(room_id);
         params.insert("text".into(), json!(text));
         if !targets.is_empty() {
             params.insert("targets".into(), json!(targets));
         }
-        if let Some(watched) = self.rooms.watched_mut(room_id) {
-            watched.sending = true;
-            watched.error = None;
-        }
         request(Method::RoomSend, Value::Object(params))
     }
 
-    pub fn request_room_abort(&mut self, room_id: &str) -> Command {
-        request(Method::RoomAbort, Value::Object(room_params(room_id)))
+    pub fn fail_room_send(&mut self, room_id: &str, message: String) {
+        self.rooms.fail_send(room_id, message);
+    }
+
+    pub fn request_room_abort(&mut self, room_id: &str, head: Option<&str>) -> Command {
+        let mut params = room_params(room_id);
+        if let Some(head) = head {
+            params.insert("head".into(), json!(head));
+        }
+        request(Method::RoomAbort, Value::Object(params))
     }
 
     pub fn request_room_answer_permission(
@@ -382,7 +436,10 @@ impl Store {
                 Ok(CallResult::RoomCreate(result)) => {
                     let result = *result;
                     let detail = result.room;
+                    let created_id = detail.room_id.to_string();
                     self.rooms.create_error = None;
+                    self.rooms.created_seq = self.rooms.created_seq.saturating_add(1);
+                    self.rooms.last_created_room_id = Some(created_id);
                     self.rooms.upsert_summary(summary_from_detail(&detail));
                     self.rooms.watched = Some(WatchedRoom::new(detail));
                 }
@@ -443,10 +500,30 @@ impl Store {
                     }
                 }
             },
+            RoomOperation::RemoveHead { room_id } => match outcome {
+                Ok(CallResult::RoomRemoveHead(result)) => {
+                    let result = *result;
+                    let detail = result.room;
+                    self.rooms.upsert_summary(summary_from_detail(&detail));
+                    if let Some(watched) = self.rooms.watched_mut(&room_id) {
+                        watched.detail = detail;
+                        watched.prune_streams();
+                        watched.error = None;
+                    }
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    if let Some(watched) = self.rooms.watched_mut(&room_id) {
+                        watched.error = Some(error_message(&error));
+                    }
+                }
+            },
             RoomOperation::Send { room_id } => match outcome {
                 Ok(CallResult::RoomSend(result)) => {
+                    let entry = self.rooms.send_outcomes.entry(room_id.clone()).or_default();
+                    entry.seq = entry.seq.saturating_add(1);
+                    entry.error = None;
                     if let Some(watched) = self.rooms.watched_mut(&room_id) {
-                        watched.sending = false;
                         watched.error = None;
                         let seq = result.event.seq.get() as i64;
                         merge_events(&mut watched.events, [result.event], false);
@@ -454,15 +531,11 @@ impl Store {
                     }
                 }
                 Ok(_) => {
-                    if let Some(watched) = self.rooms.watched_mut(&room_id) {
-                        watched.sending = false;
-                    }
+                    self.rooms
+                        .fail_send(&room_id, "Unexpected room send reply.".into());
                 }
                 Err(error) => {
-                    if let Some(watched) = self.rooms.watched_mut(&room_id) {
-                        watched.sending = false;
-                        watched.error = Some(error_message(&error));
-                    }
+                    self.rooms.fail_send(&room_id, error_message(&error));
                 }
             },
             RoomOperation::Abort { room_id } => match outcome {
@@ -494,6 +567,7 @@ impl Store {
             RoomOperation::Delete { room_id } => match outcome {
                 Ok(CallResult::RoomDelete(_)) => {
                     self.rooms.remove_room(&room_id);
+                    self.rooms.send_outcomes.remove(&room_id);
                     let matched = self
                         .rooms
                         .watched

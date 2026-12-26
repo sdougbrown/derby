@@ -46,6 +46,8 @@ pub struct ParticipantChip {
     pub subtitle: Option<String>,
     pub role: Option<String>,
     pub status: ParticipantStatus,
+    pub steer: bool,
+    pub queued_count: u64,
     pub active_tool: Option<String>,
     pub clickable: bool,
 }
@@ -93,8 +95,8 @@ pub fn roster_strip(
         .gap(6.0)
         .flex_wrap()
         .center_y();
-    for participant in participants {
-        let accent = derby_theme::participant_color(k, &participant.name);
+    for (index, participant) in participants.iter().enumerate() {
+        let accent = derby_theme::participant_color_at(k, index);
         let mut label = format!(
             "{}, {}",
             participant.name,
@@ -237,56 +239,20 @@ fn strip_room_tokens(body: &str) -> (String, Vec<String>) {
 }
 
 fn highlight_mentions(body: &str, names: &[String]) -> String {
-    if names.is_empty() {
+    let spans = crate::room_target::find_mentions_for_names(body, names, &[], false);
+    if spans.is_empty() {
         return body.to_owned();
     }
-    let mut out = String::with_capacity(body.len());
-    let mut in_fence = false;
-    for line in body.split_inclusive('\n') {
-        if line.trim_start().starts_with("```") {
-            in_fence = !in_fence;
-            out.push_str(line);
-            continue;
-        }
-        if in_fence {
-            out.push_str(line);
-            continue;
-        }
-        let chars: Vec<char> = line.chars().collect();
-        let mut i = 0;
-        let mut in_code = false;
-        while i < chars.len() {
-            let ch = chars[i];
-            if ch == '`' {
-                in_code = !in_code;
-                out.push(ch);
-                i += 1;
-                continue;
-            }
-            if ch == '@' && !in_code {
-                let prev_ok = i == 0 || !chars[i - 1].is_ascii_alphanumeric();
-                let mut j = i + 1;
-                while j < chars.len()
-                    && (chars[j].is_ascii_alphanumeric() || chars[j] == '_' || chars[j] == '-')
-                {
-                    j += 1;
-                }
-                if prev_ok && j > i + 1 {
-                    let name: String = chars[i + 1..j].iter().collect();
-                    if names.iter().any(|candidate| candidate == &name) {
-                        out.push('`');
-                        out.push('@');
-                        out.push_str(&name);
-                        out.push('`');
-                        i = j;
-                        continue;
-                    }
-                }
-            }
-            out.push(ch);
-            i += 1;
-        }
+    let mut out = String::with_capacity(body.len() + spans.len() * 2);
+    let mut cursor = 0usize;
+    for span in spans {
+        out.push_str(&body[cursor..span.start]);
+        out.push('`');
+        out.push_str(&body[span.start..span.end]);
+        out.push('`');
+        cursor = span.end;
     }
+    out.push_str(&body[cursor..]);
     out
 }
 
@@ -297,13 +263,13 @@ pub fn message_card(frame: Frame, style: &TranscriptStyle, card: MessageCard<'_>
     let (author_color, author_fill) = match card.author_kind {
         MessageAuthor::Human => (c.submit_fg, c.bg_accent),
         MessageAuthor::Participant => {
-            let color = derby_theme::participant_color(k, card.author);
+            let color = crate::room_target::roster_color(k, card.participants, card.author);
             (color, color.alpha(0.14))
         }
         MessageAuthor::System => (c.text_muted, c.pressed),
     };
     let border = if card.streaming {
-        derby_theme::participant_color(k, card.author).alpha(0.5)
+        crate::room_target::roster_color(k, card.participants, card.author).alpha(0.5)
     } else {
         c.border_base
     };
@@ -335,7 +301,7 @@ pub fn message_card(frame: Frame, style: &TranscriptStyle, card: MessageCard<'_>
             .center_y()
             .child(text("→").font(k.ty.small).color(c.text_muted));
         for target in card.targets {
-            let color = derby_theme::participant_color(k, target);
+            let color = crate::room_target::roster_color(k, card.participants, target);
             targets = targets.child(
                 row()
                     .key(format!("{}-target-{target}", card.key))
@@ -407,6 +373,11 @@ pub fn message_card(frame: Frame, style: &TranscriptStyle, card: MessageCard<'_>
         .border(1.0, border)
         .child(header);
     let (body, tokens) = strip_room_tokens(card.body);
+    let parsed_user = (card.author_kind == MessageAuthor::Human)
+        .then(|| crate::conversation::parse_user_message(&body));
+    let display_body = parsed_user
+        .as_ref()
+        .map_or(body.as_str(), |parsed| parsed.body);
     if !tokens.is_empty() {
         let mut tokens_row = row()
             .key(format!("{}-tokens", card.key))
@@ -427,8 +398,8 @@ pub fn message_card(frame: Frame, style: &TranscriptStyle, card: MessageCard<'_>
         }
         message = message.child(tokens_row);
     }
-    if !body.is_empty() {
-        let highlighted = highlight_mentions(&body, card.participants);
+    if !display_body.is_empty() {
+        let highlighted = highlight_mentions(display_body, card.participants);
         message = message.child(
             Markdown::borrowed()
                 .style(style.markdown.clone())
@@ -441,6 +412,15 @@ pub fn message_card(frame: Frame, style: &TranscriptStyle, card: MessageCard<'_>
                 .key(format!("{}-body", card.key)),
         );
     }
+    if let Some(parsed) = &parsed_user
+        && !parsed.skills.is_empty()
+    {
+        message = message.child(crate::conversation::skill_chips(
+            k,
+            &format!("{}-skill", card.key),
+            &parsed.skills,
+        ));
+    }
     if card.streaming {
         message = message.child(
             row()
@@ -452,7 +432,11 @@ pub fn message_card(frame: Frame, style: &TranscriptStyle, card: MessageCard<'_>
                 .child(
                     Spinner::new()
                         .size(12.0)
-                        .color(derby_theme::participant_color(k, card.author))
+                        .color(crate::room_target::roster_color(
+                            k,
+                            card.participants,
+                            card.author,
+                        ))
                         .build(k),
                 )
                 .child(text("Working").font(k.ty.ui).color(c.text_muted)),
@@ -467,6 +451,7 @@ pub struct PermissionCard<'a> {
     pub head: &'a str,
     pub tool: &'a str,
     pub summary: &'a str,
+    pub participants: &'a [String],
 }
 
 /// An inline permission card with Allow and Deny actions.
@@ -479,7 +464,7 @@ pub fn permission_card(
     let k = frame.k;
     let c = &k.c;
     let answer: SharedSelect = Rc::new(on_answer);
-    let accent = derby_theme::participant_color(k, card.head);
+    let accent = crate::room_target::roster_color(k, card.participants, card.head);
     let button = |key: String, label: &'static str, decision: &'static str| {
         let answer = Rc::clone(&answer);
         row()
@@ -666,6 +651,136 @@ fn target_chip(
     chip
 }
 
+/// Shared horizontal `All` + per-agent target chip strip driven by
+/// [`crate::room_target::EffectiveTarget`], used by both the multi-agent room
+/// composer and the multi-agent New Session composer.
+pub(crate) fn agent_target_strip(
+    frame: Frame,
+    key_prefix: &str,
+    participants: &[ParticipantChip],
+    effective: &crate::room_target::EffectiveTarget,
+    on_select_all: impl Fn(&mut State, &mut Tx) + 'static,
+    on_select_agent: impl Fn(&mut State, &mut Tx, &ParticipantChip) + 'static,
+) -> El {
+    let k = frame.k;
+    let c = &k.c;
+    let chip_height = if frame.layout == derby_theme::Layout::Wide {
+        28.0
+    } else {
+        44.0
+    };
+    let all_selected = matches!(effective, crate::room_target::EffectiveTarget::All);
+    let select_agent = Rc::new(on_select_agent);
+    let mut strip = row()
+        .key(format!("{key_prefix}-targets"))
+        .role("group")
+        .label("Target agent")
+        .w_full()
+        .gap(4.0)
+        .px(8.0)
+        .pt(8.0)
+        .center_y()
+        .scroll_x()
+        .child(
+            row()
+                .key(format!("{key_prefix}-target-all"))
+                .role("button")
+                .label("Target: All agents")
+                .a11y_selected(all_selected)
+                .focusable(true)
+                .press_on_return()
+                .h(chip_height)
+                .px(9.0)
+                .center_y()
+                .shrink()
+                .radius(k.radius.md)
+                .border(
+                    1.0,
+                    if all_selected {
+                        c.bg_accent
+                    } else {
+                        Color::TRANSPARENT
+                    },
+                )
+                .fill(if all_selected {
+                    c.bg_accent.alpha(0.14)
+                } else {
+                    Color::TRANSPARENT
+                })
+                .hover_fill(c.hover)
+                .focus_ring(2.0, -1.0, c.bg_accent)
+                .child(text("All").font(k.ty.ui_medium).color(if all_selected {
+                    c.text_base
+                } else {
+                    c.text_muted
+                }))
+                .on_press(on_select_all),
+        );
+    for participant in participants {
+        let selected = match effective {
+            crate::room_target::EffectiveTarget::All => false,
+            crate::room_target::EffectiveTarget::Agents(names) => names
+                .iter()
+                .any(|n| n.eq_ignore_ascii_case(&participant.name)),
+        };
+        let status_label = match participant.status {
+            ParticipantStatus::Idle => "idle",
+            ParticipantStatus::Working => "working",
+            ParticipantStatus::Waiting => "waiting for permission",
+            ParticipantStatus::Errored => "errored",
+            ParticipantStatus::Offline => "offline",
+        };
+        let mut chip = row()
+            .key(format!("{key_prefix}-target-{}", participant.id))
+            .role("button")
+            .label(format!("Target: {}, {status_label}", participant.name))
+            .a11y_selected(selected)
+            .focusable(true)
+            .press_on_return()
+            .h(chip_height)
+            .px(8.0)
+            .gap(6.0)
+            .center_y()
+            .shrink()
+            .radius(k.radius.md)
+            .border(
+                1.0,
+                if selected {
+                    c.bg_accent
+                } else {
+                    Color::TRANSPARENT
+                },
+            )
+            .fill(if selected {
+                c.bg_accent.alpha(0.14)
+            } else {
+                Color::TRANSPARENT
+            })
+            .hover_fill(c.hover)
+            .focus_ring(2.0, -1.0, c.bg_accent);
+        if let Some(harness) = participant.harness.as_deref() {
+            chip = chip.child(
+                icon(crate::icons::harness_icon(harness), 14.0)
+                    .color(if selected { c.text_base } else { c.text_muted })
+                    .a11y_hidden(),
+            );
+        }
+        let cloned = participant.clone();
+        let on_agent = Rc::clone(&select_agent);
+        chip = chip
+            .child(
+                text(&participant.name)
+                    .font(k.ty.ui_medium)
+                    .color(if selected { c.text_base } else { c.text_muted })
+                    .shrink(),
+            )
+            .child(crate::room::status_slot(frame, participant.status))
+            .on_press(move |s: &mut State, tx: &mut Tx| on_agent(s, tx, &cloned));
+        strip = strip.child(chip);
+    }
+    strip
+}
+
 /// The shared target-chip composer with `@mention` suggestions and Stop.
 pub fn composer(frame: Frame, props: ComposerProps<'_>, handlers: ComposerHandlers) -> El {
     let k = frame.k;
@@ -700,13 +815,13 @@ pub fn composer(frame: Frame, props: ComposerProps<'_>, handlers: ComposerHandle
         !read_only,
         move |s| all_toggle(s, ""),
     ));
-    for participant in props.participants {
+    for (index, participant) in props.participants.iter().enumerate() {
         if participant.name.trim().is_empty() {
             continue;
         }
         let name = participant.name.clone();
         let active = props.selected_targets.contains(&name);
-        let accent = derby_theme::participant_color(k, &name);
+        let accent = derby_theme::participant_color_at(k, index);
         let toggle = Rc::clone(&toggle_target);
         targets = targets.child(target_chip(
             frame,
@@ -726,10 +841,11 @@ pub fn composer(frame: Frame, props: ComposerProps<'_>, handlers: ComposerHandle
         && let Some(query) = mention_query(&props.edit.text)
     {
         let query_lower = query.to_lowercase();
-        let matches: Vec<&ParticipantChip> = props
+        let matches: Vec<(usize, &ParticipantChip)> = props
             .participants
             .iter()
-            .filter(|participant| {
+            .enumerate()
+            .filter(|(_, participant)| {
                 !participant.name.trim().is_empty()
                     && participant.name.to_lowercase().starts_with(&query_lower)
             })
@@ -745,10 +861,10 @@ pub fn composer(frame: Frame, props: ComposerProps<'_>, handlers: ComposerHandle
                 .center_y()
                 .px(8.0)
                 .pt(4.0);
-            for participant in matches {
+            for (index, participant) in matches {
                 let name = participant.name.clone();
                 let insert = Rc::clone(&insert_mention);
-                let accent = derby_theme::participant_color(k, &name);
+                let accent = derby_theme::participant_color_at(k, index);
                 let mut mention = row()
                     .key(format!("{prefix}-mention-{}", participant.id))
                     .role("button")

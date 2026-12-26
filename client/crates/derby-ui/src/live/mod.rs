@@ -151,6 +151,8 @@ pub(crate) struct Snapshot {
     pub room_catalog: derby_state::RoomCatalogState,
     /// The room currently watched on this host.
     pub watched_room: Option<derby_state::WatchedRoom>,
+    /// Latest terminal send outcomes per room.
+    pub room_send_outcomes: BTreeMap<String, derby_state::RoomSendOutcome>,
     /// The selected session's capabilities.
     pub caps: Option<derby_wire::derby::SessionCapsResult>,
     /// The node-info state for this host.
@@ -169,6 +171,14 @@ pub(crate) struct Snapshot {
     pub creating_room: bool,
     /// Why the last lazy new-room creation failed.
     pub room_create_error: Option<String>,
+    /// Whether a mid-session promotion to a multi-agent session is in flight.
+    pub promoting_room: bool,
+    /// Why the last mid-session promotion failed.
+    pub room_promote_error: Option<String>,
+    /// Monotonic counter incremented on each new promotion failure.
+    pub room_promote_error_seq: u64,
+    /// ID of the room created by the most recent completed create/promote flow.
+    pub last_created_room_id: Option<String>,
 }
 /// One lazy room creation with its first prompt and per-message targets.
 pub struct RoomCreateAndSend {
@@ -595,9 +605,9 @@ fn pump<L: Link, T: Transfer>(
                         sidebar.notice = Some("Could not update rooms.".into());
                     }
                 }
-                Input::Room(_) => {
+                Input::Room(request) => {
                     sidebar.notice = Some("Not connected".into());
-                    room.fail("Not connected.".into());
+                    room.fail_request(&mut driver, &request, "Not connected.".into());
                 }
                 Input::AutoTitle(id, title) if status == Status::Connected => {
                     sidebar.auto_title(id, title)
@@ -690,6 +700,7 @@ fn pump<L: Link, T: Transfer>(
             room: driver.store().room_capability(),
             room_catalog: driver.store().room_catalog().clone(),
             watched_room: driver.store().watched_room().cloned(),
+            room_send_outcomes: driver.store().room_send_outcomes().clone(),
             caps,
             node_info: driver.store().node_info_state().cloned(),
             harness_models: driver.store().harness_models_map().clone(),
@@ -699,6 +710,10 @@ fn pump<L: Link, T: Transfer>(
             create_error: sidebar.create_error.clone(),
             creating_room: room.creating,
             room_create_error: room.create_error.clone(),
+            promoting_room: room.promoting,
+            room_promote_error: room.promote_error.clone(),
+            room_promote_error_seq: room.promote_error_seq,
+            last_created_room_id: driver.store().last_created_room().1.map(str::to_owned),
             form: selected
                 .as_ref()
                 .map(|id| settings::project(driver.store(), id, &composer.actions))
