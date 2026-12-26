@@ -66,6 +66,15 @@ impl WatchedRoom {
     pub fn stream(&self, head: &str) -> Option<&RoomHeadStream> {
         self.streams.get(head)
     }
+
+    fn prune_streams(&mut self) {
+        self.streams.retain(|head, _| {
+            self.detail
+                .heads
+                .iter()
+                .any(|item| item.name.as_str() == head.as_str())
+        });
+    }
 }
 
 #[derive(Debug, Default)]
@@ -197,13 +206,7 @@ impl Rooms {
             watched.detail.turn_active = notification.turn_active;
             watched.detail.active_heads = notification.active_heads.clone();
             watched.detail.pending_asks = notification.pending_asks.clone();
-            watched.streams.retain(|head, _| {
-                watched
-                    .detail
-                    .heads
-                    .iter()
-                    .any(|item| item.name.as_str() == head.as_str())
-            });
+            watched.prune_streams();
         }
         if let RoomCatalogState::Ready(rooms) = &mut self.catalog
             && let Some(summary) = rooms
@@ -504,13 +507,7 @@ impl Store {
                     self.rooms.upsert_summary(summary_from_detail(&detail));
                     if let Some(watched) = self.rooms.watched_mut(&room_id) {
                         watched.detail = detail;
-                        watched.streams.retain(|head, _| {
-                            watched
-                                .detail
-                                .heads
-                                .iter()
-                                .any(|item| item.name.as_str() == head.as_str())
-                        });
+                        watched.prune_streams();
                         watched.error = None;
                     }
                 }
