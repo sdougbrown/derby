@@ -375,6 +375,7 @@ pub(crate) enum Row {
     Heading {
         section: Section,
         count: usize,
+        waiting: usize,
     },
     Session(String),
     Room(String),
@@ -3158,7 +3159,13 @@ impl Model {
                 )
             });
         }
+        let mut waiting = BTreeMap::<Section, usize>::new();
         for (section, ids) in sessions_by_section {
+            let pending = ids
+                .iter()
+                .filter(|id| session_status(self, &self.sessions[*id]) == SessionStatus::Waiting)
+                .count();
+            waiting.insert(section.clone(), pending);
             groups
                 .entry(section)
                 .or_default()
@@ -3191,6 +3198,9 @@ impl Model {
             };
             let room_id = room.room_id.to_string();
             let expanded = self.expanded_rooms.contains(&room_id);
+            if room_status(&room) == SessionStatus::Waiting {
+                *waiting.entry(section.clone()).or_default() += 1;
+            }
             let rows = groups.entry(section).or_default();
             rows.push(Row::Room(room_id.clone()));
             if expanded {
@@ -3212,6 +3222,7 @@ impl Model {
             self.rows.push(Row::Heading {
                 section: section.clone(),
                 count,
+                waiting: waiting.get(section).copied().unwrap_or_default(),
             });
             if !collapsed {
                 for row in items {
@@ -5615,6 +5626,12 @@ mod tests {
         model.dispatch(SetSessionFilter(SessionFilter::Waiting));
         assert_eq!(visible_ids(&model), vec!["waiting"]);
 
+        assert!(
+            model
+                .rows
+                .iter()
+                .any(|row| matches!(row, Row::Heading { waiting: 1, .. }))
+        );
         model.dispatch(Answer(crate::transcript::Answer {
             session_id: "waiting".into(),
             ask_id: "ask-waiting".into(),
@@ -5624,6 +5641,12 @@ mod tests {
 
         model.dispatch(SetSessionFilter(SessionFilter::Active));
         assert_eq!(visible_ids(&model), vec!["running", "waiting"]);
+        assert!(
+            model
+                .rows
+                .iter()
+                .all(|row| !matches!(row, Row::Heading { waiting: 1.., .. }))
+        );
     }
 
     #[test]

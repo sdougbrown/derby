@@ -266,7 +266,17 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
     let key = group.key(item.key());
     let height = frame.target(s.appearance.density.row_height());
     match item {
-        Row::Heading { section, count } => {
+        Row::Heading {
+            section,
+            count,
+            waiting,
+        } => {
+            let collapsed = model.collapsed(section);
+            let (summary, summary_color) = if collapsed && *waiting > 0 {
+                (format!("{waiting} waiting"), c.warning.fg)
+            } else {
+                (count.to_string(), c.text_muted)
+            };
             let project_id = match section {
                 Section::Project(id) => Some(id.as_str()),
                 Section::Isolated | Section::Terminal => None,
@@ -280,7 +290,6 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
             );
             let folder_color =
                 project_id.map_or(c.icon_muted, |id| derby_theme::project_color(k, id));
-            let collapsed = model.collapsed(section);
             let chip = group.host.filter(|_| s.multi_host()).map(|host| {
                 let status = model
                     .status
@@ -312,7 +321,7 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
             let toggle_section = section.clone();
             let toggle = row()
                 .role("button")
-                .label(format!("{name}, {count}"))
+                .label(format!("{name}, {summary}"))
                 .expanded(!collapsed)
                 .focusable(true)
                 .press_on_return()
@@ -384,7 +393,7 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                                     .min_w(0.0)
                                     .truncate(),
                             )
-                            .child(text(count.to_string()).font(k.ty.ui).color(c.text_muted))
+                            .child(text(&summary).font(k.ty.ui).color(summary_color))
                             .children(chip)
                             .on_press(move |s: &mut State, tx: &mut Tx| {
                                 if s.activate_host(owner.as_ref()) {
@@ -404,7 +413,7 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                             .grow(1.0)
                             .truncate(),
                     )
-                    .child(text(count.to_string()).font(k.ty.ui).color(c.text_muted))
+                    .child(text(&summary).font(k.ty.ui).color(summary_color))
                     .children(chip)
             }
         }
