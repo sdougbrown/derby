@@ -271,15 +271,11 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
             count,
             waiting,
         } => {
-            let summary = if *waiting > 0 {
-                format!("{waiting} waiting")
+            let collapsed = model.collapsed(section);
+            let (summary, summary_color) = if collapsed && *waiting > 0 {
+                (format!("{waiting} waiting"), c.warning.fg)
             } else {
-                count.to_string()
-            };
-            let summary_color = if *waiting > 0 {
-                c.warning.fg
-            } else {
-                c.text_muted
+                (count.to_string(), c.text_muted)
             };
             let project_id = match section {
                 Section::Project(id) => Some(id.as_str()),
@@ -294,7 +290,6 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
             );
             let folder_color =
                 project_id.map_or(c.icon_muted, |id| derby_theme::project_color(k, id));
-            let collapsed = model.collapsed(section);
             let chip = group.host.filter(|_| s.multi_host()).map(|host| {
                 let status = model
                     .status
