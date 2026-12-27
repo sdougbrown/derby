@@ -266,7 +266,21 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
     let key = group.key(item.key());
     let height = frame.target(s.appearance.density.row_height());
     match item {
-        Row::Heading { section, count } => {
+        Row::Heading {
+            section,
+            count,
+            waiting,
+        } => {
+            let summary = if *waiting > 0 {
+                format!("{waiting} waiting")
+            } else {
+                count.to_string()
+            };
+            let summary_color = if *waiting > 0 {
+                c.warning.fg
+            } else {
+                c.text_muted
+            };
             let project_id = match section {
                 Section::Project(id) => Some(id.as_str()),
                 Section::Isolated | Section::Terminal => None,
@@ -312,7 +326,7 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
             let toggle_section = section.clone();
             let toggle = row()
                 .role("button")
-                .label(format!("{name}, {count}"))
+                .label(format!("{name}, {summary}"))
                 .expanded(!collapsed)
                 .focusable(true)
                 .press_on_return()
@@ -384,7 +398,7 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                                     .min_w(0.0)
                                     .truncate(),
                             )
-                            .child(text(count.to_string()).font(k.ty.ui).color(c.text_muted))
+                            .child(text(&summary).font(k.ty.ui).color(summary_color))
                             .children(chip)
                             .on_press(move |s: &mut State, tx: &mut Tx| {
                                 if s.activate_host(owner.as_ref()) {
@@ -404,7 +418,7 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
                             .grow(1.0)
                             .truncate(),
                     )
-                    .child(text(count.to_string()).font(k.ty.ui).color(c.text_muted))
+                    .child(text(&summary).font(k.ty.ui).color(summary_color))
                     .children(chip)
             }
         }
