@@ -174,6 +174,65 @@ fn worktree_switcher(frame: Frame, project: &Project) -> Option<El> {
 }
 
 pub(crate) fn view(s: &State, frame: Frame, project: &Project) -> El {
+    let session = s.model.selected_id().and_then(|id| s.model.session(id));
+    let Some(session) = session.filter(|session| {
+        frame.width >= 1440.0 && session.project_id.as_deref() == Some(project.id.as_str())
+    }) else {
+        return panel_view(s, frame, project);
+    };
+    let k = frame.k;
+    let mut preview = frame;
+    preview.width = 420.0;
+    preview.layout = derby_theme::Layout::Medium;
+    let id = session.id.clone();
+    let title = row()
+        .key("resume-session")
+        .role("button")
+        .label(format!("Return to {}", session.title))
+        .focusable(true)
+        .press_on_return()
+        .h(52.0)
+        .w_full()
+        .center_y()
+        .gap(8.0)
+        .px(12.0)
+        .hover_fill(k.c.hover)
+        .child(
+            text(&session.title)
+                .font(k.ty.ui_medium)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
+        )
+        .child(text("Resume").font(k.ty.ui).color(k.c.bg_accent))
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            s.perform(frame, Action::Select(id.clone()), tx)
+        });
+    let context = col()
+        .key("work-session")
+        .w(preview.width)
+        .h_full()
+        .fill(k.c.bg_base)
+        .child(title)
+        .child(crate::conversation::view(
+            s,
+            preview,
+            &session.id,
+            &project.path,
+        ));
+    let mut work = frame;
+    work.width -= preview.width + 380.0;
+    work.layout = derby_theme::Layout::Medium;
+    row().w_full().h_full().child(context).child(
+        col()
+            .grow(1.0)
+            .min_w(0.0)
+            .h_full()
+            .child(panel_view(s, work, project)),
+    )
+}
+
+fn panel_view(s: &State, frame: Frame, project: &Project) -> El {
     let k = frame.k;
     let style = WorkStyle::new(k, s.appearance.density, frame.layout);
     let header = if frame.compact() {
