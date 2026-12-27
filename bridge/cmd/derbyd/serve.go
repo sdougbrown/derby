@@ -171,6 +171,10 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 		if err != nil {
 			return err
 		}
+		reads, err := openReadState(filepath.Join(cfg.Roots.StateRoot, "read-state.json"))
+		if err != nil {
+			return err
+		}
 		requests := new(admissions)
 		gate, err := newSessionGate(bindings, opened.RegisteredProjects, cfg.Roots.StateRoot, cfg.Sessions.Profile, requests)
 		if err != nil {
@@ -221,7 +225,9 @@ func serveV2(ctx context.Context, cfg config.Config, version string, options ser
 		sessionDirs := newSessionDirResolver(bindings, pooSessionDirectoryLookup(socket, version))
 		sessionDirs.listAll = pooListSessionDirs(socket, version)
 		gate.sessionDirs = sessionDirs
+		gate.reads = reads
 		p := newProxy(unixUpstream{path: socket}, derbyExtension{
+			reads:             reads,
 			bindings:          bindings,
 			requests:          requests,
 			catalog:           opened,

@@ -1668,6 +1668,13 @@
         },
         "worktree_gone": {
           "type": "boolean"
+        },
+        "completion_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "unread": {
+          "type": "boolean"
         }
       }
     },
@@ -1691,6 +1698,9 @@
             "type": "string"
           },
           "maxItems": 500
+        },
+        "include_read_state": {
+          "type": "boolean"
         }
       }
     },
@@ -1812,6 +1822,9 @@
         },
         {
           "$ref": "#/$defs/RoomStateNotification"
+        },
+        {
+          "$ref": "#/$defs/SessionReadStateChangedNotification"
         }
       ]
     },
@@ -1960,6 +1973,9 @@
         },
         {
           "$ref": "#/$defs/RoomDeleteRequest"
+        },
+        {
+          "$ref": "#/$defs/SessionMarkReadRequest"
         }
       ]
     },
@@ -2768,7 +2784,7 @@
     },
     "IdempotencyKey": {
       "type": "string",
-      "description": "Trim before applying the 8\u2013128 ASCII key grammar (^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$); a bad key is invalid_idempotency_key. Bind the key to canonical operation, target and complete payload. Matching replay returns stored success without another effect or notification; a different target/payload with that key is idempotency_key_conflict. The JSON-RPC ID is independent."
+      "description": "Trim before applying the 8–128 ASCII key grammar (^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$); a bad key is invalid_idempotency_key. Bind the key to canonical operation, target and complete payload. Matching replay returns stored success without another effect or notification; a different target/payload with that key is idempotency_key_conflict. The JSON-RPC ID is independent."
     },
     "LedgerEntryRef": {
       "type": "object",
@@ -2816,9 +2832,9 @@
     },
     "PageSizeInput": {
       "type": "integer",
-      "minimum": -9223372036854775808,
-      "maximum": 9223372036854775807,
-      "description": "The server enforces the configured page limit and published range 1\u2013100, returning invalid_request for an out-of-range size."
+      "minimum": -9223372036854776000,
+      "maximum": 9223372036854776000,
+      "description": "The server enforces the configured page limit and published range 1–100, returning invalid_request for an out-of-range size."
     },
     "PageToken": {
       "type": "string",
@@ -3426,7 +3442,7 @@
         {
           "type": "integer",
           "minimum": 0,
-          "maximum": 18446744073709551615
+          "maximum": 18446744073709552000
         }
       ]
     },
@@ -3446,12 +3462,12 @@
         "line": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 9223372036854775807
+          "maximum": 9223372036854776000
         },
         "column": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 9223372036854775807
+          "maximum": 9223372036854776000
         },
         "text": {
           "type": "string",
@@ -3788,7 +3804,7 @@
         "line_count": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 9223372036854775807
+          "maximum": 9223372036854776000
         }
       }
     },
@@ -3860,7 +3876,7 @@
           "$ref": "#/$defs/SourceSearchParams"
         }
       },
-      "description": "Bound the walk to 2 s, 10,000 entries and depth 64; cap matches at the configured limit (at most 200). Match a glob against path or basename; Go regexp/glob failure is invalid_search_pattern. One-based line and rune column. Timeout returns partial results with timed_out, not limit_hit. A directly targeted oversized file is content_too_large; recursive search skips forbidden, non-text, oversized and changed files. Measure compact UTF-8 JSON of the business params object (excluding idempotency_key and the outer frame) against the configured JSON body budget (default 1 MiB); excess is request_too_large. Domain validation requires literal or regex mode, a query of 1\u20134096 runes, a glob of at most 256 runes, and a nonempty path when present."
+      "description": "Bound the walk to 2 s, 10,000 entries and depth 64; cap matches at the configured limit (at most 200). Match a glob against path or basename; Go regexp/glob failure is invalid_search_pattern. One-based line and rune column. Timeout returns partial results with timed_out, not limit_hit. A directly targeted oversized file is content_too_large; recursive search skips forbidden, non-text, oversized and changed files. Measure compact UTF-8 JSON of the business params object (excluding idempotency_key and the outer frame) against the configured JSON body budget (default 1 MiB); excess is request_too_large. Domain validation requires literal or regex mode, a query of 1–4096 runes, a glob of at most 256 runes, and a nonempty path when present."
     },
     "SourceSearchResult": {
       "type": "object",
@@ -4046,6 +4062,9 @@
             },
             {
               "$ref": "#/$defs/RoomDeleteResult"
+            },
+            {
+              "$ref": "#/$defs/SessionMarkReadResult"
             }
           ]
         }
@@ -6022,6 +6041,24 @@
         "params": {
           "$ref": "#/$defs/RoomStateParams"
         }
+      },
+      "derby/session.markRead": {
+        "direction": "client_to_server",
+        "params": {
+          "$ref": "#/$defs/SessionMarkReadParams"
+        },
+        "result": {
+          "$ref": "#/$defs/SessionMarkReadResult"
+        },
+        "error_code": {
+          "$ref": "#/$defs/SessionMarkReadErrorCode"
+        }
+      },
+      "derby/session.readStateChanged": {
+        "direction": "server_to_client",
+        "params": {
+          "$ref": "#/$defs/SessionReadStateChangedParams"
+        }
       }
     },
     "ProjectsRegisterErrorCode": {
@@ -6703,6 +6740,112 @@
         "branch_deleted": {
           "type": "boolean",
           "description": "True when delete_branch was requested and the local branch was deleted."
+        }
+      }
+    },
+    "SessionMarkReadParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session_id",
+        "completion_id"
+      ],
+      "properties": {
+        "session_id": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "completion_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "SessionMarkReadResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session_id",
+        "unread"
+      ],
+      "properties": {
+        "session_id": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "unread": {
+          "type": "boolean"
+        }
+      }
+    },
+    "SessionMarkReadErrorCode": {
+      "type": "string",
+      "enum": [
+        "session_not_found",
+        "invalid_params",
+        "unavailable"
+      ]
+    },
+    "SessionReadStateChangedParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session_id",
+        "completion_id",
+        "unread"
+      ],
+      "properties": {
+        "session_id": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "completion_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "unread": {
+          "type": "boolean"
+        }
+      }
+    },
+    "SessionMarkReadRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/session.markRead"
+        },
+        "params": {
+          "$ref": "#/$defs/SessionMarkReadParams"
+        }
+      }
+    },
+    "SessionReadStateChangedNotification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "derby/session.readStateChanged"
+        },
+        "params": {
+          "$ref": "#/$defs/SessionReadStateChangedParams"
         }
       }
     }

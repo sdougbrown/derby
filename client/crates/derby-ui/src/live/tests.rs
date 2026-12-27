@@ -451,6 +451,32 @@ fn new_session_location_defaults_to_the_first_project_and_can_be_changed() {
 }
 
 #[test]
+fn selecting_unread_acknowledges_only_the_listed_completion() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, p) = Peer::start(&dir);
+    p.reply("poo/initialize",json!({"protocol_version":1,"build":{"name":"fake","version":"1","poo_version":"v0.39.0"},"capabilities":{"compaction":false,"decider":false,"feeds":false,"history_origin":false,"jobs":false,"attach":true,"input_submissions":true,"attachment_refs":true,"live_state":true,"view":{"version":1},"derby":{"version":1},"derby.readState":{"version":1}},"models":{}}));
+    p.reply(
+        "derby/projects.list",
+        json!({"items":[],"page":{"page_size":50}}),
+    );
+    p.reply("session/list", json!({"sessions":[{"session_id":"s","mode":"logged","created_at":"today","open":true,"working_dir":"/tmp/atlas","last_run_id":"run1"}],"has_more":false}));
+    let params = p.reply(
+        "derby/conversations.bindings",
+        json!({"bindings":[{"session_id":"s","completion_id":"run1","unread":true}]}),
+    );
+    assert_eq!(params["include_read_state"], true);
+    p.until(&mut ui, |m| m.unread("s"));
+    click(&mut ui, "session-s");
+    let request = p.wait_for("derby/session.markRead");
+    assert_eq!(
+        request["params"],
+        json!({"session_id":"s","completion_id":"run1"})
+    );
+    drop(ui);
+    p.thread.join().unwrap();
+}
+
+#[test]
 fn first_prompt_renames_an_untitled_session() {
     let dir = tempfile::tempdir().unwrap();
     let (mut ui, p) = Peer::start(&dir);

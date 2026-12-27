@@ -109,6 +109,7 @@ impl ServerRequest {
 
 #[derive(Debug)]
 pub enum Notification {
+    SessionReadStateChanged(derby::SessionReadStateChangedParams),
     Event(Box<Event>),
     PermissionResolved(poo::ResolvedParams),
     LiveStateChanged(poo::LiveStateChangedParams),
@@ -227,6 +228,11 @@ impl Incoming {
                                 Notification::LiveStateChanged(decode_params(msg.params)?)
                             }
                             "view/update" => Notification::ViewUpdate(decode_params(msg.params)?),
+                            "derby/session.readStateChanged" => {
+                                let value: Value = serde_json::from_str(line)?;
+                                addendum::validate("SessionReadStateChangedNotification", &value)?;
+                                Notification::SessionReadStateChanged(decode_params(msg.params)?)
+                            }
                             "derby/room.event" => {
                                 let value: Value = serde_json::from_str(line)?;
                                 addendum::validate("RoomEventNotification", &value)?;

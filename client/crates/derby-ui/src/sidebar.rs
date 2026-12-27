@@ -434,7 +434,18 @@ fn item(s: &State, frame: crate::Frame, i: usize) -> El {
             let target = id.clone();
             let editing = !frame.compact() && selected && s.model.mode() == Mode::Rename;
             let status = session_status(model, session);
-            let marker = status_marker(k, frame.layout, id, status);
+            let marker = if model.unread(id)
+                && matches!(status, SessionStatus::Idle | SessionStatus::LiveIdle)
+            {
+                Some(
+                    text("Unread")
+                        .key(format!("unread-{id}"))
+                        .font(k.ty.small_medium)
+                        .color(c.bg_accent),
+                )
+            } else {
+                status_marker(k, frame.layout, id, status)
+            };
             let activity = match status {
                 SessionStatus::Waiting | SessionStatus::Running | SessionStatus::Errored => None,
                 SessionStatus::LiveIdle | SessionStatus::Idle => {

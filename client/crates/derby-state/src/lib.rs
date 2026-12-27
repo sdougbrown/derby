@@ -523,6 +523,8 @@ pub struct Store {
     capabilities: Option<poo::Capabilities>,
     /// The extension's `derby.avenor` capability, when this connection advertised one.
     avenor: Option<AvenorCapability>,
+    read_state: bool,
+    read_revision: u64,
     /// The extension's `derby.node` capability, when this connection advertised one.
     node: Option<NodeCapability>,
     /// The extension's `derby.harness` capability, when this connection advertised one.
@@ -692,6 +694,11 @@ fn room_id_param(params: &Value) -> String {
 impl Store {
     pub fn capabilities(&self) -> Option<&poo::Capabilities> {
         self.capabilities.as_ref()
+    }
+
+    /// A change invalidates the bindings snapshot, including in-flight pages.
+    pub fn read_revision(&self) -> Option<u64> {
+        self.read_state.then_some(self.read_revision)
     }
 
     /// The extension's `derby.avenor` capability for this connection, when the
@@ -1461,6 +1468,9 @@ impl Store {
             Incoming::Notification(Notification::RoomStream(stream)) => {
                 self.rooms.apply_stream(&stream);
             }
+            Incoming::Notification(Notification::SessionReadStateChanged(_)) if self.read_state => {
+                self.read_revision = self.read_revision.wrapping_add(1);
+            }
             Incoming::Notification(Notification::RoomState(state)) => {
                 self.rooms.apply_state(&state);
             }
@@ -1612,6 +1622,7 @@ impl Store {
         let live = self.live_enabled();
         match (kind, reply.outcome) {
             (_, Ok(CallResult::Initialize(result))) => {
+                self.read_state = result.read_state;
                 self.avenor = result.avenor.filter(|capability| capability.version == 1);
                 self.node = result.node.filter(|capability| capability.version == 1);
                 self.harness = result.harness.filter(|capability| capability.version == 1);

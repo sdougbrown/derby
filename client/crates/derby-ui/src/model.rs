@@ -3081,6 +3081,12 @@ impl Model {
             .iter()
             .position(|row| matches!(row, Row::Session(id) if id == selected))
     }
+    pub(crate) fn unread(&self, id: &str) -> bool {
+        self.live
+            .as_ref()
+            .is_some_and(|live| live.current.catalog.unread.contains_key(id))
+    }
+
     pub fn session(&self, id: &str) -> Option<&Session> {
         self.sessions.get(id)
     }

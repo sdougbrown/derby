@@ -686,6 +686,7 @@ func (s *avenorSurface) unwatchAll(notify notifier) {
 }
 
 func (d derbyExtension) closeConn(notify notifier) {
+	d.reads.watch(notify, false)
 	if d.avenor != nil {
 		d.avenor.unwatchAll(notify)
 	}
