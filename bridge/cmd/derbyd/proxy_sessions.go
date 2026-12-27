@@ -43,6 +43,7 @@ type worktreeResolver interface {
 }
 
 type sessionGate struct {
+	reads          *readState
 	bindings       gateBindings
 	projects       func() ([]projects.ProjectRecord, error)
 	workspaces     string
@@ -1003,6 +1004,7 @@ func (g *sessionGate) handleList(c *proxyConn, id json.RawMessage, raw json.RawM
 	if hasMore {
 		merged = merged[:limit]
 	}
+	g.reads.observe(merged)
 	c.gateRawResult(id, encodeListResult(merged, hasMore))
 }
 

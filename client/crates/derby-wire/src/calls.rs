@@ -111,6 +111,7 @@ pub struct HarnessCapability {
 pub struct InitializeResult {
     pub poo: crate::poo::InitializeResult,
     pub avenor: Option<AvenorCapability>,
+    pub read_state: bool,
     pub node: Option<NodeCapability>,
     pub harness: Option<HarnessCapability>,
     pub room: Option<RoomCapability>,
@@ -127,6 +128,10 @@ impl std::ops::Deref for InitializeResult {
 impl<'de> Deserialize<'de> for InitializeResult {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = Value::deserialize(deserializer)?;
+        let read_state = value
+            .pointer("/capabilities/derby.readState/version")
+            .and_then(Value::as_u64)
+            == Some(1);
         let avenor = value
             .pointer("/capabilities/derby.avenor")
             .and_then(|raw| serde_json::from_value(raw.clone()).ok());
@@ -142,6 +147,7 @@ impl<'de> Deserialize<'de> for InitializeResult {
         let poo = serde_json::from_value(value).map_err(serde::de::Error::custom)?;
         Ok(Self {
             poo,
+            read_state,
             avenor,
             node,
             harness,
@@ -224,6 +230,7 @@ methods! {
     "derby/harness.models" => HarnessModels(Box<derby::HarnessModelsResult>),
     "derby/harness.usage" => HarnessUsage(Box<derby::HarnessUsageResult>),
     "derby/session.caps" => SessionCaps(derby::SessionCapsResult),
+    "derby/session.markRead" => SessionMarkRead(derby::SessionMarkReadResult),
     "derby/room.list" => RoomList(derby::RoomListResult),
     "derby/room.create" => RoomCreate(Box<derby::RoomCreateResult>),
     "derby/room.get" => RoomGet(Box<derby::RoomGetResult>),

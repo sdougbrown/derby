@@ -176,6 +176,7 @@ func isJSONNull(raw json.RawMessage) bool {
 }
 
 type derbyExtension struct {
+	reads               *readState
 	bindings            *store.Bindings
 	requests            *admissions
 	catalog             *api.CatalogService
@@ -208,6 +209,9 @@ var catalogWrites = map[string]catalogWriteMethod{
 
 func (d derbyExtension) Methods() []string {
 	methods := []string{bindingsMethod, deleteMethod}
+	if d.reads != nil {
+		methods = append(methods, markReadMethod)
+	}
 	if d.catalog != nil {
 		for method := range catalogWrites {
 			methods = append(methods, method)
@@ -248,6 +252,9 @@ func (d derbyExtension) Methods() []string {
 
 func (d derbyExtension) Capabilities() map[string]any {
 	capabilities := map[string]any{"derby": map[string]int{"version": 1}}
+	if d.reads != nil {
+		capabilities["derby.readState"] = map[string]int{"version": 1}
+	}
 	if d.avenor != nil {
 		capabilities["derby.avenor"] = map[string]any{
 			"version":   1,
@@ -276,6 +283,8 @@ func (d derbyExtension) Capabilities() map[string]any {
 }
 
 type bindingView struct {
+	CompletionID string `json:"completion_id,omitempty"`
+	Unread       *bool  `json:"unread,omitempty"`
 	SessionID    string `json:"session_id"`
 	ProjectID    string `json:"project_id,omitempty"`
 	Harness      string `json:"harness,omitempty"`
@@ -367,9 +376,12 @@ func worktreeLabel(worktree derbygit.Worktree) string {
 
 func (d derbyExtension) Dispatch(method string, raw json.RawMessage, notify notifier) (any, *rpcError) {
 	switch method {
+	case markReadMethod:
+		return d.reads.mark(raw)
 	case bindingsMethod:
 		var p struct {
-			SessionIDs []string `json:"session_ids"`
+			IncludeReadState bool     `json:"include_read_state"`
+			SessionIDs       []string `json:"session_ids"`
 		}
 		if err := decodeParams(raw, &p); err != nil {
 			return nil, paramsError(err)
@@ -378,6 +390,9 @@ func (d derbyExtension) Dispatch(method string, raw json.RawMessage, notify noti
 			return nil, rpcErrorf(codeInvalidParams, dataInvalidParams, "session_ids must be an array of at most 500 IDs")
 		}
 		lookup := d.bindings.View()
+		if p.IncludeReadState {
+			d.reads.watch(notify, true)
+		}
 		lookupCtx, cancelLookup := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancelLookup()
 		var index []api.ProjectWorktrees
@@ -418,6 +433,9 @@ func (d derbyExtension) Dispatch(method string, raw json.RawMessage, notify noti
 				continue
 			}
 			view := bindingView{SessionID: id}
+			if p.IncludeReadState && d.reads != nil {
+				d.reads.fill(&view)
+			}
 			if bound {
 				view.ProjectID = row.ProjectID
 				view.Harness = row.Harness

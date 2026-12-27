@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 #[derive(Default, Clone)]
 pub(crate) struct Catalog {
+    pub unread: BTreeMap<String, String>,
     pub sessions: BTreeMap<String, Session>,
     pub projects: BTreeMap<String, (String, String)>,
 }
@@ -86,6 +87,9 @@ pub(super) struct Sidebar {
     created: Option<String>,
     auto_title: Option<(String, String)>,
     refresh_again: bool,
+    revision: Option<u64>,
+    receipts: BTreeMap<String, String>,
+    receipt: Option<Ticket>,
 }
 impl Sidebar {
     pub(super) fn refresh(&mut self) {
@@ -101,6 +105,9 @@ impl Sidebar {
         self.ticket = None;
         self.pending = None;
         self.refresh_again = false;
+        self.revision = None;
+        self.receipts.clear();
+        self.receipt = None;
         self.pending_prompt = None;
         self.configure = None;
         self.deferred_create = None;
@@ -124,6 +131,9 @@ impl Sidebar {
         use Action::*;
         self.notice = None;
         if let Select(id) = a {
+            if let Some(completion) = self.catalog.unread.get(&id) {
+                self.receipts.insert(id.clone(), completion.clone());
+            }
             self.created = None;
             self.select = Some((id.clone(), true));
             j.edit().selected = Some(id);
@@ -212,12 +222,47 @@ impl Sidebar {
         }
     }
 
+    fn sync_reads<L: Link>(&mut self, d: &mut Core<L>) {
+        let Some(revision) = d.store().read_revision() else {
+            return;
+        };
+        if self
+            .revision
+            .replace(revision)
+            .is_some_and(|old| old != revision)
+        {
+            self.refresh();
+        }
+        if let Some(ticket) = self.receipt.take() {
+            match ticket.result.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => {
+                    self.receipt = Some(ticket);
+                    return;
+                }
+                Ok(Ok(CallResult::SessionMarkRead(_))) => self.refresh(),
+                _ => self.notice = Some("Could not mark the session as read.".into()),
+            }
+        }
+        if let Some((id, completion)) = self.receipts.pop_first() {
+            match d.request(
+                Method::SessionMarkRead,
+                json!({"session_id":id,"completion_id":completion}),
+            ) {
+                Ok(ticket) => self.receipt = Some(ticket),
+                Err(SubmitError::Busy) => {
+                    self.receipts.insert(id, completion);
+                }
+                Err(_) => self.notice = Some("Could not mark the session as read.".into()),
+            }
+        }
+    }
     pub fn drive<L: Link>(
         &mut self,
         d: &mut Core<L>,
         j: &mut Journal,
         composer: &mut super::composer::Composer,
     ) {
+        self.sync_reads(d);
         self.expire_pending_prompt(Instant::now());
         if let Some(ticket) = self.configure.take() {
             match ticket.result.try_recv() {
@@ -441,12 +486,22 @@ impl Sidebar {
                 if self.page.is_empty() {
                     return self.finish(j);
                 }
-                Some((
-                    ConversationsBindings,
-                    json!({"session_ids":self.page.iter().map(|r|&r.session_id).collect::<Vec<_>>()}),
-                ))
+                let mut params = json!({"session_ids":self.page.iter().map(|r|&r.session_id).collect::<Vec<_>>()});
+                if store.read_revision().is_some() {
+                    params["include_read_state"] = json!(true);
+                }
+                Some((ConversationsBindings, params))
             }
             CallResult::ConversationsBindings(b) => {
+                for binding in &b.bindings {
+                    if binding.unread == Some(true)
+                        && let Some(id) = &binding.completion_id
+                    {
+                        self.building
+                            .unread
+                            .insert(binding.session_id.to_string(), id.to_string());
+                    }
+                }
                 let visible: BTreeMap<_, _> = b
                     .bindings
                     .into_iter()
