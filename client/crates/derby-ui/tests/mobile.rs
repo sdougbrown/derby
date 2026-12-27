@@ -52,6 +52,25 @@ fn focus(rt: &Ui) -> &str {
 }
 
 #[test]
+fn wide_work_keeps_the_project_session_in_reach() {
+    let mut rt = scene("sidebar-selected", (1600.0, 900.0));
+    for key in ["work-atlas", "tab-tasks"] {
+        let (x, y) = rt.find(key).unwrap();
+        tap_at(&mut rt, x, y);
+    }
+    assert!(rt.find("transcript").is_some());
+    assert!(rt.find("task-t0").is_some());
+    rt.set_viewport(PHONE, 1.0);
+    rt.frame(0.3);
+    assert!(rt.find("transcript").is_none());
+    assert!(rt.find("task-t0").is_some());
+    rt.set_viewport((1600.0, 900.0), 1.0);
+    rt.frame(0.4);
+    tap(&mut rt, "resume-session");
+    assert!(rt.find("message").is_some());
+}
+
+#[test]
 fn work_follows_the_project_across_drawer_session_and_resize() {
     let mut rt = scene("sidebar-selected", PHONE);
     tap(&mut rt, "open-sessions");
