@@ -162,6 +162,7 @@ methods! {
     "run/prompt" => RunPrompt(PromptResult),
     "session/attach" => SessionAttach(AttachResult),
     "session/close" => SessionClose(EmptyObject),
+    "session/compact" => SessionCompact(CompactResult),
     "session/configure" => SessionConfigure(ConfigureResult),
     "session/create" => SessionCreate(SessionInfo),
     "session/detach" => SessionDetach(EmptyObject),

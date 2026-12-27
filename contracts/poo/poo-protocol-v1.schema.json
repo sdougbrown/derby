@@ -396,6 +396,57 @@
       ],
       "type": "object"
     },
+    "CompactParams": {
+      "additionalProperties": false,
+      "properties": {
+        "instructions": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "strategy": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id"
+      ],
+      "type": "object"
+    },
+    "CompactResult": {
+      "additionalProperties": false,
+      "properties": {
+        "after_tokens": {
+          "type": "integer"
+        },
+        "before_tokens": {
+          "type": "integer"
+        },
+        "compacted": {
+          "type": "boolean"
+        },
+        "form": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "replaced_turns": {
+          "type": "integer"
+        },
+        "replacement": {
+          "type": "string"
+        },
+        "strategy": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "compacted"
+      ],
+      "type": "object"
+    },
     "CompactionEndedEvent": {
       "additionalProperties": false,
       "properties": {
@@ -1761,6 +1812,9 @@
       "additionalProperties": false,
       "properties": {
         "args": {},
+        "panel": {
+          "type": "boolean"
+        },
         "title": {
           "type": "string"
         }
@@ -3868,6 +3922,27 @@
       ],
       "type": "object"
     },
+    "SessionCompactRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "session/compact"
+        },
+        "params": {
+          "$ref": "#/$defs/CompactParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
     "SessionConfigureRequest": {
       "additionalProperties": false,
       "properties": {
@@ -4345,6 +4420,15 @@
           "type": "string"
         },
         "last_activity": {
+          "type": "string"
+        },
+        "last_reason": {
+          "type": "string"
+        },
+        "last_run_id": {
+          "type": "string"
+        },
+        "last_settled_at": {
           "type": "string"
         },
         "live": {
@@ -5651,6 +5735,14 @@
           "type": "object"
         }
       },
+      "session/compact": {
+        "params": {
+          "$ref": "#/$defs/CompactParams"
+        },
+        "result": {
+          "$ref": "#/$defs/CompactResult"
+        }
+      },
       "session/configure": {
         "params": {
           "$ref": "#/$defs/ConfigureParams"
@@ -5884,6 +5976,9 @@
     },
     {
       "$ref": "#/$defs/SessionCloseRequest"
+    },
+    {
+      "$ref": "#/$defs/SessionCompactRequest"
     },
     {
       "$ref": "#/$defs/SessionConfigureRequest"
